@@ -46,6 +46,9 @@ static_assert(int(YutrelEnvironment::TONE_MAPPING_NONE) == int(ToneMappingMode::
 static_assert(int(YutrelEnvironment::SKY_MODE_CONSTANT_COLOR) == int(RendererSceneRenderImplementation::SkyMode::CONSTANT_COLOR));
 static_assert(int(YutrelEnvironment::SKY_MODE_HDRI) == int(RendererSceneRenderImplementation::SkyMode::HDRI));
 
+static_assert(int(YutrelEnvironment::GI_MODE_OFF) == int(RendererSceneRenderImplementation::GIMode::OFF));
+static_assert(int(YutrelEnvironment::GI_MODE_DDGI) == int(RendererSceneRenderImplementation::GIMode::DDGI));
+
 static_assert(int(YutrelEnvironment::SHADOW_MODE_CSM) == int(RendererSceneRenderImplementation::ShadowMode::CSM));
 static_assert(int(YutrelEnvironment::SHADOW_MODE_RAY_TRACED) == int(RendererSceneRenderImplementation::ShadowMode::RAY_TRACED));
 
@@ -93,7 +96,11 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(TONE_MAPPING_NONE);
 	BIND_ENUM_CONSTANT(SKY_MODE_CONSTANT_COLOR);
 	BIND_ENUM_CONSTANT(SKY_MODE_HDRI);
+	BIND_ENUM_CONSTANT(GI_MODE_OFF);
+	BIND_ENUM_CONSTANT(GI_MODE_DDGI);
 
+	ClassDB::bind_method(D_METHOD("set_gi_mode", "mode"), &YutrelEnvironment::set_gi_mode);
+	ClassDB::bind_method(D_METHOD("get_gi_mode"), &YutrelEnvironment::get_gi_mode);
 	ClassDB::bind_method(D_METHOD("set_shadow_mode", "mode"), &YutrelEnvironment::set_shadow_mode);
 	ClassDB::bind_method(D_METHOD("get_shadow_mode"), &YutrelEnvironment::get_shadow_mode);
 	ClassDB::bind_method(D_METHOD("set_shadow_rt_half_resolution", "enabled"), &YutrelEnvironment::set_shadow_rt_half_resolution);
@@ -134,6 +141,8 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "sky_texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"), "set_sky_texture", "get_sky_texture");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_intensity", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_sky_intensity", "get_sky_intensity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_rotation", PROPERTY_HINT_RANGE, "-180.0,180.0,0.5"), "set_sky_rotation", "get_sky_rotation");
+	ADD_GROUP("Global Illumination", "gi_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_mode", PROPERTY_HINT_ENUM, "Off,DDGI"), "set_gi_mode", "get_gi_mode");
 	ADD_GROUP("RTAO", "rtao_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rtao_enabled"), "set_rtao_enabled", "get_rtao_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rtao_half_resolution"), "set_rtao_half_resolution", "get_rtao_half_resolution");
@@ -342,6 +351,12 @@ void YutrelEnvironment::set_tone_mapping(ToneMapping p_tone_mapping) {
 void YutrelEnvironment::set_exposure(float p_exposure) {
 	ERR_FAIL_COND(!Math::is_finite(p_exposure) || p_exposure < 0.0f);
 	exposure = p_exposure;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_gi_mode(GIMode p_mode) {
+	ERR_FAIL_COND(p_mode != GI_MODE_OFF && p_mode != GI_MODE_DDGI);
+	gi_mode = p_mode;
 	_publish_settings();
 }
 
@@ -593,6 +608,7 @@ void YutrelEnvironment::_publish_settings() {
 		settings.shadow_resolution = shadow_resolution;
 		settings.shadow_rt_half_resolution = shadow_rt_half_resolution;
 		settings.shadow_rt_samples = shadow_rt_samples;
+		settings.gi_mode = RendererSceneRenderImplementation::GIMode(gi_mode);
 		settings.rtao_enabled = rtao_enabled;
 		settings.rtao_half_resolution = rtao_half_resolution;
 		settings.rtao_radius = rtao_radius;

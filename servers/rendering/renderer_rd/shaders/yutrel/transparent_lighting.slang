@@ -1,6 +1,7 @@
 import common;
+import ibl_common;
 import ibl_lighting;
-import ddgi_common;
+import world_gi;
 import pbr;
 import surface;
 import local_lights;
@@ -24,7 +25,7 @@ public interface ITransparentShadows : ILocalLightShadows
 [[vk::binding(9, 0)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(10, 0)]] SamplerState cube_sampler;
 [[vk::binding(11, 0)]] StructuredBuffer<float4> sh;
-[[vk::binding(12, 0)]] ConstantBuffer<DDGIVolumeData> volume;
+[[vk::binding(12, 0)]] ConstantBuffer<WorldGIUniformData> gi_data;
 [[vk::binding(13, 0)]] Texture2DArray<float4> probe_irradiance;
 [[vk::binding(14, 0)]] Texture2DArray<float2> probe_distance;
 [[vk::binding(15, 0)]] Texture2DArray<float4> probe_data;
@@ -76,9 +77,9 @@ public TransparentTargets shade_transparent<S : ITransparentShadows>(VertexOutpu
 		if (draw.has_ibl != 0)
 		{
 			IBLParams sky = { draw.sky_intensity, draw.sky_sin_rot, draw.sky_cos_rot, draw.prefilter_max_mip, 0, 0, 1 };
-			DDGIResources probes = { probe_irradiance, probe_distance, probe_data, linear_clamp };
+			WorldGIResources gi_res = world_gi_resources(probe_irradiance, probe_distance, probe_data, linear_clamp);
 			color += evaluate_ibl(p, surface.material_ao, sky, prefilter_cubemap, cube_sampler, sh,
-					world, volume, probes, float4(0));
+					world, gi_data, gi_res, float4(0));
 		}
 	}
 	color = clamp(sanitize_finite(color), 0.0, 65504.0);

@@ -1,8 +1,9 @@
 import pbr;
 import common;
 import gbuffer;
+import ibl_common;
 import ibl_lighting;
-import ddgi_common;
+import world_gi;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<float4> gbuffer_a;
@@ -14,7 +15,7 @@ import ddgi_common;
 [[vk::binding(7, 0)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(8, 0)]] SamplerState cube_sampler;
 [[vk::binding(9, 0)]] StructuredBuffer<float4> sh;
-[[vk::binding(10, 0)]] ConstantBuffer<DDGIVolumeData> volume;
+[[vk::binding(10, 0)]] ConstantBuffer<WorldGIUniformData> gi_data;
 [[vk::binding(11, 0)]] Texture2DArray<float4> probe_irradiance;
 [[vk::binding(12, 0)]] Texture2DArray<float2> probe_distance;
 [[vk::binding(13, 0)]] Texture2DArray<float4> probe_data;
@@ -43,9 +44,9 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	SurfaceData surface = decode_gbuffer(a, gbuffer_b.Load(pixel), gbuffer_c.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
 	ShadingData p = prepare_shading(surface, frame, world, dfg_lut, linear_clamp);
-	DDGIResources probes = { probe_irradiance, probe_distance, probe_data, linear_clamp };
+	WorldGIResources gi_res = world_gi_resources(probe_irradiance, probe_distance, probe_data, linear_clamp);
 	float ao = surface.material_ao * load_viewport_ao(ao_texture, pixel.xy - int2(frame.viewport_origin));
 	float3 color = evaluate_ibl(p, ao, params, prefilter_cubemap, cube_sampler, sh,
-			world, volume, probes, load_viewport_reflection(rt_reflection_texture, pixel.xy - int2(frame.viewport_origin)));
+			world, gi_data, gi_res, load_viewport_reflection(rt_reflection_texture, pixel.xy - int2(frame.viewport_origin)));
 	return float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
 }

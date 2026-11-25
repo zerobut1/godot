@@ -78,6 +78,40 @@ void dispatch(Span<char> p_name, RID p_pipeline, RID p_set, Vector3i p_groups) {
 
 } // namespace
 
+DDGIPass::~DDGIPass() {
+	// The three inactive texture slots share one atlas.
+	for (RID rid : { inactive_ddgi.volume, inactive_ddgi.irradiance }) {
+		if (rid.is_valid()) {
+			RD::get_singleton()->free_rid(rid);
+		}
+	}
+}
+
+WorldGIBindings DDGIPass::get_inactive_ddgi() {
+	RD *rd = RD::get_singleton();
+	if (inactive_ddgi.volume.is_null()) {
+		Vector<uint8_t> zero;
+		zero.resize(sizeof(DDGIVolumeData));
+		zero.fill(0);
+		inactive_ddgi.volume = rd->uniform_buffer_create(zero.size(), zero);
+		ERR_FAIL_COND_V(inactive_ddgi.volume.is_null(), WorldGIBindings());
+		rd->set_resource_name(inactive_ddgi.volume, "Yutrel Inactive DDGI Volume");
+	}
+	if (inactive_ddgi.irradiance.is_null()) {
+		RD::TextureFormat format;
+		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+		format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+		format.width = format.height = format.array_layers = 1;
+		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+		inactive_ddgi.irradiance = rd->texture_create(format, {}, { Vector<uint8_t>{ 0, 0, 0, 0 } });
+		ERR_FAIL_COND_V(inactive_ddgi.irradiance.is_null(), WorldGIBindings());
+		inactive_ddgi.distance = inactive_ddgi.irradiance;
+		inactive_ddgi.probe_data = inactive_ddgi.irradiance;
+		rd->set_resource_name(inactive_ddgi.irradiance, "Yutrel Empty DDGI Atlas");
+	}
+	return inactive_ddgi.get_world_bindings(false);
+}
+
 void DDGIPass::History::clear() {
 	for (RID rid : { bindings.volume, bindings.irradiance, bindings.distance, bindings.probe_data, ray_data }) {
 		if (rid.is_valid()) {

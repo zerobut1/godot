@@ -55,6 +55,11 @@ enum class SkyMode : uint32_t {
 	HDRI,
 };
 
+enum class GIMode : uint32_t {
+	OFF,
+	DDGI,
+};
+
 enum class UpscalerMode : uint32_t {
 	OFF,
 	FSR2,
@@ -88,6 +93,7 @@ struct YutrelEnvironmentSettings {
 	int shadow_resolution = 2048;
 	bool shadow_rt_half_resolution = true;
 	int shadow_rt_samples = 1;
+	GIMode gi_mode = GIMode::DDGI;
 	bool rtao_enabled = true;
 	bool rtao_half_resolution = true;
 	float rtao_radius = 1.0f;

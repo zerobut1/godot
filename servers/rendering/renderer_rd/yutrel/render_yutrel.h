@@ -34,7 +34,6 @@
 #include "passes/base_pass.h"
 #include "passes/bloom_pass.h"
 #include "passes/csm_shadow_pass.h"
-#include "passes/ddgi_pass.h"
 #include "passes/debug_view_pass.h"
 #include "passes/directional_light_pass.h"
 #include "passes/ibl_pass.h"
@@ -43,10 +42,9 @@
 #include "passes/path_tracer_pass.h"
 #include "passes/rt_geometry_pass.h"
 #include "passes/rt_shadow_pass.h"
-#include "passes/rt_reflection_pass.h"
-#include "passes/rtao_pass.h"
 #include "passes/shadow_mask_pass.h"
 #include "passes/skybox_pass.h"
+#include "passes/standard_indirect_provider.h"
 #include "passes/transparent_pass.h"
 #include "passes/upscaler_pass.h"
 #include "yutrel_material.h"
@@ -111,10 +109,8 @@ class RenderYutrel : public RendererSceneRenderRD {
 	DebugViewPass debug_view_pass;
 	YutrelRayTracingScene rt_scene;
 	PathTracerPass path_tracer_pass;
-	DDGIPass ddgi_pass;
+	StandardIndirectProvider indirect_provider;
 	RTGeometryPass rt_geometry_pass;
-	RTAOPass rtao_pass;
-	RTReflectionPass rt_reflection_pass;
 	RTShadowPass rt_shadow_pass;
 	bool runtime_path_tracing = false;
 #ifdef TOOLS_ENABLED

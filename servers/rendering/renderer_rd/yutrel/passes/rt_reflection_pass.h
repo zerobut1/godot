@@ -35,6 +35,7 @@
 #include "local_light_pass.h"
 #include "rt_geometry_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/world_gi.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 namespace RendererSceneRenderImplementation {
@@ -51,8 +52,8 @@ class RTReflectionPass {
 	RID dummy_surface, dummy_velocity;
 
 public:
-	// Trace samples G-buffer B/C, depth, the quad offset, two sky maps and three DDGI atlases.
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 9;
+	// Trace samples G-buffer B/C, depth, the quad offset, two sky maps and the world GI textures.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 6 + WorldGIBindings::TEXTURE_COUNT;
 
 	struct History {
 		RID quad_offset, raw_reflection, reprojected, variance, average, filtered;
@@ -85,7 +86,7 @@ public:
 	RID get_fallback_reflection();
 	bool render(History &r_history, const RTGeometryPass::View *p_half_geo, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
 			const YutrelEnvironmentSettings &p_environment, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local, const IBLPass &p_ibl,
-			const YutrelSkyParams &p_sky, const DDGIBindings &p_ddgi, YutrelRayTracingScene &p_scene, double p_time_step);
+			const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step);
 };
 
 } // namespace RendererSceneRenderImplementation

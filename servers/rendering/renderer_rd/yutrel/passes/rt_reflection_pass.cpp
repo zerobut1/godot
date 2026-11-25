@@ -139,7 +139,7 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 
 bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
 		const YutrelEnvironmentSettings &p_environment, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local, const IBLPass &p_ibl,
-		const YutrelSkyParams &p_sky, const DDGIBindings &p_ddgi, YutrelRayTracingScene &p_scene, double p_time_step) {
+		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step) {
 	const bool half_res = p_environment.rt_reflection_half_resolution;
 	const Size2i full_size = p_targets.region.size;
 	const Size2i work_size = half_res ? Size2i((full_size.x + 1) / 2, (full_size.y + 1) / 2) : full_size;
@@ -169,7 +169,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	lighting_hash = rt_hash_bytes(lighting_hash, &p_environment.linear_sky_color, sizeof(Color));
 	lighting_hash = hash_djb2_one_64(uint32_t(p_environment.sky_mode), lighting_hash);
 	lighting_hash = hash_djb2_one_64(p_environment.sky_texture_rid.get_id(), lighting_hash);
-	lighting_hash = hash_djb2_one_64(p_ddgi.volume.get_id(), lighting_hash);
+	lighting_hash = hash_djb2_one_64(p_world_gi.get_hash(), lighting_hash);
 	for (const DirectionalLightItem &light : p_lights) {
 		lights.push_back(light.params);
 		lighting_hash = rt_hash_bytes(lighting_hash, &light.params, sizeof(light.params));
@@ -198,18 +198,18 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, h.quad_offset), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, h.mirror_flags));
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
 	const RID linear_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID trace_set = sets->get_cache(trace.shader.get_shader(), 0, frame, normal, depth, raw,
+	LocalVector<Uniform> trace_uniforms = {
+			frame, normal, depth, raw,
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, h.ray_list), roughness,
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, light_buffer.get_buffer()),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_ibl.get_source_cubemap()),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_ibl.get_prefilter_cubemap()),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, p_ibl.get_cube_sampler()),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, p_ibl.get_sh_buffer()),
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 11, p_ddgi.volume),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, p_ddgi.irradiance),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_ddgi.distance),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_ddgi.probe_data),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_local.light_uniform(), Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset));
+			Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_local.light_uniform(), Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
+	};
+	p_world_gi.append_uniforms(trace_uniforms, 11);
+	const RID trace_set = sets->get_cache_vec(trace.shader.get_shader(), 0, trace_uniforms);
 	const Uniform prev_frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, h.prev_frame_buffer);
 	const RID reproject_set = sets->get_cache(reproject.shader.get_shader(), 0, frame, prev_frame,
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b), Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.scene_depth),

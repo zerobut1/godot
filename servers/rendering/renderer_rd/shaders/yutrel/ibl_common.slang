@@ -30,3 +30,25 @@ public void sh3_basis(float3 n, out float basis[9])
 	basis[7] = n.z * n.x;
 	basis[8] = n.x * n.x - n.y * n.y;
 }
+
+public struct IBLParams
+{
+	public float intensity;
+	public float sin_rot;
+	public float cos_rot;
+	public float max_mip;
+	public uint indirect_only;
+	public float fade_start, max_roughness;
+};
+
+public float3 evaluate_sh3(StructuredBuffer<float4> sh, float3 N)
+{
+	float basis[9];
+	sh3_basis(N, basis);
+	float3 irradiance = float3(0.0);
+	for (uint i = 0; i < 9; ++i)
+	{
+		irradiance += sh[i].rgb * basis[i];
+	}
+	return max(irradiance, 0.0);
+}

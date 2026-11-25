@@ -92,7 +92,7 @@ RID TransparentPass::_get_csm_set(RID p_shader, RID p_shadow_array, RID p_compar
 }
 
 void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
-		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const DDGIBindings &p_ddgi,
+		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi,
 		RenderingServerTypes::RenderInfo *p_render_info) {
 	ERR_FAIL_COND(p_rt_scene && !prepare_shader(rt_shader, rt_pipelines, "transparent_rt.slang"));
 	const YutrelScopedLabel pass_label("Yutrel TransparentPass", Color(0.5, 0.7, 0.9));
@@ -111,7 +111,7 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 	const RID cube = p_has_ibl ? p_ibl.get_prefilter_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	using Uniform = RD::Uniform;
-	const RID set = p_local.get_clustered_set(active_shader, {
+	LocalVector<Uniform> uniforms = {
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()),
@@ -121,11 +121,9 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, p_has_ibl ? p_ibl.get_cube_sampler() : linear),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, p_has_ibl ? p_ibl.get_sh_buffer() : fallback_sh),
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 12, p_ddgi.volume),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_ddgi.irradiance),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_ddgi.distance),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, p_ddgi.probe_data),
-	});
+	};
+	p_world_gi.append_uniforms(uniforms, 12);
+	const RID set = p_local.get_clustered_set(active_shader, std::move(uniforms));
 	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_targets.scene_color, p_targets.reactive_mask, p_targets.scene_depth);
 	ERR_FAIL_COND(set.is_null() || framebuffer.is_null());
 

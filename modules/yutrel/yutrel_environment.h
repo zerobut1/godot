@@ -70,6 +70,11 @@ public:
 		SKY_MODE_HDRI,
 	};
 
+	enum GIMode {
+		GI_MODE_OFF,
+		GI_MODE_DDGI,
+	};
+
 	enum ToneMapping {
 		TONE_MAPPING_AGX,
 		TONE_MAPPING_AGX_PUNCHY,
@@ -109,6 +114,9 @@ public:
 
 	void set_exposure(float p_exposure);
 	float get_exposure() const { return exposure; }
+
+	void set_gi_mode(GIMode p_mode);
+	GIMode get_gi_mode() const { return gi_mode; }
 
 	void set_rtao_enabled(bool p_enabled);
 	bool get_rtao_enabled() const { return rtao_enabled; }
@@ -227,6 +235,7 @@ private:
 	float sky_rotation = 0.0f;
 	ToneMapping tone_mapping = TONE_MAPPING_AGX_PUNCHY;
 	float exposure = 1.0f;
+	GIMode gi_mode = GI_MODE_DDGI;
 	bool rtao_enabled = true;
 	bool rtao_half_resolution = true;
 	float rtao_radius = 1.0f;
@@ -274,3 +283,4 @@ VARIANT_ENUM_CAST(YutrelEnvironment::UpscalerQuality);
 VARIANT_ENUM_CAST(YutrelEnvironment::ShadowMode);
 VARIANT_ENUM_CAST(YutrelEnvironment::ToneMapping);
 VARIANT_ENUM_CAST(YutrelEnvironment::SkyMode);
+VARIANT_ENUM_CAST(YutrelEnvironment::GIMode);

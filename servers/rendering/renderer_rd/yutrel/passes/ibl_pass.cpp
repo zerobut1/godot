@@ -124,7 +124,7 @@ bool IBLPass::Cube::initialize(uint32_t p_size, uint32_t p_mips, const char *p_n
 
 IBLPass::~IBLPass() {
 	RD *rd = RD::get_singleton();
-	for (const RID rid : { sh_partial_sums, sh_buffer, sh_source_view, inactive_ddgi.volume, inactive_ddgi.irradiance, cube_sampler, panorama_sampler }) {
+	for (const RID rid : { sh_partial_sums, sh_buffer, sh_source_view, cube_sampler, panorama_sampler }) {
 		if (rid.is_valid()) {
 			rd->free_rid(rid);
 		}
@@ -296,38 +296,13 @@ bool IBLPass::_bake(const BakeKey &p_key) {
 			dispatch(convolve_sh.pipeline, set, SHParams{ 1, sh_size }, 9 * 8, 8);
 }
 
-DDGIBindings IBLPass::get_inactive_ddgi() {
-	RD *rd = RD::get_singleton();
-	if (inactive_ddgi.volume.is_null()) {
-		Vector<uint8_t> zero;
-		zero.resize(sizeof(DDGIVolumeData));
-		zero.fill(0);
-		inactive_ddgi.volume = rd->uniform_buffer_create(zero.size(), zero);
-		ERR_FAIL_COND_V(inactive_ddgi.volume.is_null(), DDGIBindings());
-		rd->set_resource_name(inactive_ddgi.volume, "Yutrel Inactive DDGI Volume");
-	}
-	if (inactive_ddgi.irradiance.is_null()) {
-		RD::TextureFormat format;
-		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
-		format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
-		format.width = format.height = format.array_layers = 1;
-		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-		inactive_ddgi.irradiance = rd->texture_create(format, {}, { Vector<uint8_t>{ 0, 0, 0, 0 } });
-		ERR_FAIL_COND_V(inactive_ddgi.irradiance.is_null(), DDGIBindings());
-		inactive_ddgi.distance = inactive_ddgi.irradiance;
-	inactive_ddgi.probe_data = inactive_ddgi.irradiance;
-		rd->set_resource_name(inactive_ddgi.irradiance, "Yutrel Empty DDGI Atlas");
-	}
-	return inactive_ddgi;
-}
-
-void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const DDGIBindings &p_ddgi, float p_max_roughness, bool p_indirect_only) {
+void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only) {
 	if (!baked || lighting_shader.get_shader().is_null()) {
 		return;
 	}
 
 	const RID linear_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(lighting_shader.get_shader(), 0,
+	LocalVector<Uniform> uniforms = {
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
@@ -338,12 +313,11 @@ void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer,
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, filtered.texture),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, cube_sampler),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, sh_buffer),
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 10, p_ddgi.volume),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, p_ddgi.irradiance),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, p_ddgi.distance),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_ddgi.probe_data),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_targets.ao_texture),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, p_targets.rt_reflection_texture));
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, p_targets.rt_reflection_texture),
+	};
+	p_world_gi.append_uniforms(uniforms, 10);
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(lighting_shader.get_shader(), 0, uniforms);
 	const IBLParams params = { p_sky, get_prefilter_max_mip(), p_indirect_only, 0.75f * p_max_roughness, p_max_roughness };
 	draw_fullscreen("Yutrel IBLPass", Color(0.25, 0.7, 0.85), p_targets.region, p_targets.lighting_framebuffer, lighting_pipeline, set, &params, sizeof(params));
 }

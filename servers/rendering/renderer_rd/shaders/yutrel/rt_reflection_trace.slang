@@ -1,8 +1,7 @@
 import brdf;
 import common;
-import ddgi_common;
+import world_gi;
 import ibl_common;
-import ibl_lighting;
 import rt_reflection_common;
 import rt_scene;
 import local_lights;
@@ -27,7 +26,7 @@ struct DirectionalLight
 [[vk::binding(8, 0)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(9, 0)]] SamplerState cube_sampler;
 [[vk::binding(10, 0)]] StructuredBuffer<float4> sh;
-[[vk::binding(11, 0)]] ConstantBuffer<DDGIVolumeData> volume;
+[[vk::binding(11, 0)]] ConstantBuffer<WorldGIUniformData> gi_data;
 [[vk::binding(12, 0)]] Texture2DArray<float4> irradiance;
 [[vk::binding(13, 0)]] Texture2DArray<float2> distance_atlas;
 [[vk::binding(14, 0)]] Texture2DArray<float4> probe_data;
@@ -90,10 +89,11 @@ float3 incoming_radiance(float3 origin, float3 dir, float t_min, float r, float2
 		}
 	}
 	IBLParams sky = { params.sky_intensity, params.sin_rot, params.cos_rot, params.max_mip, 0, 0, 1 };
-	DDGIResources probes = { irradiance, distance_atlas, probe_data, linear_clamp };
+	WorldGIResources gi_res = world_gi_resources(irradiance, distance_atlas, probe_data, linear_clamp);
 	float visibility;
-	float3 probe_diffuse;
-	float3 indirect = indirect_environment(hit.world_pos, N, dir, sky, sh, volume, probes, visibility, probe_diffuse, hit.surface.metallic > 0.01);
+	float3 gi_diffuse;
+	float3 indirect = sample_world_indirect(hit.world_pos, hit.geometric_normal, N, dir, hit.t * 0.5,
+			sky, sh, gi_data, gi_res, visibility, gi_diffuse, hit.surface.metallic > 0.01);
 	if (hit.surface.metallic > 0.01)
 	{
 		float3 R = inverse_sky_rotation(reflect(dir, N), params.sin_rot, params.cos_rot);

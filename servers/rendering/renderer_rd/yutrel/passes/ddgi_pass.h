@@ -31,10 +31,11 @@
 #pragma once
 
 #include "directional_light_pass.h"
-#include "local_light_pass.h"
 #include "ibl_pass.h"
+#include "local_light_pass.h"
 
 #include "core/math/random_pcg.h"
+#include "servers/rendering/renderer_rd/yutrel/ddgi_data.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_ddgi_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
@@ -49,6 +50,7 @@ class DDGIPass {
 	YutrelShader debug_shader;
 	PipelineCacheRD debug_pipeline;
 	YutrelStorageBuffer light_buffer;
+	DDGIBindings inactive_ddgi;
 
 public:
 	// Owned by the render buffers. Viewports can have different scenarios and RT layer masks.
@@ -66,10 +68,13 @@ public:
 		uint64_t last_state_hash = 0;
 #endif
 
+		WorldGIBindings get_world_bindings() const { return bindings.get_world_bindings(true); }
 		void clear();
 		~History() { clear(); }
 	};
 
+	~DDGIPass();
+	WorldGIBindings get_inactive_ddgi();
 	bool update(History &r_history, const YutrelDDGISettings &p_volume, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 			const IBLPass &p_ibl, const YutrelSkyParams &p_sky, YutrelRayTracingScene &p_scene, double p_time_step);
 	void draw_probes(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const History &p_history, const YutrelEnvironmentSettings &p_environment);

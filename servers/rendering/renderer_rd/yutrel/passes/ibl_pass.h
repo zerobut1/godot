@@ -32,8 +32,8 @@
 
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/world_gi.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/ddgi_data.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 #include <array>
@@ -82,7 +82,6 @@ class IBLPass {
 	RID sh_source_view;
 	RID sh_buffer;
 	RID sh_partial_sums;
-	DDGIBindings inactive_ddgi;
 	BakeKey baked_key;
 	bool baked = false;
 	uint64_t bake_version = 0;
@@ -114,8 +113,7 @@ public:
 	static constexpr float get_prefilter_max_mip() { return PREFILTER_MIPS - 1.0f; }
 	RID get_cube_sampler() const { return cube_sampler; }
 
-	DDGIBindings get_inactive_ddgi();
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const DDGIBindings &p_ddgi, float p_max_roughness, bool p_indirect_only);
+	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only);
 };
 
 } // namespace RendererSceneRenderImplementation

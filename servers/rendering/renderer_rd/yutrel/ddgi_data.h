@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "core/templates/rid.h"
+#include "world_gi.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -68,6 +68,10 @@ struct DDGIBindings {
 	RID irradiance;
 	RID distance;
 	RID probe_data;
+
+	WorldGIBindings get_world_bindings(bool p_active) const {
+		return { volume, { irradiance, distance, probe_data }, p_active };
+	}
 };
 
 } // namespace RendererSceneRenderImplementation

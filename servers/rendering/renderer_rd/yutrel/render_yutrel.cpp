@@ -57,10 +57,8 @@ class YutrelRenderBufferData : public RenderBufferCustomDataRD {
 
 public:
 	RID path_tracer_accum;
-	DDGIPass::History ddgi_history;
+	StandardIndirectProvider::History indirect_history;
 	RTGeometryPass::History rt_geometry_history;
-	RTAOPass::History rtao_history;
-	RTReflectionPass::History rt_reflection_history;
 	RTShadowPass::History rt_shadow_history;
 	uint64_t pt_state_hash = 0;
 	uint32_t pt_sample_count = 0;
@@ -101,10 +99,8 @@ public:
 		path_tracer_accum = RID();
 		pt_sample_count = 0;
 		pt_state_hash = 0;
-		ddgi_history.clear();
+		indirect_history.clear();
 		rt_geometry_history.clear();
-		rtao_history.clear();
-		rt_reflection_history.clear();
 		rt_shadow_history.clear();
 	}
 };
@@ -351,8 +347,6 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (reset) {
 		custom->rt_geometry_history.invalidate();
 		custom->jitter_index = 0;
-		custom->rtao_history.has_history = false;
-		custom->rt_reflection_history.has_history = false;
 		custom->rt_shadow_history.invalidate();
 	}
 	const uint32_t phases = active ? UpscalerPass::get_phase_count(render_size, display_size) : 1;
@@ -401,13 +395,17 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (environment.shadow_mode != ShadowMode::RAY_TRACED && custom->rt_shadow_history.raw_shadow.is_valid()) {
 		custom->rt_shadow_history.clear();
 	}
-	if (!environment.rtao_enabled && custom->rtao_history.ao_texture.is_valid()) {
-		custom->rtao_history.clear();
-	}
-	if (!environment.rt_reflection_enabled && custom->rt_reflection_history.get_output().is_valid()) {
-		custom->rt_reflection_history.clear();
-	}
 	LocalVector<DirectionalLightItem> lights;
+	const YutrelSkyParams sky_params = {
+		environment.sky_intensity,
+		Math::sin(environment.sky_rotation_radians),
+		Math::cos(environment.sky_rotation_radians),
+	};
+	IndirectLightingInputs indirect_inputs = {
+		*p_render_data, targets, frame_buffer, frame, environment, settings.debug_view,
+		lights, local_light_pass, ibl_pass, sky_params, rt_scene, reset,
+	};
+	custom->indirect_history.begin_frame(indirect_inputs);
 	if (!rt_surface_debug) {
 		ERR_FAIL_COND(!local_light_pass.collect(*p_render_data));
 		lights = DirectionalLightPass::collect(*p_render_data);
@@ -416,8 +414,6 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->rt_geometry_history.invalidate();
 		custom->rt_geometry_history.finish_frame(frame);
 		custom->rt_shadow_history.invalidate();
-		custom->rt_reflection_history.has_history = false;
-		custom->rtao_history.has_history = false;
 		ERR_FAIL_COND(!output_pass.prepare() || !ibl_pass.prepare_environment(environment));
 #ifdef TOOLS_ENABLED
 		if (Engine::get_singleton()->is_editor_hint()) {
@@ -457,8 +453,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool indirect_only = settings.debug_view == DebugViewMode::DDGI_INDIRECT;
 	const bool final = settings.debug_view == DebugViewMode::FINAL || probes;
 	const bool lighting_only = settings.debug_view == DebugViewMode::LIGHTING;
-	const bool draw_lighting = (final || lighting_only) && base_pass.has_draws();
-	const bool draw_transparent = (final || lighting_only) && transparent_pass.has_draws();
+	indirect_inputs.has_opaque_draws = base_pass.has_draws();
+	indirect_inputs.has_transparent_draws = transparent_pass.has_draws();
+	indirect_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
+	const bool draw_lighting = indirect_inputs.is_lighting_view() && indirect_inputs.has_opaque_draws;
+	const bool draw_transparent = indirect_inputs.is_lighting_view() && indirect_inputs.has_transparent_draws;
 	const bool debug_mask = settings.debug_view == DebugViewMode::SHADOW_MASK;
 	const bool debug_cascades = settings.debug_view == DebugViewMode::CSM_CASCADES;
 	const bool transparent_rt_supported = draw_transparent && YutrelRayTracingScene::is_supported(TransparentPass::RT_SAMPLED_IMAGES);
@@ -480,79 +479,38 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 
 	const bool draw_sky = final && !p_render_data->transparent_bg;
-	const YutrelSkyParams sky_params = {
-		environment.sky_intensity,
-		Math::sin(environment.sky_rotation_radians),
-		Math::cos(environment.sky_rotation_radians),
-	};
-	YutrelDDGISettings volume;
-	const bool has_volume = YutrelDDGISettings::get(YutrelRayTracingScene::get_scenario(*p_render_data), volume);
-	const bool rt_reflection_mode = settings.debug_view == DebugViewMode::RT_REFLECTION;
-	const bool needs_rt_reflection = environment.rt_reflection_enabled && (final || lighting_only || rt_reflection_mode) &&
-			base_pass.has_draws() && YutrelRayTracingScene::is_supported(RTReflectionPass::RT_SAMPLED_IMAGES);
-	const bool needs_ddgi = has_volume && volume.size[volume.size.min_axis_index()] > 0 &&
-			(final || lighting_only || indirect_only || needs_rt_reflection) && YutrelRayTracingScene::is_supported(4);
-	const bool rtao_mode = settings.debug_view == DebugViewMode::RTAO;
-	const bool needs_rtao = environment.rtao_enabled && (final || lighting_only || indirect_only || rtao_mode) &&
-			base_pass.has_draws() && YutrelRayTracingScene::is_supported(2);
-	const bool ibl_ready = (needs_rt_reflection || needs_ddgi || draw_lighting || draw_sky || draw_transparent) && ibl_pass.prepare_environment(environment);
+	const auto indirect_requirements = indirect_provider.get_requirements(indirect_inputs);
+	const bool ibl_ready = (indirect_requirements.needs_sky() || draw_lighting || draw_sky || draw_transparent) && ibl_pass.prepare_environment(environment);
+	indirect_inputs.ibl_ready = ibl_ready;
 	bool rt_ready = false;
 	const bool needs_rt_shadow = want_rt_shadow && has_shadow_light && (draw_lighting || draw_transparent || debug_mask);
 	const bool opaque_local_rt = draw_lighting && local_light_pass.has_shadows() && YutrelRayTracingScene::is_supported(LocalLightPass::RT_SAMPLED_IMAGES);
 	const bool transparent_local_rt = transparent_rt_supported && local_light_pass.has_shadows();
 	const bool needs_local_rt_shadow = opaque_local_rt || transparent_local_rt;
-	if (needs_ddgi || needs_rtao || needs_rt_shadow || needs_rt_reflection || needs_local_rt_shadow || rt_surface_debug) {
+	if (indirect_requirements.needs_rt_scene() || needs_rt_shadow || needs_local_rt_shadow || rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel RT Scene Update");
 		rt_ready = rt_scene.update(*p_render_data, material_bridge);
 	}
-	bool ddgi_ready = false;
-	if (needs_ddgi && ibl_ready && rt_ready) {
-		RENDER_TIMESTAMP("> Yutrel DDGI");
-		ddgi_ready = ddgi_pass.update(custom->ddgi_history, volume, lights, local_light_pass, ibl_pass, sky_params, rt_scene, p_render_data->scene_data->time_step);
-		RENDER_TIMESTAMP("< Yutrel DDGI");
-	}
-	if (!has_volume && custom->ddgi_history.bindings.volume.is_valid()) {
-		custom->ddgi_history.clear();
-	}
+	indirect_inputs.rt_ready = rt_ready;
+
 	const bool screen_shadow = needs_rt_shadow && (draw_lighting || debug_mask);
-	const bool need_geo_half = rt_ready && ((needs_rtao && environment.rtao_half_resolution) || (screen_shadow && environment.shadow_rt_half_resolution));
-	const bool need_geo_full = rt_ready && ((needs_rtao && !environment.rtao_half_resolution) || (screen_shadow && !environment.shadow_rt_half_resolution));
+	const bool need_geo_half = rt_ready && (indirect_requirements.needs_half_geo() || (screen_shadow && environment.shadow_rt_half_resolution));
+	const bool need_geo_full = rt_ready && (indirect_requirements.needs_full_geo() || (screen_shadow && !environment.shadow_rt_half_resolution));
 	RTGeometryPass::View half_geo, full_geo;
-	if (need_geo_half) {
-		half_geo = rt_geometry_pass.prepare(custom->rt_geometry_history, true, targets, frame_buffer, frame);
-	}
-	if (need_geo_full) {
-		full_geo = rt_geometry_pass.prepare(custom->rt_geometry_history, false, targets, frame_buffer, frame);
-	}
-	const RTGeometryPass::View &ao_geo = environment.rtao_half_resolution ? half_geo : full_geo;
+	const auto prepare_geometry = [&]() -> IndirectLightingGeometry {
+		if (need_geo_half) {
+			half_geo = rt_geometry_pass.prepare(custom->rt_geometry_history, true, targets, frame_buffer, frame);
+		}
+		if (need_geo_full) {
+			full_geo = rt_geometry_pass.prepare(custom->rt_geometry_history, false, targets, frame_buffer, frame);
+		}
+		return { environment.rtao_half_resolution ? half_geo : full_geo, half_geo };
+	};
+	const IndirectLightingOutputs indirect_outputs = indirect_provider.prepare_indirect(custom->indirect_history, indirect_inputs, indirect_requirements, prepare_geometry);
+	targets.ao_texture = indirect_outputs.ao_texture;
+	targets.rt_reflection_texture = indirect_outputs.rt_reflection_texture;
 	const RTGeometryPass::View &shadow_geo = environment.shadow_rt_half_resolution ? half_geo : full_geo;
-	bool rtao_ready = false;
-	if (needs_rtao && ao_geo.curr_surface.is_valid()) {
-		RENDER_TIMESTAMP("> Yutrel RTAO");
-		rtao_ready = rtao_pass.render(custom->rtao_history, ao_geo, targets, frame_buffer, frame, environment, rt_scene, p_render_data->scene_data->time_step);
-		RENDER_TIMESTAMP("< Yutrel RTAO");
-	}
-	if (!rtao_ready) {
-		custom->rtao_history.has_history = false;
-	}
-	targets.ao_texture = rtao_ready ? custom->rtao_history.ao_texture : rtao_pass.get_fallback_ao();
-	DDGIBindings bindings;
-	if (ddgi_ready) {
-		bindings = custom->ddgi_history.bindings;
-	} else if (draw_lighting || draw_transparent || needs_rt_reflection) {
-		bindings = ibl_pass.get_inactive_ddgi();
-	}
-	bool rt_reflection_ready = false;
-	if (needs_rt_reflection && rt_ready && ibl_ready) {
-		RENDER_TIMESTAMP("> Yutrel RT Reflection");
-		rt_reflection_ready = rt_reflection_pass.render(custom->rt_reflection_history, half_geo.curr_surface.is_valid() ? &half_geo : nullptr, targets, frame_buffer, frame, environment, lights, local_light_pass,
-				ibl_pass, sky_params, bindings, rt_scene, p_render_data->scene_data->time_step);
-		RENDER_TIMESTAMP("< Yutrel RT Reflection");
-	}
-	if (!rt_reflection_ready) {
-		custom->rt_reflection_history.has_history = false;
-	}
-	targets.rt_reflection_texture = rt_reflection_ready ? custom->rt_reflection_history.get_output() : rt_reflection_pass.get_fallback_reflection();
+
 	bool primary_shadow = false;
 	bool ran_rt_shadow = false;
 	const bool draw_local = draw_lighting && local_light_pass.get_count() > 0;
@@ -601,10 +559,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (draw_local) {
 		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(), opaque_local_rt && rt_ready ? &rt_scene : nullptr, lighting_only && lights.is_empty());
 	}
-	if ((draw_lighting || (indirect_only && ddgi_ready && base_pass.has_draws())) && ibl_ready) {
-		RENDER_TIMESTAMP("Yutrel IBL / Indirect");
-		ibl_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(), sky_params, bindings, environment.rt_reflection_max_roughness, indirect_only);
-	}
+	indirect_provider.composite_opaque(indirect_inputs, indirect_outputs);
 	if (!rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel Skybox");
 		skybox_pass.render(targets, frame_buffer, draw_sky && ibl_ready ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), sky_params);
@@ -613,7 +568,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (draw_transparent) {
 		RENDER_TIMESTAMP("Yutrel Transparent");
 		transparent_pass.render(targets, frame_buffer, lights, local_light_pass, (needs_rt_shadow || transparent_local_rt) && rt_ready ? &rt_scene : nullptr, csm_shadow_pass.get_depth_array(), shadow_mask_pass.get_comparison_sampler(),
-				directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, bindings, p_render_data->render_info);
+				directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, indirect_outputs.world_gi, p_render_data->render_info);
 	}
 
 	if (active) {
@@ -624,7 +579,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if ((active || (final && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {
 		uint64_t hash = hash_djb2_one_64(environment.revision, local_light_pass.get_hash());
 		hash = hash_djb2_one_64(ibl_pass.get_bake_input_hash(), hash);
-		hash = hash_djb2_one_64(volume.config_version, hash);
+		hash = hash_djb2_one_64(indirect_outputs.volume_config_version, hash);
 		if (rt_ready) {
 			hash = hash_djb2_one_64(rt_scene.get_scene_hash(), hash);
 		}
@@ -663,10 +618,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(bloom.is_null());
 		}
 		output_pass.render(targets, environment, hdr, final ? &custom->grading_lut : nullptr, exposure, bloom);
-		if (probes && ddgi_ready) {
-			RENDER_TIMESTAMP("Yutrel DDGI Probes");
-			ddgi_pass.draw_probes(targets, frame_buffer, custom->ddgi_history, environment);
-		}
+		indirect_provider.draw_debug_overlay(custom->indirect_history, indirect_inputs, indirect_outputs);
 	} else if (rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel RT Surface Debug View");
 		if (!rt_ready || !debug_view_pass.render_rt_surface(targets, frame_buffer, rt_scene, settings.debug_view)) {
