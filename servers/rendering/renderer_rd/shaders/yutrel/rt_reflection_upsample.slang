@@ -16,7 +16,7 @@ import rt_reflection_common;
 [[vk::binding(11)]] Texture2D<float4> prev_mirror_guide;
 [[vk::binding(12)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> mirror_guide;
 
-[[vk::binding(13)]] Texture2D<float2> velocity;
+[[vk::binding(13)]] Texture2D<float4> velocity;
 [[vk::binding(14)]] StructuredBuffer<uint> mirror_flags;
 
 struct UpsampleParams
@@ -58,7 +58,7 @@ bool resolve_mirror(int2 local, int2 pixel, int2 size, float3 world, float3 N, f
 			mirror_guide[local] = g;
 		return true;
 	}
-	float2 vel = velocity.Load(int3(pixel, 0));
+	float2 vel = velocity.Load(int3(pixel, 0)).xy;
 	bool stationary = params.stationary != 0 && all(abs(vel) < 1e-5);
 	SurfaceReprojection reproj = reproject_surface(pixel, vel, world, frame, prev_frame);
 	bool reuse = params.has_history != 0 && prev_has_mirror && (stationary || reproj.visible);

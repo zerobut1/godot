@@ -48,18 +48,39 @@ struct YutrelFrameData {
 	float prev_unjittered_view_projection[4][4] = {};
 	float jitter_uv[2] = {};
 	float prev_jitter_uv[2] = {};
+	float prev_inv_view_projection[4][4] = {};
+	float prev_camera_position[4] = {};
+	uint32_t frame_index = 0;
+	uint32_t history_valid = 0;
+	float z_near = 0.0f;
+	float z_far = 0.0f;
+	float pre_exposure = 1.0f;
+	float prev_pre_exposure = 1.0f;
+	float exposure = 1.0f;
+	float prev_exposure = 1.0f;
 };
 
-static_assert(sizeof(YutrelFrameData) == 320);
+static_assert(sizeof(YutrelFrameData) == 432);
+static_assert(offsetof(YutrelFrameData, view_projection) == 0);
 static_assert(offsetof(YutrelFrameData, inv_view_projection) == 64);
 static_assert(offsetof(YutrelFrameData, camera_position) == 128);
 static_assert(offsetof(YutrelFrameData, camera_forward) == 144);
 static_assert(offsetof(YutrelFrameData, viewport_origin) == 160);
-
+static_assert(offsetof(YutrelFrameData, inv_viewport_size) == 168);
 static_assert(offsetof(YutrelFrameData, unjittered_view_projection) == 176);
 static_assert(offsetof(YutrelFrameData, prev_unjittered_view_projection) == 240);
 static_assert(offsetof(YutrelFrameData, jitter_uv) == 304);
 static_assert(offsetof(YutrelFrameData, prev_jitter_uv) == 312);
+static_assert(offsetof(YutrelFrameData, prev_inv_view_projection) == 320);
+static_assert(offsetof(YutrelFrameData, prev_camera_position) == 384);
+static_assert(offsetof(YutrelFrameData, frame_index) == 400);
+static_assert(offsetof(YutrelFrameData, history_valid) == 404);
+static_assert(offsetof(YutrelFrameData, z_near) == 408);
+static_assert(offsetof(YutrelFrameData, z_far) == 412);
+static_assert(offsetof(YutrelFrameData, pre_exposure) == 416);
+static_assert(offsetof(YutrelFrameData, prev_pre_exposure) == 420);
+static_assert(offsetof(YutrelFrameData, exposure) == 424);
+static_assert(offsetof(YutrelFrameData, prev_exposure) == 428);
 
 struct YutrelInstanceData {
 	enum Flags : uint32_t {

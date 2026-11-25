@@ -4,7 +4,7 @@ import rtao_common;
 [[vk::binding(0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(2)]] Texture2D<float> scene_depth;
-[[vk::binding(3)]] Texture2D<float2> full_velocity;
+[[vk::binding(3)]] Texture2D<float4> full_velocity;
 [[vk::binding(4)]] [[vk::image_format("rg32ui")]] RWTexture2D<uint2> out_surface;
 [[vk::binding(5)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> out_velocity;
 
@@ -34,5 +34,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	float3 N = normalize_or(gbuffer_b.Load(int3(pixel, 0)).rgb * 2 - 1, float3(0, 0, 1));
 	out_surface[tid.xy] = pack_surface(N, depth);
 	if (params.write_velocity != 0)
-		out_velocity[tid.xy] = full_velocity.Load(int3(pixel, 0));
+		out_velocity[tid.xy] = full_velocity.Load(int3(pixel, 0)).xy;
 }

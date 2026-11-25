@@ -20,5 +20,5 @@ VertexOutput vertex_main(VertexInput input)
 [earlydepthstencil]
 GBufferTargets fragment_main(VertexOutput input, bool is_front_face : SV_IsFrontFace)
 {
-	return encode_gbuffer(sample_surface(input, is_front_face, false, scissor), motion_vector(input.curr_clip, input.prev_clip));
+	return encode_gbuffer(sample_surface(input, is_front_face, false, scissor), motion_vector_3d(input.curr_clip, input.prev_clip));
 }

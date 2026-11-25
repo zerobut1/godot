@@ -1,6 +1,6 @@
 extends RefCounted
 
-# Render the production BasePass into an RG16F attachment for an exact signed readback.
+# Read back the production geometry and sky RGBA16F motion vectors.
 var rd: RenderingDevice
 var owned: Array[RID] = []
 
@@ -31,11 +31,11 @@ func run(shader_dir: String) -> bool:
 	var colors: Array[RID] = []
 	var blend := RDPipelineColorBlendState.new()
 	var attachments: Array[RDPipelineColorBlendStateAttachment] = []
-	for i in 5:
+	for _i in 5:
 		var fmt := RDTextureFormat.new()
 		fmt.width = 8
 		fmt.height = 8
-		fmt.format = RenderingDevice.DATA_FORMAT_R16G16_SFLOAT if i == 4 else RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
+		fmt.format = RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
 		fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 		colors.append(keep(rd.texture_create(fmt, RDTextureView.new())))
 		attachments.append(RDPipelineColorBlendStateAttachment.new())
@@ -59,12 +59,12 @@ func run(shader_dir: String) -> bool:
 	var pipeline := keep(rd.render_pipeline_create(shader, rd.framebuffer_get_format(fb), layout, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,
 			RDPipelineRasterizationState.new(), RDPipelineMultisampleState.new(), RDPipelineDepthStencilState.new(), blend))
 	var frame := PackedFloat32Array()
-	frame.resize(80)
+	frame.resize(108)
 	for offset in [0, 16, 44, 60]:
 		for i in 4:
 			frame[offset + 5 * i] = 1
 	frame[3] = 0.1 # Jittered raster projection differs from both velocity projections.
-	var frame_buffer := keep(rd.uniform_buffer_create(320, frame.to_byte_array()))
+	var frame_buffer := keep(rd.uniform_buffer_create(432, frame.to_byte_array()))
 	var instance := PackedFloat32Array()
 	instance.resize(48)
 	for offset in [0, 12, 36]:
@@ -92,13 +92,14 @@ func run(shader_dir: String) -> bool:
 	clear.resize(5)
 	clear.fill(Color.WHITE)
 	var valid := true
-	for expected: Vector2 in [Vector2.ZERO, Vector2(0.125, -0.0625), Vector2(10, 10)]:
+	for expected: Vector4 in [Vector4.ZERO, Vector4(0.125, -0.0625, 0.125, 0), Vector4(0, 0, -0.125, 0), Vector4(10, 10, 0, 0)]:
 		instance[39] = 2 * expected.x
 		instance[43] = 2 * expected.y
+		instance[47] = expected.z
 		rd.buffer_update(instance_buffer, 0, 192, instance.to_byte_array())
-		if expected == Vector2(10, 10):
+		if expected.x == 10:
 			frame[75] = 0 # Singular previous clip w uses the positive offscreen sentinel.
-			rd.buffer_update(frame_buffer, 0, 320, frame.to_byte_array())
+			rd.buffer_update(frame_buffer, 0, 432, frame.to_byte_array())
 		var list := rd.draw_list_begin(fb, RenderingDevice.DRAW_CLEAR_COLOR_ALL, clear)
 		rd.draw_list_bind_render_pipeline(list, pipeline)
 		rd.draw_list_bind_uniform_set(list, scene_set, 0)
@@ -109,10 +110,8 @@ func run(shader_dir: String) -> bool:
 		rd.draw_list_end()
 		rd.submit()
 		rd.sync()
-		var raw := rd.texture_get_data(colors[4], 0)
-		var offset := (4 * 8 + 4) * 4
-		var measured := Vector2(raw.decode_half(offset), raw.decode_half(offset + 2))
-		print("UPSCALER RG16F expected=%s measured=%s" % [expected, measured])
+		var measured := read_velocity(colors[4])
+		print("UPSCALER RGBA16F expected=%s measured=%s" % [expected, measured])
 		valid = valid and measured == expected
 	valid = check_sky(shader_dir, frame_buffer, colors) and valid
 	owned.reverse()
@@ -120,6 +119,13 @@ func run(shader_dir: String) -> bool:
 		rd.free_rid(rid)
 	rd.free()
 	return valid
+
+
+func read_velocity(texture: RID) -> Vector4:
+	var raw := rd.texture_get_data(texture, 0)
+	var offset := (4 * 8 + 4) * 8
+	return Vector4(raw.decode_half(offset), raw.decode_half(offset + 2), raw.decode_half(offset + 4), raw.decode_half(offset + 6))
+
 
 func check_sky(shader_dir: String, frame_buffer: RID, colors: Array[RID]) -> bool:
 	var shader := load_shader(shader_dir, "skybox")
@@ -138,7 +144,7 @@ func check_sky(shader_dir: String, frame_buffer: RID, colors: Array[RID]) -> boo
 	var pipeline := keep(rd.render_pipeline_create(shader, rd.framebuffer_get_format(fb), RenderingDevice.INVALID_ID, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,
 			RDPipelineRasterizationState.new(), RDPipelineMultisampleState.new(), RDPipelineDepthStencilState.new(), blend))
 	var frame := PackedFloat32Array()
-	frame.resize(80)
+	frame.resize(108)
 	# The sampled center (4.5, 4.5) faces -Z in a seven-pixel region at (1,1).
 	frame[16] = 1
 	frame[21] = 1
@@ -164,7 +170,7 @@ func check_sky(shader_dir: String, frame_buffer: RID, colors: Array[RID]) -> boo
 			frame[72] = 0.6
 			frame[74] = -0.8
 		frame[39] = 1 if mode == 3 else 0
-		rd.buffer_update(frame_buffer, 0, 320, frame.to_byte_array())
+		rd.buffer_update(frame_buffer, 0, 432, frame.to_byte_array())
 		var list := rd.draw_list_begin(fb, RenderingDevice.DRAW_CLEAR_COLOR_ALL, [Color.WHITE, Color.WHITE])
 		rd.draw_list_bind_render_pipeline(list, pipeline)
 		rd.draw_list_bind_uniform_set(list, set0, 0)
@@ -173,10 +179,8 @@ func check_sky(shader_dir: String, frame_buffer: RID, colors: Array[RID]) -> boo
 		rd.draw_list_end()
 		rd.submit()
 		rd.sync()
-		var raw := rd.texture_get_data(colors[4], 0)
-		var offset := (4 * 8 + 4) * 4
-		var measured := Vector2(raw.decode_half(offset), raw.decode_half(offset + 2))
-		var expected := Vector2(-0.375, 0) if mode == 2 else Vector2.ZERO
-		print("UPSCALER SKY RG16F expected=%s measured=%s" % [expected, measured])
+		var measured := read_velocity(colors[4])
+		var expected := Vector4(-0.375, 0, 0, 0) if mode == 2 else Vector4.ZERO
+		print("UPSCALER SKY RGBA16F mode=%d expected=%s measured=%s" % [mode, expected, measured])
 		valid = valid and measured == expected
 	return valid

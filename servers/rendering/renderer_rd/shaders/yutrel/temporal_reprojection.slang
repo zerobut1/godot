@@ -12,7 +12,7 @@ public SurfaceReprojection reproject_surface(int2 pixel, float2 velocity, float3
 	float2 uv = (pixel + 0.5 - frame.viewport_origin) * frame.inv_viewport_size;
 	float4 clip = mul_4x4(prev.unjittered_view_projection, float4(world, 1));
 	float2 camera_velocity = motion_vector(mul_4x4(frame.unjittered_view_projection, float4(world, 1)), clip);
-	// Account for RG16F velocity quantization so static surfaces keep exact FP32 camera reprojection.
+	// Account for FP16 velocity quantization so static surfaces keep exact FP32 camera reprojection.
 	float2 tol = max(max(float2(1e-4), 0.002 * abs(camera_velocity)), 0.25 * frame.inv_viewport_size);
 	SurfaceReprojection result;
 	result.moving = any(abs(velocity - camera_velocity) > tol);

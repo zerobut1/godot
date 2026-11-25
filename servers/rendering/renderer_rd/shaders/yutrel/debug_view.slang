@@ -12,7 +12,7 @@ import gbuffer;
 
 [[vk::binding(7, 0)]] Texture2D<float4> rt_reflection_texture;
 
-[[vk::binding(8, 0)]] Texture2D<float2> velocity;
+[[vk::binding(8, 0)]] Texture2D<float4> velocity;
 
 struct DebugData
 {
@@ -75,7 +75,7 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 		}
 		case 22:
 		{
-			float2 v = velocity.Load(pixel) * debug_data.render_size;
+			float2 v = velocity.Load(pixel).xy * debug_data.render_size;
 			float hue = atan2(v.y, v.x) / 6.28318530718;
 			float3 rgb = saturate(abs(frac(hue + float3(0, 2.0 / 3, 1.0 / 3)) * 6 - 3) - 1);
 			color = any(v != 0) ? rgb * saturate(length(v) / 16.0) : 0;

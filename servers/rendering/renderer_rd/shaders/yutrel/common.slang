@@ -11,6 +11,16 @@ public struct FrameData
 	public float4 prev_unjittered_view_projection[4];
 	public float2 jitter_uv;
 	public float2 prev_jitter_uv;
+	public float4 prev_inv_view_projection[4];
+	public float4 prev_camera_position;
+	public uint frame_index;
+	public uint history_valid;
+	public float z_near;
+	public float z_far;
+	public float pre_exposure;
+	public float prev_pre_exposure;
+	public float exposure;
+	public float prev_exposure;
 };
 
 public struct InstanceData
@@ -112,6 +122,17 @@ public float2 motion_vector(float4 curr, float4 prev)
 		return float2(10.0);
 	float2 vel = (prev.xy / prev.w * 0.5 + 0.5) - (curr.xy / curr.w * 0.5 + 0.5);
 	return all(isfinite(vel)) ? clamp(vel, -65504.0, 65504.0) : float2(10.0);
+}
+
+// Adding this displacement to current (UV, device Z) gives the previous unjittered sample.
+public float3 motion_vector_3d(float4 curr, float4 prev)
+{
+	if (abs(curr.w) < 1e-6 || abs(prev.w) < 1e-6)
+		return float3(10.0, 10.0, 0.0);
+	float2 vel_xy = (prev.xy / prev.w * 0.5 + 0.5) - (curr.xy / curr.w * 0.5 + 0.5);
+	float vel_z = prev.z / prev.w - curr.z / curr.w;
+	float3 vel = float3(vel_xy, vel_z);
+	return all(isfinite(vel)) ? clamp(vel, -65504.0, 65504.0) : float3(10.0, 10.0, 0.0);
 }
 
 public float3 mul_normal_3x3(float4 rows[3], float3 v)
@@ -242,6 +263,14 @@ public float3 reconstruct_world_position(float2 pixel, float depth, FrameData fr
 {
 	float2 ndc = pixel_center_to_ndc(pixel, frame);
 	float4 world = mul_4x4(frame.inv_view_projection, float4(ndc, depth, 1.0));
+	return world.xyz / world.w;
+}
+
+// The capture uses viewport-local UVs and the previous jittered raster projection.
+public float3 reconstruct_prev_world_position(float2 prev_uv, float prev_depth, FrameData frame)
+{
+	float2 ndc = prev_uv * 2.0 - 1.0;
+	float4 world = mul_4x4(frame.prev_inv_view_projection, float4(ndc, prev_depth, 1.0));
 	return world.xyz / world.w;
 }
 

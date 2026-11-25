@@ -128,7 +128,7 @@ func run() -> void:
 	await vectors()
 	await snapshot(8)
 	if OS.has_environment("YUTREL_UPSCALER_RELOAD_MARKER"):
-		check(preload("res://test_velocity.gd").new().run(OS.get_environment("YUTREL_VELOCITY_SPIRV_DIR")), "Signed RG16F geometry velocity readback")
+		check(preload("res://test_velocity.gd").new().run(OS.get_environment("YUTREL_VELOCITY_SPIRV_DIR")), "RGBA16F geometry and sky velocity readback")
 		print("UPSCALER READY FOR RELOAD")
 		while not FileAccess.file_exists(OS.get_environment("YUTREL_UPSCALER_RELOAD_MARKER")):
 			await create_timer(0.1).timeout

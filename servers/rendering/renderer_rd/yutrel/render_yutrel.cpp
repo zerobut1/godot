@@ -46,6 +46,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/utilities.h"
+#include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
@@ -57,6 +58,8 @@ class YutrelRenderBufferData : public RenderBufferCustomDataRD {
 
 public:
 	RID path_tracer_accum;
+	FrameHistoryPass::History frame_history;
+	HZBPass::History hzb_history;
 	StandardIndirectProvider::History indirect_history;
 	RTGeometryPass::History rt_geometry_history;
 	RTShadowPass::History rt_shadow_history;
@@ -71,6 +74,12 @@ public:
 	bool prev_orthogonal = false;
 	bool prev_upscaler_active = false;
 	Projection prev_unjittered_vp;
+	Projection prev_inv_vp;
+	RID owner_viewport;
+	RID prev_camera;
+	Vector3 prev_camera_pos;
+	float prev_exposure = 1.0f;
+	uint32_t frame_index = 0;
 	Transform3D prev_cam_transform;
 	Projection prev_cam_projection;
 	Vector2 prev_jitter_uv;
@@ -87,11 +96,29 @@ public:
 
 	void configure(RenderSceneBuffersRD *p_buffers) override {}
 
+	RID get_camera(const RenderSceneBuffersRD *p_buffers) {
+		const RendererViewport::Viewport *owner = RSG::viewport->viewport_owner.get_or_null(owner_viewport);
+		if (owner && owner->render_buffers.ptr() == p_buffers) {
+			return owner->camera;
+		}
+		for (const RendererViewport::Viewport *viewport : RSG::viewport->active_viewports) {
+			if (viewport->render_buffers.ptr() == p_buffers) {
+				owner_viewport = viewport->self;
+				return viewport->camera;
+			}
+		}
+		return RID();
+	}
+
 	void free_data() override {
 		// RenderSceneBuffersRD releases all named render- and display-size textures.
 		has_prev_camera = false;
 		prev_render_size = Size2i();
 		jitter_index = 0;
+		frame_index = 0;
+		owner_viewport = RID();
+		frame_history.clear();
+		hzb_history.clear();
 		auto_exposure_history.clear();
 		bloom_history.clear();
 		grading_lut.clear();
@@ -111,21 +138,26 @@ void RenderYutrel::setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_b
 	p_render_buffers->set_custom_data(SNAME("Yutrel"), Ref<YutrelRenderBufferData>(memnew(YutrelRenderBufferData)));
 }
 
-static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Rect2i &p_region, const Projection &vp,
-		const Projection &unjittered, const Projection &prev_unjittered, Vector2 jitter_uv, Vector2 prev_jitter_uv) {
+static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Rect2i &p_region, const Projection &vp, const Projection &inv_vp,
+		const Projection &unjittered, Vector2 jitter_uv, float p_exposure, const YutrelRenderBufferData &p_previous, bool p_reset, bool p_history_valid) {
 	YutrelFrameData frame;
-	const Projection inv_vp = vp.inverse();
+	const Projection &prev_unjittered = p_reset ? unjittered : p_previous.prev_unjittered_vp;
+	const Vector2 prev_jitter_uv = p_reset ? jitter_uv : p_previous.prev_jitter_uv;
+	const Projection &prev_inv_vp = p_history_valid ? p_previous.prev_inv_vp : inv_vp;
+	const Vector3 &prev_camera_pos = p_history_valid ? p_previous.prev_camera_pos : scene.cam_transform.origin;
 	for (int row = 0; row < 4; row++) {
 		for (int column = 0; column < 4; column++) {
 			frame.unjittered_view_projection[row][column] = unjittered.columns[column][row];
 			frame.prev_unjittered_view_projection[row][column] = prev_unjittered.columns[column][row];
 			frame.view_projection[row][column] = vp.columns[column][row];
 			frame.inv_view_projection[row][column] = inv_vp.columns[column][row];
+			frame.prev_inv_view_projection[row][column] = prev_inv_vp.columns[column][row];
 		}
 	}
 	const Vector3 to_camera = scene.cam_transform.basis.get_column(2).normalized();
 	for (int axis = 0; axis < 3; axis++) {
 		frame.camera_position[axis] = scene.cam_transform.origin[axis];
+		frame.prev_camera_position[axis] = prev_camera_pos[axis];
 		frame.camera_forward[axis] = to_camera[axis];
 	}
 	frame.camera_forward[3] = scene.cam_orthogonal;
@@ -137,6 +169,13 @@ static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Re
 	frame.viewport_origin[1] = p_region.position.y;
 	frame.inv_viewport_size[0] = 1.0f / p_region.size.x;
 	frame.inv_viewport_size[1] = 1.0f / p_region.size.y;
+	frame.frame_index = p_previous.frame_index;
+	frame.history_valid = p_history_valid;
+	frame.z_near = scene.z_near;
+	frame.z_far = scene.z_far;
+	// Scene color is physical linear HDR, so both pre-exposures retain their 1.0 defaults.
+	frame.exposure = MAX(p_exposure, 1e-4f);
+	frame.prev_exposure = p_history_valid ? p_previous.prev_exposure : frame.exposure;
 
 	return frame;
 }
@@ -234,7 +273,7 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 	r_targets.gbuffer_a = texture(SNAME("GBuffer_A"), RD::DATA_FORMAT_R8G8B8A8_SRGB, usage);
 	r_targets.gbuffer_b = texture(SNAME("GBuffer_B"), RD::DATA_FORMAT_R16G16B16A16_UNORM, usage);
 	r_targets.gbuffer_c = texture(SNAME("GBuffer_C"), RD::DATA_FORMAT_R8G8B8A8_UNORM, usage);
-	r_targets.velocity = texture(SNAME("Velocity"), RD::DATA_FORMAT_R16G16_SFLOAT, usage);
+	r_targets.velocity = texture(SNAME("Velocity"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
 	r_targets.reactive_mask = texture(SNAME("ReactiveMask"), RD::DATA_FORMAT_R8_UNORM, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
 	r_targets.shadow_mask = texture(SNAME("ShadowMask"), RD::DATA_FORMAT_R16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT);
 	r_targets.output_depth = buffers->get_depth_texture();
@@ -340,10 +379,16 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const Size2i render_size = targets.region.size;
 	const Size2i display_size = targets.output_region.size;
 	const bool special_view = rt_surface_debug || settings.debug_view == DebugViewMode::PATH_TRACER;
+	const RID viewport_camera = custom->get_camera(p_render_data->render_buffers.ptr());
 	const bool reset = !custom->has_prev_camera || custom->prev_region != targets.region || custom->prev_orthogonal != scene.cam_orthogonal ||
 			custom->prev_mode != environment.upscaler_mode || custom->prev_quality != environment.upscaler_quality ||
 			custom->prev_upscaler_active != active || ((special_view || is_rt_surface_debug_view(custom->prev_view) ||
 					custom->prev_view == DebugViewMode::PATH_TRACER) && settings.debug_view != custom->prev_view);
+	// A camera switch also invalidates the new frame history, independently of the upscaler's reset policy.
+	const bool history_valid = !reset && !special_view && custom->prev_camera == viewport_camera;
+	if (!history_valid) {
+		custom->frame_history.invalidate();
+	}
 	if (reset) {
 		custom->rt_geometry_history.invalidate();
 		custom->jitter_index = 0;
@@ -358,8 +403,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const Projection unjittered = (correction * scene.cam_projection) * view;
 	correction.add_jitter_offset(2 * jitter_uv);
 	const Projection projection = correction * scene.cam_projection;
-	const YutrelFrameData frame = build_frame_data(scene, targets.region, projection * view, unjittered,
-			reset ? unjittered : custom->prev_unjittered_vp, jitter_uv, reset ? jitter_uv : custom->prev_jitter_uv);
+	const Projection vp = projection * view;
+	const Projection inv_vp = vp.inverse();
+	const YutrelFrameData frame = build_frame_data(scene, targets.region, vp, inv_vp, unjittered, jitter_uv, environment.exposure, *custom.ptr(), reset, history_valid);
 	const UpscalerPass::Camera camera = { scene.cam_projection, reset ? scene.cam_projection : custom->prev_cam_projection,
 		scene.cam_transform, reset ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, reset };
 #ifdef TOOLS_ENABLED
@@ -368,6 +414,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	custom->prev_cam_transform = scene.cam_transform;
 	custom->prev_cam_projection = scene.cam_projection;
 	custom->prev_unjittered_vp = unjittered;
+	custom->prev_inv_vp = inv_vp;
+	custom->prev_camera = viewport_camera;
+	custom->prev_camera_pos = scene.cam_transform.origin;
+	custom->prev_exposure = frame.exposure;
+	++custom->frame_index;
 	custom->prev_jitter_uv = jitter_uv;
 	custom->prev_region = targets.region;
 	custom->prev_render_size = active ? render_size : p_render_data->render_buffers->get_target_size();
@@ -422,6 +473,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		light_snapshot, ibl_pass, sky_params, rt_scene, reset,
 	};
 	if (settings.debug_view == DebugViewMode::PATH_TRACER) {
+		custom->frame_history.clear();
+		custom->hzb_history.clear();
 		ERR_FAIL_COND(!upload_directional_lights());
 		custom->indirect_history.begin_frame(indirect_inputs);
 		custom->rt_geometry_history.invalidate();
@@ -495,6 +548,18 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 
 	const bool draw_sky = final && !p_render_data->transparent_bg;
 	const auto indirect_requirements = indirect_provider.get_requirements(indirect_inputs);
+	const bool needs_frame_history = !rt_surface_debug && indirect_requirements.needs_frame_history();
+	if (needs_frame_history) {
+		indirect_inputs.frame_history = custom->frame_history.get_view(targets.region.size);
+	} else {
+		custom->frame_history.clear();
+	}
+	if (!rt_surface_debug && indirect_requirements.needs_hzb()) {
+		hzb_pass.build(custom->hzb_history, targets.scene_depth, targets.region);
+		indirect_inputs.hzb = custom->hzb_history.get_view();
+	} else {
+		custom->hzb_history.clear();
+	}
 	const bool ibl_ready = (indirect_requirements.needs_sky() || draw_lighting || draw_sky || draw_transparent) && ibl_pass.prepare_environment(environment);
 	indirect_inputs.ibl_ready = ibl_ready;
 	bool rt_ready = false;
@@ -578,6 +643,12 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (!rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel Skybox");
 		skybox_pass.render(targets, frame_buffer, draw_sky && ibl_ready ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), sky_params);
+		if (needs_frame_history) {
+			// Opaque indirect lighting has finished all previous-frame reads. Overwrite the
+			// single capture before transparency and upscaling, which only consume current targets.
+			indirect_inputs.frame_history = {};
+			frame_history_pass.capture(custom->frame_history, targets);
+		}
 	}
 
 	if (draw_transparent) {

@@ -36,6 +36,8 @@
 #include "passes/csm_shadow_pass.h"
 #include "passes/debug_view_pass.h"
 #include "passes/directional_light_pass.h"
+#include "passes/frame_history_pass.h"
+#include "passes/hzb_pass.h"
 #include "passes/ibl_pass.h"
 #include "passes/local_light_pass.h"
 #include "passes/output_pass.h"
@@ -93,6 +95,8 @@ class RenderYutrel : public RendererSceneRenderRD {
 	YutrelMaterialBridge material_bridge;
 	RID frame_buffer;
 	BasePass base_pass;
+	FrameHistoryPass frame_history_pass;
+	HZBPass hzb_pass;
 	CSMShadowPass csm_shadow_pass;
 	ShadowMaskPass shadow_mask_pass;
 	DirectionalLightPass directional_light_pass;

@@ -36,7 +36,7 @@ func run(spirv_path: String) -> bool:
 	var half_size := Vector2i(3, 2)
 	var padded := Vector2i(11, 9)
 	var frame := PackedFloat32Array()
-	frame.resize(80)
+	frame.resize(108)
 	for i in [0, 5, 10, 15, 16, 21, 26, 31, 44, 49, 54, 59, 60, 65, 70, 75]:
 		frame[i] = 1
 	frame[34] = 2
@@ -45,7 +45,7 @@ func run(spirv_path: String) -> bool:
 	frame[41] = origin.y
 	frame[42] = 1.0 / full.x
 	frame[43] = 1.0 / full.y
-	var ubo := rd.uniform_buffer_create(320, frame.to_byte_array())
+	var ubo := rd.uniform_buffer_create(432, frame.to_byte_array())
 	var normal := Color(0.5, 0.5, 1, 0.02)
 	var shaded := filled(padded, Image.FORMAT_RGBA8, Color.TRANSPARENT)
 	shaded.fill_rect(Rect2i(origin, full), Color.WHITE)
@@ -55,9 +55,9 @@ func run(spirv_path: String) -> bool:
 	radiance.set_pixel(2, 1, Color(4, 0, 0, 1))
 	# Two unsampled mirror receivers move identically. Only the first lands
 	# on matching previous depth. A zero-velocity stationary shortcut would miss it.
-	var velocity := filled(padded, Image.FORMAT_RGH, Color.BLACK)
+	var velocity := filled(padded, Image.FORMAT_RGBAH, Color.TRANSPARENT)
 	for y in 2:
-		velocity.set_pixelv(origin + Vector2i(0, y), Color(2.0 / full.x, 0, 0))
+		velocity.set_pixelv(origin + Vector2i(0, y), Color(2.0 / full.x, 0, 0, 0))
 	var prior := filled(full, Image.FORMAT_RGBAH, Color.TRANSPARENT)
 	prior.set_pixel(2, 0, Color(0, 3, 0, 1))
 	prior.set_pixel(2, 1, Color(0, 5, 0, 1))
@@ -80,7 +80,7 @@ func run(spirv_path: String) -> bool:
 		texture(prior, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT),
 		texture(guides, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT),
 		texture(filled(full, Image.FORMAT_RGBAH, Color.TRANSPARENT), RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, true),
-		texture(velocity, RenderingDevice.DATA_FORMAT_R16G16_SFLOAT),
+		texture(velocity, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT),
 		mirror_flags,
 	]
 	var uniforms: Array[RDUniform] = []

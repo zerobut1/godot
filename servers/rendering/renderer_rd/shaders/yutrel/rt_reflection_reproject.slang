@@ -17,7 +17,7 @@ import rt_reflection_common;
 [[vk::binding(12)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> average;
 [[vk::binding(13)]] [[vk::image_format("r8ui")]] Texture2D<uint> quad_offset;
 
-[[vk::binding(14)]] Texture2D<float2> velocity;
+[[vk::binding(14)]] Texture2D<float4> velocity;
 [[vk::binding(15)]] Texture2D<uint2> half_surface;
 [[vk::binding(16)]] Texture2D<float2> half_velocity;
 
@@ -133,7 +133,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex, ui
 					if (shared_anchor)
 						vel = half_velocity.Load(int3(tid.xy, 0));
 					else
-						vel = velocity.Load(coord);
+						vel = velocity.Load(coord).xy;
 					recover_history(tid.xy, p, size, vel, world, raw.a, N, r, raw.rgb, history, var);
 				}
 				reprojected[tid.xy] = history;

@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "frame_history_pass.h"
+#include "hzb_pass.h"
 #include "rt_geometry_pass.h"
 
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
@@ -58,6 +60,8 @@ struct IndirectLightingInputs {
 	YutrelRayTracingScene &rt_scene;
 	bool reset;
 
+	YutrelFrameHistoryView frame_history = {};
+	HZBPass::View hzb = {};
 	RID dfg_lut = RID();
 	bool has_opaque_draws = false;
 	bool has_transparent_draws = false;

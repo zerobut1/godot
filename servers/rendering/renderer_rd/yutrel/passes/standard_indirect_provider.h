@@ -70,6 +70,8 @@ public:
 		bool needs_sky() const { return ddgi || reflection; }
 		bool needs_half_geo() const { return rtao && ao_half_resolution; }
 		bool needs_full_geo() const { return rtao && !ao_half_resolution; }
+		bool needs_frame_history() const { return false; }
+		bool needs_hzb() const { return false; }
 	};
 
 	Requirements get_requirements(const IndirectLightingInputs &p_inputs) const;

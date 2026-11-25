@@ -34,10 +34,11 @@
 
 namespace RendererSceneRenderImplementation::ScreenSpaceCompute {
 
-inline RID create_image(Size2i p_size, RD::DataFormat p_format, const char *p_name) {
+inline RID create_image(Size2i p_size, RD::DataFormat p_format, const char *p_name, uint32_t p_mipmaps = 1) {
 	RD::TextureFormat format;
 	format.width = p_size.x;
 	format.height = p_size.y;
+	format.mipmaps = p_mipmaps;
 	format.format = p_format;
 	format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 	RD *rd = RD::get_singleton();
