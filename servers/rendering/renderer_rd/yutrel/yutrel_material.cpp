@@ -409,16 +409,24 @@ RID YutrelMaterialBridge::get_material_sampler() const {
 	return active_sampler.is_valid() ? active_sampler : MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
 }
 
-RID YutrelMaterialBridge::get_uniform_set(RID p_shader, const Material &p_material) const {
-	const RID sampler = get_material_sampler();
+YutrelMaterialBridge::Bindings YutrelMaterialBridge::get_bindings(const Material &p_material) const {
+	Bindings bindings;
+	for (int i = 0; i < TEXTURE_COUNT; i++) {
+		bindings.textures[i] = p_material.textures[i];
+	}
+	bindings.sampler = get_material_sampler();
+	return bindings;
+}
+
+RID YutrelMaterialBridge::get_uniform_set(RID p_shader, const Bindings &p_bindings) {
 	return UniformSetCacheRD::get_singleton()->get_cache(p_shader, 1,
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, ALBEDO, p_material.textures[ALBEDO]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, NORMAL, p_material.textures[NORMAL]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, ROUGHNESS, p_material.textures[ROUGHNESS]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, METALLIC, p_material.textures[METALLIC]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, AO, p_material.textures[AO]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, EMISSION, p_material.textures[EMISSION]),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, TEXTURE_COUNT, sampler));
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, ALBEDO, p_bindings.textures[ALBEDO]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, NORMAL, p_bindings.textures[NORMAL]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, ROUGHNESS, p_bindings.textures[ROUGHNESS]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, METALLIC, p_bindings.textures[METALLIC]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, AO, p_bindings.textures[AO]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, EMISSION, p_bindings.textures[EMISSION]),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, TEXTURE_COUNT, p_bindings.sampler));
 }
 
 } // namespace RendererSceneRenderImplementation

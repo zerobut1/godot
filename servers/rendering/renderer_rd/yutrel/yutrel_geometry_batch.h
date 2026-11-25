@@ -41,6 +41,7 @@ protected:
 		BASE,
 		SHADOW,
 		TRANSPARENT,
+		OFFSCREEN,
 	};
 	const Pass pass;
 
@@ -54,6 +55,7 @@ protected:
 
 	struct DrawItem {
 		uint32_t instance_id = 0;
+		uint32_t view_id = 0;
 		uint32_t primitive_count = 0;
 		float distance = 0;
 		BatchMaterial material;
@@ -75,6 +77,7 @@ protected:
 	LocalVector<YutrelInstanceData> instances;
 	LocalVector<YutrelMaterialData> materials;
 	LocalVector<RID> material_sets;
+	LocalVector<YutrelMaterialBridge::Bindings> material_bindings; // Rebuild offscreen sets after a shader change.
 	LocalVector<RID> material_albedos; // Depth-only descriptors use white for solid surfaces.
 	HashMap<RID, BatchMaterial> material_indices;
 
@@ -86,7 +89,7 @@ protected:
 	void resolve_draws(RD::FramebufferFormatID p_format, PipelineTable &p_pipelines);
 	BatchMaterial resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, YutrelGeometryBatch *p_transparent);
 	void add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge,
-			YutrelGeometryBatch *p_transparent = nullptr, const Vector3 &p_camera_position = {}, const Vector3 &p_camera_forward = {}, const Transform3D *p_prev_transform = nullptr);
+			YutrelGeometryBatch *p_transparent = nullptr, const Vector3 &p_camera_position = {}, const Vector3 &p_camera_forward = {}, const Transform3D *p_prev_transform = nullptr, uint32_t p_view_id = 0);
 	bool bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID p_material_set, RID &r_bound_pipeline, RID &r_bound_material_set);
 
 	template <typename T>

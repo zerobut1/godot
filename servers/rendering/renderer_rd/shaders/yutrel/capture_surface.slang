@@ -1,0 +1,99 @@
+import common;
+import surface_evaluation;
+
+public struct CaptureView
+{
+	public float4 view_projection[4];
+	public float4 viewport_rect;
+	public uint user_data;
+	public uint padding[3];
+};
+
+[[vk::binding(0, 0)]] public StructuredBuffer<CaptureView> capture_views;
+[[vk::binding(1, 0)]] public StructuredBuffer<InstanceData> instances;
+[[vk::binding(2, 0)]] public StructuredBuffer<MaterialData> materials;
+
+[[vk::binding(0, 1)]] public Texture2D<float4> albedo_texture;
+[[vk::binding(1, 1)]] public Texture2D<float4> normal_texture;
+[[vk::binding(2, 1)]] public Texture2D<float4> roughness_texture;
+[[vk::binding(3, 1)]] public Texture2D<float4> metallic_texture;
+[[vk::binding(4, 1)]] public Texture2D<float4> ao_texture;
+[[vk::binding(5, 1)]] public Texture2D<float4> emissive_texture;
+[[vk::binding(6, 1)]] public SamplerState material_sampler;
+
+public struct CaptureVertexInput
+{
+	[[vk::location(0)]] public float4 position : POSITION0;
+	[[vk::location(1)]] public float4 axis_tangent : NORMAL0;
+	[[vk::location(3)]] public float4 color : COLOR0;
+	[[vk::location(4)]] public float2 uv : TEXCOORD0;
+};
+
+public struct CaptureVertexOutput
+{
+	public precise float4 position : SV_Position;
+	[[vk::location(0)]] public float3 normal : NORMAL0;
+	[[vk::location(1)]] public float3 tangent : TANGENT0;
+	[[vk::location(2)]] public float3 binormal : BINORMAL0;
+	[[vk::location(3)]] public float4 color : COLOR0;
+	[[vk::location(4)]] public float2 uv : TEXCOORD0;
+	[[vk::location(5)]] public nointerpolation uint material_id : TEXCOORD1;
+	[[vk::location(6)]] public nointerpolation uint view_id : TEXCOORD2;
+	[[vk::location(7)]] public float3 world_pos : TEXCOORD3;
+};
+
+public CaptureVertexOutput transform_capture_vertex(CaptureVertexInput input, uint draw_id, uint view_id, bool scissor = false)
+{
+	InstanceData instance = instances[draw_id];
+	MaterialData material = materials[instance.material_id];
+	float3 local = unpack_position(input.position, instance);
+	float3 normal, tangent, binormal;
+	unpack_tbn(input.axis_tangent, input.position.w, instance.flags, normal, tangent, binormal);
+
+	CaptureVertexOutput output;
+	output.world_pos = mul_3x4(instance.model, float4(local, 1.0));
+	output.position = mul_4x4(capture_views[view_id].view_projection, float4(output.world_pos, 1.0));
+	output.normal = normalize(mul_normal_3x3(instance.normal, normal));
+	output.tangent = mul_normal_3x3(instance.model, tangent);
+	output.binormal = mul_normal_3x3(instance.model, binormal);
+	output.color = linear_vertex_color(material, (instance.flags & INSTANCE_HAS_COLOR) != 0 ? input.color : float4(1.0));
+	if (scissor)
+		output.color.a = scissor_vertex_alpha(input.color.a, instance, material);
+	output.uv = unpack_uv(input.uv, instance) * material.uv_transform.xy + material.uv_transform.zw;
+	output.material_id = instance.material_id;
+	output.view_id = view_id;
+	return output;
+}
+
+struct CaptureSurfaceMaps : ISurfaceMaps
+{
+	float2 uv;
+
+	float4 sample_texture(SurfaceTexture slot)
+	{
+		switch (slot)
+		{
+		case SurfaceTexture::Albedo: return albedo_texture.Sample(material_sampler, uv);
+		case SurfaceTexture::Normal: return normal_texture.Sample(material_sampler, uv);
+		case SurfaceTexture::Roughness: return roughness_texture.Sample(material_sampler, uv);
+		case SurfaceTexture::Metallic: return metallic_texture.Sample(material_sampler, uv);
+		case SurfaceTexture::Occlusion: return ao_texture.Sample(material_sampler, uv);
+		default: return emissive_texture.Sample(material_sampler, uv);
+		}
+	}
+};
+
+public SurfaceData sample_capture_surface(CaptureVertexOutput input, bool is_front_face, bool scissor = false)
+{
+	MaterialData material = materials[input.material_id];
+	CaptureSurfaceMaps maps = { input.uv };
+	float4 albedo = maps.sample_texture(SurfaceTexture::Albedo);
+	float4 base = evaluate_base(material, albedo, input.color);
+	if (scissor)
+	{
+		base.a = input.color.a * albedo.a;
+		if (base.a < material.alpha_scissor_threshold)
+			discard;
+	}
+	return evaluate_surface(material, maps, base, normalize(input.normal), input.tangent, input.binormal, is_front_face);
+}

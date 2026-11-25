@@ -108,6 +108,11 @@ public:
 		RID textures[TEXTURE_COUNT];
 	};
 
+	struct Bindings {
+		RID textures[TEXTURE_COUNT];
+		RID sampler;
+	};
+
 #ifdef TOOLS_ENABLED
 	enum GizmoFlags : uint32_t {
 		VERTEX_COLOR = 1 << 0,
@@ -139,7 +144,9 @@ public:
 	void set_sampler_state(float p_mip_lod_bias, float p_anisotropy_max);
 	RID get_material_sampler() const;
 	bool get_material(RID p_material, Material &r_material);
-	RID get_uniform_set(RID p_shader, const Material &p_material) const;
+	Bindings get_bindings(const Material &p_material) const;
+	static RID get_uniform_set(RID p_shader, const Bindings &p_bindings);
+	RID get_uniform_set(RID p_shader, const Material &p_material) const { return get_uniform_set(p_shader, get_bindings(p_material)); }
 
 private:
 	HashMap<uint64_t, RID> material_samplers;

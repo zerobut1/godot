@@ -134,7 +134,16 @@ bool YutrelShader::_compile(bool p_from_disk) {
 }
 
 void YutrelShader::load(const String &p_module_path) {
-	ERR_FAIL_COND(is_loaded() || p_module_path.is_empty());
+	ERR_FAIL_COND(p_module_path.is_empty());
+	if (module_path == p_module_path) {
+		return;
+	}
+	if (shader.is_valid()) {
+		RD::get_singleton()->free_rid(shader);
+		shader = RID();
+	}
+	observed_mtimes.clear();
+	last_poll_msec = 0;
 	module_path = p_module_path;
 	bool from_disk = false;
 #ifdef YUTREL_SHADER_SOURCE_DIR

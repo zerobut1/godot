@@ -41,11 +41,13 @@
 namespace RendererSceneRenderImplementation {
 
 bool YutrelGeometryBatch::prepare() {
+	ERR_FAIL_COND_V(pass == OFFSCREEN, false); // Capture supplies its own shader and pipeline state.
 	static constexpr const char *shaders[] = { "base_pass.slang", "shadow_caster.slang", "transparent.slang" };
 	return prepare_shader(shader, pipelines, shaders[pass]);
 }
 
 bool YutrelGeometryBatch::prepare_shader(YutrelShader &r_shader, PipelineTable &r_pipelines, const char *p_path) {
+	ERR_FAIL_COND_V(pass == OFFSCREEN, false);
 	if (!refresh_shader(r_shader, p_path)) {
 		return r_shader.get_shader().is_valid();
 	}
@@ -93,6 +95,7 @@ void YutrelGeometryBatch::clear() {
 	instances.clear();
 	materials.clear();
 	material_sets.clear();
+	material_bindings.clear();
 	material_albedos.clear();
 	material_indices.clear();
 }
@@ -100,7 +103,7 @@ void YutrelGeometryBatch::clear() {
 YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, YutrelGeometryBatch *p_transparent) {
 	const BatchMaterial *cached = material_indices.getptr(p_material);
 	if (cached) {
-		return *cached;
+		return cached->transparent && !p_transparent ? BatchMaterial() : *cached;
 	}
 	BatchMaterial entry;
 	YutrelMaterialBridge::Material material;
@@ -118,18 +121,23 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 			const RID sampler = p_bridge.get_material_sampler();
 			batch.material_sets.push_back(UniformSetCacheRD::get_singleton()->get_cache(shader.get_shader(), 1,
 					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, albedo), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, sampler)));
+		} else if (pass == OFFSCREEN) {
+			batch.material_bindings.push_back(p_bridge.get_bindings(material));
 		} else {
 			batch.material_sets.push_back(p_bridge.get_uniform_set(batch.shader.get_shader(), material));
 			if (batch.pass == BASE) {
 				batch.material_albedos.push_back(entry.alpha_scissor ? material.textures[YutrelMaterialBridge::ALBEDO] : p_bridge.get_white_texture());
 			}
 		}
+	} else if (pass == OFFSCREEN && material.transparent) {
+		// A later capture view may explicitly include this material.
+		return entry;
 	}
 	material_indices.insert(p_material, entry);
 	return entry;
 }
 
-void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge, YutrelGeometryBatch *p_transparent, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D *p_prev_transform) {
+void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge, YutrelGeometryBatch *p_transparent, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D *p_prev_transform, uint32_t p_view_id) {
 	const auto &data = *p_instance.data;
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	if (data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid() || meshes->mesh_get_blend_shape_count(data.base) != 0) {
@@ -185,9 +193,10 @@ void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_insta
 		DrawItem item;
 		item.surface = surface;
 		item.instance_id = batch.instances.size();
+		item.view_id = p_view_id;
 		item.primitive_count = vertices_drawn / 3;
 		item.material = entry;
-		if (pass != SHADOW) {
+		if (pass == BASE || pass == TRANSPARENT) {
 			const Vector3 world_center = p_instance.transform.xform(meshes->mesh_surface_get_aabb(surface).get_center());
 			item.distance = (p_camera_position - world_center).dot(p_camera_forward);
 		}
