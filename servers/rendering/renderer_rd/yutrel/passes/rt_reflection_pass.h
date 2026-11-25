@@ -30,12 +30,11 @@
 
 #pragma once
 
-#include "directional_light_pass.h"
 #include "ibl_pass.h"
-#include "local_light_pass.h"
 #include "rt_geometry_pass.h"
 
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 namespace RendererSceneRenderImplementation {
@@ -47,7 +46,6 @@ class RTReflectionPass {
 	YutrelComputeShader reproject;
 	YutrelComputeShader prefilter;
 	YutrelComputeShader upsample;
-	YutrelStorageBuffer light_buffer;
 	RID fallback_reflection;
 	RID dummy_surface, dummy_velocity;
 
@@ -85,7 +83,7 @@ public:
 	~RTReflectionPass();
 	RID get_fallback_reflection();
 	bool render(History &r_history, const RTGeometryPass::View *p_half_geo, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
-			const YutrelEnvironmentSettings &p_environment, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local, const IBLPass &p_ibl,
+			const YutrelEnvironmentSettings &p_environment, const YutrelLightSnapshot &p_lights, const IBLPass &p_ibl,
 			const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step);
 };
 

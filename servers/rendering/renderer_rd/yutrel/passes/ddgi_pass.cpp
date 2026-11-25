@@ -129,7 +129,7 @@ void DDGIPass::History::clear() {
 #endif
 }
 
-bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
+bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLightSnapshot &p_lights,
 		const IBLPass &p_ibl, const YutrelSkyParams &p_sky, YutrelRayTracingScene &p_scene, double p_time_step) {
 	const bool trace_ready = trace.prepare("ddgi_probe_trace.slang");
 	const bool irr_ready = blend_irradiance.prepare("ddgi_blend_irradiance.slang");
@@ -204,27 +204,18 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const LocalVector
 	const YutrelScopedLabel pass_label("Yutrel DDGI", Color(0.3f, 0.75f, 0.55f));
 	ERR_FAIL_COND_V(rd->buffer_update(h.bindings.volume, 0, sizeof(gpu), &gpu) != OK, false);
 
-	LocalVector<DirectionalLightParams> lights;
-	for (const DirectionalLightItem &light : p_lights) {
-		lights.push_back(light.params);
-	}
-	if (lights.is_empty()) {
-		lights.push_back({});
-	}
-	ERR_FAIL_COND_V(!light_buffer.upload(lights, "Yutrel DDGI Lights"), false);
-
 	auto *sets = UniformSetCacheRD::get_singleton();
 	const Uniform ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, h.bindings.volume);
 	const Uniform samples(RD::UNIFORM_TYPE_TEXTURE, 1, h.ray_data);
 	const RID trace_set = sets->get_cache(trace.shader.get_shader(), 0, ubo,
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, light_buffer.get_buffer()),
+			p_lights.directional_uniform(1),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_ibl.get_source_cubemap()),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_ibl.get_cube_sampler()),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.bindings.irradiance),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.bindings.distance),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, linear_sampler()),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 7, h.ray_data),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, h.bindings.probe_data), p_local.light_uniform());
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, h.bindings.probe_data), p_lights.local_uniform(16));
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
 	const Uniform probes(RD::UNIFORM_TYPE_TEXTURE, 3, h.bindings.probe_data);
 	const RID irr_set = sets->get_cache(blend_irradiance.shader.get_shader(), 0, ubo, samples, Uniform(RD::UNIFORM_TYPE_IMAGE, 2, h.bindings.irradiance), probes);
@@ -243,7 +234,7 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const LocalVector
 		uint32_t lights, has_tlas;
 		YutrelSkyParams sky;
 		uint32_t local_count;
-	} params = { p_lights.size(), p_scene.has_tlas(), p_sky, p_local.get_count() };
+	} params = { p_lights.get_directional_count(), p_scene.has_tlas(), p_sky, p_lights.get_local_count() };
 	static_assert(sizeof(TraceParams) == 24);
 	RENDER_TIMESTAMP("Yutrel DDGI Trace");
 	rd->draw_command_begin_label("Yutrel DDGIProbeTrace", Color(0.3f, 0.8f, 0.6f));
@@ -272,11 +263,11 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const LocalVector
 	h.shader_version = version;
 #ifdef TOOLS_ENABLED
 	if (Engine::get_singleton()->is_editor_hint()) {
-		uint64_t state_hash = hash_djb2_one_64(p_local.get_hash(), p_scene.get_scene_hash());
+		uint64_t state_hash = hash_djb2_one_64(p_lights.local_hash, p_scene.get_scene_hash());
 		state_hash = rt_hash_bytes(state_hash, &p_sky, sizeof(p_sky));
 		state_hash = hash_djb2_one_64(p_ibl.get_source_cubemap().get_id(), state_hash);
 		state_hash = hash_djb2_one_64(p_ibl.get_bake_version(), state_hash);
-		state_hash = rt_hash_bytes(state_hash, lights.ptr(), p_lights.size() * sizeof(DirectionalLightParams));
+		state_hash = hash_djb2_one_64(p_lights.directional_hash, state_hash);
 		state_hash = hash_djb2_one_64(v.config_version, state_hash);
 		state_hash = hash_djb2_one_64(version, state_hash);
 		h.converged_frames = !gpu.reset_history && h.last_state_hash == state_hash ? MIN(h.converged_frames + 1, 128u) : 0;

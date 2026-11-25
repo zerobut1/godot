@@ -40,9 +40,8 @@ class RenderDataRD;
 
 namespace RendererSceneRenderImplementation {
 
-struct DirectionalLightItem;
 class IBLPass;
-class LocalLightPass;
+struct YutrelLightSnapshot;
 class YutrelRayTracingScene;
 
 // Host-owned frame resources. The host prepares the sky and updates the shared RT scene.
@@ -53,8 +52,7 @@ struct IndirectLightingInputs {
 	const YutrelFrameData &frame;
 	const YutrelEnvironmentSettings &environment;
 	DebugViewMode debug_view;
-	const LocalVector<DirectionalLightItem> &lights;
-	const LocalLightPass &local_light_pass;
+	const YutrelLightSnapshot &light_snapshot;
 	IBLPass &ibl_pass;
 	const YutrelSkyParams &sky_params;
 	YutrelRayTracingScene &rt_scene;

@@ -40,20 +40,8 @@ namespace RendererSceneRenderImplementation {
 
 namespace {
 
-constexpr uint32_t MAX_LOCAL_LIGHTS = 1024;
 constexpr uint32_t GRID_X = 16, GRID_Y = 9, GRID_Z = 24;
 constexpr uint32_t MAX_LIGHTS_PER_CLUSTER = 128;
-
-struct alignas(16) LocalLightData {
-	enum Flags { IS_SPOT = 1,
-		HAS_SHADOW = 2 };
-	float position[3], inv_range;
-	float radiance[3], attenuation;
-	float direction[3], spot_cos_outer;
-	float spot_attenuation, shadow_opacity, range;
-	uint32_t flags;
-};
-static_assert(sizeof(LocalLightData) == 64);
 
 struct alignas(16) ClusterParams {
 	float view_matrix[4][4], inv_projection[4][4];
@@ -65,7 +53,7 @@ struct alignas(16) ClusterParams {
 };
 static_assert(sizeof(ClusterParams) == 176);
 
-void append_light(RID p_instance, uint32_t p_layers, LocalVector<LocalLightData> &r_items, bool &r_shadowed) {
+void append_light(RID p_instance, uint32_t p_layers, LocalVector<YutrelLocalLightData> &r_items, bool &r_shadowed) {
 	auto *lights = RendererRD::LightStorage::get_singleton();
 	const RID light = lights->light_instance_get_base_light(p_instance);
 	const RSE::LightType type = lights->light_get_type(light);
@@ -80,7 +68,7 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<LocalLightData>
 	}
 
 	const Transform3D transform = lights->light_instance_get_base_transform(p_instance);
-	LocalLightData item = {};
+	YutrelLocalLightData item = {};
 	item.range = range;
 	item.inv_range = 1.0f / range;
 	item.attenuation = lights->light_get_param(light, RSE::LIGHT_PARAM_ATTENUATION);
@@ -90,7 +78,7 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<LocalLightData>
 		item.radiance[i] = radiance[i];
 	}
 	if (type == RSE::LIGHT_SPOT) {
-		item.flags |= LocalLightData::IS_SPOT;
+		item.flags |= YutrelLocalLightData::IS_SPOT;
 		const Vector3 direction = -transform.basis.get_column(2).normalized();
 		for (int i = 0; i < 3; ++i) {
 			item.direction[i] = direction[i];
@@ -99,7 +87,7 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<LocalLightData>
 		item.spot_attenuation = 1.0f / MAX(lights->light_get_param(light, RSE::LIGHT_PARAM_SPOT_ATTENUATION), 0.0001f);
 	}
 	if (lights->light_has_shadow(light)) {
-		item.flags |= LocalLightData::HAS_SHADOW;
+		item.flags |= YutrelLocalLightData::HAS_SHADOW;
 		item.shadow_opacity = lights->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_OPACITY);
 		r_shadowed |= item.shadow_opacity > 0;
 	}
@@ -121,34 +109,33 @@ bool prepare_lighting(YutrelShader &r_shader, PipelineCacheRD &r_pipeline, const
 } // namespace
 
 bool LocalLightPass::collect(const RenderDataRD &p_data) {
-	LocalVector<LocalLightData> items;
+	collected_lights.clear();
 	shadowed = false;
 	const uint32_t layers = p_data.scene_data->camera_visible_layers;
 	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(YutrelRayTracingScene::get_scenario(p_data));
 	if (scenario) {
 		using InstanceData = RendererSceneCull::InstanceData;
-		for (uint32_t i = 0; i < scenario->instance_data.size() && items.size() < MAX_LOCAL_LIGHTS; ++i) {
+		for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
 			const InstanceData &data = scenario->instance_data[i];
 			if ((data.flags & InstanceData::FLAG_BASE_TYPE_MASK) == RSE::INSTANCE_LIGHT && (data.layer_mask & layers) && data.instance->visible) {
 				const uint32_t visibility = data.flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK;
 				if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
 					continue;
 				}
-				append_light(RID::from_uint64(data.instance_data_rid), layers, items, shadowed);
+				append_light(RID::from_uint64(data.instance_data_rid), layers, collected_lights, shadowed);
 			}
 		}
 	} else if (p_data.lights) {
-		for (uint32_t i = 0; i < p_data.lights->size() && items.size() < MAX_LOCAL_LIGHTS; ++i) {
-			append_light((*p_data.lights)[i], layers, items, shadowed);
+		for (uint32_t i = 0; i < p_data.lights->size(); ++i) {
+			append_light((*p_data.lights)[i], layers, collected_lights, shadowed);
 		}
 	}
-	light_count = items.size();
-	light_hash = rt_hash_bytes(5381, items.ptr(), light_count * sizeof(LocalLightData));
-	if (items.is_empty()) {
-		items.push_back({});
-	}
+	light_hash = rt_hash_bytes(5381, collected_lights.ptr(), collected_lights.size() * sizeof(YutrelLocalLightData));
 	const YutrelScopedLabel upload_label("Yutrel Local Lights Upload", Color(0.95, 0.65, 0.25));
-	return local_light_buffer.upload(items, "Yutrel Local Lights");
+	if (collected_lights.is_empty()) {
+		return local_light_buffer.upload<YutrelLocalLightData>({ {} }, "Yutrel Local Lights");
+	}
+	return local_light_buffer.upload(collected_lights, "Yutrel Local Lights");
 }
 
 bool LocalLightPass::build_clusters(const RenderDataRD &p_data, const Rect2i &p_region, const Projection &p_projection) {
@@ -184,7 +171,7 @@ bool LocalLightPass::build_clusters(const RenderDataRD &p_data, const Rect2i &p_
 			params.inv_projection[row][col] = inv_projection.columns[col][row];
 		}
 	}
-	params.light_count = light_count;
+	params.light_count = collected_lights.size();
 	params.is_ortho = scene.cam_orthogonal;
 	params.z_near = scene.cam_orthogonal ? scene.z_near : MAX(scene.z_near, 0.00001f);
 	params.z_far = MAX(scene.z_far, params.z_near + 0.0001f);
@@ -195,7 +182,7 @@ bool LocalLightPass::build_clusters(const RenderDataRD &p_data, const Rect2i &p_
 	}
 	const YutrelScopedLabel pass_label("Yutrel Local Light Cluster", Color(0.95, 0.65, 0.25));
 	ERR_FAIL_COND_V(rd->buffer_update(params_buffer, 0, sizeof(params), &params) != OK, false);
-	if (!light_count) {
+	if (collected_lights.is_empty()) {
 		return true;
 	}
 	ERR_FAIL_COND_V(!cluster_build.prepare("cluster_build.slang"), false);

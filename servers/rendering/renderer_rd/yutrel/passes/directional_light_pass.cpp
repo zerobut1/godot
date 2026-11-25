@@ -34,7 +34,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -138,6 +138,19 @@ LocalVector<DirectionalLightItem> DirectionalLightPass::collect(const RenderData
 		}
 	}
 	return items;
+}
+
+bool DirectionalLightPass::upload_lights(const LocalVector<DirectionalLightItem> &p_lights, uint64_t &r_hash) {
+	LocalVector<DirectionalLightParams> records;
+	records.reserve(MAX(1u, p_lights.size()));
+	for (const DirectionalLightItem &light : p_lights) {
+		records.push_back(light.params);
+	}
+	r_hash = rt_hash_bytes(5381, records.ptr(), records.size() * sizeof(DirectionalLightParams));
+	if (records.is_empty()) {
+		records.push_back({});
+	}
+	return directional_light_buffer.upload(records, "Yutrel Directional Lights");
 }
 
 void DirectionalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightParams &p_light, RID p_mask, bool p_clear) {

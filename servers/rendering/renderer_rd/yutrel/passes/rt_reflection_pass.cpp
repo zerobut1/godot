@@ -138,7 +138,7 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 }
 
 bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
-		const YutrelEnvironmentSettings &p_environment, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local, const IBLPass &p_ibl,
+		const YutrelEnvironmentSettings &p_environment, const YutrelLightSnapshot &p_lights, const IBLPass &p_ibl,
 		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step) {
 	const bool half_res = p_environment.rt_reflection_half_resolution;
 	const Size2i full_size = p_targets.region.size;
@@ -164,20 +164,11 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 		ERR_FAIL_COND_V(dummy_surface.is_null() || dummy_velocity.is_null(), false);
 	}
 	const uint64_t version = (has_half_geo ? p_half_geo->shader_version : 0) + classify.shader.get_version() + trace.shader.get_version() + temporal.shader.get_version() + reproject.shader.get_version() + prefilter.shader.get_version() + (half_res ? upsample.shader.get_version() : 0);
-	LocalVector<DirectionalLightParams> lights;
-	uint64_t lighting_hash = rt_hash_bytes(p_local.get_hash(), &p_sky, sizeof(p_sky));
+	uint64_t lighting_hash = rt_hash_bytes(p_lights.combined_hash, &p_sky, sizeof(p_sky));
 	lighting_hash = rt_hash_bytes(lighting_hash, &p_environment.linear_sky_color, sizeof(Color));
 	lighting_hash = hash_djb2_one_64(uint32_t(p_environment.sky_mode), lighting_hash);
 	lighting_hash = hash_djb2_one_64(p_environment.sky_texture_rid.get_id(), lighting_hash);
 	lighting_hash = hash_djb2_one_64(p_world_gi.get_hash(), lighting_hash);
-	for (const DirectionalLightItem &light : p_lights) {
-		lights.push_back(light.params);
-		lighting_hash = rt_hash_bytes(lighting_hash, &light.params, sizeof(light.params));
-	}
-	if (lights.is_empty()) {
-		lights.push_back({});
-	}
-	ERR_FAIL_COND_V(!light_buffer.upload(lights, "Yutrel RT Reflection Lights"), false);
 	const bool reuse = h.has_history && h.lighting_hash == lighting_hash && h.shader_version == version && h.last_half_resolution == half_res &&
 			h.last_samples == p_environment.rt_reflection_samples && h.last_max_roughness == p_environment.rt_reflection_max_roughness;
 	const uint32_t prev = h.history_slot;
@@ -201,12 +192,12 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	LocalVector<Uniform> trace_uniforms = {
 			frame, normal, depth, raw,
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, h.ray_list), roughness,
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, light_buffer.get_buffer()),
+			p_lights.directional_uniform(6),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_ibl.get_source_cubemap()),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_ibl.get_prefilter_cubemap()),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, p_ibl.get_cube_sampler()),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, p_ibl.get_sh_buffer()),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_local.light_uniform(), Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
+			Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_lights.local_uniform(16), Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
 	};
 	p_world_gi.append_uniforms(trace_uniforms, 11);
 	const RID trace_set = sets->get_cache_vec(trace.shader.get_shader(), 0, trace_uniforms);
@@ -256,7 +247,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 		YutrelSkyParams sky;
 		float max_mip;
 		uint32_t local_count;
-	} trace_params = { full_size, pixel_scale, dispatch_rows, uint32_t(p_environment.rt_reflection_samples), frame_index, p_lights.size(), p_sky, p_ibl.get_prefilter_max_mip(), p_local.get_count() };
+	} trace_params = { full_size, pixel_scale, dispatch_rows, uint32_t(p_environment.rt_reflection_samples), frame_index, p_lights.get_directional_count(), p_sky, p_ibl.get_prefilter_max_mip(), p_lights.get_local_count() };
 	const bool same_scene = reuse && h.last_scene_hash == p_scene.get_scene_hash();
 	const bool stationary = reuse && memcmp(p_frame.unjittered_view_projection, h.prev_frame.unjittered_view_projection, sizeof(p_frame.unjittered_view_projection)) == 0;
 	struct ReprojectParams {

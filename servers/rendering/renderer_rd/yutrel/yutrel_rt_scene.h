@@ -32,6 +32,7 @@
 
 #include "yutrel_material.h"
 #include "yutrel_render_data.h"
+#include "yutrel_scene_snapshot.h"
 
 class RenderDataRD;
 
@@ -82,15 +83,20 @@ inline uint64_t rt_hash_bytes(uint64_t p_hash, const void *p_data, size_t p_size
 
 class YutrelRayTracingScene {
 	struct MeshEntry;
+	struct InstanceUpdate;
 	HashMap<RID, MeshEntry *> meshes;
+	HashMap<RID, uint64_t> mesh_versions;
+	HashMap<const RenderGeometryInstanceBase *, uint32_t> geometry_to_slot;
+	LocalVector<uint32_t> free_slots;
+	YutrelSceneSnapshot snapshot;
+	RID last_scenario;
+	uint32_t last_layer_mask = 0;
 	Vector<RID> arena_blas;
 	Vector<RID> textures;
 	YutrelStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;
 	RID tlas;
 	uint32_t capacity = 0;
-	bool has_instances = false;
 	bool tables_valid = false;
-	uint64_t scene_hash = 0;
 	struct ShaderSet {
 		RID shader;
 		uint32_t set_index;
@@ -99,6 +105,7 @@ class YutrelRayTracingScene {
 	LocalVector<ShaderSet> shader_sets;
 
 	bool _update_arena(const Vector<RID> &p_meshes);
+	void _free_mesh(RID p_mesh);
 	void _free_sets();
 
 public:
@@ -114,9 +121,12 @@ public:
 
 	// Compute passes bind the scene at set 1. Forward geometry uses set 2.
 	bool update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge);
+	void notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry);
 	RID get_uniform_set(RID p_shader, uint32_t p_set_index = 1);
-	uint64_t get_scene_hash() const { return scene_hash; }
-	bool has_tlas() const { return has_instances; }
+	const YutrelSceneSnapshot &get_snapshot() const { return snapshot; }
+	RID get_tlas() const { return tlas; }
+	uint64_t get_scene_hash() const { return snapshot.scene_hash; }
+	bool has_tlas() const { return snapshot.has_tlas(); }
 };
 
 } // namespace RendererSceneRenderImplementation

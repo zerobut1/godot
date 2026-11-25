@@ -30,32 +30,15 @@
 
 #pragma once
 
-#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/csm_shadow_data.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_shader.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 class RenderDataRD;
 
 namespace RendererSceneRenderImplementation {
 
-struct DirectionalLightParams {
-	float direction[4] = {}; // xyz points toward the light, w is its angular radius in radians.
-	float radiance[3] = {};
-	uint32_t has_shadow = 0;
-};
-static_assert(sizeof(DirectionalLightParams) == 32);
-
-struct DirectionalLightItem {
-	RID instance;
-	DirectionalLightParams params;
-	CSMShadowData shadow;
-	bool shadow_enabled = false;
-	float shadow_opacity = 1.0f;
-};
-
-struct YutrelPipelineTargets;
-
 class DirectionalLightPass {
+	YutrelStorageBuffer directional_light_buffer;
 	YutrelShader lighting_shader;
 	YutrelShader dfg_shader;
 	PipelineCacheRD lighting_pipeline;
@@ -73,6 +56,8 @@ public:
 	RID get_dfg_lut() const { return dfg_lut; }
 
 	static LocalVector<DirectionalLightItem> collect(const RenderDataRD &p_data);
+	bool upload_lights(const LocalVector<DirectionalLightItem> &p_lights, uint64_t &r_hash);
+	RID get_buffer() const { return directional_light_buffer.get_buffer(); }
 	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightParams &p_light, RID p_mask, bool p_clear);
 };
 

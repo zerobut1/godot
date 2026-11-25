@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 class RenderDataRD;
@@ -40,11 +41,11 @@ class YutrelRayTracingScene;
 
 class LocalLightPass {
 	YutrelStorageBuffer local_light_buffer;
+	LocalVector<YutrelLocalLightData> collected_lights;
 	YutrelComputeShader cluster_build;
 	YutrelShader shader, rt_shader;
 	PipelineCacheRD pipeline, rt_pipeline;
 	RID grid, indices, params_buffer;
-	uint32_t light_count = 0;
 	uint64_t light_hash = 0;
 	bool shadowed = false;
 
@@ -57,7 +58,9 @@ public:
 	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear);
 	RID get_clustered_set(RID p_shader, LocalVector<RD::Uniform> p_uniforms) const;
 	RD::Uniform light_uniform() const { return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, local_light_buffer.get_buffer()); }
-	uint32_t get_count() const { return light_count; }
+	const LocalVector<YutrelLocalLightData> &get_lights() const { return collected_lights; }
+	RID get_buffer() const { return local_light_buffer.get_buffer(); }
+	uint32_t get_count() const { return collected_lights.size(); }
 	uint64_t get_hash() const { return light_hash; }
 	bool has_shadows() const { return shadowed; }
 };

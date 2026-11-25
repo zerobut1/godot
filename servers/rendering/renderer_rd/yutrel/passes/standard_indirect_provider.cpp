@@ -78,7 +78,7 @@ StandardIndirectProvider::Requirements StandardIndirectProvider::get_requirement
 WorldGIBindings StandardIndirectProvider::_prepare_world_gi(History &r_history, const IndirectLightingInputs &p_inputs, const Requirements &p_requirements) {
 	if (p_requirements.ddgi && p_inputs.ibl_ready && p_inputs.rt_ready) {
 		RENDER_TIMESTAMP("> Yutrel DDGI");
-		const bool ddgi_ready = ddgi_pass.update(r_history.ddgi_history, p_requirements.volume, p_inputs.lights, p_inputs.local_light_pass,
+		const bool ddgi_ready = ddgi_pass.update(r_history.ddgi_history, p_requirements.volume, p_inputs.light_snapshot,
 				p_inputs.ibl_pass, p_inputs.sky_params, p_inputs.rt_scene, p_inputs.render_data.scene_data->time_step);
 		RENDER_TIMESTAMP("< Yutrel DDGI");
 		if (ddgi_ready) {
@@ -112,7 +112,7 @@ void StandardIndirectProvider::_prepare_screen_space(History &r_history, const I
 	if (p_requirements.reflection && p_inputs.rt_ready && p_inputs.ibl_ready) {
 		RENDER_TIMESTAMP("> Yutrel RT Reflection");
 		reflection_ready = rt_reflection_pass.render(r_history.rt_reflection_history, p_geometry.half_geo.curr_surface.is_valid() ? &p_geometry.half_geo : nullptr,
-				p_inputs.targets, p_inputs.frame_buffer, p_inputs.frame, p_inputs.environment, p_inputs.lights, p_inputs.local_light_pass,
+				p_inputs.targets, p_inputs.frame_buffer, p_inputs.frame, p_inputs.environment, p_inputs.light_snapshot,
 				p_inputs.ibl_pass, p_inputs.sky_params, r_outputs.world_gi, p_inputs.rt_scene, time_step);
 		RENDER_TIMESTAMP("< Yutrel RT Reflection");
 	}

@@ -395,7 +395,23 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (environment.shadow_mode != ShadowMode::RAY_TRACED && custom->rt_shadow_history.raw_shadow.is_valid()) {
 		custom->rt_shadow_history.clear();
 	}
-	LocalVector<DirectionalLightItem> lights;
+	ERR_FAIL_COND(!local_light_pass.collect(*p_render_data));
+	LocalVector<DirectionalLightItem> lights = DirectionalLightPass::collect(*p_render_data);
+	YutrelLightSnapshot light_snapshot;
+	light_snapshot.local_lights = local_light_pass.get_lights();
+	light_snapshot.local_buffer = local_light_pass.get_buffer();
+	light_snapshot.local_hash = local_light_pass.get_hash();
+	light_snapshot.has_shadowed_local_lights = local_light_pass.has_shadows();
+	const auto upload_directional_lights = [&]() {
+		// Freeze the same params the RT passes used at this stage, including completed CSM jobs.
+		light_snapshot.directional_lights = lights;
+		if (!directional_light_pass.upload_lights(lights, light_snapshot.directional_hash)) {
+			return false;
+		}
+		light_snapshot.directional_buffer = directional_light_pass.get_buffer();
+		light_snapshot.combined_hash = hash_djb2_one_64(light_snapshot.directional_hash, light_snapshot.local_hash);
+		return true;
+	};
 	const YutrelSkyParams sky_params = {
 		environment.sky_intensity,
 		Math::sin(environment.sky_rotation_radians),
@@ -403,14 +419,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	};
 	IndirectLightingInputs indirect_inputs = {
 		*p_render_data, targets, frame_buffer, frame, environment, settings.debug_view,
-		lights, local_light_pass, ibl_pass, sky_params, rt_scene, reset,
+		light_snapshot, ibl_pass, sky_params, rt_scene, reset,
 	};
-	custom->indirect_history.begin_frame(indirect_inputs);
-	if (!rt_surface_debug) {
-		ERR_FAIL_COND(!local_light_pass.collect(*p_render_data));
-		lights = DirectionalLightPass::collect(*p_render_data);
-	}
 	if (settings.debug_view == DebugViewMode::PATH_TRACER) {
+		ERR_FAIL_COND(!upload_directional_lights());
+		custom->indirect_history.begin_frame(indirect_inputs);
 		custom->rt_geometry_history.invalidate();
 		custom->rt_geometry_history.finish_frame(frame);
 		custom->rt_shadow_history.invalidate();
@@ -430,7 +443,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		RENDER_TIMESTAMP("Yutrel RT Scene Update");
 		ERR_FAIL_COND(targets.path_tracer_accum.is_null() || !rt_scene.update(*p_render_data, material_bridge));
 		RENDER_TIMESTAMP("Yutrel Path Tracer");
-		ERR_FAIL_COND(!path_tracer_pass.render(targets, frame_buffer, frame, lights, local_light_pass, environment, ibl_pass, rt_scene, custom->pt_state_hash, custom->pt_sample_count));
+		ERR_FAIL_COND(!path_tracer_pass.render(targets, frame_buffer, frame, light_snapshot, environment, ibl_pass, rt_scene, custom->pt_state_hash, custom->pt_sample_count));
 		output_pass.render(targets, environment, targets.path_tracer_accum);
 #ifdef TOOLS_ENABLED
 		if (Engine::get_singleton()->is_editor_hint()) {
@@ -474,6 +487,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		RENDER_TIMESTAMP("Yutrel CSM Shadows");
 		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, material_bridge));
 	}
+	ERR_FAIL_COND(!upload_directional_lights());
+	custom->indirect_history.begin_frame(indirect_inputs);
 	if (!base_pass.render(targets, frame_buffer, material_bridge.get_material_sampler(), p_default_color.srgb_to_linear(), p_render_data->render_info)) {
 		return;
 	}
@@ -484,8 +499,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	indirect_inputs.ibl_ready = ibl_ready;
 	bool rt_ready = false;
 	const bool needs_rt_shadow = want_rt_shadow && has_shadow_light && (draw_lighting || draw_transparent || debug_mask);
-	const bool opaque_local_rt = draw_lighting && local_light_pass.has_shadows() && YutrelRayTracingScene::is_supported(LocalLightPass::RT_SAMPLED_IMAGES);
-	const bool transparent_local_rt = transparent_rt_supported && local_light_pass.has_shadows();
+	const bool opaque_local_rt = draw_lighting && light_snapshot.has_shadowed_local_lights && YutrelRayTracingScene::is_supported(LocalLightPass::RT_SAMPLED_IMAGES);
+	const bool transparent_local_rt = transparent_rt_supported && light_snapshot.has_shadowed_local_lights;
 	const bool needs_local_rt_shadow = opaque_local_rt || transparent_local_rt;
 	if (indirect_requirements.needs_rt_scene() || needs_rt_shadow || needs_local_rt_shadow || rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel RT Scene Update");
@@ -513,7 +528,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 
 	bool primary_shadow = false;
 	bool ran_rt_shadow = false;
-	const bool draw_local = draw_lighting && local_light_pass.get_count() > 0;
+	const bool draw_local = draw_lighting && light_snapshot.get_local_count() > 0;
 	if (indirect_only || (lighting_only && (!draw_lighting || (lights.is_empty() && !draw_local)))) {
 		const YutrelScopedLabel clear_label("Yutrel Clear Lighting", Color(0.3, 0.3, 0.4));
 		rd->draw_list_begin(targets.lighting_framebuffer, RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, indirect_only ? 1 : 0) }, 0.0f, 0, targets.region);
@@ -577,7 +592,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 #ifdef TOOLS_ENABLED
 	if ((active || (final && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {
-		uint64_t hash = hash_djb2_one_64(environment.revision, local_light_pass.get_hash());
+		uint64_t hash = hash_djb2_one_64(environment.revision, light_snapshot.local_hash);
 		hash = hash_djb2_one_64(ibl_pass.get_bake_input_hash(), hash);
 		hash = hash_djb2_one_64(indirect_outputs.volume_config_version, hash);
 		if (rt_ready) {
@@ -649,7 +664,9 @@ RenderGeometryInstance *RenderYutrel::geometry_instance_create(RID p_base) {
 
 void RenderYutrel::geometry_instance_free(RenderGeometryInstance *p_geometry_instance) {
 	ERR_FAIL_NULL(p_geometry_instance);
-	memdelete(static_cast<GeometryInstanceYutrel *>(p_geometry_instance));
+	GeometryInstanceYutrel *instance = static_cast<GeometryInstanceYutrel *>(p_geometry_instance);
+	rt_scene.notify_geometry_freed(instance);
+	memdelete(instance);
 }
 
 RenderYutrel::RenderYutrel() {
