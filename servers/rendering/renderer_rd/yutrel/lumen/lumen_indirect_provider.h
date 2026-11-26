@@ -32,15 +32,23 @@
 
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 
+#include <memory>
+
 namespace RendererSceneRenderImplementation {
+
+class LumenMeshCardsCache;
 
 class LumenIndirectProvider {
 	struct SharedResources;
 	struct Resources;
 	// Scene caches are shared. Screen probes and their history belong to the viewport.
 	ObjectID shared_resources;
+	std::unique_ptr<LumenMeshCardsCache> mesh_cards_cache;
 
 public:
+	LumenIndirectProvider();
+	~LumenIndirectProvider();
+
 	class History {
 		friend class LumenIndirectProvider;
 		Ref<Resources> resources;

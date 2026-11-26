@@ -410,6 +410,7 @@ void LumenScene::update_sharing_readiness(uint32_t p_card) {
 }
 
 void LumenScene::release_instance(uint32_t p_slot) {
+	pending_card_slots.erase(p_slot);
 	const LumenMeshCardsDataGPU &mesh = meshes[p_slot].gpu;
 	for (uint32_t i = 0; i < mesh.card_count; ++i) {
 		LumenCard &card = cards[mesh.first_card + i];
@@ -426,7 +427,7 @@ void LumenScene::release_instance(uint32_t p_slot) {
 	gpu_dirty = true;
 }
 
-void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge) {
+void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene &p_rt_scene) {
 	constexpr uint32_t mask_surface = 2;
 	MeshCards &mesh = meshes[p_slot];
 	if (!p_instance.active || !(p_instance.ray_mask & mask_surface) || !p_instance.geometry) {
@@ -441,18 +442,28 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 		return;
 	}
 	const bool mirrored = transform.basis.determinant() < 0;
-	const bool rebuild = mesh.generation != p_instance.generation || mesh.mesh != p_instance.mesh_rid ||
+	bool rebuild = mesh.generation != p_instance.generation || mesh.mesh != p_instance.mesh_rid ||
 			mesh.mesh_version != p_instance.mesh_version ||
+			mesh.cards_version != p_cache.get_version(p_instance.mesh_rid) ||
 			mesh.mirrored != mirrored || !mesh.scale.is_equal_approx(scale);
-	if (rebuild) {
-		release_instance(p_slot);
-		const LumenMeshCardsBuildData *build = p_cache.get_or_build(p_instance.mesh_rid, p_bridge);
-		if (!build) {
+	const LumenMeshCardsBuildData *build = nullptr;
+	if (rebuild || mesh.material_hash != p_instance.material_hash) {
+		const auto status = p_cache.request_or_get(p_instance.mesh_rid, p_bridge, &p_rt_scene, build);
+		if (status != LumenMeshCardsCache::QueryStatus::READY || !build) {
+			release_instance(p_slot);
+			if (status == LumenMeshCardsCache::QueryStatus::PENDING) {
+				pending_card_slots.insert(p_slot);
+			}
 			return;
 		}
+		rebuild |= mesh.cards_version != p_cache.get_version(p_instance.mesh_rid);
+	}
+	if (rebuild) {
+		release_instance(p_slot);
 		mesh.generation = p_instance.generation;
 		mesh.mesh = p_instance.mesh_rid;
 		mesh.mesh_version = p_instance.mesh_version;
+		mesh.cards_version = p_cache.get_version(p_instance.mesh_rid);
 		mesh.material_hash = p_instance.material_hash;
 		mesh.scale = scale;
 		mesh.mirrored = mirrored;
@@ -514,6 +525,7 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 	}
 	uint32_t custom_id = hash_murmur3_one_64(mesh.mesh.get_id());
 	custom_id = hash_murmur3_one_64(mesh.mesh_version, custom_id);
+	custom_id = hash_murmur3_one_64(mesh.cards_version, custom_id);
 	custom_id = hash_murmur3_one_64(mesh.material_hash, custom_id);
 	for (int axis = 0; axis < 3; ++axis) {
 		custom_id = hash_murmur3_one_32(uint32_t(Math::round(mesh.scale[axis] * 1024.0f)), custom_id);
@@ -734,6 +746,8 @@ void LumenScene::process_requests(Requests &r_requests) {
 }
 
 void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache) {
+	LocalVector<RID> completed_meshes;
+	p_cache.poll_completed(completed_meshes);
 	const YutrelSceneSnapshot &snapshot = p_inputs.rt_scene.get_snapshot();
 	const YutrelSceneDelta &delta = snapshot.delta;
 	const int size = p_inputs.environment.lumen.surface_cache_atlas_size;
@@ -773,6 +787,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		cards.clear();
 		pages.clear();
 		meshes.clear();
+		pending_card_slots.clear();
 		scene_instance_to_mesh_cards.clear();
 		card_spans = SpanPool();
 		page_spans = SpanPool();
@@ -800,16 +815,43 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			}
 			for (const auto *slots : { &delta.added_slots, &delta.mesh_changed_slots, &delta.material_changed_slots, &delta.transform_changed_slots }) {
 				for (uint32_t slot : *slots) {
-					sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge);
+					sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge, p_inputs.rt_scene);
 				}
 			}
 		} else {
 			for (uint32_t slot = 0; slot < meshes.size(); ++slot) {
-				sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge);
+				sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge, p_inputs.rt_scene);
 			}
 		}
 		revision = delta.revision;
 		gpu_dirty = true;
+	}
+	if (!completed_meshes.is_empty() || !pending_card_slots.is_empty()) {
+		HashSet<RID> completed;
+		for (RID mesh : completed_meshes) {
+			completed.insert(mesh);
+		}
+		HashSet<uint32_t> slots;
+		for (uint32_t slot : pending_card_slots) {
+			if (slot >= snapshot.instances.size()) {
+				continue;
+			}
+			const auto &instance = snapshot.instances[slot];
+			if (instance.active && (completed.has(instance.mesh_rid) || p_cache.is_ready(instance.mesh_rid))) {
+				slots.insert(slot);
+			}
+		}
+		if (!completed.is_empty()) {
+			for (uint32_t slot = 0; slot < meshes.size(); ++slot) {
+				if (snapshot.instances[slot].active && meshes[slot].mesh.is_valid() && completed.has(meshes[slot].mesh)) {
+					slots.insert(slot);
+				}
+			}
+		}
+		for (uint32_t slot : slots) {
+			sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge, p_inputs.rt_scene);
+			gpu_dirty = true;
+		}
 	}
 	const float *camera = p_inputs.frame.camera_position;
 	const Vector3 origin(camera[0], camera[1], camera[2]);
@@ -848,6 +890,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 	uniforms.physical_atlas_size[0] = uniforms.physical_atlas_size[1] = float(size);
 	uniforms.inv_physical_atlas_size[0] = uniforms.inv_physical_atlas_size[1] = 1.0f / size;
 	uniforms.diffuse_color_boost = 1.0f / MAX(1.0f, p_inputs.environment.lumen.diffuse_color_boost);
+	p_cache.finish_frame_telemetry();
 }
 
 void LumenScene::mark_captured(uint32_t p_page) {

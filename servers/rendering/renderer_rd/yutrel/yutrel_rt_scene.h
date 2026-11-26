@@ -81,6 +81,20 @@ inline uint64_t rt_hash_bytes(uint64_t p_hash, const void *p_data, size_t p_size
 	return p_hash;
 }
 
+// Hash the same ordered geometry on the RT decoder and CPU fallback paths.
+struct YutrelRTGeometryHash {
+	uint64_t lo = UINT64_C(14695981039346656037);
+	uint64_t hi = UINT64_C(0x9e3779b97f4a7c15);
+
+	void append(const uint8_t *p_bytes, size_t p_size) {
+		lo = rt_hash_bytes(lo, p_bytes, p_size);
+		hi = hash64_murmur3_64(rt_hash_bytes(hi, p_bytes, p_size), p_size);
+	}
+	YutrelRTGeometryHash() = default;
+	explicit YutrelRTGeometryHash(uint32_t p_triangle_count);
+	void add_position(const Vector3 &p_position);
+};
+
 class YutrelRayTracingScene {
 	struct MeshEntry;
 	struct InstanceUpdate;
@@ -109,6 +123,21 @@ class YutrelRayTracingScene {
 	void _free_sets();
 
 public:
+	struct MeshGeometryView {
+		struct Surface {
+			int mesh_surface = 0;
+			uint32_t first_index = 0;
+			uint32_t index_count = 0;
+			uint64_t geometry_hash_lo = 0;
+			uint64_t geometry_hash_hi = 0;
+		};
+		Span<const Surface> surfaces;
+		Span<const YutrelRTVertex> vertices;
+		Span<const uint32_t> indices;
+	};
+
+	// Borrowed until the next scene update. Empty surfaces are a valid cached result.
+	bool get_mesh_geometry(RID p_mesh, MeshGeometryView &r_view) const;
 	static constexpr uint32_t MAX_TEXTURES = 2048;
 
 	static bool is_supported(uint32_t p_pass_textures);

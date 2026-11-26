@@ -155,11 +155,13 @@ class LumenScene {
 		uint32_t generation = 0;
 		RID mesh;
 		uint64_t mesh_version = 0;
+		uint64_t cards_version = 0;
 		uint64_t material_hash = 0;
 		uint64_t transform_hash = 0;
 	};
 
 	LocalVector<MeshCards> meshes;
+	HashSet<uint32_t> pending_card_slots;
 	LocalVector<uint32_t> scene_instance_to_mesh_cards;
 	SpanPool card_spans, page_spans;
 	LocalVector<LumenCard> cards;
@@ -191,7 +193,7 @@ class LumenScene {
 	LumenSceneUniformsGPU uniforms = {};
 
 	void release_instance(uint32_t p_slot);
-	void sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge);
+	void sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene &p_rt_scene);
 	void free_mip(LumenCard &r_card, int p_level);
 	LumenSurfaceMipMap &allocate_mip(uint32_t p_card, int p_level, bool p_lock);
 	void unmap_page(uint32_t p_index);

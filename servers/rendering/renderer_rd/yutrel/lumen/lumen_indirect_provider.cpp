@@ -95,7 +95,7 @@ bool is_surface_cache_view(DebugViewMode p_mode) {
 
 #ifdef DEV_ENABLED
 bool check_live_mesh_cache(const IndirectLightingInputs &p_inputs, String &r_report) {
-	LumenMeshCardsCache cache;
+	LumenMeshCardsCache cache(false);
 	uint32_t empty_meshes = 0;
 	constexpr uint32_t surface_mask = 2; // MASK_SURFACE in yutrel_rt_scene.cpp.
 	for (const auto &instance : p_inputs.rt_scene.get_snapshot().instances) {
@@ -103,9 +103,9 @@ bool check_live_mesh_cache(const IndirectLightingInputs &p_inputs, String &r_rep
 			continue;
 		}
 		const RID mesh = instance.mesh_rid;
-		const auto *data = cache.get_or_build(mesh, *p_inputs.material_bridge);
+		const auto *data = cache.get_or_build(mesh, *p_inputs.material_bridge, {}, &p_inputs.rt_scene);
 		if (!data || cache.get_version(mesh) != 1 || LumenMeshCardsBuilder::serialize(*data).is_empty() ||
-				cache.get_or_build(mesh, *p_inputs.material_bridge) != data || cache.get_version(mesh) != 1) {
+				cache.get_or_build(mesh, *p_inputs.material_bridge, {}, &p_inputs.rt_scene) != data || cache.get_version(mesh) != 1) {
 			r_report = "Live mesh cache build or reuse failed for RID " + itos(mesh.get_id());
 			return false;
 		}
@@ -146,8 +146,12 @@ void run_l1_self_tests(const IndirectLightingInputs &p_inputs, bool &r_pending) 
 
 } // namespace
 
+LumenIndirectProvider::LumenIndirectProvider() :
+		mesh_cards_cache(std::make_unique<LumenMeshCardsCache>()) {}
+
+LumenIndirectProvider::~LumenIndirectProvider() = default;
+
 struct LumenIndirectProvider::SharedResources : public RefCounted {
-	LumenMeshCardsCache mesh_cards_cache;
 	LumenScene lumen_scene;
 	LumenSurfaceCache surface_cache;
 	LumenSceneLighting scene_lighting;
@@ -321,7 +325,7 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	}
 	resources.cache_ready = false;
 	if (p_inputs.rt_ready && p_inputs.material_bridge) {
-		resources.lumen_scene.update(p_inputs, resources.mesh_cards_cache);
+		resources.lumen_scene.update(p_inputs, *mesh_cards_cache);
 		resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
 		if (resources.cache_ready) {
 			resources.cache_ready = (!radiosity_enabled || resources.radiosity.prepare(resources.surface_cache, resources.lumen_scene.get_atlas_size())) &&

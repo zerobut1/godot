@@ -801,6 +801,7 @@ void RenderYutrel::geometry_instance_free(RenderGeometryInstance *p_geometry_ins
 
 RenderYutrel::RenderYutrel() {
 	const bool enabled = GLOBAL_DEF("rendering/yutrel/path_tracer/enabled", false);
+	GLOBAL_DEF("rendering/yutrel/lumen/mesh_cards_disk_cache", true);
 	runtime_path_tracing = enabled && !Engine::get_singleton()->is_editor_hint();
 	sky.set_texture_format(_render_buffers_get_preferred_color_format());
 	directional_light_pass.initialize_dfg_lut();

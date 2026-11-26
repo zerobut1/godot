@@ -30,6 +30,7 @@
 
 #include "yutrel_rt_scene.h"
 
+#include "core/io/marshalls.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
@@ -150,14 +151,23 @@ struct RTMaterials {
 
 } // namespace
 
-struct YutrelRayTracingScene::MeshEntry {
-	struct Surface {
-		int mesh_surface;
-		uint32_t first_index;
-		uint32_t index_count;
-	};
+YutrelRTGeometryHash::YutrelRTGeometryHash(uint32_t p_triangle_count) {
+	uint8_t bytes[4];
+	encode_uint32(p_triangle_count, bytes);
+	append(bytes, sizeof(bytes));
+}
 
-	LocalVector<Surface> surfaces;
+void YutrelRTGeometryHash::add_position(const Vector3 &p_position) {
+	uint8_t bytes[12];
+	for (int axis = 0; axis < 3; ++axis) {
+		const float value = float(p_position[axis]);
+		encode_float(value == 0.0f ? 0.0f : value, bytes + 4 * axis);
+	}
+	append(bytes, sizeof(bytes));
+}
+
+struct YutrelRayTracingScene::MeshEntry {
+	LocalVector<MeshGeometryView::Surface> surfaces;
 	LocalVector<YutrelRTVertex> vertices;
 	LocalVector<uint32_t> indices;
 	AABB local_aabb;
@@ -199,7 +209,8 @@ struct YutrelRayTracingScene::MeshEntry {
 			const PackedVector2Array uvs = arrays[RSE::ARRAY_TEX_UV];
 			const PackedInt32Array triangle_indices = arrays[RSE::ARRAY_INDEX];
 			const uint32_t first_vertex = vertices.size();
-			surfaces.push_back({ i, indices.size(), count });
+			const uint32_t first_index = indices.size();
+			YutrelRTGeometryHash geometry_hash(count / 3);
 			for (uint32_t j = 0; j < sd.vertex_count; j++) {
 				YutrelRTVertex vertex = {};
 				for (int axis = 0; axis < 3; axis++) {
@@ -226,7 +237,9 @@ struct YutrelRayTracingScene::MeshEntry {
 					local_aabb.expand_to(positions[index]);
 				}
 				indices.push_back(first_vertex + index);
+				geometry_hash.add_position(positions[index]);
 			}
+			surfaces.push_back({ i, first_index, count, geometry_hash.lo, geometry_hash.hi });
 		}
 		if (surfaces.is_empty()) {
 			return true;
@@ -241,7 +254,7 @@ struct YutrelRayTracingScene::MeshEntry {
 		rd->set_resource_name(vertex_buffer, "Yutrel BLAS Vertices");
 		rd->set_resource_name(index_buffer, "Yutrel BLAS Indices");
 		LocalVector<RD::AccelerationStructureGeometry> geometries;
-		for (const Surface &s : surfaces) {
+		for (const MeshGeometryView::Surface &s : surfaces) {
 			RD::AccelerationStructureGeometry geometry;
 			geometry.vertex_buffer = vertex_buffer;
 			geometry.vertex_stride = sizeof(YutrelRTVertex);
@@ -267,6 +280,17 @@ struct YutrelRayTracingScene::MeshEntry {
 		}
 	}
 };
+
+bool YutrelRayTracingScene::get_mesh_geometry(RID p_mesh, MeshGeometryView &r_view) const {
+	MeshEntry *const *entry = meshes.getptr(p_mesh);
+	if (!entry) {
+		r_view = {};
+		return false;
+	}
+	const MeshEntry &mesh = **entry;
+	r_view = { { mesh.surfaces.ptr(), mesh.surfaces.size() }, { mesh.vertices.ptr(), mesh.vertices.size() }, { mesh.indices.ptr(), mesh.indices.size() } };
+	return true;
+}
 
 bool YutrelRayTracingScene::_update_arena(const Vector<RID> &p_meshes) {
 	Vector<RID> active_blas;
@@ -468,7 +492,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		bool any_hit = candidate.shadows_only;
 		uint32_t mask = 0;
 		uint64_t material_hash = 5381;
-		for (const MeshEntry::Surface &s : mesh.surfaces) {
+		for (const MeshGeometryView::Surface &s : mesh.surfaces) {
 			const int id = frame_materials.resolve(p_bridge, YutrelMaterialBridge::get_surface_material(instance, rid, s.mesh_surface));
 			material_hash = hash_djb2_one_64(id < 0 ? 0 : frame_materials.material_hashes[id], material_hash);
 			if (id < 0) {

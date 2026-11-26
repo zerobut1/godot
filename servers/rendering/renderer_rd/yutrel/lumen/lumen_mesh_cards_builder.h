@@ -31,16 +31,22 @@
 #pragma once
 
 #include "lumen_constants.h"
+#include "lumen_mesh_cards_disk_cache.h"
 
 #include "core/math/aabb.h"
+#include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/variant/variant.h"
 
+#include <atomic>
+
 namespace RendererSceneRenderImplementation {
 
 class YutrelMaterialBridge;
+class YutrelRayTracingScene;
 
 struct LumenCardOBB {
 	// Mesh-local center and positive half-extents along the right-handed axes.
@@ -84,6 +90,8 @@ struct LumenMeshCardsBuildSettings {
 
 class LumenMeshCardsBuilder {
 public:
+	// Bump on changes to the card algorithm or its constants, like UE's CARDREPRESENTATION_DERIVEDDATA_VER.
+	static constexpr uint64_t CACHE_ALGO_VERSION = UINT64_C(0x4c4d43315f303031);
 	static Vector3 axis_aligned_direction(uint32_t p_direction);
 	static LumenMeshCardsBuildData build_from_triangles(Span<const LumenMeshTriangleInput> p_triangles, const LumenMeshCardsBuildSettings &p_settings = {});
 	static LumenMeshCardsBuildData build_from_mesh(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {});
@@ -99,17 +107,42 @@ public:
 // Render-thread cache. Returned data belongs to the cache for the lifetime of the entry.
 class LumenMeshCardsCache {
 	struct Entry;
+	struct AsyncBuildTask;
 	HashMap<RID, Entry *> entries;
 	LocalVector<Entry *> retired;
+	LumenMeshCardsDiskCache disk_cache;
+	const bool allow_disk_cache;
+	HashSet<AsyncBuildTask *> active_tasks;
+	BinaryMutex completed_mutex;
+	LocalVector<AsyncBuildTask *> completed_tasks;
+	LocalVector<RID> synchronous_replacements;
+	std::atomic<bool> shutting_down{ false };
+	// Unique even when erase()/clear() recreates an entry with an outstanding task.
+	uint64_t next_generation = 0;
+	uint64_t wave_start_usec = 0;
+	std::atomic<uint64_t> wave_worker_end_usec{ 0 };
+	uint32_t wave_queued = 0;
+	uint32_t wave_built = 0;
+	uint32_t wave_disk_hits = 0;
+	bool wave_logged_start = false;
+	static void worker_build_task(void *p_userdata);
 	void release_retired();
 
 public:
-	LumenMeshCardsCache() = default;
+	enum class QueryStatus : uint8_t { READY, PENDING, FAILED };
+	explicit LumenMeshCardsCache(bool p_allow_disk_cache = true) :
+			allow_disk_cache(p_allow_disk_cache) {}
 	LumenMeshCardsCache(const LumenMeshCardsCache &) = delete;
 	LumenMeshCardsCache &operator=(const LumenMeshCardsCache &) = delete;
 	~LumenMeshCardsCache();
 
-	const LumenMeshCardsBuildData *get_or_build(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {});
+	QueryStatus request_or_get(RID p_mesh, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene *p_rt_scene,
+			const LumenMeshCardsBuildData *&r_data, const LumenMeshCardsBuildSettings &p_settings = {}, bool p_allow_async = true);
+	const LumenMeshCardsBuildData *get_or_build(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {}, const YutrelRayTracingScene *p_rt_scene = nullptr);
+	void poll_completed(LocalVector<RID> &r_completed_meshes);
+	void finish_frame_telemetry();
+	bool has_pending_builds() const { return !active_tasks.is_empty(); }
+	bool is_ready(RID p_mesh) const;
 	uint64_t get_version(RID p_mesh) const;
 	// Raw vertex/index buffer-region updates do not emit a mesh dependency notification.
 	void invalidate(RID p_mesh);

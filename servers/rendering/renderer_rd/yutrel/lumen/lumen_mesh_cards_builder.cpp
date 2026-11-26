@@ -32,6 +32,8 @@
 
 #include "core/io/marshalls.h"
 #include "core/math/vector3i.h"
+#include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 #include "servers/rendering/rendering_server.h"
@@ -671,6 +673,9 @@ void LumenMeshCardsBuilder::build_card_lookup(const LumenMeshCardsBuildData &p_d
 
 namespace {
 
+constexpr uint16_t BINARY_VERSION = 1;
+using MeshGeometryView = YutrelRayTracingScene::MeshGeometryView;
+
 enum class SurfaceMode : uint8_t {
 	SKIP,
 	FRONT,
@@ -709,9 +714,55 @@ LocalVector<SurfaceMode> get_surface_modes(RID p_mesh, YutrelMaterialBridge &p_b
 	return modes;
 }
 
-bool build_mesh_surfaces(RID p_mesh, const LocalVector<SurfaceMode> &p_modes, const LumenMeshCardsBuildSettings &p_settings, LumenMeshCardsBuildData &r_data) {
+LumenMeshCardsCacheKey mesh_cache_key(uint64_t p_settings_key, const LocalVector<SurfaceMode> &p_modes, Span<const MeshGeometryView::Surface> p_surfaces) {
+	YutrelRTGeometryHash hash;
+	uint8_t header[19];
+	encode_uint64(LumenMeshCardsBuilder::CACHE_ALGO_VERSION, header);
+	encode_uint16(BINARY_VERSION, header + 8);
+	header[10] = sizeof(real_t);
+	encode_uint64(p_settings_key, header + 11);
+	hash.append(header, sizeof(header));
+	for (const MeshGeometryView::Surface &surface : p_surfaces) {
+		const SurfaceMode mode = p_modes[surface.mesh_surface];
+		if (mode != SurfaceMode::SKIP) {
+			uint8_t bytes[21];
+			encode_uint32(surface.mesh_surface, bytes);
+			bytes[4] = uint8_t(mode);
+			encode_uint64(surface.geometry_hash_lo, bytes + 5);
+			encode_uint64(surface.geometry_hash_hi, bytes + 13);
+			hash.append(bytes, sizeof(bytes));
+		}
+	}
+	return { hash.lo, hash.hi };
+}
+
+void append_triangle(LocalVector<LumenMeshTriangleInput> &r_triangles, SurfaceMode p_mode, const Vector3 &p_a, const Vector3 &p_b, const Vector3 &p_c) {
+	if (p_mode == SurfaceMode::BACK) {
+		r_triangles.push_back({ p_a, p_c, p_b });
+	} else {
+		r_triangles.push_back({ p_a, p_b, p_c, p_mode == SurfaceMode::TWO_SIDED });
+	}
+}
+
+void extract_rt_triangles(const MeshGeometryView &p_view, const LocalVector<SurfaceMode> &p_modes, LocalVector<LumenMeshTriangleInput> &r_triangles) {
+	const auto position = [&](uint32_t p_index) {
+		const float *v = p_view.vertices[p_view.indices[p_index]].position;
+		return Vector3(v[0], v[1], v[2]);
+	};
+	for (const MeshGeometryView::Surface &surface : p_view.surfaces) {
+		const SurfaceMode mode = p_modes[surface.mesh_surface];
+		if (mode == SurfaceMode::SKIP) {
+			continue;
+		}
+		for (uint32_t j = 0; j < surface.index_count; j += 3) {
+			const uint32_t i = surface.first_index + j;
+			append_triangle(r_triangles, mode, position(i), position(i + 1), position(i + 2));
+		}
+	}
+}
+
+bool extract_storage_triangles(RID p_mesh, const LocalVector<SurfaceMode> &p_modes, LocalVector<LumenMeshTriangleInput> &r_triangles, LocalVector<MeshGeometryView::Surface> *r_surfaces = nullptr) {
 	const auto *storage = RendererRD::MeshStorage::get_singleton();
-	LocalVector<LumenMeshTriangleInput> triangles;
 	for (uint32_t i = 0; i < p_modes.size(); ++i) {
 		if (p_modes[i] == SurfaceMode::SKIP) {
 			continue;
@@ -726,6 +777,13 @@ bool build_mesh_surfaces(RID p_mesh, const LocalVector<SurfaceMode> &p_modes, co
 		const PackedVector3Array positions = arrays[RSE::ARRAY_VERTEX];
 		const PackedInt32Array indices = arrays[RSE::ARRAY_INDEX];
 		ERR_FAIL_COND_V(positions.size() != sd.vertex_count || indices.size() != sd.index_count, false);
+		YutrelRTGeometryHash hash(count / 3);
+		const uint32_t first_index = r_triangles.size() * 3;
+		// Match the RT vertex buffer's float positions even in a double-precision build.
+		const auto position = [&](uint32_t p_index) {
+			const Vector3 &v = positions[p_index];
+			return r_surfaces ? Vector3(float(v.x), float(v.y), float(v.z)) : v;
+		};
 		for (uint32_t j = 0; j < count; j += 3) {
 			uint32_t a = j, b = j + 1, c = j + 2;
 			if (sd.index_count) {
@@ -734,13 +792,18 @@ bool build_mesh_surfaces(RID p_mesh, const LocalVector<SurfaceMode> &p_modes, co
 				c = uint32_t(indices[c]);
 				ERR_FAIL_COND_V(MAX(a, MAX(b, c)) >= sd.vertex_count, false);
 			}
-			if (p_modes[i] == SurfaceMode::BACK) {
-				SWAP(b, c);
+			const Vector3 v0 = position(a), v1 = position(b), v2 = position(c);
+			if (r_surfaces) {
+				hash.add_position(v0);
+				hash.add_position(v1);
+				hash.add_position(v2);
 			}
-			triangles.push_back({ positions[a], positions[b], positions[c], p_modes[i] == SurfaceMode::TWO_SIDED });
+			append_triangle(r_triangles, p_modes[i], v0, v1, v2);
+		}
+		if (r_surfaces) {
+			r_surfaces->push_back({ int(i), first_index, count, hash.lo, hash.hi });
 		}
 	}
-	r_data = LumenMeshCardsBuilder::build_from_triangles({ triangles.ptr(), triangles.size() }, p_settings);
 	return true;
 }
 
@@ -750,8 +813,11 @@ LumenMeshCardsBuildData LumenMeshCardsBuilder::build_from_mesh(RID p_mesh, Yutre
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	LumenMeshCardsBuildData data;
 	ERR_FAIL_COND_V(!storage || !storage->owns_mesh(p_mesh), data);
-	build_mesh_surfaces(p_mesh, get_surface_modes(p_mesh, p_bridge), p_settings, data);
-	return data;
+	LocalVector<LumenMeshTriangleInput> triangles;
+	if (!extract_storage_triangles(p_mesh, get_surface_modes(p_mesh, p_bridge), triangles)) {
+		return data;
+	}
+	return build_from_triangles({ triangles.ptr(), triangles.size() }, p_settings);
 }
 
 struct LumenMeshCardsCache::Entry {
@@ -761,6 +827,12 @@ struct LumenMeshCardsCache::Entry {
 	LumenMeshCardsBuildData data;
 	uint64_t settings_key = 0;
 	uint64_t version = 0;
+	uint64_t request_generation = 0;
+	LumenMeshCardsCacheKey active_key;
+	LumenMeshCardsCacheKey pending_key;
+	bool has_data = false;
+	bool in_flight = false;
+	bool build_failed = false;
 	bool dirty = true;
 
 	explicit Entry(LumenMeshCardsCache *p_cache) :
@@ -780,11 +852,32 @@ struct LumenMeshCardsCache::Entry {
 	}
 };
 
-const LumenMeshCardsBuildData *LumenMeshCardsCache::get_or_build(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings) {
+struct LumenMeshCardsCache::AsyncBuildTask {
+	LumenMeshCardsCache *owner = nullptr;
+	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+	RID mesh;
+	uint64_t generation = 0;
+	uint64_t settings_key = 0;
+	LumenMeshCardsCacheKey cache_key;
+	LumenMeshCardsBuildSettings settings;
+	LocalVector<SurfaceMode> surface_modes;
+	LocalVector<LumenMeshTriangleInput> triangles;
+	LumenMeshCardsBuildData result;
+	PackedByteArray serialized;
+	bool success = false;
+};
+
+LumenMeshCardsCache::QueryStatus LumenMeshCardsCache::request_or_get(RID p_mesh, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene *p_rt_scene,
+		const LumenMeshCardsBuildData *&r_data, const LumenMeshCardsBuildSettings &p_settings, bool p_allow_async) {
 	release_retired();
+	if (allow_disk_cache) {
+		disk_cache.ensure_initialized(LumenMeshCardsBuilder::CACHE_ALGO_VERSION);
+	}
+	static const bool force_sync = OS::get_singleton()->get_environment("YUTREL_LUMEN_SYNC_CARD_BUILD") == "1";
+	r_data = nullptr;
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	if (!storage || !storage->owns_mesh(p_mesh)) {
-		return nullptr;
+		return QueryStatus::FAILED;
 	}
 	Entry **found = entries.getptr(p_mesh);
 	Entry *entry = found ? *found : nullptr;
@@ -793,19 +886,186 @@ const LumenMeshCardsBuildData *LumenMeshCardsCache::get_or_build(RID p_mesh, Yut
 		entry->dependency.update_dependency(storage->mesh_get_dependency(p_mesh));
 		entries.insert(p_mesh, entry);
 	}
-	const uint64_t key = settings_hash(p_settings);
 	LocalVector<SurfaceMode> modes = get_surface_modes(p_mesh, p_bridge);
-	if (entry->dirty || key != entry->settings_key || !(modes.span() == entry->surface_modes.span())) {
-		entry->dirty = true;
-		if (!build_mesh_surfaces(p_mesh, modes, p_settings, entry->data)) {
-			return nullptr;
-		}
-		entry->surface_modes = std::move(modes);
-		entry->settings_key = key;
-		++entry->version;
-		entry->dirty = false;
+	const uint64_t settings_key = settings_hash(p_settings);
+	if (!entry->dirty && entry->has_data && entry->settings_key == settings_key && modes.span() == entry->surface_modes.span()) {
+		r_data = &entry->data;
+		return QueryStatus::READY;
 	}
-	return &entry->data;
+	MeshGeometryView view;
+	LocalVector<MeshGeometryView::Surface> fallback_surfaces;
+	LocalVector<LumenMeshTriangleInput> triangles;
+	const bool have_rt_geometry = p_rt_scene && p_rt_scene->get_mesh_geometry(p_mesh, view);
+	if (!have_rt_geometry) {
+		if (!extract_storage_triangles(p_mesh, modes, triangles, &fallback_surfaces)) {
+			entry->dirty = true;
+			entry->has_data = false;
+			return QueryStatus::FAILED;
+		}
+		view.surfaces = { fallback_surfaces.ptr(), fallback_surfaces.size() };
+	}
+	const LumenMeshCardsCacheKey key = mesh_cache_key(settings_key, modes, view.surfaces);
+	if (entry->has_data && entry->active_key == key) {
+		entry->surface_modes = std::move(modes);
+		entry->settings_key = settings_key;
+		entry->dirty = false;
+		r_data = &entry->data;
+		return QueryStatus::READY;
+	}
+	entry->has_data = false;
+	if (disk_cache.lookup(key, entry->data)) {
+		++wave_disk_hits;
+	} else {
+		const bool async = p_allow_async && !force_sync;
+		if (async && entry->pending_key == key) {
+			if (entry->in_flight) {
+				entry->dirty = false;
+				return QueryStatus::PENDING;
+			}
+			if (!entry->dirty && entry->build_failed) {
+				return QueryStatus::FAILED;
+			}
+		}
+		if (have_rt_geometry) {
+			extract_rt_triangles(view, modes, triangles);
+		}
+		if (async && !triangles.is_empty()) {
+			AsyncBuildTask *task = memnew(AsyncBuildTask);
+			task->owner = this;
+			task->mesh = p_mesh;
+			task->cache_key = key;
+			task->settings_key = settings_key;
+			task->settings = p_settings;
+			task->surface_modes = std::move(modes);
+			task->triangles = std::move(triangles);
+			task->generation = entry->request_generation = ++next_generation;
+			entry->in_flight = true;
+			entry->build_failed = false;
+			entry->pending_key = key;
+			entry->dirty = false;
+			if (wave_queued++ == 0) {
+				wave_start_usec = OS::get_singleton()->get_ticks_usec();
+				wave_worker_end_usec.store(wave_start_usec, std::memory_order_relaxed);
+			}
+			task->task_id = WorkerThreadPool::get_singleton()->add_native_task(&worker_build_task, task, false, "LumenMeshCardsBuild");
+			active_tasks.insert(task);
+			return QueryStatus::PENDING;
+		}
+		entry->data = LumenMeshCardsBuilder::build_from_triangles({ triangles.ptr(), triangles.size() }, p_settings);
+		const PackedByteArray bytes = LumenMeshCardsBuilder::serialize(entry->data);
+		if (bytes.is_empty()) {
+			entry->dirty = true;
+			return QueryStatus::FAILED;
+		}
+		disk_cache.stage(key, bytes);
+	}
+	if (entry->version) {
+		// A disk hit or synchronous rebuild also replaces cards for instances
+		// whose own material override did not change in the current delta.
+		synchronous_replacements.push_back(p_mesh);
+	}
+	entry->active_key = key;
+	entry->surface_modes = std::move(modes);
+	entry->settings_key = settings_key;
+	entry->dirty = false;
+	entry->in_flight = false;
+	entry->build_failed = false;
+	entry->has_data = true;
+	entry->request_generation = ++next_generation;
+	++entry->version;
+	r_data = &entry->data;
+	return QueryStatus::READY;
+}
+
+const LumenMeshCardsBuildData *LumenMeshCardsCache::get_or_build(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings, const YutrelRayTracingScene *p_rt_scene) {
+	const LumenMeshCardsBuildData *data = nullptr;
+	request_or_get(p_mesh, p_bridge, p_rt_scene, data, p_settings, false);
+	return data;
+}
+
+void LumenMeshCardsCache::worker_build_task(void *p_userdata) {
+	AsyncBuildTask *task = static_cast<AsyncBuildTask *>(p_userdata);
+	LumenMeshCardsCache *owner = task->owner;
+	if (!owner->shutting_down.load(std::memory_order_relaxed)) {
+		task->result = LumenMeshCardsBuilder::build_from_triangles({ task->triangles.ptr(), task->triangles.size() }, task->settings);
+		task->serialized = LumenMeshCardsBuilder::serialize(task->result);
+		task->success = !task->serialized.is_empty();
+		const uint64_t done_usec = OS::get_singleton()->get_ticks_usec();
+		uint64_t prev = owner->wave_worker_end_usec.load(std::memory_order_relaxed);
+		while (done_usec > prev && !owner->wave_worker_end_usec.compare_exchange_weak(prev, done_usec, std::memory_order_relaxed)) {
+		}
+	}
+	task->triangles.reset(); // clear() retains the backing allocation.
+	MutexLock lock(owner->completed_mutex);
+	owner->completed_tasks.push_back(task);
+}
+
+void LumenMeshCardsCache::poll_completed(LocalVector<RID> &r_completed_meshes) {
+	release_retired();
+	r_completed_meshes = std::move(synchronous_replacements);
+	synchronous_replacements.clear();
+	LocalVector<AsyncBuildTask *> completed;
+	{
+		MutexLock lock(completed_mutex);
+		completed = std::move(completed_tasks);
+		completed_tasks.clear();
+	}
+	for (AsyncBuildTask *task : completed) {
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(task->task_id);
+		active_tasks.erase(task);
+		if (task->success) {
+			disk_cache.stage(task->cache_key, task->serialized);
+			++wave_built;
+		}
+		Entry **found = entries.getptr(task->mesh);
+		if (found && (*found)->request_generation == task->generation) {
+			Entry *entry = *found;
+			entry->in_flight = false;
+			entry->build_failed = !task->success;
+			if (!entry->dirty && task->success) {
+				entry->data = std::move(task->result);
+				entry->has_data = true;
+				entry->active_key = task->cache_key;
+				entry->surface_modes = std::move(task->surface_modes);
+				entry->settings_key = task->settings_key;
+				++entry->version;
+			}
+			// Wake pending slots after invalidation or failure as well. They may
+			// need to retry the current key without another scene delta.
+			r_completed_meshes.push_back(task->mesh);
+		}
+		memdelete(task);
+	}
+	if (disk_cache.get_pending_write_count() >= 64 || (active_tasks.is_empty() && disk_cache.get_pending_write_count())) {
+		disk_cache.flush();
+	}
+}
+
+void LumenMeshCardsCache::finish_frame_telemetry() {
+	if (!wave_logged_start && wave_queued > 0) {
+		print_line(vformat("Lumen: Mesh Cards cache loaded %d from disk, building %d asynchronously...", wave_disk_hits, wave_queued));
+		wave_logged_start = true;
+	}
+	if (!active_tasks.is_empty()) {
+		return;
+	}
+	disk_cache.flush(); // Includes synchronous builds and repairs of a corrupt tail.
+	if (wave_logged_start) {
+		const uint64_t end_usec = wave_worker_end_usec.load(std::memory_order_relaxed);
+		const double elapsed_ms = end_usec > wave_start_usec ? (end_usec - wave_start_usec) / 1000.0 : 0.0;
+		print_line(vformat("Lumen: Mesh Cards build complete (%d built, %d cached, %.1f ms).", wave_built, wave_disk_hits, elapsed_ms));
+		wave_logged_start = false;
+		wave_queued = 0;
+		wave_built = 0;
+	} else if (wave_disk_hits) {
+		print_line(vformat("Lumen: Mesh Cards loaded %d from disk cache (%s).", wave_disk_hits, disk_cache.get_file_path()));
+	}
+	wave_disk_hits = 0;
+}
+
+bool LumenMeshCardsCache::is_ready(RID p_mesh) const {
+	Entry *const *entry = entries.getptr(p_mesh);
+	return entry && (*entry)->has_data && !(*entry)->dirty;
 }
 
 uint64_t LumenMeshCardsCache::get_version(RID p_mesh) const {
@@ -843,6 +1103,22 @@ void LumenMeshCardsCache::clear() {
 }
 
 LumenMeshCardsCache::~LumenMeshCardsCache() {
+	shutting_down.store(true, std::memory_order_relaxed);
+	for (AsyncBuildTask *task : active_tasks) {
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(task->task_id);
+	}
+	{
+		MutexLock lock(completed_mutex);
+		completed_tasks.clear();
+	}
+	for (AsyncBuildTask *task : active_tasks) {
+		if (task->success) {
+			disk_cache.stage(task->cache_key, task->serialized);
+		}
+		memdelete(task);
+	}
+	active_tasks.clear();
+	disk_cache.reset_for_shutdown();
 	clear();
 }
 
@@ -851,7 +1127,6 @@ namespace {
 // Little-endian LMC1. Scalar width identifies the build's coordinate precision.
 // Store individual components so compiler padding never becomes part of the format.
 constexpr uint32_t BINARY_MAGIC = 0x31434d4c;
-constexpr uint16_t BINARY_VERSION = 1;
 constexpr int HEADER_SIZE = 20 + 6 * sizeof(real_t);
 constexpr int CARD_SIZE = 1 + 15 * sizeof(real_t);
 constexpr int CHECKSUM_SIZE = sizeof(uint64_t);
@@ -1126,7 +1401,11 @@ bool LumenMeshCardsBuilder::run_self_tests(String &r_report) {
 	if (deserialize(bytes, restored) || !same_build(two_sided, restored)) {
 		return fail("Truncated card record or partially overwritten output");
 	}
-	r_report = backend + ", cube 6, doorway room " + itos(room.cards.size()) + ", plane 1/2, bounds fallback, binary round-trip and determinism";
+	String pack_report;
+	if (!LumenMeshCardsDiskCache::run_self_tests(pack_report)) {
+		return fail(pack_report);
+	}
+	r_report = backend + ", cube 6, doorway room " + itos(room.cards.size()) + ", plane 1/2, bounds fallback, binary round-trip and determinism, " + pack_report;
 	return true;
 }
 #endif

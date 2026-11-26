@@ -78,6 +78,12 @@ func image_hash() -> void:
 	screen.mesh = quad
 	screen.position.z = -2
 	camera.add_child(screen)
+	# Warm up asynchronous Mesh Cards on a cold cache, then reset Lumen temporal state so
+	# cold (disk) and warm (embedded) runs enter the deterministic 8-frame hash window in phase.
+	await snapshot(4)
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	await snapshot(1)
+	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
 	var image := await snapshot(8)
 	check(finite_hdr(image), "Hash frame has finite linear HDR pixels")
 	var left := Samples.mean(image, Vector2i(48, 72))
