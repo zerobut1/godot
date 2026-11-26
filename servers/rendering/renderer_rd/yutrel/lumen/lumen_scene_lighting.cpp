@@ -104,6 +104,20 @@ PriorityParams make_priority_params(const YutrelFrameData &p_frame, uint32_t p_p
 	return params;
 }
 
+struct CombineParams {
+	float error[3];
+	uint32_t frame;
+};
+
+CombineParams combine_params(const LumenSurfaceCache &p_cache, uint32_t p_frame_index) {
+	CombineParams params = { { 1.0f / 1024, 1.0f / 1024, 1.0f / 1024 }, p_frame_index };
+	if (p_cache.uses_packed_lighting()) {
+		params.error[0] = params.error[1] = 1.0f / 64;
+		params.error[2] = 1.0f / 32;
+	}
+	return params;
+}
+
 struct Dispatch {
 	uint32_t groups = 0;
 	RID args;
@@ -172,26 +186,24 @@ bool LumenSceneLighting::prepare_buffers(uint32_t p_tiles, uint32_t p_lights, ui
 			masks.ensure(light_tile_capacity * 64) && trace_count.ensure(4) && traces.ensure(trace_capacity * 4) && trace_args.ensure(12, true);
 }
 
-bool LumenSceneLighting::prepare_shaders(bool p_packed) {
+bool LumenSceneLighting::prepare_shaders(const LumenSurfaceCache &p_cache) {
 	RD *rd = RD::get_singleton();
 	const bool wave_max = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) &&
 			(rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & RD::SUBGROUP_ARITHMETIC_BIT);
-	const char *paths[PASS_COUNT] = {
+	const char *paths[BATCH_DIRECT] = {
 		"lumen/lumen_clear_update_context.slang", "lumen/lumen_update_histogram.slang", "lumen/lumen_select_update_bucket.slang",
 		"lumen/lumen_build_update_list.slang", "lumen/lumen_page_args.slang", "lumen/lumen_splice_tiles.slang",
 		"lumen/lumen_tile_args.slang", "lumen/lumen_tile_depth_ranges.slang",
 		wave_max ? "lumen/lumen_build_light_tiles.slang" : "lumen/lumen_build_light_tiles_shared.slang",
 		"lumen/lumen_light_tile_offsets.slang", "lumen/lumen_light_tile_args.slang", "lumen/lumen_compact_light_tiles.slang",
-		"lumen/lumen_shadow_mask.slang", "lumen/lumen_shadow_trace_args.slang", "lumen/lumen_shadow_hwrt.slang",
-		p_packed ? "lumen/lumen_batch_direct.slang" : "lumen/lumen_batch_direct_fp16.slang",
-		p_packed ? "lumen/lumen_combine_lighting.slang" : "lumen/lumen_combine_lighting_fp16.slang"
+		"lumen/lumen_shadow_mask.slang", "lumen/lumen_shadow_trace_args.slang", "lumen/lumen_shadow_hwrt.slang"
 	};
-	for (int i = 0; i < PASS_COUNT; ++i) {
+	for (int i = 0; i < BATCH_DIRECT; ++i) {
 		if (!shaders[i].prepare(paths[i])) {
 			return false;
 		}
 	}
-	return true;
+	return p_cache.prepare_lighting_shader(shaders[BATCH_DIRECT], "batch_direct") && p_cache.prepare_lighting_shader(shaders[COMBINE], "combine_lighting");
 }
 
 bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, LocalVector<uint32_t> &r_shadow_slots, uint32_t &r_shadowed) {
@@ -242,7 +254,7 @@ bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, L
 	return packed_lights.upload(lights, "Lumen Packed Lights") && influence_spheres.upload(spheres, "Lumen Light Influence Spheres");
 }
 
-bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenScene &p_scene, const LumenSurfaceCache &p_cache, bool p_indirect_history_valid) {
+bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenScene &p_scene, const LumenSurfaceCache &p_cache, bool p_radiosity_enabled, bool p_indirect_history_valid) {
 	const uint32_t pages = p_scene.page_count();
 	const uint32_t atlas_size = p_scene.get_atlas_size();
 	const float speed = CLAMP(p_inputs.environment.lumen.scene_lighting_update_speed, 0.5f, 16.0f);
@@ -255,7 +267,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	if (!direct.prepare(atlas_size, uint32_t(Math::round(LumenConstants::DIRECT_LIGHTING_UPDATE_FACTOR / speed)), pages) ||
 			!indirect.prepare(atlas_size, uint32_t(Math::round(LumenConstants::RADIOSITY_UPDATE_FACTOR / speed)), pages) ||
 			!gather_lights(p_inputs, shadow_slots, shadowed) || !prepare_buffers(MIN(direct.max_update_tiles, p_scene.get_mapped_tile_count()), num_lights, shadowed) ||
-			!prepare_shaders(p_cache.uses_packed_lighting())) {
+			!prepare_shaders(p_cache)) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -321,13 +333,8 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	bind_surface(SHADOW_HWRT, { buffer(8, trace_count.rid), buffer(9, traces.rid), buffer(10, compact_tiles.rid), buffer(11, masks.rid) });
 	bind_surface(BATCH_DIRECT, { buffer(8, card_count.rid), buffer(9, card_tiles.rid), buffer(10, offset_num_per_tile.rid), buffer(11, lights_per_tile.rid),
 			buffer(12, masks.rid), buffer(13, state), buffer(14, history), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, p_cache.get_direct_lighting()) });
-	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	bind(COMBINE, { buffer(0, card_count.rid), buffer(1, card_tiles.rid), buffer(2, page_buffer), RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, p_scene.get_uniform_buffer()),
-			texture(4, albedo), texture(5, emissive), texture(6, p_cache.get_direct_lighting()), texture(7, black_indirect),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_cache.get_final_lighting()) });
-
-	for (RID set : sets) {
-		ERR_FAIL_COND_V(set.is_null(), false);
+	for (int pass = 0; pass < COMBINE; ++pass) {
+		ERR_FAIL_COND_V(sets[pass].is_null(), false);
 	}
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[SHADOW_HWRT].shader.get_shader());
 	ERR_FAIL_COND_V(rt_set.is_null(), false);
@@ -356,7 +363,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 		rd->compute_list_end();
 	};
 	const PriorityParams priority = make_priority_params(p_inputs.frame, pages, p_scene.get_update_frame_index(), feedback.get_page_capacity(),
-			direct.max_update_tiles, indirect.max_update_tiles, p_indirect_history_valid);
+			direct.max_update_tiles, p_radiosity_enabled ? indirect.max_update_tiles : 0, p_indirect_history_valid);
 	const uint32_t page_groups = MAX(1u, (pages + 63) / 64);
 	dispatch(CLEAR_CONTEXT, 1);
 	dispatch(BUILD_HISTOGRAM, page_groups, &priority, sizeof(priority));
@@ -375,16 +382,28 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	}
 	dispatch(SHADOW_ARGS, 1);
 	dispatch(SHADOW_HWRT, { trace_args, 0 }, &p_inputs.environment.lumen.max_trace_distance, sizeof(float));
-	struct CombineParams {
-		float error[3];
-		uint32_t frame;
-	} combine = { { 1.0f / 1024, 1.0f / 1024, 1.0f / 1024 }, p_inputs.frame.frame_index };
-	if (p_cache.uses_packed_lighting()) {
-		combine.error[0] = combine.error[1] = 1.0f / 64;
-		combine.error[2] = 1.0f / 32;
-	}
+	const CombineParams combine = combine_params(p_cache, p_inputs.frame.frame_index);
 	dispatch(BATCH_DIRECT, { card_args, 1 }, combine.error, sizeof(combine.error));
-	dispatch(COMBINE, { card_args, 1 }, &combine, sizeof(combine));
+	return combine_lighting(card_count.rid, card_tiles.rid, card_args.rid, p_scene, p_cache,
+			p_radiosity_enabled ? p_cache.get_indirect_lighting() : black_indirect, p_inputs.frame.frame_index);
+}
+
+bool LumenSceneLighting::combine_lighting(RID p_card_count, RID p_card_tiles, RID p_card_args, const LumenScene &p_scene, const LumenSurfaceCache &p_cache, RID p_indirect_tex, uint32_t p_frame_index) {
+	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shaders[COMBINE].shader.get_shader(), 0,
+			buffer(0, p_card_count), buffer(1, p_card_tiles), buffer(2, p_scene.get_page_buffer()), RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, p_scene.get_uniform_buffer()),
+			texture(4, p_cache.get_atlas(LumenSurfaceCache::ALBEDO)), texture(5, p_cache.get_atlas(LumenSurfaceCache::EMISSIVE)),
+			texture(6, p_cache.get_direct_lighting()), texture(7, p_indirect_tex),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_cache.get_final_lighting()));
+	ERR_FAIL_COND_V(set.is_null(), false);
+	const CombineParams params = combine_params(p_cache, p_frame_index);
+	RD *rd = RD::get_singleton();
+	const auto list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, shaders[COMBINE].pipeline);
+	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_set_push_constant(list, &params, sizeof(params));
+	rd->compute_list_dispatch_indirect(list, p_card_args, sizeof(LumenDispatchIndirectArgs));
+	rd->compute_list_end();
 	return true;
 }
 

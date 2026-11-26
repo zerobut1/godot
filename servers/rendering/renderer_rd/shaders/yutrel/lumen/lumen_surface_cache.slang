@@ -109,7 +109,7 @@ public struct LumenSurfaceCacheResources
 	public Texture2D<float2> normal;
 	public Texture2D<float3> emissive;
 	public Texture2D<float> depth;
-	public Texture2D<float3> direct_lighting_atlas, final_lighting_atlas;
+	public Texture2D<float3> direct_lighting_atlas, final_lighting_atlas, indirect_lighting_atlas;
 	public SamplerState point_sampler;
 };
 
@@ -117,7 +117,7 @@ public struct LumenSurfaceCacheHit
 {
 	public bool valid_mesh, valid;
 	public float weight_sum;
-	public float3 albedo, normal, emissive, direct_lighting, final_lighting;
+	public float3 albedo, normal, emissive, direct_lighting, final_lighting, indirect_lighting;
 	public LumenCardSample winning_card;
 };
 
@@ -195,6 +195,7 @@ public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources c
 		result.normal += weight * decode_surface_cache_normal(card, normal);
 		result.emissive += weight * emission;
 		result.direct_lighting += weight * gather_lighting(cache.direct_lighting_atlas, cache.point_sampler, uv, w);
+		result.indirect_lighting += weight * gather_lighting(cache.indirect_lighting_atlas, cache.point_sampler, uv, w);
 		result.final_lighting += weight * gather_lighting(cache.final_lighting_atlas, cache.point_sampler, uv, w);
 		result.weight_sum += weight;
 		if (weight > best)
@@ -208,6 +209,7 @@ public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources c
 		result.albedo /= result.weight_sum;
 		result.emissive /= result.weight_sum;
 		result.direct_lighting /= result.weight_sum;
+		result.indirect_lighting /= result.weight_sum;
 		result.final_lighting /= result.weight_sum;
 		result.normal = normalize_or(result.normal, world_normal);
 		result.valid = true;

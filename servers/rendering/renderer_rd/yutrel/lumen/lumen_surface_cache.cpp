@@ -253,7 +253,8 @@ bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rec
 }
 
 void LumenSurfaceCache::free_lighting() {
-	for (RID *rid : { &direct_lighting, &final_lighting, &tile_history, &capture_direct, &capture_history }) {
+	for (RID *rid : { &direct_lighting, &indirect_lighting, &final_lighting, &tile_history, &radiosity_num_frames,
+			&capture_direct, &capture_indirect, &capture_history, &capture_radiosity_frames }) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
 			*rid = RID();
@@ -269,11 +270,12 @@ bool LumenSurfaceCache::create_lighting() {
 	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 	packed_lighting = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32, format.usage_bits);
 	format.format = packed_lighting ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
-	for (RID *rid : { &direct_lighting, &final_lighting }) {
+	for (RID *rid : { &direct_lighting, &indirect_lighting, &final_lighting }) {
 		*rid = rd->texture_create(format, {});
 		ERR_FAIL_COND_V(rid->is_null() || rd->texture_clear(*rid, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
 	}
 	rd->set_resource_name(direct_lighting, "Lumen Direct Lighting Atlas");
+	rd->set_resource_name(indirect_lighting, "Lumen Indirect Lighting Atlas");
 	rd->set_resource_name(final_lighting, "Lumen Final Lighting Atlas");
 	const uint32_t tiles = uint32_t(atlas_size) / LumenConstants::CARD_TILE_SIZE;
 	constexpr uint32_t history_stride = LumenConstants::CARD_TILE_SHADOW_DOWNSAMPLE_DWORDS * sizeof(uint32_t);
@@ -284,8 +286,50 @@ bool LumenSurfaceCache::create_lighting() {
 	format.width = format.height = CAPTURE_SIZE;
 	format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 	capture_direct = rd->texture_create(format, {});
+	capture_indirect = rd->texture_create(format, {});
 	capture_history = rd->storage_buffer_create((CAPTURE_SIZE / 8) * (CAPTURE_SIZE / 8) * 32);
-	return capture_direct.is_valid() && capture_history.is_valid();
+	format.width = format.height = tiles;
+	format.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+	r8_frames = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R8_UNORM, format.usage_bits);
+	format.format = r8_frames ? RD::DATA_FORMAT_R8_UNORM : RD::DATA_FORMAT_R16_SFLOAT;
+	radiosity_num_frames = rd->texture_create(format, {});
+	ERR_FAIL_COND_V(radiosity_num_frames.is_null() || rd->texture_clear(radiosity_num_frames, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
+	rd->set_resource_name(radiosity_num_frames, "Lumen Radiosity Frame Count");
+	format.width = format.height = CAPTURE_SIZE / LumenConstants::CARD_TILE_SIZE;
+	format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	capture_radiosity_frames = rd->texture_create(format, {});
+	ERR_FAIL_COND_V(capture_direct.is_null() || capture_indirect.is_null() || capture_history.is_null() || capture_radiosity_frames.is_null(), false);
+	++lighting_generation;
+	return true;
+}
+
+bool LumenSurfaceCache::prepare_lighting_shader(YutrelComputeShader &r_shader, const char *p_base, bool p_uses_frames) const {
+	String path = String("lumen/lumen_") + p_base;
+	if (!packed_lighting) {
+		path += "_fp16";
+	}
+	if (p_uses_frames && !r8_frames) {
+		path += "_r16f";
+	}
+	path += ".slang";
+	// load() also handles a format permutation change. Its old pipeline is
+	// destroyed by RD along with the old shader.
+	const RID previous = r_shader.shader.get_shader();
+	r_shader.shader.load(path);
+	if (previous != r_shader.shader.get_shader()) {
+		r_shader.pipeline = RID();
+	}
+	return r_shader.prepare(path.utf8().get_data());
+}
+
+bool LumenSurfaceCache::clear_indirect_history() const {
+	RD *rd = RD::get_singleton();
+	for (RID atlas : { indirect_lighting, radiosity_num_frames }) {
+		if (atlas.is_valid() && rd->texture_clear(atlas, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK) {
+			return false;
+		}
+	}
+	return true;
 }
 
 bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rects, const LumenScene &p_scene) {
@@ -302,7 +346,7 @@ bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rec
 		}
 	}
 	ERR_FAIL_COND_V(!resample_tile_buffer.upload(tiles, "Lumen Lighting Resample Tiles") ||
-			!history_resample.prepare(packed_lighting ? "lumen/lumen_resample_lighting.slang" : "lumen/lumen_resample_lighting_fp16.slang"), false);
+			!prepare_lighting_shader(history_resample, "resample_lighting", true), false);
 	RD *rd = RD::get_singleton();
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(history_resample.shader.get_shader(), 0,
@@ -315,7 +359,11 @@ bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rec
 			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, capture_direct),
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, capture_history),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, resample_tile_buffer.get_buffer()));
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, resample_tile_buffer.get_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, indirect_lighting),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, radiosity_num_frames),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 12, capture_indirect),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 13, capture_radiosity_frames));
 	ERR_FAIL_COND_V(set.is_null(), false);
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, history_resample.pipeline);
@@ -326,7 +374,7 @@ bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rec
 }
 
 bool LumenSurfaceCache::copy_lighting(const LocalVector<CardCopyRect> &p_rects, float p_boost) {
-	ERR_FAIL_COND_V(!lighting_copy.prepare(packed_lighting ? "lumen/lumen_copy_lighting.slang" : "lumen/lumen_copy_lighting_fp16.slang"), false);
+	ERR_FAIL_COND_V(!prepare_lighting_shader(lighting_copy, "copy_lighting", true), false);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(lighting_copy.shader.get_shader(), 0,
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
@@ -335,7 +383,11 @@ bool LumenSurfaceCache::copy_lighting(const LocalVector<CardCopyRect> &p_rects, 
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, capture_history),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, direct_lighting),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, final_lighting),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, tile_history));
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, tile_history),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, capture_indirect),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, capture_radiosity_frames),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, indirect_lighting),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, radiosity_num_frames));
 	ERR_FAIL_COND_V(set.is_null(), false);
 	struct Params {
 		uint32_t width;

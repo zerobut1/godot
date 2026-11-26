@@ -69,8 +69,10 @@ private:
 	};
 
 	Atlas physical, staging;
-	RID direct_lighting, final_lighting, tile_history;
-	RID capture_direct, capture_history;
+	RID direct_lighting, indirect_lighting, final_lighting, tile_history, radiosity_num_frames;
+	RID capture_direct, capture_indirect, capture_history, capture_radiosity_frames;
+	bool r8_frames = false;
+	uint64_t lighting_generation = 0;
 	bool packed_lighting = false;
 	YutrelComputeShader history_resample, lighting_copy;
 	bool create_lighting();
@@ -94,6 +96,11 @@ private:
 
 public:
 	~LumenSurfaceCache();
+	bool prepare_lighting_shader(YutrelComputeShader &r_shader, const char *p_base, bool p_uses_frames = false) const;
+	uint64_t get_lighting_generation() const { return lighting_generation; }
+	bool clear_indirect_history() const;
+	RID get_radiosity_num_frames() const { return radiosity_num_frames; }
+	RID get_indirect_lighting() const { return indirect_lighting; }
 	RID get_direct_lighting() const { return direct_lighting; }
 	RID get_final_lighting() const { return final_lighting; }
 	RID get_tile_shadow_history() const { return tile_history; }

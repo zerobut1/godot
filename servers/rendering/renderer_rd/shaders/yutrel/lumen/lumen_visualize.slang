@@ -51,6 +51,8 @@ import lumen_surface_cache;
 [[vk::binding(12, 0)]] Texture2D<float3> direct_lighting_atlas;
 [[vk::binding(17, 0)]] Texture2D<float3> final_lighting_atlas;
 
+[[vk::binding(18, 0)]] Texture2D<float3> indirect_lighting_atlas;
+
 [[vk::binding(13, 0)]] RWStructuredBuffer<uint> feedback_allocator;
 [[vk::binding(14, 0)]] RWStructuredBuffer<uint2> feedback_buffer;
 [[vk::binding(15, 0)]] RWStructuredBuffer<uint> card_page_last_used;
@@ -103,7 +105,7 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 	n = dot(n, direction) > 0 ? -n : n;
 	float3 pos = origin + direction * query.CommittedRayT();
 	LumenSurfaceCacheResources cache = { scene, meshes, cards, pages, page_table, instance_mapping,
-		albedo_atlas, normal_atlas, emissive_atlas, depth_atlas, direct_lighting_atlas, final_lighting_atlas, point_sampler };
+		albedo_atlas, normal_atlas, emissive_atlas, depth_atlas, direct_lighting_atlas, final_lighting_atlas, indirect_lighting_atlas, point_sampler };
 	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(cache, instance_id, pos, n, 0.10, params.hi_res != 0);
 	if (!hit.valid)
 		return hit.valid_mesh ? float3(1, 0, 1) : float3(1, 1, 0);
@@ -120,6 +122,8 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 		return display_radiance(hit.emissive);
 	if (mode == 27)
 		return display_radiance(hit.direct_lighting);
+	if (mode == 28)
+		return display_radiance(hit.indirect_lighting);
 	if (mode == 29)
 		return display_radiance(hit.final_lighting);
 	uint index = hit.winning_card.card_index;

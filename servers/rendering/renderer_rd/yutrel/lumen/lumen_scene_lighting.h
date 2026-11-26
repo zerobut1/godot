@@ -75,12 +75,13 @@ class LumenSceneLighting {
 	RID black_indirect;
 
 	bool prepare_buffers(uint32_t p_tiles, uint32_t p_lights, uint32_t p_shadowed);
-	bool prepare_shaders(bool p_packed);
+	bool prepare_shaders(const LumenSurfaceCache &p_cache);
 	bool gather_lights(const IndirectLightingInputs &p_inputs, LocalVector<uint32_t> &r_shadow_slots, uint32_t &r_shadowed);
 
 public:
 	const LumenCardUpdateContext &get_indirect_update_context() const { return indirect_update_context; }
-	bool render(const IndirectLightingInputs &p_inputs, LumenScene &p_scene, const LumenSurfaceCache &p_cache, bool p_indirect_history_valid = true);
+	bool combine_lighting(RID p_card_count, RID p_card_tiles, RID p_card_args, const LumenScene &p_scene, const LumenSurfaceCache &p_cache, RID p_indirect_tex, uint32_t p_frame_index);
+	bool render(const IndirectLightingInputs &p_inputs, LumenScene &p_scene, const LumenSurfaceCache &p_cache, bool p_radiosity_enabled, bool p_indirect_history_valid);
 	~LumenSceneLighting();
 };
 

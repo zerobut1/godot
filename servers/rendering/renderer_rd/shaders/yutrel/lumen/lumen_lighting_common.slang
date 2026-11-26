@@ -99,7 +99,7 @@ public float3 combine_final_lighting(float3 albedo, float3 emissive, float3 dire
 	return max(sanitize_finite((direct + indirect) * diffuse + emissive), 0.0);
 }
 
-public float3 quantize_for_float_render_target(float3 color, uint3 seed, float3 quantization_error)
+public uint3 rand3d_pcg16(uint3 seed)
 {
 	uint3 v = seed * 1664525u + 1013904223u;
 	v.x += v.y * v.z;
@@ -108,6 +108,15 @@ public float3 quantize_for_float_render_target(float3 color, uint3 seed, float3 
 	v.x += v.y * v.z;
 	v.y += v.z * v.x;
 	v.z += v.x * v.y;
-	float noise = float(v.x >> 16) * (1.0 / 65536.0);
+	return v >> 16u;
+}
+
+public float3 quantize_for_float_render_target(float3 color, float noise, float3 quantization_error)
+{
 	return color + asfloat(asuint(color * quantization_error) & 0xff800000u) * noise;
+}
+
+public float3 quantize_for_float_render_target(float3 color, uint3 seed, float3 quantization_error)
+{
+	return quantize_for_float_render_target(color, float(rand3d_pcg16(seed).x) / 65536.0, quantization_error);
 }

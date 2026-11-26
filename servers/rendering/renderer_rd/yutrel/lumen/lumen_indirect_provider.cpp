@@ -31,6 +31,7 @@
 #include "lumen_indirect_provider.h"
 
 #include "lumen_constants.h"
+#include "lumen_radiosity.h"
 #include "lumen_scene.h"
 #include "lumen_scene_lighting.h"
 #include "lumen_surface_cache.h"
@@ -78,8 +79,7 @@ static_assert(sizeof(CacheViewParams) == 68);
 static_assert(offsetof(CacheViewParams, mode) == 32);
 
 bool is_surface_cache_view(DebugViewMode p_mode) {
-	return (p_mode >= DebugViewMode::LUMEN_OVERVIEW && p_mode <= DebugViewMode::LUMEN_SURFACE_CACHE_DIRECT) ||
-			p_mode == DebugViewMode::LUMEN_SURFACE_CACHE_FINAL || p_mode == DebugViewMode::LUMEN_MESH_CARDS;
+	return p_mode >= DebugViewMode::LUMEN_OVERVIEW && p_mode <= DebugViewMode::LUMEN_MESH_CARDS;
 }
 
 struct VisualizeParams {
@@ -156,6 +156,7 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	LumenScene lumen_scene;
 	LumenSurfaceCache surface_cache;
 	LumenSceneLighting scene_lighting;
+	LumenRadiosity radiosity;
 	bool cache_ready = false;
 	YutrelShader cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
@@ -166,7 +167,7 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	WorldGIBindings inactive;
 
 	bool render_surface_cache_view(const IndirectLightingInputs &p_inputs) {
-		if (!cache_ready || !p_inputs.rt_ready || !YutrelRayTracingScene::is_supported(6)) {
+		if (!cache_ready || !p_inputs.rt_ready || !YutrelRayTracingScene::is_supported(7)) {
 			return false;
 		}
 		if (refresh_shader(cache_view_shader, "lumen/lumen_visualize.slang")) {
@@ -198,7 +199,8 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, feedback.get_feedback()),
 				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 15, feedback.get_last_used(false)),
 				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, feedback.get_last_used(true)),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, surface_cache.get_final_lighting()));
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, surface_cache.get_final_lighting()),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, surface_cache.get_indirect_lighting()));
 		const RID rt_set = p_inputs.rt_scene.get_uniform_set(shader);
 		ERR_FAIL_COND_V(set.is_null() || rt_set.is_null(), false);
 		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, 1, feedback.get_params(lumen_scene.get_update_frame_index()) };
@@ -269,20 +271,31 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	// The generic viewport debug shader always binds these two screen-space textures.
 	outputs.ao_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	outputs.rt_reflection_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
+	if (p_requirements.lighting && r_history.resources.is_null()) {
+		r_history.resources = acquire_indirect_resources<Resources>(shared_resources);
+	}
+	if (r_history.resources.is_null()) {
+		return outputs;
+	}
+	Resources &resources = *r_history.resources.ptr();
+	const bool radiosity_enabled = p_inputs.environment.lumen.radiosity_enabled && YutrelRayTracingScene::is_supported(8);
+	if (!radiosity_enabled && !resources.radiosity.disable(resources.surface_cache)) {
+		resources.cache_ready = false;
+		return outputs;
+	}
 	if (!p_requirements.lighting) {
 		return outputs;
 	}
-
-	if (r_history.resources.is_null()) {
-		r_history.resources = acquire_indirect_resources<Resources>(shared_resources);
-	}
-	Resources &resources = *r_history.resources.ptr();
 	resources.cache_ready = false;
 	if (p_inputs.rt_ready && p_inputs.material_bridge) {
 		resources.lumen_scene.update(p_inputs, resources.mesh_cards_cache);
 		resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
 		if (resources.cache_ready) {
-			resources.cache_ready = resources.scene_lighting.render(p_inputs, resources.lumen_scene, resources.surface_cache);
+			resources.cache_ready = (!radiosity_enabled || resources.radiosity.prepare(resources.surface_cache, resources.lumen_scene.get_atlas_size())) &&
+					resources.scene_lighting.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiosity_enabled, resources.radiosity.is_history_valid());
+			if (resources.cache_ready && radiosity_enabled) {
+				resources.cache_ready = resources.radiosity.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.scene_lighting);
+			}
 		} else {
 			resources.lumen_scene.invalidate_cache();
 		}
