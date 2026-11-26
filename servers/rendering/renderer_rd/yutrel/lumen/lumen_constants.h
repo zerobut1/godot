@@ -130,5 +130,15 @@ constexpr float REFLECTION_RC_MIN_ROUGHNESS = 0.2f;
 constexpr float REFLECTION_RC_MAX_ROUGHNESS = 0.35f;
 constexpr float REFLECTION_RC_MIN_DIST_M = 10.0f;
 constexpr float REFLECTION_RC_MAX_DIST_M = 50.0f;
+constexpr float REFLECTION_GGX_SAMPLING_BIAS = 0.1f;
+constexpr float REFLECTION_MAX_RAY_INTENSITY = 40.0f;
+constexpr float REFLECTION_RESOLVE_KERNEL_RADIUS = 8.0f;
+constexpr float REFLECTION_DENOISER_TONEMAP_RANGE = 10.0f;
+constexpr float REFLECTION_TEMPORAL_CLAMP_SCALE = 1.0f;
+constexpr float REFLECTION_HISTORY_DISTANCE_THRESHOLD = 0.03f;
+constexpr float REFLECTION_SPATIAL_KERNEL_RADIUS = 8.0f;
+constexpr float REFLECTION_SPATIAL_DEPTH_WEIGHT_SCALE = 10000.0f;
+constexpr float REFLECTION_SPATIAL_MAX_DISOCCLUSION_FRAMES = 2.0f;
+constexpr float REFLECTION_RC_ROUGHNESS_FADE_LENGTH = 0.05f;
 
 } // namespace RendererSceneRenderImplementation::LumenConstants

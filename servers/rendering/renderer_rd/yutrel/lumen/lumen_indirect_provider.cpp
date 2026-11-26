@@ -33,6 +33,7 @@
 #include "lumen_constants.h"
 #include "lumen_radiance_cache.h"
 #include "lumen_radiosity.h"
+#include "lumen_reflections.h"
 #include "lumen_scene.h"
 #include "lumen_scene_lighting.h"
 #include "lumen_screen_probe_gather.h"
@@ -67,12 +68,14 @@ struct LumenCompositeParams {
 	float reflection_fade_length;
 	uint32_t use_screen_probe_gather;
 	uint32_t use_short_range_ao;
+	uint32_t use_lumen_reflections;
 };
-static_assert(sizeof(LumenCompositeParams) == 36);
+static_assert(sizeof(LumenCompositeParams) == 40);
 static_assert(offsetof(LumenCompositeParams, prefilter_max_mip) == 12);
 static_assert(offsetof(LumenCompositeParams, reflection_fade_length) == 24);
 static_assert(offsetof(LumenCompositeParams, use_screen_probe_gather) == 28);
 static_assert(offsetof(LumenCompositeParams, use_short_range_ao) == 32);
+static_assert(offsetof(LumenCompositeParams, use_lumen_reflections) == 36);
 
 struct CacheViewParams {
 	Rect2i region;
@@ -256,10 +259,12 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	Ref<SharedResources> shared;
 	LumenScreenProbeGather screen_probe_gather;
 	LumenShortRangeAO short_range_ao;
+	LumenReflections reflections;
 
 	void disable_gather() {
 		screen_probe_gather.disable();
 		short_range_ao.disable();
+		reflections.disable();
 	}
 };
 
@@ -271,7 +276,7 @@ void LumenIndirectProvider::History::begin_frame(const IndirectLightingInputs &p
 
 void LumenIndirectProvider::History::clear() {
 	if (resources.is_valid()) {
-		resources->short_range_ao.disable();
+		resources->disable_gather();
 	}
 	resources.unref();
 }
@@ -316,6 +321,8 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	if (!p_requirements.lighting) {
 		if (p_inputs.reset) {
 			r_history.resources->disable_gather();
+		} else if (!p_inputs.environment.lumen.reflections_enabled || p_inputs.environment.lumen.reflection_max_roughness <= 0.0f) {
+			r_history.resources->reflections.disable();
 		}
 		return outputs;
 	}
@@ -353,6 +360,13 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		if (!gathered) {
 			r_history.resources->disable_gather();
 		}
+		LumenReflections &reflections = r_history.resources->reflections;
+		const auto &settings = p_inputs.environment.lumen;
+		if (!settings.reflections_enabled || settings.reflection_max_roughness <= 0.0f ||
+				!reflections.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache,
+						radiance_cache_enabled && resources.radiance_cache.is_history_valid(), !is_surface_cache_view(p_inputs.debug_view))) {
+			reflections.disable();
+		}
 	} else {
 		r_history.resources->disable_gather();
 		resources.radiance_cache.disable();
@@ -371,6 +385,8 @@ void LumenIndirectProvider::composite_opaque(const History &p_history, const Ind
 	SharedResources &resources = *p_history.resources->shared.ptr();
 	LumenScreenProbeGather &gather = p_history.resources->screen_probe_gather;
 	const bool use_spg = gather.has_indirect_lighting();
+	const LumenReflections &reflections = p_history.resources->reflections;
+	const bool use_refl = use_spg && reflections.is_ready();
 	const bool use_srao = use_spg && gather.should_apply_short_range_ao_in_composite();
 	if (!use_spg && !p_inputs.ibl_ready) {
 		return;
@@ -408,9 +424,10 @@ void LumenIndirectProvider::composite_opaque(const History &p_history, const Ind
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, sky_sh),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, use_spg ? gather.get_diffuse_indirect() : black),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, use_spg ? gather.get_rough_specular_indirect() : black),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, short_range_ao));
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, short_range_ao),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, use_refl ? reflections.get_specular_indirect() : black));
 	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
-	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length, use_spg, use_srao };
+	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length, use_spg, use_srao, use_refl };
 	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.lighting_framebuffer, resources.composite_pipeline, set, &params, sizeof(params));
 }
 
@@ -419,6 +436,9 @@ bool LumenIndirectProvider::render_debug_view(const History &p_history, const In
 		return false;
 	}
 	SharedResources &resources = *p_history.resources->shared.ptr();
+	if (p_inputs.debug_view == DebugViewMode::LUMEN_REFLECTIONS) {
+		return p_history.resources->reflections.render_debug_view(p_inputs);
+	}
 	if (p_inputs.debug_view == DebugViewMode::LUMEN_SCREEN_PROBES) {
 		return resources.cache_ready && p_history.resources->screen_probe_gather.render_debug_view(p_inputs);
 	}

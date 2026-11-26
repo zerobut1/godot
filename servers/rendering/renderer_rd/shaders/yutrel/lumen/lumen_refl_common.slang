@@ -1,0 +1,141 @@
+import common;
+import lumen_common;
+
+#ifndef LIGHTING_FORMAT
+#define LIGHTING_FORMAT "r11g11b10f"
+#endif
+#ifndef FRAMES_FORMAT
+#define FRAMES_FORMAT "r8"
+#endif
+struct LumenReflectionUniforms
+{
+	uint2 viewport_origin, viewport_size;
+	uint2 tile_grid_size;
+	uint state_frame_index, frame_index_mod8;
+	float max_roughness_to_trace, inv_roughness_fade_length, max_trace_distance, depth_thickness_scale;
+	float2 hzb_uv_factor, hzb_inv_uv_factor;
+	float2 hzb_base_texel_size;
+	uint rc_enabled, history_valid;
+	float3 sky_params;
+	float sky_prefilter_max_mip;
+	float3 quantization_error;
+	float one_over_tonemap_range;
+	float3 prev_camera_forward;
+	uint max_hwrt_groups_x;
+	uint write_feedback, screen_traces_enabled;
+	uint2 padding;
+};
+[[vk::binding(0)]] ConstantBuffer<LumenReflectionUniforms> rf;
+[[vk::binding(1)]] ConstantBuffer<FrameData> frame;
+[[vk::binding(2)]] Texture2D<float> scene_depth;
+[[vk::binding(3)]] Texture2D<float4> gbuffer_a;
+[[vk::binding(4)]] Texture2D<float4> gbuffer_b;
+[[vk::binding(5)]] StructuredBuffer<uint> tile_list;
+// Word 0 counts compacted rays. Word 1 retains the unpadded active tile count.
+[[vk::binding(6)]] RWStructuredBuffer<uint> compact_count;
+[[vk::binding(7)]] Texture2D<float4> gbuffer_c;
+
+uint pack_coord(uint2 p) { return (p.y << 16) | p.x; }
+uint2 unpack_coord(uint p) { return uint2(p & 65535u, p >> 16); }
+uint linear_group(uint3 group) { return group.y * rf.max_hwrt_groups_x + group.x; }
+uint2 tile_origin(uint3 group, bool active = true)
+{
+	uint index = linear_group(group);
+	uint count = compact_count[1];
+	if (!active)
+		count = rf.tile_grid_size.x * rf.tile_grid_size.y - count;
+	if (index >= count)
+		return rf.viewport_size + 8u;
+	return unpack_coord(tile_list[index]) * REFLECTION_TILE_SIZE;
+}
+float encode_ray_distance(float dist, bool hit)
+{
+	return asfloat(asuint(max(dist, 0.0)) | (hit ? 0x80000000u : 0u));
+}
+float decode_ray_distance(float value, out bool hit)
+{
+	hit = (asuint(value) & 0x80000000u) != 0;
+	return abs(value);
+}
+uint pack_ray_trace_distance(float dist, bool use_rc)
+{
+	return (f32tof16(min(dist, 65504.0)) & 0x7fffu) | (use_rc ? 0x8000u : 0u);
+}
+float unpack_ray_trace_distance(uint value, out bool use_rc)
+{
+	use_rc = (value & 0x8000u) != 0;
+	return f16tof32(value & 0x7fffu);
+}
+float2 pixel_uv(int2 px) { return (float2(px) + 0.5) / float2(rf.viewport_size); }
+float3 world_from_uv(float2 uv, float z)
+{
+	return reconstruct_world_position(rf.viewport_origin + uv * rf.viewport_size, z, frame);
+}
+float3 world_at(int2 px) { return world_from_uv(pixel_uv(px), scene_depth[px + rf.viewport_origin]); }
+float3 normal_at(int2 px)
+{
+	return normalize_or(gbuffer_b[px + rf.viewport_origin].xyz * 2.0 - 1.0, float3(0, 1, 0));
+}
+float view_depth(float3 world) { return dot(frame.camera_position.xyz - world, frame.camera_forward.xyz); }
+float3 view_dir(float3 world)
+{
+	return frame.camera_forward.w != 0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - world, frame.camera_forward.xyz);
+}
+float2 previous_uv(float2 uv, float3 motion) { return uv + motion.xy + frame.prev_jitter_uv - frame.jitter_uv; }
+bool reflective(uint2 px)
+{
+	uint2 pos = rf.viewport_origin + px;
+	return scene_depth[pos] > 0 && gbuffer_a[pos].a != 0 &&
+			lumen_combine_reflections_alpha(gbuffer_c[pos].r, rf.max_roughness_to_trace, rcp(rf.inv_roughness_fade_length)) > 0;
+}
+static const float3 INVALID_LIGHTING = float3(65024.0, 65024.0, 64512.0);
+bool is_lighting_valid(float3 color) { return all(color < 64000.0); }
+float luma(float3 color) { return dot(color, float3(0.2126, 0.7152, 0.0722)); }
+float3 rgb_to_denoiser_space(float3 c) { return c / (1.0 + luma(c) * rf.one_over_tonemap_range); }
+float3 denoiser_space_to_rgb(float3 c) { return max(c, 0.0) / max(1.0 - luma(c) * rf.one_over_tonemap_range, 1e-5); }
+float3 rgb_to_ycocg(float3 c) { return float3(dot(c, float3(0.25, 0.5, 0.25)), (c.r - c.b) * 0.5, (2*c.g - c.r - c.b) * 0.25); }
+float3 ycocg_to_rgb(float3 c) { return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+float get_specular_lobe_half_angle(float r) { return atan(3.0 * r * r); }
+float get_specular_dominant_dir_factor(float r) { float s = saturate(1.0 - r); return s * (sqrt(s) + r); }
+float get_max_frames_accumulated(float frames, float r) { return lerp(2.0, frames, saturate(r / 0.05)); }
+float pack_num_frames(float x) { return x / 32.0; }
+float unpack_num_frames(float x) { return x * 32.0; }
+float2 hammersley16(uint i, uint count, uint2 seed)
+{
+	return float2(frac(float(i) / count + seed.x / 65536.0), ((reversebits(i) >> 16) ^ seed.y) / 65536.0);
+}
+float2 uniform_sample_disk_concentric(float2 e)
+{
+	float2 p = 2.0 * e - 1.0;
+	if (all(p == 0))
+		return 0;
+	bool horizontal = abs(p.x) > abs(p.y);
+	float r = horizontal ? p.x : p.y;
+	float theta = horizontal ? 0.78539816 * p.y / r : 1.57079633 - 0.78539816 * p.x / r;
+	return r * float2(cos(theta), sin(theta));
+}
+float d_ggx(float a2, float NoH)
+{
+	float h2 = min(NoH * NoH, 1.0);
+	float d = (1.0 - h2) + a2 * h2;
+	return a2 / max(3.14159265 * d * d, 1e-35);
+}
+float4 importance_sample_visible_ggx_pdf(float2 e, float alpha, float3 tangent_v)
+{
+	float NoV = max(tangent_v.z, 0.0);
+	float3 stretched = normalize_or(float3(alpha * tangent_v.xy, NoV), float3(0, 0, 1));
+	float z = lerp(1.0, -stretched.z, e.y);
+	float phi = 6.2831853 * e.x;
+	float3 cap = float3(sqrt(saturate(1.0 - z*z)) * float2(cos(phi), sin(phi)), z);
+	float3 h = cap + stretched;
+	h = normalize_or(float3(alpha * h.xy, max(0.0, h.z)), float3(0, 0, 1));
+	float a2 = alpha * alpha;
+	// Visible-normal PDF after the reflection Jacobian, with NoV cancelled.
+	float pdf = d_ggx(a2, h.z) / (2.0 * (NoV + sqrt(a2 + (1.0 - a2) * NoV * NoV)));
+	return float4(h, pdf);
+}
+float3 clamp_ray_intensity(float3 radiance)
+{
+	radiance = max(sanitize_finite(radiance), 0.0);
+	return radiance * (REFLECTION_MAX_RAY_INTENSITY / max(REFLECTION_MAX_RAY_INTENSITY, max(radiance.x, max(radiance.y, radiance.z))));
+}

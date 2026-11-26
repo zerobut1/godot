@@ -48,6 +48,8 @@ import lumen_common;
 [[vk::binding(11, 0)]] Texture2D<float4> rough_specular_indirect;
 [[vk::binding(12, 0)]] Texture2D<uint> short_range_ao;
 
+[[vk::binding(13, 0)]] Texture2D<float4> lumen_reflections;
+
 struct LumenCompositeParams
 {
 	YutrelSkyParams sky;
@@ -58,6 +60,7 @@ struct LumenCompositeParams
 	float reflection_fade_length;
 	uint use_screen_probe_gather;
 	uint use_short_range_ao;
+	uint use_lumen_reflections;
 };
 [[vk::push_constant]] ConstantBuffer<LumenCompositeParams> params;
 
@@ -94,7 +97,16 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 		}
 		float3 diffuse = diffuse_indirect.Load(local_px).rgb * p.diffuse * saturate(1.0 - response) * diffuse_occlusion;
 		float material_specular_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + surface.material_ao);
-		float3 specular = rough_specular_indirect.Load(local_px).rgb * response * (material_specular_ao * specular_occlusion);
+		float3 rough_specular = rough_specular_indirect.Load(local_px).rgb * specular_occlusion;
+		float3 specular_lighting = rough_specular;
+		if (params.use_lumen_reflections != 0)
+		{
+			float fade_alpha = lumen_combine_reflections_alpha(surface.roughness, params.reflection_max_roughness, params.reflection_fade_length);
+			specular_lighting = rough_specular * (1.0 - fade_alpha);
+			if (fade_alpha > 0.0)
+				specular_lighting += lumen_reflections.Load(local_px).rgb * fade_alpha;
+		}
+		float3 specular = specular_lighting * response * material_specular_ao;
 		float3 color = (diffuse + specular) * params.indirect_intensity;
 		return float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
 	}

@@ -29,9 +29,10 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 	bool moving = false;
 	if (hit)
 	{
-		float3 motion = velocity.Load(int3(sp.viewport_origin + pixel_from_uv(result.uvz.xy), 0)).xyz;
+		int3 hit_px = int3(sp.viewport_origin + pixel_from_uv(result.uvz.xy), 0);
+		float3 motion = velocity.Load(hit_px).xyz;
 		float2 prev_uv = previous_uv(result.uvz.xy, motion);
-		float prev_z = result.uvz.z + motion.z;
+		float prev_z = scene_depth.Load(hit_px) + motion.z;
 		float noise = interleaved_gradient_noise(tid.xy + 0.5, sp.frame_index_mod8);
 		float vignette = min(compute_hit_vignette_from_screen_pos(result.uvz.xy * 2-1), compute_hit_vignette_from_screen_pos(prev_uv * 2-1));
 		hit = vignette >= noise && all(prev_uv >= 0) && all(prev_uv <= 1);

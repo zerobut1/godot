@@ -127,6 +127,16 @@ public static const float REFLECTION_RC_MIN_ROUGHNESS = 0.2f;
 public static const float REFLECTION_RC_MAX_ROUGHNESS = 0.35f;
 public static const float REFLECTION_RC_MIN_DIST_M = 10.0f;
 public static const float REFLECTION_RC_MAX_DIST_M = 50.0f;
+public static const float REFLECTION_GGX_SAMPLING_BIAS = 0.1f;
+public static const float REFLECTION_MAX_RAY_INTENSITY = 40.0f;
+public static const float REFLECTION_RESOLVE_KERNEL_RADIUS = 8.0f;
+public static const float REFLECTION_DENOISER_TONEMAP_RANGE = 10.0f;
+public static const float REFLECTION_TEMPORAL_CLAMP_SCALE = 1.0f;
+public static const float REFLECTION_HISTORY_DISTANCE_THRESHOLD = 0.03f;
+public static const float REFLECTION_SPATIAL_KERNEL_RADIUS = 8.0f;
+public static const float REFLECTION_SPATIAL_DEPTH_WEIGHT_SCALE = 10000.0f;
+public static const float REFLECTION_SPATIAL_MAX_DISOCCLUSION_FRAMES = 2.0f;
+public static const float REFLECTION_RC_ROUGHNESS_FADE_LENGTH = 0.05f;
 
 public uint3 rand3d_pcg16(uint3 seed)
 {
@@ -286,7 +296,7 @@ public struct LumenSurfaceCacheFeedback
 
 public float lumen_combine_reflections_alpha(float roughness, float max_roughness, float fade_length)
 {
-	return saturate((max_roughness - roughness) / clamp(fade_length, 0.001, 1.0));
+	return saturate((max_roughness - roughness) / max(fade_length, 1e-4));
 }
 
 public float lumen_rough_reflections_diffuse_lerp(float roughness)
