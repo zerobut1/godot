@@ -10,4 +10,13 @@ if env.dev_build or env.editor_build:
 
 env_yutrel.add_source_files(env.servers_sources, "*.cpp")
 env_yutrel.add_source_files(env.servers_sources, "passes/*.cpp")
-env_yutrel.add_source_files(env.servers_sources, "lumen/*.cpp")
+
+env_lumen = env_yutrel.Clone()
+if env.get("module_raycast_enabled", False) and env.get("builtin_embree", False) and "raycast" in env.module_list:
+    # The raycast module already links Embree into the engine.
+    env_lumen.Prepend(CPPPATH=["#thirdparty/embree/include"])
+    env_lumen.Append(CPPDEFINES=["YUTREL_LUMEN_USE_EMBREE"])
+    if env.msvc:
+        env_lumen.Append(CCFLAGS=["/wd4324"])  # Embree's aligned ray structures.
+
+env_lumen.add_source_files(env.servers_sources, "lumen/*.cpp")

@@ -37,6 +37,15 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 
+#ifdef DEV_ENABLED
+#include "lumen_mesh_cards_builder.h"
+
+#include "core/os/os.h"
+#include "core/string/print_string.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#endif
+
 namespace RendererSceneRenderImplementation {
 
 namespace {
@@ -72,6 +81,57 @@ static_assert(sizeof(VisualizeParams) == 68);
 static_assert(offsetof(VisualizeParams, mode) == 32);
 static_assert(offsetof(VisualizeParams, sky) == 48);
 static_assert(offsetof(VisualizeParams, reflection_fade_length) == 64);
+
+#ifdef DEV_ENABLED
+bool check_live_mesh_cache(const IndirectLightingInputs &p_inputs, String &r_report) {
+	LumenMeshCardsCache cache;
+	uint32_t empty_meshes = 0;
+	constexpr uint32_t surface_mask = 2; // MASK_SURFACE in yutrel_rt_scene.cpp.
+	for (const auto &instance : p_inputs.rt_scene.get_snapshot().instances) {
+		if (!instance.active || !(instance.ray_mask & surface_mask) || cache.get_version(instance.mesh_rid)) {
+			continue;
+		}
+		const RID mesh = instance.mesh_rid;
+		const auto *data = cache.get_or_build(mesh, *p_inputs.material_bridge);
+		if (!data || cache.get_version(mesh) != 1 || LumenMeshCardsBuilder::serialize(*data).is_empty() ||
+				cache.get_or_build(mesh, *p_inputs.material_bridge) != data || cache.get_version(mesh) != 1) {
+			r_report = "Live mesh cache build or reuse failed for RID " + itos(mesh.get_id());
+			return false;
+		}
+		// The snapshot includes instance overrides. Cards use the mesh's own materials.
+		if (data->cards.is_empty()) {
+			++empty_meshes;
+		}
+	}
+	r_report += ", live meshes " + itos(cache.get_cached_count()) + " (" + itos(empty_meshes) + " without eligible triangles)";
+	return true;
+}
+
+void run_l1_self_tests(const IndirectLightingInputs &p_inputs, bool &r_pending) {
+	static String report;
+	const bool live_scene_ready = p_inputs.material_bridge && p_inputs.rt_ready && p_inputs.render_data.instances &&
+			p_inputs.render_data.instances->size() && p_inputs.rt_scene.get_snapshot().active_instance_count;
+	if (report.is_empty()) {
+		if (!LumenMeshCardsBuilder::run_self_tests(report)) {
+			ERR_PRINT("L1 SELF TEST FAIL: " + report);
+			r_pending = false;
+			return;
+		}
+		if (!live_scene_ready) {
+			print_line("L1 SELF TEST PASS: " + report + " (CPU fixtures)");
+		}
+	}
+	// The editor can prepare an empty viewport before the first live scene.
+	if (live_scene_ready) {
+		if (check_live_mesh_cache(p_inputs, report)) {
+			print_line("L1 SELF TEST PASS: " + report);
+		} else {
+			ERR_PRINT("L1 SELF TEST FAIL: " + report);
+		}
+		r_pending = false;
+	}
+}
+#endif
 
 } // namespace
 
@@ -134,6 +194,12 @@ LumenIndirectProvider::Requirements LumenIndirectProvider::get_requirements(cons
 }
 
 IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_history, const IndirectLightingInputs &p_inputs, const Requirements &p_requirements) {
+#ifdef DEV_ENABLED
+	static bool self_tests_pending = OS::get_singleton()->get_environment("YUTREL_LUMEN_L1_SELF_TEST") == "1";
+	if (unlikely(self_tests_pending)) {
+		run_l1_self_tests(p_inputs, self_tests_pending);
+	}
+#endif
 	IndirectLightingOutputs outputs;
 	// The generic viewport debug shader always binds these two screen-space textures.
 	outputs.ao_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);

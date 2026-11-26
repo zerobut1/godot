@@ -44,6 +44,7 @@ class RenderDataRD;
 namespace RendererSceneRenderImplementation {
 
 class IBLPass;
+class YutrelMaterialBridge;
 struct YutrelLightSnapshot;
 class YutrelRayTracingScene;
 
@@ -75,6 +76,7 @@ struct IndirectLightingInputs {
 	const YutrelSkyParams &sky_params;
 	YutrelRayTracingScene &rt_scene;
 	bool reset;
+	YutrelMaterialBridge *material_bridge = nullptr;
 
 	YutrelFrameHistoryView frame_history = {};
 	HZBPass::View hzb = {};

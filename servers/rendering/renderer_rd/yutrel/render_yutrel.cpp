@@ -488,7 +488,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	};
 	IndirectLightingInputs indirect_inputs = {
 		*p_render_data, targets, frame_buffer, frame, environment, settings.debug_view,
-		light_snapshot, ibl_pass, sky_params, rt_scene, reset,
+		light_snapshot, ibl_pass, sky_params, rt_scene, reset, &material_bridge,
 	};
 	if (use_lumen) {
 		custom->indirect_history.clear();
