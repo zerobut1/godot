@@ -31,6 +31,7 @@
 #include "yutrel_rt_scene.h"
 
 #include "core/io/marshalls.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
@@ -59,6 +60,8 @@ RID YutrelRayTracingScene::get_scenario(const RenderDataRD &p_data) {
 
 namespace {
 
+constexpr uint32_t SCENE_LAYER_MASK = (1u << 20) - 1;
+
 // Shared with rt_scene.slang. Mixed meshes additionally filter individual candidates.
 enum RayMask : uint32_t {
 	MASK_SHADOW = 1,
@@ -80,7 +83,7 @@ LocalVector<SceneInstance> collect_instances(const RenderDataRD &p_data, RID p_s
 	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(p_scenario);
 	if (scenario) {
 		using InstanceData = RendererSceneCull::InstanceData;
-		const uint32_t layers = p_data.scene_data->camera_visible_layers & ((1u << 20) - 1);
+		const uint32_t layers = p_data.scene_data->camera_visible_layers & SCENE_LAYER_MASK;
 		for (uint32_t i = 0; i < scenario->instance_data.size(); i++) {
 			const InstanceData &data = scenario->instance_data[i];
 			if ((data.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH || !(data.layer_mask & layers) || !data.instance->visible) {
@@ -174,15 +177,21 @@ struct YutrelRayTracingScene::MeshEntry {
 	uint32_t arena_vertex = 0;
 	uint32_t arena_index = 0;
 	RID vertex_buffer, index_buffer, blas;
+	YutrelRayTracingScene *owner = nullptr;
 	DependencyTracker dependency;
 	bool dirty = false;
 
-	bool build(RID p_mesh) {
+	bool build(RID p_mesh, YutrelRayTracingScene *p_owner) {
 		auto *storage = RendererRD::MeshStorage::get_singleton();
+		owner = p_owner;
 		dependency.userdata = this;
 		dependency.changed_callback = [](Dependency::DependencyChangedNotification p_change, DependencyTracker *p_tracker) {
 			if (p_change == Dependency::DEPENDENCY_CHANGED_MESH) {
-				static_cast<MeshEntry *>(p_tracker->userdata)->dirty = true;
+				MeshEntry *entry = static_cast<MeshEntry *>(p_tracker->userdata);
+				entry->dirty = true;
+				if (entry->owner) {
+					entry->owner->scene_invalidated = true;
+				}
 			}
 		};
 		dependency.update_dependency(storage->mesh_get_dependency(p_mesh));
@@ -337,12 +346,29 @@ struct YutrelRayTracingScene::InstanceUpdate {
 
 	bool assign_slots(const YutrelRayTracingScene &p_scene) {
 		const auto &previous = p_scene.snapshot.instances;
+		if (delta.full_reset) {
+			slot_count = 0;
+			remaining_free = 0;
+			const uint32_t next_gen = p_scene.reset_generation + 1;
+			for (YutrelSceneInstanceSnapshot &item : active) {
+				ERR_FAIL_COND_V_MSG(slot_count >= (1u << 24), false, "Yutrel RT exceeded the Vulkan 24-bit instance index limit.");
+				item.slot_id = slot_count++;
+				item.generation = next_gen;
+				delta.added_slots.push_back(item.slot_id);
+			}
+			for (const YutrelSceneInstanceSnapshot &old : previous) {
+				if (old.active) {
+					delta.removed_slots.push_back(old.slot_id);
+				}
+			}
+			return true;
+		}
 		slot_count = previous.size();
 		remaining_free = p_scene.free_slots.size();
 		LocalVector<bool> retained;
 		retained.resize_initialized(slot_count);
 		for (YutrelSceneInstanceSnapshot &item : active) {
-			const uint32_t *slot = delta.full_reset ? nullptr : p_scene.geometry_to_slot.getptr(item.geometry);
+			const uint32_t *slot = p_scene.geometry_to_slot.getptr(item.geometry);
 			if (slot) {
 				const YutrelSceneInstanceSnapshot &old = previous[*slot];
 				retained[*slot] = true;
@@ -379,13 +405,20 @@ struct YutrelRayTracingScene::InstanceUpdate {
 
 	void publish(YutrelRayTracingScene &r_scene, uint64_t p_hash) {
 		YutrelSceneSnapshot &out = r_scene.snapshot;
-		r_scene.free_slots.resize(remaining_free);
-		for (uint32_t slot : delta.removed_slots) {
-			YutrelSceneInstanceSnapshot &old = out.instances[slot];
-			r_scene.geometry_to_slot.erase(old.geometry);
-			old.active = false;
-			old.geometry = nullptr;
-			r_scene.free_slots.push_back(slot);
+		if (delta.full_reset) {
+			++r_scene.reset_generation;
+			r_scene.free_slots.clear();
+			r_scene.geometry_to_slot.clear();
+			out.instances.clear();
+		} else {
+			r_scene.free_slots.resize(remaining_free);
+			for (uint32_t slot : delta.removed_slots) {
+				YutrelSceneInstanceSnapshot &old = out.instances[slot];
+				r_scene.geometry_to_slot.erase(old.geometry);
+				old.active = false;
+				old.geometry = nullptr;
+				r_scene.free_slots.push_back(slot);
+			}
 		}
 		out.instances.resize(slot_count);
 		for (const YutrelSceneInstanceSnapshot &item : active) {
@@ -403,6 +436,7 @@ struct YutrelRayTracingScene::InstanceUpdate {
 };
 
 void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry) {
+	scene_invalidated = true;
 	if (const uint32_t *slot = geometry_to_slot.getptr(p_geometry)) {
 		// The last TLAS still contains this slot. Retire it on update even if the allocator reuses the address.
 		snapshot.instances[*slot].geometry = nullptr;
@@ -411,6 +445,7 @@ void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBa
 }
 
 void YutrelRayTracingScene::_free_mesh(RID p_mesh) {
+	scene_invalidated = true;
 	MeshEntry *mesh = meshes[p_mesh];
 	if (arena_blas.has(mesh->blas)) {
 		tables_valid = false;
@@ -421,6 +456,14 @@ void YutrelRayTracingScene::_free_mesh(RID p_mesh) {
 }
 
 bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge) {
+	const uint64_t current_frame = RendererCompositor::get_singleton()->get_frame_number();
+	const RID scenario = get_scenario(p_data);
+	const uint32_t layer_mask = p_data.scene_data->camera_visible_layers & SCENE_LAYER_MASK;
+	if (tables_valid && !scene_invalidated && scenario.is_valid() && scenario == last_scenario &&
+			layer_mask == last_layer_mask && last_update_frame == current_frame) {
+		return true;
+	}
+
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	Vector<RID> stale;
 	for (const KeyValue<RID, MeshEntry *> &entry : meshes) {
@@ -436,10 +479,8 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 	LocalVector<RD::AccelerationStructureInstance> builds;
 	LocalVector<YutrelRTInstance> records;
 	LocalVector<YutrelRTSurface> surface_records;
-	const RID scenario = get_scenario(p_data);
-	const uint32_t layer_mask = p_data.scene_data->camera_visible_layers;
 	InstanceUpdate frame;
-	frame.delta.full_reset = scenario != last_scenario || layer_mask != last_layer_mask;
+	frame.delta.full_reset = scenario != last_scenario;
 	HashSet<RID> used;
 	RTMaterials frame_materials(p_bridge.get_white_texture());
 
@@ -457,7 +498,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		const auto &data = *instance.data;
 		const RID rid = data.base;
 		const real_t det = instance.transform.basis.determinant();
-		if (!(instance.layer_mask & layer_mask & ((1u << 20) - 1)) || data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid() ||
+		if (!(instance.layer_mask & layer_mask) || data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid() ||
 				!Math::is_finite(det) || det == 0 || storage->mesh_get_blend_shape_count(rid)) {
 			continue;
 		}
@@ -475,7 +516,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 				continue;
 			}
 			MeshEntry *entry = memnew(MeshEntry);
-			if (!entry->build(rid)) {
+			if (!entry->build(rid, this)) {
 				memdelete(entry);
 				return false;
 			}
@@ -583,6 +624,10 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 	}
 	if (tables_valid && hash == snapshot.scene_hash && !frame.delta.has_changes()) {
 		snapshot.delta.clear_events();
+		last_scenario = scenario;
+		last_layer_mask = layer_mask;
+		last_update_frame = current_frame;
+		scene_invalidated = false;
 		return true;
 	}
 
@@ -628,6 +673,8 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 	frame.publish(*this, hash);
 	last_scenario = scenario;
 	last_layer_mask = layer_mask;
+	last_update_frame = current_frame;
+	scene_invalidated = false;
 	tables_valid = true;
 	return true;
 }

@@ -160,12 +160,22 @@ class LumenScene {
 		uint64_t transform_hash = 0;
 	};
 
+	struct ActiveView {
+		uint64_t view_id = 0;
+		RID scenario;
+		Vector3 origin;
+		float max_trace_distance = 0.0f;
+		bool ortho = false;
+		uint64_t last_seen_frame = 0;
+	};
+
 	LocalVector<MeshCards> meshes;
 	HashSet<uint32_t> pending_card_slots;
 	LocalVector<uint32_t> scene_instance_to_mesh_cards;
 	SpanPool card_spans, page_spans;
 	LocalVector<LumenCard> cards;
 	LocalVector<LumenVirtualPage> pages;
+	LocalVector<ActiveView> active_views;
 	LumenSurfaceCacheAllocator allocator;
 	LumenBinaryHeap unlocked_allocation_heap, last_captured_page_heap, pages_to_recapture_heap;
 	std::unique_ptr<LumenSurfaceCacheFeedback> feedback;
@@ -198,7 +208,7 @@ class LumenScene {
 	LumenSurfaceMipMap &allocate_mip(uint32_t p_card, int p_level, bool p_lock);
 	void unmap_page(uint32_t p_index);
 	bool evict_oldest_allocation(uint32_t p_age);
-	void update_surface_cache_feedback(const Vector3 &p_camera, Requests &r_requests);
+	void update_surface_cache_feedback(Requests &r_requests);
 	void process_requests(Requests &r_requests);
 	const SharingEntry *find_matching_card_for_copy(LumenCardSharingId p_id, int p_level) const;
 	void remove_card_sharing(LumenCard &r_card);
@@ -231,7 +241,9 @@ public:
 #endif
 	LumenScene();
 	~LumenScene();
-	void update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache);
+	bool register_view(uint64_t p_view_id, RID p_scenario, const IndirectLightingInputs &p_inputs, uint64_t p_frame);
+	void unregister_view(uint64_t p_view_id);
+	void update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache, uint64_t p_view_id = 0);
 	bool upload();
 	int get_atlas_size() const { return atlas_size; }
 	const LocalVector<CardPageRenderData> &get_captures() const { return card_pages_to_render; }

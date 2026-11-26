@@ -33,6 +33,7 @@
 #include "lumen_types.h"
 
 #include "core/object/callable_mp.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 namespace RendererSceneRenderImplementation {
@@ -60,7 +61,7 @@ uint32_t reverse_morton_2(uint32_t p_address) {
 } // namespace
 
 Point2i LumenSurfaceCacheFeedback::get_tile_jitter() const {
-	uint32_t address = frame_index % 256;
+	uint32_t address = jitter_index % 256;
 	address = ((address & 0x55) << 1) | ((address >> 1) & 0x55);
 	address = ((address & 0x33) << 2) | ((address >> 2) & 0x33);
 	address = ((address & 0x0f) << 4) | (address >> 4);
@@ -80,13 +81,20 @@ bool LumenSurfaceCacheFeedback::ensure_resources(Size2i p_render_size, uint32_t 
 	if (!size) {
 		return false;
 	}
-	if (size != buffer_size && feedback.is_valid()) {
+	if (size > buffer_capacity && feedback.is_valid()) {
 		rd->free_rid(feedback);
 		feedback = RID();
 	}
 	buffer_size = size;
-	if (!ensure_buffer(allocator, 4) || !ensure_buffer(feedback, size * 8)) {
+	if (!ensure_buffer(allocator, 4)) {
 		return false;
+	}
+	if (feedback.is_null()) {
+		const uint32_t next_capacity = MAX(size, buffer_capacity * 2);
+		if (!ensure_buffer(feedback, next_capacity * 8)) {
+			return false;
+		}
+		buffer_capacity = next_capacity;
 	}
 	const uint32_t capacity = MAX(1u, p_pages);
 	if (capacity > page_capacity) {
@@ -129,24 +137,29 @@ void LumenSurfaceCacheFeedback::ReadbackState::complete(const PackedByteArray &p
 }
 
 LumenSurfaceCacheFeedback::Result LumenSurfaceCacheFeedback::take_latest() {
-	Result latest;
+	LocalVector<Result> ready_results;
+	take_ready(ready_results);
+	return ready_results.is_empty() ? Result() : ready_results[ready_results.size() - 1];
+}
+
+void LumenSurfaceCacheFeedback::take_ready(LocalVector<Result> &r_results) {
+	r_results.clear();
 	while (pending) {
-		Slot &slot = slots[(write_index + 4 - pending) % 4];
+		Slot &slot = slots[(write_index + MAX_SLOTS - pending) % MAX_SLOTS];
 		{
 			MutexLock lock(slot.state->mutex);
 			if (!slot.state->ready) {
 				break;
 			}
-			latest = slot.state->result;
+			r_results.push_back(slot.state->result);
 		}
 		slot.state.unref();
 		--pending;
 	}
-	return latest;
 }
 
 bool LumenSurfaceCacheFeedback::submit() {
-	if (pending == 4) {
+	if (pending == MAX_SLOTS) {
 		return true;
 	}
 	RD *rd = RD::get_singleton();
@@ -195,17 +208,26 @@ bool LumenSurfaceCacheFeedback::submit() {
 		return false;
 	}
 	slot.state = state;
-	write_index = (write_index + 1) % 4;
+	write_index = (write_index + 1) % MAX_SLOTS;
 	++pending;
-	++frame_index;
+	++jitter_index;
+	const uint64_t engine_frame = RendererCompositor::get_singleton()->get_frame_number();
+	if (last_submit_frame != engine_frame) {
+		last_submit_frame = engine_frame;
+		++frame_index;
+	}
 	return true;
 }
 
 LumenSurfaceCacheFeedback::~LumenSurfaceCacheFeedback() {
-	for (RID rid : { allocator, feedback, keys, indices, counts, indirect_args, compacted, last_used[0], last_used[1],
-				 slots[0].buffer, slots[1].buffer, slots[2].buffer, slots[3].buffer }) {
+	for (RID rid : { allocator, feedback, keys, indices, counts, indirect_args, compacted, last_used[0], last_used[1] }) {
 		if (rid.is_valid()) {
 			RD::get_singleton()->free_rid(rid);
+		}
+	}
+	for (const Slot &slot : slots) {
+		if (slot.buffer.is_valid()) {
+			RD::get_singleton()->free_rid(slot.buffer);
 		}
 	}
 }

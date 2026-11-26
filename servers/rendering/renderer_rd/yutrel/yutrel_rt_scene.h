@@ -105,6 +105,9 @@ class YutrelRayTracingScene {
 	YutrelSceneSnapshot snapshot;
 	RID last_scenario;
 	uint32_t last_layer_mask = 0;
+	uint64_t last_update_frame = UINT64_MAX;
+	uint32_t reset_generation = 0;
+	bool scene_invalidated = true;
 	Vector<RID> arena_blas;
 	Vector<RID> textures;
 	YutrelStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;

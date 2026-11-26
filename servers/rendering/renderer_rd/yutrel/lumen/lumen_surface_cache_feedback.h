@@ -69,11 +69,15 @@ private:
 		RID buffer;
 		Ref<ReadbackState> state;
 	};
-	Slot slots[4];
+	static constexpr uint32_t MAX_SLOTS = 8;
+	Slot slots[MAX_SLOTS];
 	uint32_t write_index = 0;
 	uint32_t pending = 0;
 	uint32_t frame_index = 0;
+	uint32_t jitter_index = 0;
+	uint64_t last_submit_frame = UINT64_MAX;
 	uint32_t buffer_size = 0;
+	uint32_t buffer_capacity = 0;
 	uint32_t page_capacity = 0;
 	RID allocator, feedback, keys, indices, counts, indirect_args, compacted;
 	RID last_used[2];
@@ -85,6 +89,7 @@ public:
 	bool begin(Size2i p_render_size, uint32_t p_pages);
 	bool submit();
 	Result take_latest();
+	void take_ready(LocalVector<Result> &r_results);
 	Point2i get_tile_jitter() const;
 	Params get_params(uint32_t p_update_frame) const;
 	uint32_t get_frame_index() const { return frame_index; }

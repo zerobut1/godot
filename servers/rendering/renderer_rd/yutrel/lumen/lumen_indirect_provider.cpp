@@ -41,9 +41,11 @@
 #include "lumen_surface_cache.h"
 #include "lumen_translucency_volume.h"
 
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 #ifdef DEV_ENABLED
@@ -152,12 +154,34 @@ LumenIndirectProvider::LumenIndirectProvider() :
 LumenIndirectProvider::~LumenIndirectProvider() = default;
 
 struct LumenIndirectProvider::SharedResources : public RefCounted {
+	struct WorldUpdateKey {
+		uint64_t frame = UINT64_MAX;
+		RID scenario;
+		uint64_t rt_revision = UINT64_MAX;
+		int atlas_size = 0;
+		bool compress = false;
+		bool radiosity_enabled = false;
+		uint64_t light_hash = 0;
+		uint64_t sky_hash = 0;
+		float diffuse_color_boost = 0.0f;
+		float max_trace_distance = 0.0f;
+		float update_speed = 0.0f;
+
+		bool operator==(const WorldUpdateKey &p_other) const {
+			return frame == p_other.frame && scenario == p_other.scenario && rt_revision == p_other.rt_revision &&
+					atlas_size == p_other.atlas_size && compress == p_other.compress &&
+					radiosity_enabled == p_other.radiosity_enabled && light_hash == p_other.light_hash &&
+					sky_hash == p_other.sky_hash && diffuse_color_boost == p_other.diffuse_color_boost &&
+					max_trace_distance == p_other.max_trace_distance && update_speed == p_other.update_speed;
+		}
+	};
+
 	LumenScene lumen_scene;
 	LumenSurfaceCache surface_cache;
 	LumenSceneLighting scene_lighting;
 	LumenRadiosity radiosity;
-	LumenRadianceCache radiance_cache;
 	bool cache_ready = false;
+	WorldUpdateKey last_world_update;
 	YutrelShader cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
 	YutrelShader composite_shader;
@@ -244,10 +268,17 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 
 struct LumenIndirectProvider::Resources : public RefCounted {
 	Ref<SharedResources> shared;
+	LumenRadianceCache radiance_cache;
 	LumenScreenProbeGather screen_probe_gather;
 	LumenShortRangeAO short_range_ao;
 	LumenReflections reflections;
 	LumenTranslucencyVolume translucency_volume;
+
+	~Resources() override {
+		if (shared.is_valid()) {
+			shared->lumen_scene.unregister_view(uint64_t(get_instance_id()));
+		}
+	}
 
 	void disable_gather() {
 		screen_probe_gather.disable();
@@ -264,7 +295,11 @@ void LumenIndirectProvider::History::begin_frame(const IndirectLightingInputs &p
 
 void LumenIndirectProvider::History::clear() {
 	if (resources.is_valid()) {
+		if (resources->shared.is_valid()) {
+			resources->shared->lumen_scene.unregister_view(uint64_t(resources->get_instance_id()));
+		}
 		resources->disable_gather();
+		resources->radiance_cache.disable();
 	}
 	resources.unref();
 }
@@ -294,11 +329,12 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		return outputs;
 	}
 	SharedResources &resources = *r_history.resources->shared.ptr();
+	LumenRadianceCache &radiance_cache = r_history.resources->radiance_cache;
 	LumenScreenProbeGather &gather = r_history.resources->screen_probe_gather;
 	LumenShortRangeAO &short_range_ao = r_history.resources->short_range_ao;
 	const bool radiance_cache_enabled = p_inputs.environment.lumen.radiance_cache_enabled && YutrelRayTracingScene::is_supported(8);
 	if (!radiance_cache_enabled || (!p_requirements.lighting && p_inputs.reset)) {
-		resources.radiance_cache.disable();
+		radiance_cache.disable();
 	}
 	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
 		outputs.world_gi = resources.get_inactive_bindings();
@@ -311,7 +347,9 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	const bool radiosity_enabled = p_inputs.environment.lumen.radiosity_enabled && YutrelRayTracingScene::is_supported(8);
 	if (!radiosity_enabled && !resources.radiosity.disable(resources.surface_cache)) {
 		r_history.resources->disable_gather();
+		radiance_cache.disable();
 		resources.cache_ready = false;
+		resources.last_world_update = {};
 		translucency_volume.disable();
 		return outputs;
 	}
@@ -323,32 +361,60 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		}
 		return outputs;
 	}
-	resources.cache_ready = false;
-	if (p_inputs.rt_ready && p_inputs.material_bridge) {
-		resources.lumen_scene.update(p_inputs, *mesh_cards_cache);
-		resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
-		if (resources.cache_ready) {
-			resources.cache_ready = (!radiosity_enabled || resources.radiosity.prepare(resources.surface_cache, resources.lumen_scene.get_atlas_size())) &&
-					resources.scene_lighting.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiosity_enabled, resources.radiosity.is_history_valid());
-			if (resources.cache_ready && radiosity_enabled) {
-				resources.cache_ready = resources.radiosity.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.scene_lighting);
+	const uint64_t view_id = uint64_t(r_history.resources->get_instance_id());
+	const uint64_t engine_frame = RendererCompositor::get_singleton()->get_frame_number();
+	const RID scenario = YutrelRayTracingScene::get_scenario(p_inputs.render_data);
+	const bool is_new_view = resources.lumen_scene.register_view(view_id, scenario, p_inputs, engine_frame);
+	if (!p_inputs.rt_ready || !p_inputs.material_bridge) {
+		resources.cache_ready = false;
+		resources.last_world_update = {};
+	} else {
+		uint64_t sky_hash = hash_djb2_one_64(p_inputs.ibl_ready ? p_inputs.ibl_pass.get_bake_input_hash() : 0);
+		sky_hash = rt_hash_bytes(sky_hash, &p_inputs.sky_params, sizeof(p_inputs.sky_params));
+		const SharedResources::WorldUpdateKey world_key = {
+			engine_frame,
+			scenario,
+			p_inputs.rt_scene.get_snapshot().delta.revision,
+			p_inputs.environment.lumen.surface_cache_atlas_size,
+			p_inputs.environment.lumen.surface_cache_compress,
+			radiosity_enabled,
+			p_inputs.light_snapshot.combined_hash,
+			sky_hash,
+			p_inputs.environment.lumen.diffuse_color_boost,
+			p_inputs.environment.lumen.max_trace_distance,
+			p_inputs.environment.lumen.scene_lighting_update_speed,
+		};
+		const bool reuse_world_update = resources.cache_ready && !is_new_view && scenario.is_valid() && world_key == resources.last_world_update;
+		if (!reuse_world_update) {
+			resources.cache_ready = false;
+			resources.lumen_scene.update(p_inputs, *mesh_cards_cache, view_id);
+			resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
+			if (resources.cache_ready) {
+				resources.cache_ready = (!radiosity_enabled || resources.radiosity.prepare(resources.surface_cache, resources.lumen_scene.get_atlas_size())) &&
+						resources.scene_lighting.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiosity_enabled, resources.radiosity.is_history_valid());
+				if (resources.cache_ready && radiosity_enabled) {
+					resources.cache_ready = resources.radiosity.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.scene_lighting);
+				}
 			}
-		} else {
-			resources.lumen_scene.invalidate_cache();
+			if (resources.cache_ready) {
+				resources.last_world_update = world_key;
+			} else {
+				resources.last_world_update = {};
+				resources.lumen_scene.invalidate_cache();
+			}
 		}
 	}
 	if (resources.cache_ready && YutrelRayTracingScene::is_supported(8)) {
 		const bool tv_prepared = want_translucency && translucency_volume.prepare_frame(p_inputs, resources.surface_cache);
-		bool gathered = gather.trace(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache, radiance_cache_enabled, tv_prepared ? &translucency_volume : nullptr);
+		bool gathered = gather.trace(p_inputs, resources.lumen_scene, resources.surface_cache, radiance_cache, radiance_cache_enabled, tv_prepared ? &translucency_volume : nullptr);
 		if (gathered) {
 			gathered = gather.filter(p_inputs, resources.surface_cache);
 		} else if (radiance_cache_enabled && !gather.has_updated_radiance_cache()) {
-			LumenRadianceCache &rc = resources.radiance_cache;
-			const bool updated = rc.begin_mark(p_inputs, resources.lumen_scene, resources.surface_cache) && rc.mark_from_depth(p_inputs) &&
-						(!tv_prepared || translucency_volume.mark_radiance_probes(p_inputs, rc)) &&
-						rc.update_after_mark(p_inputs, resources.lumen_scene, resources.surface_cache);
+			const bool updated = radiance_cache.begin_mark(p_inputs, resources.lumen_scene, resources.surface_cache) && radiance_cache.mark_from_depth(p_inputs) &&
+					(!tv_prepared || translucency_volume.mark_radiance_probes(p_inputs, radiance_cache)) &&
+					radiance_cache.update_after_mark(p_inputs, resources.lumen_scene, resources.surface_cache);
 			if (!updated) {
-				rc.disable();
+				radiance_cache.disable();
 			}
 		}
 		if (gathered) {
@@ -366,18 +432,18 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		LumenReflections &reflections = r_history.resources->reflections;
 		const auto &settings = p_inputs.environment.lumen;
 		if ((tv_prepared && !p_inputs.has_opaque_draws) || !settings.reflections_enabled || settings.reflection_max_roughness <= 0.0f ||
-				!reflections.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache,
-						radiance_cache_enabled && resources.radiance_cache.is_history_valid(), !is_surface_cache_view(p_inputs.debug_view))) {
+				!reflections.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiance_cache,
+						radiance_cache_enabled && radiance_cache.is_history_valid(), !is_surface_cache_view(p_inputs.debug_view))) {
 			reflections.disable();
 		}
-		const bool rc_ready = radiance_cache_enabled && resources.radiance_cache.is_history_valid();
-		if (tv_prepared && translucency_volume.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache, rc_ready)) {
-			outputs.lumen_translucency = translucency_volume.get_bindings(resources.radiance_cache, rc_ready, resources.lumen_scene);
+		const bool rc_ready = radiance_cache_enabled && radiance_cache.is_history_valid();
+		if (tv_prepared && translucency_volume.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiance_cache, rc_ready)) {
+			outputs.lumen_translucency = translucency_volume.get_bindings(radiance_cache, rc_ready, resources.lumen_scene);
 		}
 	} else {
 		translucency_volume.disable();
 		r_history.resources->disable_gather();
-		resources.radiance_cache.disable();
+		radiance_cache.disable();
 	}
 	return outputs;
 }
@@ -458,7 +524,7 @@ bool LumenIndirectProvider::render_debug_view(const History &p_history, const In
 		return p_history.resources->short_range_ao.render_debug_view(p_inputs, bent_normal, enabled);
 	}
 	if (p_inputs.debug_view == DebugViewMode::LUMEN_RADIANCE_CACHE) {
-		return resources.cache_ready && resources.radiance_cache.render_debug_view(p_inputs);
+		return resources.cache_ready && p_history.resources->radiance_cache.render_debug_view(p_inputs);
 	}
 	if (is_surface_cache_view(p_inputs.debug_view)) {
 		return resources.render_surface_cache_view(p_inputs);

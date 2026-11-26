@@ -40,6 +40,8 @@
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
+#include <cfloat>
+
 namespace RendererSceneRenderImplementation {
 
 using namespace LumenConstants;
@@ -558,41 +560,47 @@ void LumenScene::Requests::add(uint32_t p_card, int p_level, int p_page, float p
 	entries.push_back({ p_card, p_level, p_page, bin });
 }
 
-void LumenScene::update_surface_cache_feedback(const Vector3 &p_camera, Requests &r_requests) {
-	const auto result = feedback->take_latest();
-	if (result.data.size() < int(sizeof(LumenSurfaceCacheFeedbackGPU)) || !result.buffer_size) {
-		return;
-	}
-	const uint32_t capacity = uint32_t(result.data.size() / sizeof(LumenSurfaceCacheFeedbackGPU));
-	const uint32_t *words = reinterpret_cast<const uint32_t *>(result.data.ptr());
-	const uint32_t count = MIN(words[0], capacity - 1);
-#ifdef DEV_ENABLED
-	if (unlikely(stats_enabled)) {
-		stats.num_feedback_elements += count;
-	}
-#endif
-	for (uint32_t i = 1; i <= count; ++i) {
-		const uint32_t a = words[2 * i];
-		const uint32_t b = words[2 * i + 1];
-		const uint32_t index = a & 0xffffffu;
-		const uint32_t hits = b >> 16;
-		if (hits <= LumenSurfaceCacheFeedback::MIN_PAGE_HITS || index >= card_spans.end || cards[index].instance_slot == UINT32_MAX) {
+void LumenScene::update_surface_cache_feedback(Requests &r_requests) {
+	LocalVector<LumenSurfaceCacheFeedback::Result> results;
+	feedback->take_ready(results);
+	for (const LumenSurfaceCacheFeedback::Result &result : results) {
+		if (result.data.size() < int(sizeof(LumenSurfaceCacheFeedbackGPU)) || !result.buffer_size) {
 			continue;
 		}
-		const LumenCard &card = cards[index];
-		const int level = CLAMP(int(a >> 24), MIN_LEVEL, MAX_LEVEL);
-		const Size2i size = card.get_mip_map_desc(level).size_in_pages;
-		const int local = MIN(int(b & 255), size.x - 1) + MIN(int((b >> 8) & 255), size.y - 1) * size.x;
-		const auto &mip = card.surface_mip_maps[level - MIN_LEVEL];
-		const uint32_t page = mip.page_table_offset + local;
-		if (mip.page_count && pages[page].allocation.phys_page_coord.x >= 0) {
-			if (!mip.locked) {
-				unlocked_allocation_heap.update(feedback->get_frame_index(), page);
+		const uint32_t capacity = uint32_t(result.data.size() / sizeof(LumenSurfaceCacheFeedbackGPU));
+		const uint32_t *words = reinterpret_cast<const uint32_t *>(result.data.ptr());
+		const uint32_t count = MIN(words[0], capacity - 1);
+#ifdef DEV_ENABLED
+		if (unlikely(stats_enabled)) {
+			stats.num_feedback_elements += count;
+		}
+#endif
+		for (uint32_t i = 1; i <= count; ++i) {
+			const uint32_t a = words[2 * i];
+			const uint32_t b = words[2 * i + 1];
+			const uint32_t index = a & 0xffffffu;
+			const uint32_t hits = b >> 16;
+			if (hits <= LumenSurfaceCacheFeedback::MIN_PAGE_HITS || index >= card_spans.end || cards[index].instance_slot == UINT32_MAX) {
+				continue;
 			}
-		} else if (level > card.min_allocated_res_level) {
-			const float distance = card.distance_to(p_camera);
-			const float normalized_hits = float(hits) / result.buffer_size;
-			r_requests.add(index, level, local, distance + 25.0f + 25.0f * (1.0f - normalized_hits));
+			const LumenCard &card = cards[index];
+			const int level = CLAMP(int(a >> 24), MIN_LEVEL, MAX_LEVEL);
+			const Size2i size = card.get_mip_map_desc(level).size_in_pages;
+			const int local = MIN(int(b & 255), size.x - 1) + MIN(int((b >> 8) & 255), size.y - 1) * size.x;
+			const auto &mip = card.surface_mip_maps[level - MIN_LEVEL];
+			const uint32_t page = mip.page_table_offset + local;
+			if (mip.page_count && pages[page].allocation.phys_page_coord.x >= 0) {
+				if (!mip.locked) {
+					unlocked_allocation_heap.update(feedback->get_frame_index(), page);
+				}
+			} else if (level > card.min_allocated_res_level) {
+				float distance = FLT_MAX;
+				for (const ActiveView &view : active_views) {
+					distance = MIN(distance, card.distance_to(view.origin));
+				}
+				const float normalized_hits = float(hits) / result.buffer_size;
+				r_requests.add(index, level, local, distance + 25.0f + 25.0f * (1.0f - normalized_hits));
+			}
 		}
 	}
 }
@@ -745,7 +753,39 @@ void LumenScene::process_requests(Requests &r_requests) {
 	dirty_cards.clear();
 }
 
-void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache) {
+bool LumenScene::register_view(uint64_t p_view_id, RID p_scenario, const IndirectLightingInputs &p_inputs, uint64_t p_frame) {
+	for (uint32_t i = active_views.size(); i > 0; --i) {
+		const ActiveView &entry = active_views[i - 1];
+		if (entry.scenario != p_scenario || (p_frame > entry.last_seen_frame && p_frame - entry.last_seen_frame > 1)) {
+			active_views.remove_at_unordered(i - 1);
+		}
+	}
+	const float *camera = p_inputs.frame.camera_position;
+	const Vector3 origin(camera[0], camera[1], camera[2]);
+	const float max_trace_distance = p_inputs.environment.lumen.max_trace_distance;
+	const bool ortho = p_inputs.frame.camera_forward[3] != 0;
+	for (ActiveView &entry : active_views) {
+		if (entry.view_id == p_view_id) {
+			entry.origin = origin;
+			entry.max_trace_distance = max_trace_distance;
+			entry.ortho = ortho;
+			entry.last_seen_frame = p_frame;
+			return false;
+		}
+	}
+	active_views.push_back({ p_view_id, p_scenario, origin, max_trace_distance, ortho, p_frame });
+	return true;
+}
+
+void LumenScene::unregister_view(uint64_t p_view_id) {
+	for (uint32_t i = active_views.size(); i > 0; --i) {
+		if (active_views[i - 1].view_id == p_view_id) {
+			active_views.remove_at_unordered(i - 1);
+		}
+	}
+}
+
+void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache, uint64_t p_view_id) {
 	LocalVector<RID> completed_meshes;
 	p_cache.poll_completed(completed_meshes);
 	const YutrelSceneSnapshot &snapshot = p_inputs.rt_scene.get_snapshot();
@@ -753,6 +793,8 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 	const int size = p_inputs.environment.lumen.surface_cache_atlas_size;
 	card_pages_to_render.clear();
 	const uint64_t frame = RendererCompositor::get_singleton()->get_frame_number();
+	const RID scenario = YutrelRayTracingScene::get_scenario(p_inputs.render_data);
+	register_view(p_view_id, scenario, p_inputs, frame);
 	if (render_frame != frame) {
 		render_frame = frame;
 		captures_this_frame = 0;
@@ -853,15 +895,20 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			gpu_dirty = true;
 		}
 	}
-	const float *camera = p_inputs.frame.camera_position;
-	const Vector3 origin(camera[0], camera[1], camera[2]);
 	Requests requests;
 	for (uint32_t i = 0; i < card_spans.end; ++i) {
 		LumenCard &card = cards[i];
 		if (card.instance_slot == UINT32_MAX) {
 			continue;
 		}
-		const int level = card.desired_locked_level(origin, p_inputs.environment.lumen.max_trace_distance, p_inputs.frame.camera_forward[3] != 0);
+		// Match UE 5.8.4 (FLumenSurfaceCacheUpdateMeshCardsTask): evaluate every card against
+		// the closest active view so multiple viewports never fight over locked mip levels.
+		int level = -1;
+		float min_distance = FLT_MAX;
+		for (const ActiveView &view : active_views) {
+			level = MAX(level, card.desired_locked_level(view.origin, view.max_trace_distance, view.ortho));
+			min_distance = MIN(min_distance, card.distance_to(view.origin));
+		}
 		if (level == card.last_requested_level) {
 			continue;
 		}
@@ -873,7 +920,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			card.max_allocated_res_level = -1;
 			card.last_requested_level = -1;
 		} else {
-			float distance = MAX(1.0f, card.distance_to(origin));
+			float distance = MAX(1.0f, min_distance);
 			if (card.last_requested_level >= 0) {
 				const int delta_level = Math::abs(level - card.last_requested_level);
 				distance += (1.0f - MIN((delta_level + 1.0f) / 3.0f, 1.0f)) * 25.0f;
@@ -881,7 +928,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			requests.add(i, level, -1, distance);
 		}
 	}
-	update_surface_cache_feedback(origin, requests);
+	update_surface_cache_feedback(requests);
 	process_requests(requests);
 	uniforms.num_cards = card_spans.end;
 	uniforms.num_mesh_cards = meshes.size();

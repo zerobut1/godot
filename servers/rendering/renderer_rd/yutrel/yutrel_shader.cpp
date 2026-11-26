@@ -32,6 +32,7 @@
 
 #include "core/config/engine.h"
 #include "core/io/file_access.h"
+#include "core/os/mutex.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "servers/rendering/rendering_device.h"
@@ -47,6 +48,23 @@
 namespace RendererSceneRenderImplementation {
 
 #ifdef MODULE_SLANG_ENABLED
+namespace {
+struct CachedSpirv {
+	Vector<RD::ShaderStageSPIRVData> stages;
+	HashMap<String, uint64_t> dependency_mtimes;
+};
+
+struct SpirvCache {
+	Mutex mutex;
+	HashMap<String, CachedSpirv> entries;
+};
+
+SpirvCache &get_spirv_cache() {
+	static SpirvCache cache;
+	return cache;
+}
+} // namespace
+
 static RD::ShaderStage to_rd_stage(SlangCompilerService::ShaderStage p_stage) {
 	using Stage = SlangCompilerService::ShaderStage;
 	switch (p_stage) {
@@ -78,56 +96,101 @@ static RD::ShaderStage to_rd_stage(SlangCompilerService::ShaderStage p_stage) {
 
 bool YutrelShader::_compile(bool p_from_disk) {
 #ifdef MODULE_SLANG_ENABLED
-	SlangCompilerService::SlangCompileRequest request;
-	// The Vulkan shader container preserves SPIR-V debug info when this engine option is enabled.
-	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
-	HashMap<String, String> embedded_files;
-	if (p_from_disk) {
-		request.module_path = disk_path;
-#ifdef YUTREL_SHADER_SOURCE_DIR
-		const String root = String::utf8(YUTREL_SHADER_SOURCE_DIR);
-		request.search_paths.push_back(root);
-		const String directory = disk_path.get_base_dir();
-		if (!directory.is_empty() && directory != root) {
-			request.search_paths.push_back(directory);
-		}
-#endif
-	} else {
-		for (const YutrelEmbeddedShaders::File &file : YutrelEmbeddedShaders::files) {
-			embedded_files.insert(String::utf8(file.path), String::utf8(reinterpret_cast<const char *>(file.source), file.size));
-		}
-		request.module_path = module_path;
-		request.search_paths.push_back(".");
-		const String directory = module_path.get_base_dir();
-		if (!directory.is_empty() && directory != ".") {
-			request.search_paths.push_back(directory);
-		}
-		request.virtual_files = &embedded_files;
-	}
-
-	SlangCompilerService::SlangCompileResult result;
-	const Error error = SlangCompilerService::compile_slang_to_spirv(request, result);
-	ERR_FAIL_COND_V_MSG(error != OK, false, vformat("Yutrel: failed to compile %s (error %d).\n%s", request.module_path, error, result.diagnostics));
+	const bool debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
+	const String cache_key = vformat("%d:%d:%s", int(p_from_disk), int(debug_info), p_from_disk ? disk_path : module_path);
 
 	Vector<RD::ShaderStageSPIRVData> stages;
-	for (const SlangCompilerService::SlangEntryPoint &entry_point : result.entry_points) {
-		const RD::ShaderStage stage = to_rd_stage(entry_point.stage);
-		ERR_FAIL_COND_V_MSG(stage == RD::SHADER_STAGE_MAX, false, vformat("Yutrel: %s has an unsupported shader stage for '%s'.", module_path, entry_point.name));
-		stages.push_back({ stage, entry_point.spirv });
+	HashMap<String, uint64_t> next_mtimes;
+	bool cache_hit = false;
+	{
+		SpirvCache &cache = get_spirv_cache();
+		MutexLock lock(cache.mutex);
+		if (const CachedSpirv *cached = cache.entries.getptr(cache_key)) {
+			cache_hit = true;
+			if (p_from_disk) {
+				for (const KeyValue<String, uint64_t> &dep : cached->dependency_mtimes) {
+					if (FileAccess::get_modified_time(dep.key) != dep.value) {
+						cache_hit = false;
+						break;
+					}
+				}
+			}
+			if (cache_hit) {
+				stages = cached->stages;
+				if (p_from_disk) {
+					for (const KeyValue<String, uint64_t> &dep : cached->dependency_mtimes) {
+						next_mtimes.insert(dep.key, dep.value);
+					}
+				}
+			}
+		}
+	}
+
+	if (!cache_hit) {
+		SlangCompilerService::SlangCompileRequest request;
+		// The Vulkan shader container preserves SPIR-V debug info when this engine option is enabled.
+		request.debug_info = debug_info;
+		HashMap<String, String> embedded_files;
+		if (p_from_disk) {
+			request.module_path = disk_path;
+#ifdef YUTREL_SHADER_SOURCE_DIR
+			const String root = String::utf8(YUTREL_SHADER_SOURCE_DIR);
+			request.search_paths.push_back(root);
+			const String directory = disk_path.get_base_dir();
+			if (!directory.is_empty() && directory != root) {
+				request.search_paths.push_back(directory);
+			}
+#endif
+		} else {
+			for (const YutrelEmbeddedShaders::File &file : YutrelEmbeddedShaders::files) {
+				embedded_files.insert(String::utf8(file.path), String::utf8(reinterpret_cast<const char *>(file.source), file.size));
+			}
+			request.module_path = module_path;
+			request.search_paths.push_back(".");
+			const String directory = module_path.get_base_dir();
+			if (!directory.is_empty() && directory != ".") {
+				request.search_paths.push_back(directory);
+			}
+			request.virtual_files = &embedded_files;
+		}
+
+		SlangCompilerService::SlangCompileResult result;
+		const Error error = SlangCompilerService::compile_slang_to_spirv(request, result);
+		ERR_FAIL_COND_V_MSG(error != OK, false, vformat("Yutrel: failed to compile %s (error %d).\n%s", request.module_path, error, result.diagnostics));
+
+		for (const SlangCompilerService::SlangEntryPoint &entry_point : result.entry_points) {
+			const RD::ShaderStage stage = to_rd_stage(entry_point.stage);
+			ERR_FAIL_COND_V_MSG(stage == RD::SHADER_STAGE_MAX, false, vformat("Yutrel: %s has an unsupported shader stage for '%s'.", module_path, entry_point.name));
+			stages.push_back({ stage, entry_point.spirv });
+		}
+
+		if (p_from_disk) {
+			next_mtimes.insert(disk_path, FileAccess::get_modified_time(disk_path));
+			for (const String &path : result.dependency_paths) {
+				if (!next_mtimes.has(path)) {
+					next_mtimes.insert(path, FileAccess::get_modified_time(path));
+				}
+			}
+		}
+
+		SpirvCache &cache = get_spirv_cache();
+		MutexLock lock(cache.mutex);
+		CachedSpirv &stored = cache.entries[cache_key];
+		stored.stages = stages;
+		stored.dependency_mtimes.clear();
+		if (p_from_disk) {
+			for (const KeyValue<String, uint64_t> &dep : next_mtimes) {
+				stored.dependency_mtimes.insert(dep.key, dep.value);
+			}
+		}
 	}
 
 	RD *rd = RD::get_singleton();
 	const RID new_shader = rd->shader_create_from_spirv(stages, module_path);
-	ERR_FAIL_COND_V_MSG(new_shader.is_null(), false, vformat("Yutrel: failed to create the shader for %s.", request.module_path));
+	ERR_FAIL_COND_V_MSG(new_shader.is_null(), false, vformat("Yutrel: failed to create the shader for %s.", p_from_disk ? disk_path : module_path));
 	rd->set_resource_name(new_shader, module_path);
 
 	if (p_from_disk) {
-		HashMap<String, uint64_t> next_mtimes;
-		next_mtimes.insert(disk_path, observed_mtimes[disk_path]);
-		for (const String &path : result.dependency_paths) {
-			const uint64_t *observed = observed_mtimes.getptr(path);
-			next_mtimes.insert(path, observed ? *observed : FileAccess::get_modified_time(path));
-		}
 		observed_mtimes = std::move(next_mtimes);
 	}
 	if (shader.is_valid()) {
