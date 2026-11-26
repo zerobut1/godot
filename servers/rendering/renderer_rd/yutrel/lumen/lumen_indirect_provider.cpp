@@ -31,19 +31,18 @@
 #include "lumen_indirect_provider.h"
 
 #include "lumen_constants.h"
-#include "lumen_types.h"
+#include "lumen_scene.h"
+#include "lumen_surface_cache.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 #ifdef DEV_ENABLED
-#include "lumen_mesh_cards_builder.h"
-
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 #endif
 
 namespace RendererSceneRenderImplementation {
@@ -65,6 +64,20 @@ struct LumenCompositeParams {
 static_assert(sizeof(LumenCompositeParams) == 28);
 static_assert(offsetof(LumenCompositeParams, prefilter_max_mip) == 12);
 static_assert(offsetof(LumenCompositeParams, reflection_fade_length) == 24);
+
+struct CacheViewParams {
+	Rect2i region;
+	Rect2i output_region;
+	uint32_t mode;
+	uint32_t output_linear;
+	uint32_t history_valid;
+};
+static_assert(sizeof(CacheViewParams) == 44);
+static_assert(offsetof(CacheViewParams, mode) == 32);
+
+bool is_surface_cache_view(DebugViewMode p_mode) {
+	return (p_mode >= DebugViewMode::LUMEN_OVERVIEW && p_mode <= DebugViewMode::LUMEN_SURFACE_CACHE_EMISSIVE) || p_mode == DebugViewMode::LUMEN_MESH_CARDS;
+}
 
 struct VisualizeParams {
 	Rect2i region;
@@ -136,11 +149,51 @@ void run_l1_self_tests(const IndirectLightingInputs &p_inputs, bool &r_pending) 
 } // namespace
 
 struct LumenIndirectProvider::Resources : public RefCounted {
+	LumenMeshCardsCache mesh_cards_cache;
+	LumenScene lumen_scene;
+	LumenSurfaceCache surface_cache;
+	bool cache_ready = false;
+	YutrelShader cache_view_shader;
+	PipelineCacheRD cache_view_pipeline;
 	YutrelShader composite_shader;
 	YutrelShader visualize_shader;
 	PipelineCacheRD composite_pipeline;
 	PipelineCacheRD visualize_pipeline;
 	WorldGIBindings inactive;
+
+	bool render_surface_cache_view(const IndirectLightingInputs &p_inputs) {
+		if (!cache_ready || !p_inputs.rt_ready || !YutrelRayTracingScene::is_supported(5)) {
+			return false;
+		}
+		if (refresh_shader(cache_view_shader, "lumen/lumen_visualize.slang")) {
+			cache_view_pipeline.setup(cache_view_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
+		}
+		const RID shader = cache_view_shader.get_shader();
+		ERR_FAIL_COND_V(shader.is_null(), false);
+		const auto &targets = p_inputs.targets;
+		const auto &history = p_inputs.frame_history;
+		const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
+				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
+				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, lumen_scene.get_uniform_buffer()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, lumen_scene.get_mesh_buffer()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, lumen_scene.get_card_buffer()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, lumen_scene.get_page_buffer()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, lumen_scene.get_table_buffer()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, lumen_scene.get_instance_buffer()),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, surface_cache.get_atlas(LumenSurfaceCache::ALBEDO)),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, surface_cache.get_atlas(LumenSurfaceCache::NORMAL)),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, surface_cache.get_atlas(LumenSurfaceCache::EMISSIVE)),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, surface_cache.get_atlas(LumenSurfaceCache::DEPTH)),
+				Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, sampler),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, history.valid ? history.prev_scene_color : targets.scene_color));
+		const RID rt_set = p_inputs.rt_scene.get_uniform_set(shader);
+		ERR_FAIL_COND_V(set.is_null() || rt_set.is_null(), false);
+		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, history.valid };
+		draw_fullscreen("Lumen Surface Cache Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
+				cache_view_pipeline, set, &params, sizeof(params), false, rt_set);
+		return true;
+	}
 
 	WorldGIBindings get_inactive_bindings() {
 		RD *rd = RD::get_singleton();
@@ -211,6 +264,12 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	if (r_history.resources.is_null()) {
 		r_history.resources = acquire_indirect_resources<Resources>(shared_resources);
 	}
+	Resources &resources = *r_history.resources.ptr();
+	resources.cache_ready = false;
+	if (p_inputs.rt_ready && p_inputs.material_bridge) {
+		resources.lumen_scene.update(p_inputs, resources.mesh_cards_cache);
+		resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
+	}
 	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
 		outputs.world_gi = r_history.resources->get_inactive_bindings();
 	}
@@ -253,11 +312,17 @@ void LumenIndirectProvider::composite_opaque(const History &p_history, const Ind
 }
 
 bool LumenIndirectProvider::render_debug_view(const History &p_history, const IndirectLightingInputs &p_inputs) {
-	if (!is_lumen_debug_view(p_inputs.debug_view) || p_history.resources.is_null() || !p_inputs.hzb.is_valid() || !p_inputs.ibl_ready) {
+	if (!is_lumen_debug_view(p_inputs.debug_view) || p_history.resources.is_null()) {
 		return false;
 	}
 	Resources &resources = *p_history.resources.ptr();
-	if (refresh_shader(resources.visualize_shader, "lumen/lumen_visualize.slang")) {
+	if (is_surface_cache_view(p_inputs.debug_view)) {
+		return resources.render_surface_cache_view(p_inputs);
+	}
+	if (!p_inputs.hzb.is_valid() || !p_inputs.ibl_ready) {
+		return false;
+	}
+	if (refresh_shader(resources.visualize_shader, "lumen/lumen_visualize_inputs.slang")) {
 		resources.visualize_pipeline.setup(resources.visualize_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	const RID shader = resources.visualize_shader.get_shader();
@@ -269,7 +334,6 @@ bool LumenIndirectProvider::render_debug_view(const History &p_history, const In
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, targets.gbuffer_a),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.gbuffer_b),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_c),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.scene_color),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.hzb.closest_hzb),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.hzb.furthest_hzb),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, previous),

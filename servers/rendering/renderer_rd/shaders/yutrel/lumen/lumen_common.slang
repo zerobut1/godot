@@ -134,29 +134,59 @@ public struct LumenPageTableEntry
 
 public struct LumenCardData
 {
-	public float3 local_center;
-	public uint res_level_xy; // X and Y in the low two bytes, flags in the high half.
-	public float3 local_extent;
-	public uint axis_aligned_dir_idx;
-	public float4 local_axis_x;
-	public float4 local_axis_y;
-	public float4 local_axis_z;
+	public float3 world_origin;
+	public uint flags;
+	public float4 world_to_card_x;
+	public float4 world_to_card_y;
+	public float4 world_to_card_z;
+	public float3 world_extent;
+	public uint axis_aligned_dir;
+	public float3 mesh_cards_origin;
 	public uint page_table_offset;
-	public uint size_in_pages_x;
-	public uint size_in_pages_y;
-	public uint res_level_bias;
+	public float3 mesh_cards_extent;
+	public uint hi_res_page_table_offset;
+	public uint2 size_in_pages;
+	public uint2 hi_res_size_in_pages;
+	public uint2 res_level_xy_bias;
+	public uint2 padding;
 };
 
 public struct LumenMeshCardsData
 {
-	public float4 world_to_local[3];
-	public float3 local_bounds_min;
+	public float3 world_origin;
 	public uint first_card;
-	public float3 local_bounds_max;
+	public float4 world_to_local_rotation[3];
+	public uint card_lookup[6];
 	public uint card_count;
-	public uint card_lookup[6]; // One card bitmask per axis-aligned direction.
 	public uint flags;
-	public uint padding;
+};
+
+public struct LumenCardPageData
+{
+	public uint card_index;
+	public uint res_level_page_table_offset;
+	public float2 size_in_texels;
+	public float4 card_uv_rect;
+	public float4 physical_atlas_uv_rect;
+	public float2 card_uv_texel_scale;
+	public uint2 res_level_size_in_tiles;
+	public uint last_direct_lighting_update_frame_index;
+	public uint last_indirect_lighting_update_frame_index;
+	public uint indirect_lighting_temporal_index;
+	public uint direct_lighting_temporal_index;
+};
+
+public struct LumenSceneUniforms
+{
+	public uint num_cards;
+	public uint num_mesh_cards;
+	public uint num_card_pages;
+	public uint num_scene_instances;
+	public float2 physical_atlas_size;
+	public float2 inv_physical_atlas_size;
+	public float diffuse_color_boost;
+	public uint update_frame_index;
+	public uint2 padding;
 };
 
 public struct LumenSurfaceCacheFeedback

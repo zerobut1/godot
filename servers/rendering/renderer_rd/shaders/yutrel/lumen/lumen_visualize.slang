@@ -29,28 +29,33 @@
 /**************************************************************************/
 
 import common;
-import gbuffer;
-import ibl_common;
 import lumen_common;
+import lumen_surface_cache;
 
-[[vk::binding(0, 0)]] Texture2D<float4> gbuffer_a;
-[[vk::binding(1, 0)]] Texture2D<float4> gbuffer_b;
-[[vk::binding(2, 0)]] Texture2D<float4> gbuffer_c;
-[[vk::binding(3, 0)]] Texture2D<float4> scene_emissive;
-[[vk::binding(4, 0)]] Texture2D<float> closest_hzb;
-[[vk::binding(5, 0)]] Texture2D<float> furthest_hzb;
-[[vk::binding(6, 0)]] Texture2D<float4> prev_scene_color;
-[[vk::binding(7, 0)]] StructuredBuffer<float4> sky_sh;
-[[vk::binding(8, 0)]] Texture2D<float> scene_depth;
+// Share the RT scene's alpha-mask, material override and face-culling rules.
+// Including the module exposes the same candidate filter used by trace_surface.
+#include "rt_scene.slang"
 
-struct VisualizeParams
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
+[[vk::binding(1, 0)]] ConstantBuffer<LumenSceneUniforms> scene;
+[[vk::binding(2, 0)]] StructuredBuffer<LumenMeshCardsData> meshes;
+[[vk::binding(3, 0)]] StructuredBuffer<LumenCardData> cards;
+[[vk::binding(4, 0)]] StructuredBuffer<LumenCardPageData> pages;
+[[vk::binding(5, 0)]] StructuredBuffer<uint2> page_table;
+[[vk::binding(6, 0)]] StructuredBuffer<uint> instance_mapping;
+[[vk::binding(7, 0)]] Texture2D<float4> albedo_atlas;
+[[vk::binding(8, 0)]] Texture2D<float2> normal_atlas;
+[[vk::binding(9, 0)]] Texture2D<float3> emissive_atlas;
+[[vk::binding(10, 0)]] Texture2D<float> depth_atlas;
+[[vk::binding(11, 0)]] SamplerState point_sampler;
+[[vk::binding(12, 0)]] Texture2D<float4> previous_color;
+
+struct CacheViewParams
 {
-	int2 viewport_origin, render_size, output_origin, output_size;
-	uint mode, output_linear, history_valid, hzb_mip;
-	YutrelSkyParams sky;
-	float reflection_max_roughness, reflection_fade_length;
+	int2 render_origin, render_size, output_origin, output_size;
+	uint mode, output_linear, history_valid;
 };
-[[vk::push_constant]] ConstantBuffer<VisualizeParams> params;
+[[vk::push_constant]] ConstantBuffer<CacheViewParams> params;
 
 [shader("vertex")]
 float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
@@ -60,66 +65,69 @@ float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 
 float3 display_radiance(float3 radiance)
 {
-	float3 color = max(sanitize_finite(radiance), 0.0);
-	return linear_to_srgb(color / (1.0 + color));
+	float3 c = max(sanitize_finite(radiance), 0.0);
+	return linear_to_srgb(c / (1.0 + c));
 }
 
-float display_depth(float depth)
+float3 visualize_hit(float2 pixel, uint mode)
 {
-	return log2(1.0 + 4095.0 * saturate(depth)) / 12.0;
+	float3 origin = reconstruct_world_position(pixel, 1.0, frame);
+	float3 far_point = reconstruct_world_position(pixel, 0.0, frame);
+	float3 direction = frame.camera_forward.w != 0 ? -frame.camera_forward.xyz : normalize(origin - frame.camera_position.xyz);
+	RayDesc ray = { origin, 0.0, direction, length(far_point - origin) };
+	// Force callbacks so an opaque BLAS cannot commit a culled back face.
+	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+	query.TraceRayInline(rt_tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+	while (query.Proceed())
+	{
+		if (accept_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
+				query.CandidateTriangleBarycentrics(), direction, false))
+			query.CommitNonOpaqueTriangleHit();
+	}
+	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+		return 0;
+
+	uint instance_id = query.CommittedInstanceID();
+	RTInstance instance = rt_instances[instance_id];
+	RTSurface surface = rt_surfaces[instance.first_surface + query.CommittedGeometryIndex()];
+	Triangle tri = load_triangle(surface, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics());
+	float area;
+	float3 n = tri.face_normal(instance, area);
+	n = dot(n, direction) > 0 ? -n : n;
+	float3 pos = origin + direction * query.CommittedRayT();
+	LumenSurfaceCacheResources cache = { scene, meshes, cards, pages, page_table, instance_mapping,
+		albedo_atlas, normal_atlas, emissive_atlas, depth_atlas, point_sampler };
+	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(cache, instance_id, pos, n, 0.10);
+	if (!hit.valid)
+		return hit.valid_mesh ? float3(1, 0, 1) : float3(1, 1, 0);
+	if (mode == 24)
+		return linear_to_srgb(hit.albedo);
+	if (mode == 25)
+		return hit.normal * 0.5 + 0.5;
+	if (mode == 26)
+		return display_radiance(hit.emissive);
+	uint index = hit.winning_card.card_index;
+	float2 rg = float2(index % 4, (index / 4) % 4) / 3.0;
+	float2 grid = frac(hit.winning_card.atlas_uv * scene.physical_atlas_size / CARD_TILE_SIZE);
+	float2 line = smoothstep(abs(grid - 0.5), 0.0, 0.01);
+	return float3(rg, saturate(1.0 - rg.x - rg.y)) * lerp(0.25, 1.0, line.x * line.y);
 }
 
 [shader("fragment")]
 float4 fragment_main(float4 position : SV_Position) : SV_Target0
 {
 	float2 uv = (position.xy - params.output_origin) / float2(params.output_size);
-	int2 local = min(int2(uv * params.render_size), params.render_size - 1);
-	int3 pixel = int3(params.viewport_origin + local, 0);
-	// HZB mip zero covers 2x2 input pixels, independent of power-of-two padding.
-	int3 tile = int3(local >> (params.hzb_mip + 1), params.hzb_mip);
-	float closest = display_depth(closest_hzb.Load(tile));
-	float furthest = display_depth(furthest_hzb.Load(tile));
-	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), gbuffer_c.Load(pixel));
-	float3 history = params.history_valid != 0 ? display_radiance(prev_scene_color.Load(int3(local, 0)).rgb) : float3(0.0);
-	bool has_surface = scene_depth.Load(pixel) > 0.0;
-	float3 normal = has_surface ? surface.normal_ws * 0.5 + 0.5 : float3(0.0);
-	float3 color = 0.0;
-	switch (params.mode)
+	uint mode = params.mode;
+	if (mode == 23)
 	{
-		case 23: // Overview: GBuffer, previous opaque color, closest and furthest depth.
-			color = uv.y < 0.5 ? (uv.x < 0.5 ? normal : history) : (uv.x < 0.5 ? closest.xxx : furthest.xxx);
-			break;
-		case 24: color = linear_to_srgb(surface.base_color); break;
-		case 25: color = normal; break;
-		case 26: color = display_radiance(scene_emissive.Load(pixel).rgb); break;
-		case 27: color = closest.xxx; break; // Direct visibility input.
-		case 28:
-		{
-			float3 n = inverse_sky_rotation(surface.normal_ws, params.sky.sin_rot, params.sky.cos_rot);
-			color = display_radiance(surface.base_color * evaluate_sh3(sky_sh, n) * params.sky.intensity);
-			break;
-		}
-		case 29: color = history; break;
-		case 30: // Color the six candidate card directions by the dominant normal axis and sign.
-		{
-			float3 a = abs(surface.normal_ws);
-			uint axis = a.x >= max(a.y, a.z) ? 0 : (a.y >= a.z ? 1 : 2);
-			color[axis] = surface.normal_ws[axis] >= 0.0 ? 1.0 : 0.4;
-			break;
-		}
-		case 31: color = furthest.xxx; break; // Screen-trace input.
-		case 32:
-		{
-			float3 direction = equi_area_spherical_mapping(uv);
-			color = display_radiance(evaluate_sh3(sky_sh, inverse_sky_rotation(direction, params.sky.sin_rot, params.sky.cos_rot)) * params.sky.intensity);
-			break;
-		}
-		case 33: color = surface.material_ao.xxx; break;
-		case 34: color = lumen_combine_reflections_alpha(surface.roughness, params.reflection_max_roughness, params.reflection_fade_length).xxx; break;
+		mode = uv.y < 0.5 ? (uv.x < 0.5 ? 24 : 25) : (uv.x < 0.5 ? 30 : 29);
+		uv = frac(uv * 2.0);
 	}
-	// These diagnostics describe a material or card direction at the current pixel.
-	if (!has_surface && (params.mode == 24 || params.mode == 26 || params.mode == 28 ||
-			params.mode == 30 || params.mode == 33 || params.mode == 34))
-		color = 0.0;
-	return float4(params.output_linear != 0 ? srgb_to_linear(color) : color, 1.0);
+	int2 local = min(int2(uv * params.render_size), params.render_size - 1);
+	float3 color;
+	if (mode == 29)
+		color = params.history_valid != 0 ? display_radiance(previous_color.Load(int3(local, 0)).rgb) : float3(0);
+	else
+		color = visualize_hit(float2(params.render_origin + local) + 0.5, mode);
+	return float4(params.output_linear != 0 ? srgb_to_linear(color) : color, 1);
 }
