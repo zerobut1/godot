@@ -183,7 +183,7 @@ void write_probe_material(uint2 atlas, uint2 pixel, ProbeMaterial m)
 		float3 motion = velocity.Load(int3(pixel + sp.viewport_origin, 0)).xyz;
 		world_velocity = m.position - reconstruct_prev_world_position(previous_uv(uv, motion), m.device_z + motion.z, frame);
 	}
-	out_depth[atlas] = asuint(m.valid ? m.scene_z : -m.scene_z);
+	out_depth[atlas] = asuint(m.valid ? m.scene_z : -max(m.scene_z, 1.0));
 	out_normal[atlas] = pack_octahedral_normal(m.normal);
 	out_speed[atlas] = encode_screen_probe_speed(length(world_velocity), false, false);
 	out_position[atlas] = float4(m.position, 0);

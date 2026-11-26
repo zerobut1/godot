@@ -12,18 +12,20 @@ void ScreenProbeApplyRadianceCacheAndSkyCS(uint3 group : SV_GroupID, uint lane :
 	RadianceCacheCoverage coverage = probe_cache_coverage(ray.world);
 	float distance = sp.max_trace_distance;
 	float3 lighting;
+	bool rc_miss = false;
 	if (coverage.valid)
 	{
 		RadianceCacheSample sample = interpolate_cache(coverage, ray.world, ray.direction);
 		distance = sample.trace_hit_distance;
-		lighting = sample.radiance + skylight_leaking(ray.direction, distance);
+		// UE's MaxHalfFloat distance threshold (65504 cm = 655.04 m), with tolerance for trilinear rounding.
+		rc_miss = distance >= 655.0;
+		lighting = sample.radiance + (rc_miss ? float3(0) : skylight_leaking(ray.direction, distance));
 	}
 	else
 		lighting = sample_sky(ray.direction, 0);
 	out_radiance[ray.buffer_coord] = float4(quantize_for_float_render_target(lighting * frame.pre_exposure,
 			uint3(ray.buffer_coord, sp.frame_index_mod8), sp.quantization_error), 0);
-	// UE's MaxHalfFloat distance threshold, converted from centimeters.
-	if (distance >= 655.04)
+	if (rc_miss)
 		distance = sp.max_trace_distance;
 	out_hit[ray.buffer_coord] = encode_probe_ray_distance(distance, false, false, false);
 }

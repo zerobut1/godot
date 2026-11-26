@@ -81,6 +81,7 @@ private:
 
 public:
 	~LumenSurfaceCacheFeedback();
+	bool ensure_resources(Size2i p_render_size, uint32_t p_pages);
 	bool begin(Size2i p_render_size, uint32_t p_pages);
 	bool submit();
 	Result take_latest();

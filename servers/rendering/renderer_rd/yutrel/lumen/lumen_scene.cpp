@@ -304,12 +304,12 @@ void LumenScene::map_page(uint32_t p_index, LumenSurfaceMipMap &r_mip) {
 	last_captured_page_heap.add(uniforms.update_frame_index, p_index);
 }
 
-void LumenScene::queue_capture(uint32_t p_index, LumenSurfaceCacheAllocator &r_capture, int p_copy, bool p_flip) {
+void LumenScene::queue_capture(uint32_t p_index, LumenSurfaceCacheAllocator &r_capture, int p_copy, bool p_flip, bool p_resample_lighting) {
 	const auto &page = pages[p_index];
 	const auto &desc = cards[page.card_index].surface_mip_maps[page.res_level - MIN_LEVEL].desc;
 	LumenSurfaceCacheAllocator::Allocation allocation;
 	ERR_FAIL_COND(!r_capture.allocate(desc.sub_allocation, desc.page_resolution, allocation));
-	card_pages_to_render.push_back({ p_index, allocation.phys_atlas_rect, p_copy, p_flip });
+	card_pages_to_render.push_back({ p_index, allocation.phys_atlas_rect, p_copy, p_flip, p_resample_lighting });
 	last_captured_page_heap.update(uniforms.update_frame_index, p_index);
 	pages_to_recapture_heap.remove(p_index);
 }
@@ -626,6 +626,7 @@ void LumenScene::process_requests(Requests &r_requests) {
 		int copy = -1;
 		bool flip = false;
 		const int previous = card.min_allocated_res_level;
+		const bool resample_lighting = previous != INT32_MAX;
 		bool invalidate_copy = false;
 		if (previous != INT32_MAX && level <= previous) {
 			copy = int(request.card);
@@ -649,7 +650,7 @@ void LumenScene::process_requests(Requests &r_requests) {
 			const uint32_t page = mip.page_table_offset + i;
 			if (pages[page].allocation.phys_page_coord.x < 0) {
 				map_page(page, mip);
-				queue_capture(page, capture, copy, flip);
+				queue_capture(page, capture, copy, flip, resample_lighting);
 				if (invalidate_copy) {
 					invalidated_copies.push_back(page);
 				}
@@ -667,11 +668,12 @@ void LumenScene::process_requests(Requests &r_requests) {
 		if (!allocator.is_space_available(desc, true) || !capture.is_space_available(desc, true)) {
 			continue;
 		}
+		const bool resample_lighting = card.min_allocated_res_level != INT32_MAX;
 		auto &mip = allocate_mip(request.card, request.level, false);
 		const uint32_t page = mip.page_table_offset + request.local_page;
 		if (pages[page].allocation.phys_page_coord.x < 0) {
 			map_page(page, mip);
-			queue_capture(page, capture);
+			queue_capture(page, capture, -1, false, resample_lighting);
 		}
 	}
 
@@ -682,7 +684,7 @@ void LumenScene::process_requests(Requests &r_requests) {
 		if (!capture.is_space_available(desc, true)) {
 			return false;
 		}
-		queue_capture(p_index, capture);
+		queue_capture(p_index, capture, -1, false, true);
 		return true;
 	};
 	while (pages_to_recapture_heap.size() && card_pages_to_render.size() < budget) {

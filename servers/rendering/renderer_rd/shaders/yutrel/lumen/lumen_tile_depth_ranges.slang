@@ -33,8 +33,9 @@ void CalculateCardTileDepthRangesCS(uint3 group : SV_GroupID, uint2 lane : SV_Gr
 	GroupMemoryBarrierWithGroupSync();
 	if (all(lane == 0))
 	{
-		float lo = min_depth == 0xffffffffu ? 0.0 : asfloat(min_depth);
-		float hi = max_depth == 0 ? 1.0 : asfloat(max_depth);
+		bool empty = min_depth == 0xffffffffu;
+		float lo = empty ? 0.0 : asfloat(min_depth);
+		float hi = empty ? 1.0 : asfloat(max_depth);
 		depth_ranges[index] = f32tof16(lo) | (f32tof16(hi) << 16);
 	}
 }

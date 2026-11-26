@@ -42,7 +42,12 @@ constexpr uint32_t COMPACT_BYTES = LumenSurfaceCacheFeedback::CAPACITY * sizeof(
 
 bool ensure_buffer(RID &r_buffer, uint32_t p_bytes) {
 	if (r_buffer.is_null()) {
-		r_buffer = RD::get_singleton()->storage_buffer_create(p_bytes);
+		RD *rd = RD::get_singleton();
+		r_buffer = rd->storage_buffer_create(p_bytes);
+		if (r_buffer.is_valid() && rd->buffer_clear(r_buffer, 0, p_bytes) != OK) {
+			rd->free_rid(r_buffer);
+			r_buffer = RID();
+		}
 	}
 	return r_buffer.is_valid();
 }
@@ -67,7 +72,7 @@ LumenSurfaceCacheFeedback::Params LumenSurfaceCacheFeedback::get_params(uint32_t
 	return { TILE_SIZE - 1, uint32_t(jitter.x), uint32_t(jitter.y), RES_LEVEL_BIAS, buffer_size, p_update_frame };
 }
 
-bool LumenSurfaceCacheFeedback::begin(Size2i p_render_size, uint32_t p_pages) {
+bool LumenSurfaceCacheFeedback::ensure_resources(Size2i p_render_size, uint32_t p_pages) {
 	RD *rd = RD::get_singleton();
 	const uint32_t tiles_x = (p_render_size.x + TILE_SIZE - 1) / TILE_SIZE;
 	const uint32_t tiles_y = (p_render_size.y + TILE_SIZE - 1) / TILE_SIZE;
@@ -106,7 +111,15 @@ bool LumenSurfaceCacheFeedback::begin(Size2i p_render_size, uint32_t p_pages) {
 		}
 		page_capacity = capacity;
 	}
-	return rd->buffer_clear(allocator, 0, 4) == OK && rd->buffer_clear(feedback, 0, size * 8) == OK;
+	return true;
+}
+
+bool LumenSurfaceCacheFeedback::begin(Size2i p_render_size, uint32_t p_pages) {
+	if (!ensure_resources(p_render_size, p_pages)) {
+		return false;
+	}
+	RD *rd = RD::get_singleton();
+	return rd->buffer_clear(allocator, 0, 4) == OK && rd->buffer_clear(feedback, 0, buffer_size * 8) == OK;
 }
 
 void LumenSurfaceCacheFeedback::ReadbackState::complete(const PackedByteArray &p_data, Ref<ReadbackState> p_state) {

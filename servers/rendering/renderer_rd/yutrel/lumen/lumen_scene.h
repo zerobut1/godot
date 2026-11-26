@@ -97,6 +97,7 @@ struct CardPageRenderData {
 	Rect2i capture_rect;
 	int copy_card_index = -1;
 	bool copy_axis_x_flipped = false;
+	bool resample_last_lighting = false;
 };
 
 class LumenScene {
@@ -201,7 +202,7 @@ class LumenScene {
 	void remove_card_sharing(LumenCard &r_card);
 	void flush_pending_card_sharing();
 	void update_sharing_readiness(uint32_t p_card);
-	void queue_capture(uint32_t p_index, LumenSurfaceCacheAllocator &r_capture, int p_copy = -1, bool p_flip = false);
+	void queue_capture(uint32_t p_index, LumenSurfaceCacheAllocator &r_capture, int p_copy = -1, bool p_flip = false, bool p_resample_lighting = false);
 	void map_page(uint32_t p_index, LumenSurfaceMipMap &r_mip);
 	void update_card_mip_map_hierarchy(LumenCard &r_card);
 	bool upload_tables();

@@ -368,14 +368,14 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 
 	LumenSurfaceCacheFeedback &feedback = p_scene.get_feedback();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[HWRT].shader.get_shader());
-	if (rt_set.is_null() || !pool->upload_previous_models(p_inputs) || !compact(false) || !feedback.begin(o.viewport_size, p_scene.page_count())) {
+	if (rt_set.is_null() || !pool->upload_previous_models(p_inputs) || !compact(false) || !feedback.ensure_resources(o.viewport_size, p_scene.page_count())) {
 		return false;
 	}
 	const auto feedback_params = feedback.get_params(p_scene.get_update_frame_index());
 	const RD::Uniform compact_count = buffer(20, o.compacted_trace_allocator), compact_data = buffer(21, o.compacted_trace_data);
 	if (!dispatch(HWRT, { sp, frame, depth, position, normal, speed, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, buffer(22, pool->resume_distances), buffer(23, pool->previous_models.get_buffer()), sky_texture, sky_sampler, filtered_sky, rc, ubo(40, p_scene.get_uniform_buffer()), buffer(41, p_scene.get_mesh_buffer()), buffer(42, p_scene.get_card_buffer()), buffer(43, p_scene.get_page_buffer()), buffer(44, p_scene.get_table_buffer()), buffer(45, p_scene.get_instance_buffer()), texture(46, p_cache.get_atlas(LumenSurfaceCache::DEPTH)), texture(47, p_cache.get_final_lighting()), sampler(48, point), buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
 				{}, o.compacted_trace_indirect_args, 0, rt_set, &feedback_params, sizeof(feedback_params)) ||
-			!feedback.submit() || !compact(true)) {
+			!compact(true)) {
 		return false;
 	}
 	ready = dispatch(APPLY_SKY, { sp, frame, position, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, sky_texture, sky_sampler, filtered_sky, rc, indirection, offsets, rc_radiance, rc_depth, sampler(35, linear) },

@@ -69,7 +69,10 @@ Targets fragment_main(Vertex input)
 			w /= sum;
 			output.albedo = float4(dot(albedo_atlas.GatherRed(point_sampler, uv), w),
 					dot(albedo_atlas.GatherGreen(point_sampler, uv), w), dot(albedo_atlas.GatherBlue(point_sampler, uv), w), 1);
-			output.normal = float4(dot(normal_atlas.GatherRed(point_sampler, uv), w), dot(normal_atlas.GatherGreen(point_sampler, uv), w), 0, 1);
+			float nx = dot(normal_atlas.GatherRed(point_sampler, uv), w);
+			if (rect.flip_x != 0)
+				nx = 1.0 - nx;
+			output.normal = float4(nx, dot(normal_atlas.GatherGreen(point_sampler, uv), w), 0, 1);
 			output.emissive = float4(dot(emissive_atlas.GatherRed(point_sampler, uv), w),
 					dot(emissive_atlas.GatherGreen(point_sampler, uv), w), dot(emissive_atlas.GatherBlue(point_sampler, uv), w), 0);
 			output.depth = 1.0 - dot(depths, w);

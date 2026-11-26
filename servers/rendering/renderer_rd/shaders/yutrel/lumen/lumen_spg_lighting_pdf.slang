@@ -27,8 +27,8 @@ float3 lighting_from_history(uint2 atlas, uint2 texel, float depth, out float tr
 			float3 normal = get_screen_probe_normal(atlas);
 			[unroll] for (uint i = 0; i < 4; ++i)
 			{
-				uint2 neighbor = uint2(clamp(history_coord + float2(i & 1u, i >> 1), 0.0, float2(sp.view_size - 1u)));
-				if (get_screen_probe_depth(neighbor, history_depth) >= 0)
+				uint2 neighbor = uint2(clamp(floor(history_coord) + float2(i & 1u, i >> 1), 0.0, float2(sp.view_size - 1u)));
+				if (get_screen_probe_depth(neighbor, history_depth) > 0)
 				{
 					float relative = dot(history_position.Load(int3(neighbor, 0)).xyz - world, normal) / depth;
 					if (exp2(-10000.0 * relative * relative) > 0.1)

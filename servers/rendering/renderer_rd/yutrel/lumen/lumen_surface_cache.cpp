@@ -345,12 +345,13 @@ bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rec
 			}
 		}
 	}
-	ERR_FAIL_COND_V(!resample_tile_buffer.upload(tiles, "Lumen Lighting Resample Tiles") ||
+	ERR_FAIL_COND_V(!lighting_resample_buffer.upload(p_rects, "Lumen Lighting Resample Rects") ||
+			!resample_tile_buffer.upload(tiles, "Lumen Lighting Resample Tiles") ||
 			!prepare_lighting_shader(history_resample, "resample_lighting", true), false);
 	RD *rd = RD::get_singleton();
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(history_resample.shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, resample_buffer.get_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, lighting_resample_buffer.get_buffer()),
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_scene.get_uniform_buffer()),
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_table_buffer()),
@@ -414,21 +415,26 @@ bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, Lu
 	}
 	batch.clear();
 	LocalVector<CardCopyRect> rects;
-	LocalVector<ResampleRect> resamples;
+	LocalVector<ResampleRect> material_resamples;
+	LocalVector<ResampleRect> lighting_resamples;
 	const auto &instances = p_inputs.rt_scene.get_snapshot().instances;
 	for (const auto &capture : captures) {
 		const auto &page = r_scene.get_page(capture.page_index);
 		const Rect2i &src = capture.capture_rect;
 		const Rect2i &dst = page.allocation.phys_atlas_rect;
-		rects.push_back({ { src.position.x, src.position.y }, { dst.position.x, dst.position.y }, { src.size.x, src.size.y }, 0, uint32_t(capture.copy_card_index >= 0) });
+		rects.push_back({ { src.position.x, src.position.y }, { dst.position.x, dst.position.y }, { src.size.x, src.size.y }, 0, uint32_t(capture.resample_last_lighting) });
+		const Vector4 &uv = page.card_uv_rect;
 		if (capture.copy_card_index >= 0) {
-			const Vector4 &uv = page.card_uv_rect;
-			resamples.push_back({ { src.position.x, src.position.y }, { src.size.x, src.size.y },
+			material_resamples.push_back({ { src.position.x, src.position.y }, { src.size.x, src.size.y },
 					{ float(uv.x), float(uv.y), float(uv.z), float(uv.w) }, uint32_t(capture.copy_card_index), uint32_t(capture.copy_axis_x_flipped), {} });
 		} else {
 			const LumenCard &card = r_scene.get_card(page.card_index);
 			const uint32_t view = batch.add_view(page_projection(card.world, page.card_uv_rect), src, false, capture.page_index);
 			batch.add_instance(view, instances[card.instance_slot], *p_inputs.material_bridge);
+		}
+		if (capture.resample_last_lighting) {
+			lighting_resamples.push_back({ { src.position.x, src.position.y }, { src.size.x, src.size.y },
+					{ float(uv.x), float(uv.y), float(uv.z), float(uv.w) }, page.card_index, 0, {} });
 		}
 	}
 
@@ -438,10 +444,10 @@ bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, Lu
 		return false;
 	}
 	const Vector<Color> clears = { Color(0, 0, 0, 0), Color(0.5f, 0.5f, 0, 0), Color(0, 0, 0, 0) };
-	if (!batch.render(staging.framebuffer, RD::DRAW_CLEAR_ALL, clears, 0.0f, "Lumen Card Capture") || !resample_cards(resamples, r_scene)) {
+	if (!batch.render(staging.framebuffer, RD::DRAW_CLEAR_ALL, clears, 0.0f, "Lumen Card Capture") || !resample_cards(material_resamples, r_scene)) {
 		return false;
 	}
-	if (!resample_lighting(resamples, r_scene) || !rect_buffer.upload(rects, "Lumen Card Copy Rects") ||
+	if (!resample_lighting(lighting_resamples, r_scene) || !rect_buffer.upload(rects, "Lumen Card Copy Rects") ||
 			(compressed && !compress_material(rects, false)) || !copy_material(rects.size()) ||
 			!copy_lighting(rects, 1.0f / MAX(1.0f, p_inputs.environment.lumen.diffuse_color_boost))) {
 		return false;

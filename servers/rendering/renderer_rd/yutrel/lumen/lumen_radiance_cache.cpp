@@ -228,7 +228,9 @@ bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, cons
 	data.max_probes_to_trace = MAX_PROBES_TO_TRACE;
 	data.max_trace_distance = settings.max_trace_distance;
 	data.spatial_filter_max_angle = 0.2f;
-	data.sky_light_leaking = settings.sky_light_leaking;
+	// Match UE 5.8.4 (SkylightLeaking = CalculateIrradiance): Screen Probe Gather applies
+	// skylight leaking once after RC interpolation; only irradiance caches apply it inside RC.
+	data.sky_light_leaking = 0.0f;
 	data.frame_index_mod8 = p_inputs.frame.frame_index & 7u;
 	memcpy(data.sky_params, &p_inputs.sky_params, sizeof(data.sky_params));
 	data.quantization_error[0] = data.quantization_error[1] = p.packed ? 1.0f / 64 : 1.0f / 1024;

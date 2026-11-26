@@ -62,7 +62,7 @@ float3 trace_radiosity(RadiosityTexel texel, float3 direction)
 	LumenSurfaceCacheResources cache = { scene, meshes, cards, pages, page_table, instance_mapping,
 		albedo_atlas, normals, emissive_atlas, depths, direct_atlas, final_atlas, indirect_atlas, point_sampler };
 	float3 position = ray.Origin + query.CommittedRayT() * direction;
-	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(cache, query.CommittedInstanceID(), position, hit_normal, 0.10, true);
+	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(cache, query.CommittedInstanceID(), position, hit_normal, 0.10, false);
 	return hit.valid ? hit.final_lighting : float3(0);
 }
 

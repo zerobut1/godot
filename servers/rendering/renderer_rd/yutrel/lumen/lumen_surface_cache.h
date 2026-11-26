@@ -87,7 +87,7 @@ private:
 	YutrelShader copy_shader, depth_copy_shader, resample_shader;
 	PipelineCacheRD copy_pipeline, depth_copy_pipeline, resample_pipeline;
 	YutrelComputeShader compress_shader;
-	YutrelStorageBuffer rect_buffer, resample_buffer, resample_tile_buffer;
+	YutrelStorageBuffer rect_buffer, resample_buffer, lighting_resample_buffer, resample_tile_buffer;
 
 	bool copy_material(uint32_t p_count);
 	bool compress_material(const LocalVector<CardCopyRect> &p_rects, bool p_clear);
