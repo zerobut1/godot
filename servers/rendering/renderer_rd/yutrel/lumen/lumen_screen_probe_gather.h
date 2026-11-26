@@ -5,6 +5,7 @@
 namespace RendererSceneRenderImplementation {
 
 class LumenRadianceCache;
+class LumenTranslucencyVolume;
 
 struct alignas(16) ScreenProbeUniformsGPU {
 	Point2i viewport_origin;
@@ -80,7 +81,7 @@ public:
 	const Outputs *get_outputs() const { return ready ? &outputs : nullptr; }
 	bool has_updated_radiance_cache() const { return updated_radiance_cache; }
 	bool trace(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
-			LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled);
+			LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, LumenTranslucencyVolume *p_translucency_volume);
 	bool filter(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache);
 	bool integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao = RID(), bool p_apply_during_integration = false);
 	bool has_indirect_lighting() const { return diffuse_indirect.is_valid(); }

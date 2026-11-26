@@ -140,6 +140,8 @@ public:
 
 	void set_lumen_radiance_cache_enabled(bool p_value);
 	bool get_lumen_radiance_cache_enabled() const { return lumen.radiance_cache_enabled; }
+	void set_lumen_translucency_volume_enabled(bool p_value);
+	bool get_lumen_translucency_volume_enabled() const { return lumen.translucency_volume_enabled; }
 
 	void set_lumen_screen_traces_enabled(bool p_value);
 	bool get_lumen_screen_traces_enabled() const { return lumen.screen_traces_enabled; }

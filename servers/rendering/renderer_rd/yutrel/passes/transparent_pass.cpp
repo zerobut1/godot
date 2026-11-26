@@ -33,6 +33,8 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/lumen/lumen_radiance_cache.h"
+#include "servers/rendering/renderer_rd/yutrel/lumen/lumen_translucency_volume.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 namespace RendererSceneRenderImplementation {
@@ -91,9 +93,37 @@ RID TransparentPass::_get_csm_set(RID p_shader, RID p_shadow_array, RID p_compar
 			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 2, p_comparison_sampler));
 }
 
+LumenTranslucencyBindings TransparentPass::_get_inactive_lumen_bindings() {
+	RD *rd = RD::get_singleton();
+	if (fallback_lumen_tv_ubo.is_null()) {
+		const uint8_t zeros[sizeof(LumenTranslucencySampleUniformsGPU)] = {};
+		fallback_lumen_tv_ubo = rd->uniform_buffer_create(sizeof(zeros), zeros);
+	}
+	RD::TextureFormat volume;
+	volume.texture_type = RD::TEXTURE_TYPE_3D;
+	volume.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+	if (fallback_lumen_tv_3d.is_null()) {
+		volume.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+		fallback_lumen_tv_3d = rd->texture_create(volume, {});
+	}
+	if (fallback_lumen_rc_ubo.is_null()) {
+		fallback_lumen_rc_ubo = rd->uniform_buffer_create(sizeof(LumenRadianceCacheUniformsGPU));
+	}
+	if (fallback_lumen_rc_indirection.is_null()) {
+		volume.format = RD::DATA_FORMAT_R32_UINT;
+		fallback_lumen_rc_indirection = rd->texture_create(volume, {});
+	}
+	if (fallback_lumen_rc_offsets.is_null()) {
+		fallback_lumen_rc_offsets = rd->storage_buffer_create(4 * sizeof(float));
+	}
+	using TextureStorage = RendererRD::TextureStorage;
+	return { fallback_lumen_tv_ubo, fallback_lumen_tv_3d, fallback_lumen_tv_3d, fallback_lumen_rc_ubo,
+		fallback_lumen_rc_indirection, fallback_lumen_rc_offsets, TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK) };
+}
+
 void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi,
-		RenderingServerTypes::RenderInfo *p_render_info) {
+		const LumenTranslucencyBindings &p_lumen_translucency, RenderingServerTypes::RenderInfo *p_render_info) {
 	ERR_FAIL_COND(p_rt_scene && !prepare_shader(rt_shader, rt_pipelines, "transparent_rt.slang"));
 	const YutrelScopedLabel pass_label("Yutrel TransparentPass", Color(0.5, 0.7, 0.9));
 	ERR_FAIL_COND(!upload_geometry() || !_upload_lights(p_lights, p_rt_scene));
@@ -110,6 +140,8 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 	using TextureStorage = RendererRD::TextureStorage;
 	const RID cube = p_has_ibl ? p_ibl.get_prefilter_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const LumenTranslucencyBindings lumen = p_lumen_translucency.is_valid() ? p_lumen_translucency : _get_inactive_lumen_bindings();
+	ERR_FAIL_COND(!lumen.is_valid());
 	using Uniform = RD::Uniform;
 	LocalVector<Uniform> uniforms = {
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
@@ -121,6 +153,13 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, p_has_ibl ? p_ibl.get_cube_sampler() : linear),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, p_has_ibl ? p_ibl.get_sh_buffer() : fallback_sh),
+			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 20, lumen.volume_uniforms),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 21, lumen.volume_sh0),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 22, lumen.volume_sh1),
+			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 23, lumen.rc_uniforms),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 24, lumen.rc_indirection),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 25, lumen.rc_offsets),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 26, lumen.rc_radiance),
 	};
 	p_world_gi.append_uniforms(uniforms, 12);
 	const RID set = p_local.get_clustered_set(active_shader, std::move(uniforms));
@@ -151,11 +190,10 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 
 TransparentPass::~TransparentPass() {
 	RD *rd = RD::get_singleton();
-	if (fallback_sh.is_valid()) {
-		rd->free_rid(fallback_sh);
-	}
-	if (fallback_depth.is_valid()) {
-		rd->free_rid(fallback_depth);
+	for (RID rid : { fallback_sh, fallback_depth, fallback_lumen_tv_ubo, fallback_lumen_tv_3d, fallback_lumen_rc_ubo, fallback_lumen_rc_indirection, fallback_lumen_rc_offsets }) {
+		if (rid.is_valid()) {
+			rd->free_rid(rid);
+		}
 	}
 }
 

@@ -32,6 +32,7 @@
 
 #include "directional_light_pass.h"
 #include "ibl_pass.h"
+#include "indirect_lighting_provider.h"
 #include "local_light_pass.h"
 
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
@@ -60,19 +61,23 @@ class TransparentPass : public YutrelGeometryBatch {
 	YutrelStorageBuffer shadow_buffer;
 	RID fallback_depth;
 	RID fallback_sh;
+	RID fallback_lumen_tv_ubo, fallback_lumen_tv_3d;
+	RID fallback_lumen_rc_ubo, fallback_lumen_rc_indirection, fallback_lumen_rc_offsets;
+
+	LumenTranslucencyBindings _get_inactive_lumen_bindings();
 
 	bool _upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene);
 	RID _get_csm_set(RID p_shader, RID p_shadow_array, RID p_comparison_sampler);
 
 public:
-	// Material maps, DFG, prefiltered sky, world GI textures and the CSM atlas.
-	static constexpr uint32_t RT_SAMPLED_IMAGES = YutrelMaterialBridge::TEXTURE_COUNT + 3 + WorldGIBindings::TEXTURE_COUNT;
+	// Material maps, DFG, prefiltered sky, world GI, translucency volume, radiance cache and the CSM atlas.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = YutrelMaterialBridge::TEXTURE_COUNT + 3 + WorldGIBindings::TEXTURE_COUNT + LumenTranslucencyBindings::TEXTURE_COUNT;
 
 	TransparentPass() : YutrelGeometryBatch(TRANSPARENT) {}
 	~TransparentPass();
 	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 			YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi,
-			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+			const LumenTranslucencyBindings &p_lumen_translucency, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 };
 
 } // namespace RendererSceneRenderImplementation

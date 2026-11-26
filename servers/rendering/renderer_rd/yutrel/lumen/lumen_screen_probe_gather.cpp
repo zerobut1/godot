@@ -4,6 +4,7 @@
 #include "lumen_radiance_cache.h"
 #include "lumen_scene.h"
 #include "lumen_surface_cache.h"
+#include "lumen_translucency_volume.h"
 
 #include "core/math/math_funcs_binary.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -331,7 +332,7 @@ bool LumenScreenProbeGather::compact(bool p_for_sky) {
 }
 
 bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
-		LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) {
+		LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, LumenTranslucencyVolume *p_translucency_volume) {
 	const ProbeHistory external = history;
 	const bool use_external = has_external_history;
 	has_external_history = false;
@@ -343,6 +344,10 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	filter_ready = false;
 	ready = false;
 	updated_radiance_cache = false;
+	// The provider can mark the shared cache directly for a translucent-only view.
+	if (p_translucency_volume && !p_inputs.has_opaque_draws) {
+		return false;
+	}
 	if (!prepare(p_inputs, p_cache)) {
 		return false;
 	}
@@ -443,6 +448,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 		if (!p_radiance_cache.begin_mark(p_inputs, p_scene, p_cache) ||
 				!dispatch(MARK_RC, { sp, depth, position, count, ubo(30, p_radiance_cache.get_uniform_buffer()), image(31, p_radiance_cache.get_current_indirection()) },
 						{}, args, THREAD_PER_PROBE) ||
+				(p_translucency_volume && !p_translucency_volume->mark_radiance_probes(p_inputs, p_radiance_cache)) ||
 				!p_radiance_cache.update_after_mark(p_inputs, p_scene, p_cache)) {
 			return false;
 		}

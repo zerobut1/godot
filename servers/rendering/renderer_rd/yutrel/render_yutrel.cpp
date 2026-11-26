@@ -705,7 +705,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		RENDER_TIMESTAMP("Yutrel Transparent");
 		ERR_FAIL_COND(indirect_outputs.world_gi.uniform_buffer.is_null());
 		transparent_pass.render(targets, frame_buffer, lights, local_light_pass, (needs_rt_shadow || transparent_local_rt) && rt_ready ? &rt_scene : nullptr, csm_shadow_pass.get_depth_array(), shadow_mask_pass.get_comparison_sampler(),
-				directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, indirect_outputs.world_gi, p_render_data->render_info);
+				directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, indirect_outputs.world_gi, indirect_outputs.lumen_translucency, p_render_data->render_info);
 	}
 
 	if (active) {

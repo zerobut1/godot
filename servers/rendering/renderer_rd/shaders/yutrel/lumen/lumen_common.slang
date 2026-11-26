@@ -87,6 +87,23 @@ public static const uint RC_ATLAS_PROBES_Y = 128;
 public static const uint RC_TRACE_BUDGET_EPIC = 150;
 public static const uint RC_UNUSED_PROBE_FRAMES = 8;
 
+// Translucency GI volume
+public static const uint TV_GRID_PIXEL_SIZE = 32;
+public static const uint TV_GRID_PIXEL_SIZE_SHIFT = 5;
+public static const float TV_GRID_LOG_Z_SCALE_M = 1.0f;
+public static const float TV_GRID_LOG_Z_OFFSET = 1.0f;
+public static const float TV_GRID_Z_SCALE = 4.0f;
+public static const float TV_END_DISTANCE_M = 80.0f;
+public static const uint TV_OCT_RESOLUTION = 3;
+public static const uint TV_SPATIAL_FILTER_SAMPLE_COUNT = 3;
+public static const float TV_SPATIAL_FILTER_STD_DEV = 5.0f;
+public static const float TV_TEMPORAL_HISTORY_WEIGHT = 0.9f;
+public static const uint TV_TEMPORAL_MAX_RAY_DIRECTIONS = 8;
+public static const float TV_DEPTH_BUFFER_OFFSET = 0.5f;
+public static const float TV_DEPTH_BUFFER_OFFSET_THRESHOLD = 1.0f;
+public static const float TV_MAX_RAY_INTENSITY = 20.0f;
+public static const uint TV_RC_CLIPMAP_BIAS = 3;
+
 // Screen probe gather
 public static const uint SPG_DOWNSAMPLE_FACTOR = 16;
 public static const uint SPG_OCT_RESOLUTION = 8;

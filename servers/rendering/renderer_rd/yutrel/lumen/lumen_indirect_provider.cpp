@@ -39,6 +39,7 @@
 #include "lumen_screen_probe_gather.h"
 #include "lumen_short_range_ao.h"
 #include "lumen_surface_cache.h"
+#include "lumen_translucency_volume.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -242,6 +243,7 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	LumenScreenProbeGather screen_probe_gather;
 	LumenShortRangeAO short_range_ao;
 	LumenReflections reflections;
+	LumenTranslucencyVolume translucency_volume;
 
 	void disable_gather() {
 		screen_probe_gather.disable();
@@ -294,10 +296,19 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	if (!radiance_cache_enabled || (!p_requirements.lighting && p_inputs.reset)) {
 		resources.radiance_cache.disable();
 	}
+	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
+		outputs.world_gi = resources.get_inactive_bindings();
+	}
+	LumenTranslucencyVolume &translucency_volume = r_history.resources->translucency_volume;
+	const bool want_translucency = p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && p_inputs.environment.lumen.translucency_volume_enabled;
+	if (!want_translucency) {
+		translucency_volume.disable();
+	}
 	const bool radiosity_enabled = p_inputs.environment.lumen.radiosity_enabled && YutrelRayTracingScene::is_supported(8);
 	if (!radiosity_enabled && !resources.radiosity.disable(resources.surface_cache)) {
 		r_history.resources->disable_gather();
 		resources.cache_ready = false;
+		translucency_volume.disable();
 		return outputs;
 	}
 	if (!p_requirements.lighting) {
@@ -323,12 +334,18 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		}
 	}
 	if (resources.cache_ready && YutrelRayTracingScene::is_supported(8)) {
-		bool gathered = gather.trace(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache, radiance_cache_enabled);
+		const bool tv_prepared = want_translucency && translucency_volume.prepare_frame(p_inputs, resources.surface_cache);
+		bool gathered = gather.trace(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache, radiance_cache_enabled, tv_prepared ? &translucency_volume : nullptr);
 		if (gathered) {
 			gathered = gather.filter(p_inputs, resources.surface_cache);
-		} else if (radiance_cache_enabled && !gather.has_updated_radiance_cache() &&
-				!resources.radiance_cache.update(p_inputs, resources.lumen_scene, resources.surface_cache)) {
-			resources.radiance_cache.disable();
+		} else if (radiance_cache_enabled && !gather.has_updated_radiance_cache()) {
+			LumenRadianceCache &rc = resources.radiance_cache;
+			const bool updated = rc.begin_mark(p_inputs, resources.lumen_scene, resources.surface_cache) && rc.mark_from_depth(p_inputs) &&
+						(!tv_prepared || translucency_volume.mark_radiance_probes(p_inputs, rc)) &&
+						rc.update_after_mark(p_inputs, resources.lumen_scene, resources.surface_cache);
+			if (!updated) {
+				rc.disable();
+			}
 		}
 		if (gathered) {
 			RID raw_short_range_ao;
@@ -344,17 +361,19 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		}
 		LumenReflections &reflections = r_history.resources->reflections;
 		const auto &settings = p_inputs.environment.lumen;
-		if (!settings.reflections_enabled || settings.reflection_max_roughness <= 0.0f ||
+		if ((tv_prepared && !p_inputs.has_opaque_draws) || !settings.reflections_enabled || settings.reflection_max_roughness <= 0.0f ||
 				!reflections.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache,
 						radiance_cache_enabled && resources.radiance_cache.is_history_valid(), !is_surface_cache_view(p_inputs.debug_view))) {
 			reflections.disable();
 		}
+		const bool rc_ready = radiance_cache_enabled && resources.radiance_cache.is_history_valid();
+		if (tv_prepared && translucency_volume.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache, rc_ready)) {
+			outputs.lumen_translucency = translucency_volume.get_bindings(resources.radiance_cache, rc_ready, resources.lumen_scene);
+		}
 	} else {
+		translucency_volume.disable();
 		r_history.resources->disable_gather();
 		resources.radiance_cache.disable();
-	}
-	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
-		outputs.world_gi = resources.get_inactive_bindings();
 	}
 	return outputs;
 }

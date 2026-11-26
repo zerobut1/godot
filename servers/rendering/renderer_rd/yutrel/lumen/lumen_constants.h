@@ -90,6 +90,23 @@ constexpr uint32_t RC_ATLAS_PROBES_Y = 128;
 constexpr uint32_t RC_TRACE_BUDGET_EPIC = 150;
 constexpr uint32_t RC_UNUSED_PROBE_FRAMES = 8;
 
+// Translucency GI volume
+constexpr uint32_t TV_GRID_PIXEL_SIZE = 32;
+constexpr uint32_t TV_GRID_PIXEL_SIZE_SHIFT = 5;
+constexpr float TV_GRID_LOG_Z_SCALE_M = 1.0f;
+constexpr float TV_GRID_LOG_Z_OFFSET = 1.0f;
+constexpr float TV_GRID_Z_SCALE = 4.0f;
+constexpr float TV_END_DISTANCE_M = 80.0f;
+constexpr uint32_t TV_OCT_RESOLUTION = 3;
+constexpr uint32_t TV_SPATIAL_FILTER_SAMPLE_COUNT = 3;
+constexpr float TV_SPATIAL_FILTER_STD_DEV = 5.0f;
+constexpr float TV_TEMPORAL_HISTORY_WEIGHT = 0.9f;
+constexpr uint32_t TV_TEMPORAL_MAX_RAY_DIRECTIONS = 8;
+constexpr float TV_DEPTH_BUFFER_OFFSET = 0.5f;
+constexpr float TV_DEPTH_BUFFER_OFFSET_THRESHOLD = 1.0f;
+constexpr float TV_MAX_RAY_INTENSITY = 20.0f;
+constexpr uint32_t TV_RC_CLIPMAP_BIAS = 3;
+
 // Screen probe gather
 constexpr uint32_t SPG_DOWNSAMPLE_FACTOR = 16;
 constexpr uint32_t SPG_OCT_RESOLUTION = 8;

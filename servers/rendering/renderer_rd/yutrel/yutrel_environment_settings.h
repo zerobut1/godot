@@ -90,6 +90,7 @@ struct YutrelLumenSettings {
 	float final_gather_quality = 1.0f;
 	bool radiosity_enabled = true;
 	bool radiance_cache_enabled = true;
+	bool translucency_volume_enabled = true;
 	bool screen_traces_enabled = true;
 	bool short_range_ao_enabled = true;
 	bool reflections_enabled = true;

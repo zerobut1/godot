@@ -262,6 +262,93 @@ func reflections() -> void:
 	sky.lumen_reflection_max_bounces = max_bounces
 
 
+func translucency_gi() -> void:
+	var old_mode := sky.sky_mode
+	var old_color := sky.sky_color
+	var old_intensity := sky.sky_intensity
+	var old_volume := sky.lumen_translucency_volume_enabled
+	var old_cache := sky.lumen_radiance_cache_enabled
+	var emitter: MeshInstance3D = room.get_node("Emitter")
+	var sun: DirectionalLight3D = room.get_node("Cavity/Sun")
+	var emitter_visible := emitter.visible
+	var sun_visible := sun.visible
+	var fixture := Node3D.new()
+	room.add_child(fixture)
+
+	# Enclose the open sides of the existing cavity, including its off-camera emitter.
+	var black := StandardMaterial3D.new()
+	black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	black.albedo_color = Color.BLACK
+	var shell_mesh := BoxMesh.new()
+	shell_mesh.size = Vector3(96, 96, 96)
+	shell_mesh.material = black
+	var shell := MeshInstance3D.new()
+	shell.mesh = shell_mesh
+	fixture.add_child(shell)
+	var matte := StandardMaterial3D.new()
+	matte.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	matte.albedo_color = Color(1, 1, 1, 0.75)
+	matte.roughness = 0.85
+	matte.metallic_specular = 0
+	var stain := reflection_quad(fixture, Vector2(1, 1), Samples.RECEIVER + Vector3(0, 0, 0.35), 0, matte)
+	stain.basis = camera.basis
+	var point := stain.global_position
+	# A black backing isolates the foreground contribution after alpha blending.
+	var backing := reflection_quad(fixture, Vector2(1.1, 1.1), stain.position - stain.basis.z * 0.03, 0, black)
+	backing.basis = stain.basis
+
+	sun.hide()
+	emitter.hide()
+	sky.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
+	sky.sky_color = Color(0.2, 0.4, 1.0)
+	sky.sky_intensity = 4.0
+	sky.lumen_radiance_cache_enabled = true
+	sky.lumen_translucency_volume_enabled = true
+	var shadowed := await snapshot(48)
+	var dark := Samples.probe(shadowed, camera, point)
+	check(finite_hdr(shadowed) and dark.b < 0.12, "Enclosed translucent stain blocks blue sky: %s" % dark)
+
+	sky.lumen_translucency_volume_enabled = false
+	var fallback := await snapshot(8)
+	var bright := Samples.probe(fallback, camera, point)
+	check(finite_hdr(fallback) and bright.b > 0.35, "Disabling the volume restores blue sky IBL: %s" % bright)
+
+	sky.sky_intensity = 0.0
+	sky.lumen_translucency_volume_enabled = true
+	emitter.show()
+	var bounced := await snapshot(48)
+	var bleed := Samples.probe(bounced, camera, point)
+	check(finite_hdr(bounced) and bleed.r > 0.04 and bleed.r > 2.0 * maxf(bleed.g, bleed.b),
+			"Translucent diffuse receives the red emitter with zero sky intensity: %s" % bleed)
+
+	var glossy := StandardMaterial3D.new()
+	glossy.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glossy.albedo_color = Color(0.02, 0.02, 0.02, 0.5)
+	glossy.roughness = 0.05
+	glossy.metallic = 0
+	glossy.metallic_specular = 0.5
+	stain.material_override = glossy
+	var reflected := await snapshot(24)
+	var spec := Samples.probe(reflected, camera, point)
+	sky.lumen_radiance_cache_enabled = false
+	var no_cache := await snapshot(32)
+	var local := Samples.probe(no_cache, camera, point)
+	check(finite_hdr(reflected) and spec.r > 0.002 and spec.r > 2.0 * maxf(spec.g, spec.b),
+			"Glossy translucent surface reflects the red emitter with the radiance cache: %s" % spec)
+	check(finite_hdr(no_cache), "Glossy translucent surface remains finite without the radiance cache")
+	check(spec.r > local.r + 0.002, "Directional cache reflection exceeds the diffuse-only fallback: %s vs %s" % [spec, local])
+	print("LUMEN TRANSLUCENCY shadow=%s sky=%s bleed=%s glossy=%s no_cache=%s" % [dark, bright, bleed, spec, local])
+
+	fixture.free()
+	emitter.visible = emitter_visible
+	sun.visible = sun_visible
+	sky.sky_mode = old_mode
+	sky.sky_color = old_color
+	sky.sky_intensity = old_intensity
+	sky.lumen_translucency_volume_enabled = old_volume
+	sky.lumen_radiance_cache_enabled = old_cache
+
+
 func switch_modes() -> void:
 	room.get_node("Emitter").hide()
 	for mode in [YutrelEnvironment.GI_MODE_DDGI, YutrelEnvironment.GI_MODE_OFF, YutrelEnvironment.GI_MODE_LUMEN]:
@@ -297,6 +384,7 @@ func run() -> void:
 	await radiosity()
 	await short_range_ao()
 	await reflections()
+	await translucency_gi()
 	await switch_modes()
 	print("LUMEN RUNTIME PASS" if failures == 0 else "LUMEN RUNTIME FAIL")
 	quit(failures)

@@ -158,6 +158,8 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_lumen_radiosity_enabled"), &YutrelEnvironment::get_lumen_radiosity_enabled);
 	ClassDB::bind_method(D_METHOD("set_lumen_radiance_cache_enabled", "value"), &YutrelEnvironment::set_lumen_radiance_cache_enabled);
 	ClassDB::bind_method(D_METHOD("get_lumen_radiance_cache_enabled"), &YutrelEnvironment::get_lumen_radiance_cache_enabled);
+	ClassDB::bind_method(D_METHOD("set_lumen_translucency_volume_enabled", "value"), &YutrelEnvironment::set_lumen_translucency_volume_enabled);
+	ClassDB::bind_method(D_METHOD("get_lumen_translucency_volume_enabled"), &YutrelEnvironment::get_lumen_translucency_volume_enabled);
 	ClassDB::bind_method(D_METHOD("set_lumen_screen_traces_enabled", "value"), &YutrelEnvironment::set_lumen_screen_traces_enabled);
 	ClassDB::bind_method(D_METHOD("get_lumen_screen_traces_enabled"), &YutrelEnvironment::get_lumen_screen_traces_enabled);
 	ClassDB::bind_method(D_METHOD("set_lumen_short_range_ao_enabled", "value"), &YutrelEnvironment::set_lumen_short_range_ao_enabled);
@@ -187,6 +189,7 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_final_gather_quality", PROPERTY_HINT_RANGE, "0.25,2,0.05,or_greater"), "set_lumen_final_gather_quality", "get_lumen_final_gather_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiosity_enabled"), "set_lumen_radiosity_enabled", "get_lumen_radiosity_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiance_cache_enabled"), "set_lumen_radiance_cache_enabled", "get_lumen_radiance_cache_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_translucency_volume_enabled"), "set_lumen_translucency_volume_enabled", "get_lumen_translucency_volume_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_screen_traces_enabled"), "set_lumen_screen_traces_enabled", "get_lumen_screen_traces_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_short_range_ao_enabled"), "set_lumen_short_range_ao_enabled", "get_lumen_short_range_ao_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_reflections_enabled"), "set_lumen_reflections_enabled", "get_lumen_reflections_enabled");
@@ -451,6 +454,11 @@ void YutrelEnvironment::set_lumen_radiosity_enabled(bool p_value) {
 
 void YutrelEnvironment::set_lumen_radiance_cache_enabled(bool p_value) {
 	lumen.radiance_cache_enabled = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_translucency_volume_enabled(bool p_value) {
+	lumen.translucency_volume_enabled = p_value;
 	_publish_settings();
 }
 

@@ -97,7 +97,19 @@ struct IndirectLightingGeometry {
 	const RTGeometryPass::View &half_geo;
 };
 
+struct LumenTranslucencyBindings {
+	RID volume_uniforms, volume_sh0, volume_sh1;
+	RID rc_uniforms, rc_indirection, rc_offsets, rc_radiance;
+	static constexpr uint32_t TEXTURE_COUNT = 4;
+
+	bool is_valid() const {
+		return volume_uniforms.is_valid() && volume_sh0.is_valid() && volume_sh1.is_valid() && rc_uniforms.is_valid() &&
+				rc_indirection.is_valid() && rc_offsets.is_valid() && rc_radiance.is_valid();
+	}
+};
+
 struct IndirectLightingOutputs {
+	LumenTranslucencyBindings lumen_translucency;
 	WorldGIBindings world_gi;
 	RID ao_texture;
 	RID rt_reflection_texture;

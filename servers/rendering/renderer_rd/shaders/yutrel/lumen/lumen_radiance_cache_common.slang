@@ -253,4 +253,57 @@ RadianceCacheSample sample_radiance_cache_interpolated(RadianceCacheCoverage cov
 	return lerp_probe_samples(along_x[0], along_x[1], alpha.x);
 }
 
+// Forward translucency needs radiance and parallax only. Fine probes come from
+// opaque depth, while the volume marks the biased clipmap throughout visible space.
+float3 sample_radiance_cache_for_translucency(float3 world, float3 dir, float dither, uint clipmap_bias,
+		Texture3D<uint> indirection, StructuredBuffer<float4> offsets, Texture2D<float3> radiance, SamplerState linear_clamp, out bool valid)
+{
+	valid = false;
+	uint finest = get_radiance_probe_clipmap(world, dither);
+	if (finest >= RC_NUM_CLIPMAPS)
+		return 0;
+	for (uint level = 0; level < 2; ++level)
+	{
+		uint clipmap = level == 0 ? finest : min(finest + clipmap_bias, RC_NUM_CLIPMAPS - 1);
+		float3 origin = world - rc.camera_position;
+		float radius = rc.reprojection_radius_scale * (rc.probe_tmin[clipmap] == 0 ? 10.0 : rc.probe_tmin[clipmap]);
+		float3 coord = probe_coord_float(origin, clipmap) - 0.5;
+		int3 corner = int3(floor(coord));
+		float3 alpha = frac(coord);
+		float3 sum = 0;
+		float weight_sum = 0;
+		bool complete = true;
+		for (uint i = 0; i < 8; ++i)
+		{
+			int3 bit = int3(i & 1, (i >> 1) & 1, i >> 2);
+			int3 probe = corner + bit;
+			uint index = in_clipmap(probe) ? decode_probe_indirection(indirection.Load(int4(indirection_coord(probe, clipmap), 0))).probe_index : INVALID_PROBE_INDEX;
+			if (index == INVALID_PROBE_INDEX)
+			{
+				complete = false;
+				if (level == 0)
+					break;
+				continue;
+			}
+			float3 weights = lerp(1.0 - alpha, alpha, float3(bit));
+			float weight = weights.x * weights.y * weights.z;
+			float3 center = probe_center(probe, clipmap) + offsets[index].xyz;
+			float t = ray_intersect_sphere(origin, dir, float4(center, radius)).y;
+			float3 corrected_dir = t > 0 ? origin + dir * t - center : dir;
+			float correction = t > 0 ? t * t / max(radius * dot(corrected_dir, dir), 1e-5) : 1.0;
+			float2 oct_uv = inverse_equi_area_spherical_mapping(corrected_dir);
+			float2 uv = (probe_atlas_coord(index) * RC_FINAL_PROBE_RESOLUTION + oct_uv * RC_PROBE_RESOLUTION + RC_FINAL_PROBE_BORDER)
+					/ float(RC_FINAL_PROBE_RESOLUTION * RC_ATLAS_PROBES_X);
+			sum += weight * correction * radiance.SampleLevel(linear_clamp, uv, 0);
+			weight_sum += weight;
+		}
+		if ((complete || level == 1) && weight_sum > 1e-4)
+		{
+			valid = true;
+			return sum / weight_sum;
+		}
+	}
+	return 0;
+}
+
 #endif
