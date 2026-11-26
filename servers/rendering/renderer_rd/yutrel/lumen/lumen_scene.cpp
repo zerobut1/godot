@@ -203,6 +203,7 @@ void LumenScene::unmap_page(uint32_t p_index) {
 	unlocked_allocation_heap.remove(p_index);
 	last_captured_page_heap.remove(p_index);
 	pages_to_recapture_heap.remove(p_index);
+	lighting_state_resets.push_back(p_index);
 	page.allocation = {};
 	page.captured = false;
 	page.sample = {};
@@ -761,6 +762,12 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		pending_remove_sharing.clear();
 		pending_add_sharing.clear();
 		dirty_cards.clear();
+		lighting_state_resets.clear();
+		if (page_lighting_state_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(page_lighting_state_buffer);
+			page_lighting_state_buffer = RID();
+			lighting_state_capacity = 0;
+		}
 		cards.clear();
 		pages.clear();
 		meshes.clear();
@@ -844,6 +851,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 void LumenScene::mark_captured(uint32_t p_page) {
 	LumenVirtualPage &page = pages[p_page];
 	ERR_FAIL_COND(page.allocation.phys_page_coord.x < 0);
+	lighting_state_resets.push_back(p_page);
 	page.captured = true;
 	dirty_cards.insert(page.card_index);
 }
@@ -886,6 +894,7 @@ bool LumenScene::upload_tables() {
 			out.flags |= 1;
 		}
 	}
+	mapped_tiles = 0;
 	const float inv_size = 1.0f / atlas_size;
 	for (uint32_t i = 0; i < page_spans.end; ++i) {
 		const LumenVirtualPage &page = pages[i];
@@ -900,6 +909,7 @@ bool LumenScene::upload_tables() {
 		}
 		const auto &mip = cards[page.card_index].surface_mip_maps[page.res_level - MIN_LEVEL];
 		const Rect2i &rect = page.allocation.phys_atlas_rect;
+		mapped_tiles += (rect.size.x / CARD_TILE_SIZE) * (rect.size.y / CARD_TILE_SIZE);
 		out.res_level_page_table_offset = mip.page_table_offset;
 		store_size(out.res_level_size_in_tiles, mip.desc.size_in_pages * mip.desc.page_resolution / int(CARD_TILE_SIZE));
 		for (int j = 0; j < 4; ++j) {
@@ -918,6 +928,45 @@ bool LumenScene::upload_tables() {
 			instance_buffer.upload(scene_instance_to_mesh_cards.is_empty() ? empty_mapping : scene_instance_to_mesh_cards, "Lumen Scene Instance To Mesh Cards");
 }
 
+bool LumenScene::upload_lighting_state() {
+	RD *rd = RD::get_singleton();
+	const uint32_t required = MAX(1u, page_count());
+	constexpr uint32_t stride = sizeof(LumenPageLightingStateGPU);
+	if (required > lighting_state_capacity) {
+		const uint32_t capacity = Math::next_power_of_2(required);
+		const RID next = rd->storage_buffer_create(capacity * stride);
+		ERR_FAIL_COND_V(next.is_null(), false);
+		if (rd->buffer_clear(next, lighting_state_capacity * stride, (capacity - lighting_state_capacity) * stride) != OK ||
+				(lighting_state_capacity && rd->buffer_copy(page_lighting_state_buffer, next, 0, 0, lighting_state_capacity * stride) != OK)) {
+			rd->free_rid(next);
+			return false;
+		}
+		if (page_lighting_state_buffer.is_valid()) {
+			rd->free_rid(page_lighting_state_buffer);
+		}
+		page_lighting_state_buffer = next;
+		lighting_state_capacity = capacity;
+		rd->set_resource_name(next, "Lumen Page Lighting State");
+	}
+
+	// Coalesce captures and evictions into contiguous transfer clears. CPU table uploads
+	// never write this buffer; the update-list kernel owns all four counters thereafter.
+	lighting_state_resets.sort();
+	for (uint32_t i = 0; i < lighting_state_resets.size();) {
+		uint32_t first = lighting_state_resets[i++];
+		uint32_t end = first + 1;
+		while (i < lighting_state_resets.size() && lighting_state_resets[i] <= end) {
+			end = MAX(end, lighting_state_resets[i] + 1);
+			++i;
+		}
+		if (first < lighting_state_capacity && rd->buffer_clear(page_lighting_state_buffer, first * stride, (MIN(end, lighting_state_capacity) - first) * stride) != OK) {
+			return false;
+		}
+	}
+	lighting_state_resets.clear();
+	return true;
+}
+
 bool LumenScene::upload() {
 	for (uint32_t card : dirty_cards) {
 		if (card < card_spans.end && cards[card].instance_slot != UINT32_MAX) {
@@ -926,7 +975,7 @@ bool LumenScene::upload() {
 		}
 	}
 	dirty_cards.clear();
-	if (gpu_dirty && !upload_tables()) {
+	if (!upload_lighting_state() || (gpu_dirty && !upload_tables())) {
 		return false;
 	}
 	gpu_dirty = false;
@@ -967,6 +1016,9 @@ void LumenScene::log_stats(bool p_compressed) {
 #endif
 
 LumenScene::~LumenScene() {
+	if (page_lighting_state_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(page_lighting_state_buffer);
+	}
 	if (uniform_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(uniform_buffer);
 	}

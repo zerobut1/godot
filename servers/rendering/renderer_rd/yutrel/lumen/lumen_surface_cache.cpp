@@ -252,6 +252,109 @@ bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rec
 	return true;
 }
 
+void LumenSurfaceCache::free_lighting() {
+	for (RID *rid : { &direct_lighting, &final_lighting, &tile_history, &capture_direct, &capture_history }) {
+		if (rid->is_valid()) {
+			RD::get_singleton()->free_rid(*rid);
+			*rid = RID();
+		}
+	}
+}
+
+bool LumenSurfaceCache::create_lighting() {
+	free_lighting();
+	RD *rd = RD::get_singleton();
+	RD::TextureFormat format;
+	format.width = format.height = atlas_size;
+	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+	packed_lighting = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32, format.usage_bits);
+	format.format = packed_lighting ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+	for (RID *rid : { &direct_lighting, &final_lighting }) {
+		*rid = rd->texture_create(format, {});
+		ERR_FAIL_COND_V(rid->is_null() || rd->texture_clear(*rid, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
+	}
+	rd->set_resource_name(direct_lighting, "Lumen Direct Lighting Atlas");
+	rd->set_resource_name(final_lighting, "Lumen Final Lighting Atlas");
+	const uint32_t tiles = uint32_t(atlas_size) / LumenConstants::CARD_TILE_SIZE;
+	constexpr uint32_t history_stride = LumenConstants::CARD_TILE_SHADOW_DOWNSAMPLE_DWORDS * sizeof(uint32_t);
+	const uint32_t history_bytes = tiles * tiles * history_stride;
+	tile_history = rd->storage_buffer_create(history_bytes);
+	ERR_FAIL_COND_V(tile_history.is_null() || rd->buffer_clear(tile_history, 0, history_bytes) != OK, false);
+	rd->set_resource_name(tile_history, "Lumen Tile Shadow Downsample Factor");
+	format.width = format.height = CAPTURE_SIZE;
+	format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	capture_direct = rd->texture_create(format, {});
+	capture_history = rd->storage_buffer_create((CAPTURE_SIZE / 8) * (CAPTURE_SIZE / 8) * 32);
+	return capture_direct.is_valid() && capture_history.is_valid();
+}
+
+bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rects, const LumenScene &p_scene) {
+	if (p_rects.is_empty()) {
+		return true;
+	}
+	LocalVector<uint32_t> tiles;
+	for (uint32_t i = 0; i < p_rects.size(); ++i) {
+		const auto &rect = p_rects[i];
+		for (uint32_t y = 0; y < uint32_t(rect.size[1]) / LumenConstants::CARD_TILE_SIZE; ++y) {
+			for (uint32_t x = 0; x < uint32_t(rect.size[0]) / LumenConstants::CARD_TILE_SIZE; ++x) {
+				tiles.push_back((i << 8) | (y << 4) | x);
+			}
+		}
+	}
+	ERR_FAIL_COND_V(!resample_tile_buffer.upload(tiles, "Lumen Lighting Resample Tiles") ||
+			!history_resample.prepare(packed_lighting ? "lumen/lumen_resample_lighting.slang" : "lumen/lumen_resample_lighting_fp16.slang"), false);
+	RD *rd = RD::get_singleton();
+	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(history_resample.shader.get_shader(), 0,
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, resample_buffer.get_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_scene.get_uniform_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_table_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, direct_lighting),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, tile_history),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, capture_direct),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, capture_history),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, resample_tile_buffer.get_buffer()));
+	ERR_FAIL_COND_V(set.is_null(), false);
+	const auto list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, history_resample.pipeline);
+	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_dispatch(list, tiles.size(), 1, 1);
+	rd->compute_list_end();
+	return true;
+}
+
+bool LumenSurfaceCache::copy_lighting(const LocalVector<CardCopyRect> &p_rects, float p_boost) {
+	ERR_FAIL_COND_V(!lighting_copy.prepare(packed_lighting ? "lumen/lumen_copy_lighting.slang" : "lumen/lumen_copy_lighting_fp16.slang"), false);
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(lighting_copy.shader.get_shader(), 0,
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[EMISSIVE]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, capture_direct),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, capture_history),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, direct_lighting),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, final_lighting),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, tile_history));
+	ERR_FAIL_COND_V(set.is_null(), false);
+	struct Params {
+		uint32_t width;
+		float boost;
+	} params = { uint32_t(atlas_size), p_boost };
+	Size2i size;
+	for (const auto &rect : p_rects) {
+		size = size.max(Size2i(rect.size[0], rect.size[1]));
+	}
+	RD *rd = RD::get_singleton();
+	const auto list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, lighting_copy.pipeline);
+	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_set_push_constant(list, &params, sizeof(params));
+	rd->compute_list_dispatch(list, size.x / 8, size.y / 8, p_rects.size());
+	rd->compute_list_end();
+	return true;
+}
+
 bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, LumenScene &r_scene) {
 	const auto &captures = r_scene.get_captures();
 	if (captures.is_empty()) {
@@ -265,7 +368,7 @@ bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, Lu
 		const auto &page = r_scene.get_page(capture.page_index);
 		const Rect2i &src = capture.capture_rect;
 		const Rect2i &dst = page.allocation.phys_atlas_rect;
-		rects.push_back({ { src.position.x, src.position.y }, { dst.position.x, dst.position.y }, { src.size.x, src.size.y } });
+		rects.push_back({ { src.position.x, src.position.y }, { dst.position.x, dst.position.y }, { src.size.x, src.size.y }, 0, uint32_t(capture.copy_card_index >= 0) });
 		if (capture.copy_card_index >= 0) {
 			const Vector4 &uv = page.card_uv_rect;
 			resamples.push_back({ { src.position.x, src.position.y }, { src.size.x, src.size.y },
@@ -286,7 +389,9 @@ bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, Lu
 	if (!batch.render(staging.framebuffer, RD::DRAW_CLEAR_ALL, clears, 0.0f, "Lumen Card Capture") || !resample_cards(resamples, r_scene)) {
 		return false;
 	}
-	if (!rect_buffer.upload(rects, "Lumen Card Copy Rects") || (compressed && !compress_material(rects, false)) || !copy_material(rects.size())) {
+	if (!resample_lighting(resamples, r_scene) || !rect_buffer.upload(rects, "Lumen Card Copy Rects") ||
+			(compressed && !compress_material(rects, false)) || !copy_material(rects.size()) ||
+			!copy_lighting(rects, 1.0f / MAX(1.0f, p_inputs.environment.lumen.diffuse_color_boost))) {
 		return false;
 	}
 	for (const auto &capture : captures) {
@@ -304,7 +409,8 @@ bool LumenSurfaceCache::update_and_capture(const IndirectLightingInputs &p_input
 		atlas_size = r_scene.get_atlas_size();
 		compress_requested = requested;
 		compressed = requested && supports_compression(RD::get_singleton());
-		if (!physical.create(atlas_size, true, compressed)) {
+		if (!physical.create(atlas_size, true, compressed) || !create_lighting()) {
+			physical.clear();
 			return false;
 		}
 		if (compressed) {
@@ -325,6 +431,7 @@ bool LumenSurfaceCache::update_and_capture(const IndirectLightingInputs &p_input
 }
 
 LumenSurfaceCache::~LumenSurfaceCache() {
+	free_lighting();
 	if (temp_compressed.is_valid()) {
 		RD::get_singleton()->free_rid(temp_compressed);
 	}

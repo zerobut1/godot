@@ -32,6 +32,7 @@
 
 #include "lumen_constants.h"
 #include "lumen_scene.h"
+#include "lumen_scene_lighting.h"
 #include "lumen_surface_cache.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -70,15 +71,15 @@ struct CacheViewParams {
 	Rect2i output_region;
 	uint32_t mode;
 	uint32_t output_linear;
-	uint32_t history_valid;
 	uint32_t hi_res;
 	LumenSurfaceCacheFeedback::Params feedback;
 };
-static_assert(sizeof(CacheViewParams) == 72);
+static_assert(sizeof(CacheViewParams) == 68);
 static_assert(offsetof(CacheViewParams, mode) == 32);
 
 bool is_surface_cache_view(DebugViewMode p_mode) {
-	return (p_mode >= DebugViewMode::LUMEN_OVERVIEW && p_mode <= DebugViewMode::LUMEN_SURFACE_CACHE_EMISSIVE) || p_mode == DebugViewMode::LUMEN_MESH_CARDS;
+	return (p_mode >= DebugViewMode::LUMEN_OVERVIEW && p_mode <= DebugViewMode::LUMEN_SURFACE_CACHE_DIRECT) ||
+			p_mode == DebugViewMode::LUMEN_SURFACE_CACHE_FINAL || p_mode == DebugViewMode::LUMEN_MESH_CARDS;
 }
 
 struct VisualizeParams {
@@ -154,6 +155,7 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	LumenMeshCardsCache mesh_cards_cache;
 	LumenScene lumen_scene;
 	LumenSurfaceCache surface_cache;
+	LumenSceneLighting scene_lighting;
 	bool cache_ready = false;
 	YutrelShader cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
@@ -164,7 +166,7 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	WorldGIBindings inactive;
 
 	bool render_surface_cache_view(const IndirectLightingInputs &p_inputs) {
-		if (!cache_ready || !p_inputs.rt_ready || !YutrelRayTracingScene::is_supported(5)) {
+		if (!cache_ready || !p_inputs.rt_ready || !YutrelRayTracingScene::is_supported(6)) {
 			return false;
 		}
 		if (refresh_shader(cache_view_shader, "lumen/lumen_visualize.slang")) {
@@ -173,7 +175,6 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 		const RID shader = cache_view_shader.get_shader();
 		ERR_FAIL_COND_V(shader.is_null(), false);
 		const auto &targets = p_inputs.targets;
-		const auto &history = p_inputs.frame_history;
 		LumenSurfaceCacheFeedback &feedback = lumen_scene.get_feedback();
 		if (!feedback.begin(targets.region.size, lumen_scene.page_count())) {
 			return false;
@@ -192,14 +193,15 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, surface_cache.get_atlas(LumenSurfaceCache::EMISSIVE)),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, surface_cache.get_atlas(LumenSurfaceCache::DEPTH)),
 				Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, sampler),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, history.valid ? history.prev_scene_color : targets.scene_color),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, surface_cache.get_direct_lighting()),
 				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 13, feedback.get_allocator()),
 				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, feedback.get_feedback()),
 				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 15, feedback.get_last_used(false)),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, feedback.get_last_used(true)));
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, feedback.get_last_used(true)),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, surface_cache.get_final_lighting()));
 		const RID rt_set = p_inputs.rt_scene.get_uniform_set(shader);
 		ERR_FAIL_COND_V(set.is_null() || rt_set.is_null(), false);
-		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, history.valid, 1, feedback.get_params(lumen_scene.get_update_frame_index()) };
+		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, 1, feedback.get_params(lumen_scene.get_update_frame_index()) };
 		draw_fullscreen("Lumen Surface Cache Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
 				cache_view_pipeline, set, &params, sizeof(params), false, rt_set);
 		return feedback.submit();
@@ -279,7 +281,9 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	if (p_inputs.rt_ready && p_inputs.material_bridge) {
 		resources.lumen_scene.update(p_inputs, resources.mesh_cards_cache);
 		resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
-		if (!resources.cache_ready) {
+		if (resources.cache_ready) {
+			resources.cache_ready = resources.scene_lighting.render(p_inputs, resources.lumen_scene, resources.surface_cache);
+		} else {
 			resources.lumen_scene.invalidate_cache();
 		}
 	}

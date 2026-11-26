@@ -87,6 +87,7 @@ public:
 	Point2i get_tile_jitter() const;
 	Params get_params(uint32_t p_update_frame) const;
 	uint32_t get_frame_index() const { return frame_index; }
+	uint32_t get_page_capacity() const { return page_capacity; }
 	RID get_allocator() const { return allocator; }
 	RID get_feedback() const { return feedback; }
 	RID get_last_used(bool p_hi_res) const { return last_used[p_hi_res]; }

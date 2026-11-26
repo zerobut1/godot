@@ -110,12 +110,8 @@ struct alignas(16) LumenCardPageDataGPU {
 	float physical_atlas_uv_rect[4];
 	float card_uv_texel_scale[2];
 	uint32_t res_level_size_in_tiles[2];
-	uint32_t last_direct_lighting_update_frame_index;
-	uint32_t last_indirect_lighting_update_frame_index;
-	uint32_t indirect_lighting_temporal_index;
-	uint32_t direct_lighting_temporal_index;
 };
-static_assert(sizeof(LumenCardPageDataGPU) == 80);
+static_assert(sizeof(LumenCardPageDataGPU) == 64);
 static_assert(offsetof(LumenCardPageDataGPU, card_index) == 0);
 static_assert(offsetof(LumenCardPageDataGPU, res_level_page_table_offset) == 4);
 static_assert(offsetof(LumenCardPageDataGPU, size_in_texels) == 8);
@@ -123,10 +119,19 @@ static_assert(offsetof(LumenCardPageDataGPU, card_uv_rect) == 16);
 static_assert(offsetof(LumenCardPageDataGPU, physical_atlas_uv_rect) == 32);
 static_assert(offsetof(LumenCardPageDataGPU, card_uv_texel_scale) == 48);
 static_assert(offsetof(LumenCardPageDataGPU, res_level_size_in_tiles) == 56);
-static_assert(offsetof(LumenCardPageDataGPU, last_direct_lighting_update_frame_index) == 64);
-static_assert(offsetof(LumenCardPageDataGPU, last_indirect_lighting_update_frame_index) == 68);
-static_assert(offsetof(LumenCardPageDataGPU, indirect_lighting_temporal_index) == 72);
-static_assert(offsetof(LumenCardPageDataGPU, direct_lighting_temporal_index) == 76);
+
+// GPU-owned after initialization. CPU page-table uploads never contain these counters.
+struct alignas(16) LumenPageLightingStateGPU {
+	uint32_t last_direct_lighting_update_frame_index;
+	uint32_t last_indirect_lighting_update_frame_index;
+	uint32_t indirect_lighting_temporal_index;
+	uint32_t direct_lighting_temporal_index;
+};
+static_assert(sizeof(LumenPageLightingStateGPU) == 16);
+static_assert(offsetof(LumenPageLightingStateGPU, last_direct_lighting_update_frame_index) == 0);
+static_assert(offsetof(LumenPageLightingStateGPU, last_indirect_lighting_update_frame_index) == 4);
+static_assert(offsetof(LumenPageLightingStateGPU, indirect_lighting_temporal_index) == 8);
+static_assert(offsetof(LumenPageLightingStateGPU, direct_lighting_temporal_index) == 12);
 
 struct alignas(16) LumenSceneUniformsGPU {
 	uint32_t num_cards;

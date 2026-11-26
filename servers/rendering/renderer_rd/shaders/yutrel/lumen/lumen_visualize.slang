@@ -48,7 +48,8 @@ import lumen_surface_cache;
 [[vk::binding(9, 0)]] Texture2D<float3> emissive_atlas;
 [[vk::binding(10, 0)]] Texture2D<float> depth_atlas;
 [[vk::binding(11, 0)]] SamplerState point_sampler;
-[[vk::binding(12, 0)]] Texture2D<float4> previous_color;
+[[vk::binding(12, 0)]] Texture2D<float3> direct_lighting_atlas;
+[[vk::binding(17, 0)]] Texture2D<float3> final_lighting_atlas;
 
 [[vk::binding(13, 0)]] RWStructuredBuffer<uint> feedback_allocator;
 [[vk::binding(14, 0)]] RWStructuredBuffer<uint2> feedback_buffer;
@@ -58,7 +59,7 @@ import lumen_surface_cache;
 struct CacheViewParams
 {
 	int2 render_origin, render_size, output_origin, output_size;
-	uint mode, output_linear, history_valid, hi_res;
+	uint mode, output_linear, hi_res;
 	LumenFeedbackParams feedback;
 };
 [[vk::push_constant]] ConstantBuffer<CacheViewParams> params;
@@ -102,7 +103,7 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 	n = dot(n, direction) > 0 ? -n : n;
 	float3 pos = origin + direction * query.CommittedRayT();
 	LumenSurfaceCacheResources cache = { scene, meshes, cards, pages, page_table, instance_mapping,
-		albedo_atlas, normal_atlas, emissive_atlas, depth_atlas, point_sampler };
+		albedo_atlas, normal_atlas, emissive_atlas, depth_atlas, direct_lighting_atlas, final_lighting_atlas, point_sampler };
 	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(cache, instance_id, pos, n, 0.10, params.hi_res != 0);
 	if (!hit.valid)
 		return hit.valid_mesh ? float3(1, 0, 1) : float3(1, 1, 0);
@@ -117,6 +118,10 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 		return hit.normal * 0.5 + 0.5;
 	if (mode == 26)
 		return display_radiance(hit.emissive);
+	if (mode == 27)
+		return display_radiance(hit.direct_lighting);
+	if (mode == 29)
+		return display_radiance(hit.final_lighting);
 	uint index = hit.winning_card.card_index;
 	float2 rg = float2(index % 4, (index / 4) % 4) / 3.0;
 	float2 grid = frac(hit.winning_card.atlas_uv * scene.physical_atlas_size / CARD_TILE_SIZE);
@@ -135,10 +140,6 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 		uv = frac(uv * 2.0);
 	}
 	int2 local = min(int2(uv * params.render_size), params.render_size - 1);
-	float3 color;
-	if (mode == 29)
-		color = params.history_valid != 0 ? display_radiance(previous_color.Load(int3(local, 0)).rgb) : float3(0);
-	else
-		color = visualize_hit(float2(params.render_origin + local) + 0.5, uint2(position.xy), mode);
+	float3 color = visualize_hit(float2(params.render_origin + local) + 0.5, uint2(position.xy), mode);
 	return float4(params.output_linear != 0 ? srgb_to_linear(color) : color, 1);
 }

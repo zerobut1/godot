@@ -6,7 +6,7 @@ public float3 get_card_local_position(float3 extent, float2 card_uv, float depth
 	return extent * float3(2.0 * card_uv.x - 1.0, 1.0 - 2.0 * card_uv.y, 1.0 - 2.0 * depth);
 }
 
-float3 card_to_world_vector(LumenCardData card, float3 v)
+public float3 card_to_world_vector(LumenCardData card, float3 v)
 {
 	return v.x * card.world_to_card_x.xyz + v.y * card.world_to_card_y.xyz + v.z * card.world_to_card_z.xyz;
 }
@@ -109,6 +109,7 @@ public struct LumenSurfaceCacheResources
 	public Texture2D<float2> normal;
 	public Texture2D<float3> emissive;
 	public Texture2D<float> depth;
+	public Texture2D<float3> direct_lighting_atlas, final_lighting_atlas;
 	public SamplerState point_sampler;
 };
 
@@ -116,9 +117,15 @@ public struct LumenSurfaceCacheHit
 {
 	public bool valid_mesh, valid;
 	public float weight_sum;
-	public float3 albedo, normal, emissive;
+	public float3 albedo, normal, emissive, direct_lighting, final_lighting;
 	public LumenCardSample winning_card;
 };
+
+public float3 gather_lighting(Texture2D<float3> atlas, SamplerState sampler_state, float2 uv, float4 weights)
+{
+	return float3(dot(atlas.GatherRed(sampler_state, uv), weights), dot(atlas.GatherGreen(sampler_state, uv), weights),
+			dot(atlas.GatherBlue(sampler_state, uv), weights));
+}
 
 public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources cache, uint mesh_index,
 		float3 world_pos, float3 world_normal, float bias, bool hi_res)
@@ -187,6 +194,8 @@ public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources c
 		result.albedo += weight * decode_surface_cache_albedo(albedo, cache.scene.diffuse_color_boost);
 		result.normal += weight * decode_surface_cache_normal(card, normal);
 		result.emissive += weight * emission;
+		result.direct_lighting += weight * gather_lighting(cache.direct_lighting_atlas, cache.point_sampler, uv, w);
+		result.final_lighting += weight * gather_lighting(cache.final_lighting_atlas, cache.point_sampler, uv, w);
 		result.weight_sum += weight;
 		if (weight > best)
 		{
@@ -198,6 +207,8 @@ public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources c
 	{
 		result.albedo /= result.weight_sum;
 		result.emissive /= result.weight_sum;
+		result.direct_lighting /= result.weight_sum;
+		result.final_lighting /= result.weight_sum;
 		result.normal = normalize_or(result.normal, world_normal);
 		result.valid = true;
 	}

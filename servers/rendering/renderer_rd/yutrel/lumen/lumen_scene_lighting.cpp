@@ -1,0 +1,397 @@
+/**************************************************************************/
+/*  lumen_scene_lighting.cpp                                            */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "lumen_scene_lighting.h"
+
+#include "lumen_scene.h"
+#include "lumen_surface_cache.h"
+
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+
+namespace RendererSceneRenderImplementation {
+
+namespace {
+
+enum LightFlags : uint32_t {
+	HAS_MASK = 1,
+	STANDALONE = 2,
+	CAST_SHADOWS = 4,
+};
+
+struct alignas(16) PackedLight {
+	YutrelLocalLightData light;
+	uint32_t light_type, flags;
+	float spot_sin_outer;
+	uint32_t padding;
+};
+static_assert(sizeof(PackedLight) == 80);
+static_assert(offsetof(PackedLight, light_type) == 64);
+
+struct InfluenceSphere {
+	float x, y, z, radius;
+};
+static_assert(sizeof(InfluenceSphere) == 16);
+
+struct PriorityParams {
+	float planes[5][4];
+	float camera[3];
+	uint32_t feedback_capacity;
+	uint32_t page_count, frame;
+	uint32_t max_tiles[2];
+	uint32_t indirect_history_valid, padding[3];
+};
+static_assert(sizeof(PriorityParams) == 128);
+static_assert(offsetof(PriorityParams, max_tiles) == 104);
+
+PriorityParams make_priority_params(const YutrelFrameData &p_frame, uint32_t p_page_count, uint32_t p_frame_index, uint32_t p_feedback_capacity,
+		uint32_t p_direct_tiles, uint32_t p_indirect_tiles, bool p_indirect_history_valid) {
+	PriorityParams params = {};
+	const auto &m = p_frame.unjittered_view_projection;
+	for (int col = 0; col < 4; ++col) {
+		// Outward normals: inside requires z <= w (reverse-Z near), -w <= x,y <= w.
+		params.planes[0][col] = m[2][col] - m[3][col];
+		params.planes[1][col] = -m[0][col] - m[3][col];
+		params.planes[2][col] = m[0][col] - m[3][col];
+		params.planes[3][col] = m[1][col] - m[3][col];
+		params.planes[4][col] = -m[1][col] - m[3][col];
+	}
+	for (auto &plane : params.planes) {
+		const float length = Vector3(plane[0], plane[1], plane[2]).length();
+		if (length > 0) {
+			for (float &v : plane) {
+				v /= length;
+			}
+		}
+	}
+	memcpy(params.camera, p_frame.camera_position, sizeof(params.camera));
+	params.feedback_capacity = p_feedback_capacity;
+	params.page_count = p_page_count;
+	params.frame = p_frame_index;
+	params.max_tiles[0] = p_direct_tiles;
+	params.max_tiles[1] = p_indirect_tiles;
+	params.indirect_history_valid = p_indirect_history_valid;
+	return params;
+}
+
+struct Dispatch {
+	uint32_t groups = 0;
+	RID args;
+	uint32_t offset = 0;
+
+	Dispatch(uint32_t p_groups) : groups(p_groups) {}
+	Dispatch(const LumenLightingBuffer &p_args, uint32_t p_index) :
+			args(p_args.rid), offset(p_index * uint32_t(sizeof(LumenDispatchIndirectArgs))) {}
+};
+
+RD::Uniform buffer(uint32_t p_binding, RID p_buffer) {
+	return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer);
+}
+
+RD::Uniform texture(uint32_t p_binding, RID p_texture) {
+	return RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, p_binding, p_texture);
+}
+
+} // namespace
+
+LumenLightingBuffer::~LumenLightingBuffer() {
+	if (rid.is_valid()) {
+		RD::get_singleton()->free_rid(rid);
+	}
+}
+
+bool LumenLightingBuffer::ensure(uint32_t p_bytes, bool p_indirect) {
+	p_bytes = MAX(4u, p_bytes);
+	if (p_bytes <= capacity) {
+		return true;
+	}
+	RD *rd = RD::get_singleton();
+	const uint32_t size = Math::next_power_of_2(p_bytes);
+	const RID next = rd->storage_buffer_create(size, {}, p_indirect ? RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT : 0);
+	ERR_FAIL_COND_V(next.is_null(), false);
+	if (rid.is_valid()) {
+		rd->free_rid(rid);
+	}
+	rid = next;
+	capacity = size;
+	return true;
+}
+
+bool LumenCardUpdateContext::prepare(uint32_t p_atlas_size, uint32_t p_factor, uint32_t p_pages) {
+	update_factor = CLAMP(p_factor, 1u, 1024u);
+	const float scale = 1.0f / Math::sqrt(float(update_factor));
+	const uint32_t side = uint32_t(p_atlas_size * scale + 0.5f);
+	const uint32_t tile_size = LumenConstants::CARD_TILE_SIZE;
+	const uint32_t width = MAX(((side + tile_size - 1) / tile_size) * tile_size, LumenConstants::PHYSICAL_PAGE_SIZE);
+	update_atlas_size = Size2i(width, width);
+	max_update_tiles = (width / tile_size) * (width / tile_size);
+	return page_count.ensure(4) && page_indices.ensure(4 * p_pages) && dispatch_args.ensure(2 * sizeof(LumenDispatchIndirectArgs), true);
+}
+
+bool LumenSceneLighting::prepare_buffers(uint32_t p_tiles, uint32_t p_lights, uint32_t p_shadowed) {
+	const uint32_t slots = 3 + p_lights;
+	// The lists cannot contain more entries than either the page budget or the mapped atlas.
+	const uint32_t light_tile_capacity = MAX(1u, p_tiles * MIN(LumenConstants::MAX_LIGHTS_PER_CARD_TILE, p_lights));
+	const uint32_t trace_capacity = MAX(1u, p_tiles * MIN(LumenConstants::MAX_LIGHTS_PER_CARD_TILE, p_shadowed) * 64);
+	return histogram.ensure(2 * 16 * 4) && max_bucket.ensure(16) && tile_allocators.ensure(16) &&
+			card_count.ensure(4) && card_tiles.ensure(p_tiles * 4) && card_args.ensure(24, true) && depth_ranges.ensure(p_tiles * 4) &&
+			light_count.ensure(4) && light_tiles.ensure(light_tile_capacity * 8) && slot_counts.ensure(slots * 4) &&
+			slot_offsets.ensure(slots * 4) && slot_args.ensure(slots * 12, true) && light_args.ensure(24, true) &&
+			per_card_allocator.ensure(4) && offset_num_per_tile.ensure(p_tiles * 4) && compact_counts.ensure(slots * 4) &&
+			compact_tiles.ensure(light_tile_capacity * 8) && lights_per_tile.ensure(light_tile_capacity * 8) &&
+			masks.ensure(light_tile_capacity * 64) && trace_count.ensure(4) && traces.ensure(trace_capacity * 4) && trace_args.ensure(12, true);
+}
+
+bool LumenSceneLighting::prepare_shaders(bool p_packed) {
+	RD *rd = RD::get_singleton();
+	const bool wave_max = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) &&
+			(rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & RD::SUBGROUP_ARITHMETIC_BIT);
+	const char *paths[PASS_COUNT] = {
+		"lumen/lumen_clear_update_context.slang", "lumen/lumen_update_histogram.slang", "lumen/lumen_select_update_bucket.slang",
+		"lumen/lumen_build_update_list.slang", "lumen/lumen_page_args.slang", "lumen/lumen_splice_tiles.slang",
+		"lumen/lumen_tile_args.slang", "lumen/lumen_tile_depth_ranges.slang",
+		wave_max ? "lumen/lumen_build_light_tiles.slang" : "lumen/lumen_build_light_tiles_shared.slang",
+		"lumen/lumen_light_tile_offsets.slang", "lumen/lumen_light_tile_args.slang", "lumen/lumen_compact_light_tiles.slang",
+		"lumen/lumen_shadow_mask.slang", "lumen/lumen_shadow_trace_args.slang", "lumen/lumen_shadow_hwrt.slang",
+		p_packed ? "lumen/lumen_batch_direct.slang" : "lumen/lumen_batch_direct_fp16.slang",
+		p_packed ? "lumen/lumen_combine_lighting.slang" : "lumen/lumen_combine_lighting_fp16.slang"
+	};
+	for (int i = 0; i < PASS_COUNT; ++i) {
+		if (!shaders[i].prepare(paths[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, LocalVector<uint32_t> &r_shadow_slots, uint32_t &r_shadowed) {
+	const YutrelLightSnapshot &snapshot = p_inputs.light_snapshot;
+	LocalVector<PackedLight> lights;
+	LocalVector<InfluenceSphere> spheres;
+	lights.reserve(snapshot.get_directional_count() + snapshot.get_local_count());
+	spheres.reserve(snapshot.get_directional_count() + snapshot.get_local_count());
+	r_shadowed = 0;
+	for (const auto &sun : snapshot.directional_lights) {
+		PackedLight light = {};
+		memcpy(light.light.direction, sun.params.direction, sizeof(light.light.direction));
+		memcpy(light.light.radiance, sun.params.radiance, sizeof(light.light.radiance));
+		light.light.shadow_opacity = sun.shadow_opacity;
+		light.flags = STANDALONE;
+		if (sun.shadow_enabled) {
+			light.flags |= HAS_MASK | CAST_SHADOWS;
+			r_shadow_slots.push_back(3 + lights.size());
+			++r_shadowed;
+		}
+		lights.push_back(light);
+		spheres.push_back({ 0, 0, 0, 1e30f });
+	}
+	bool local_slots[2] = {};
+	for (const auto &local : snapshot.local_lights) {
+		PackedLight light = {};
+		light.light = local;
+		const bool spot = (local.flags & YutrelLocalLightData::IS_SPOT) != 0;
+		light.light_type = spot ? 2 : 1;
+		light.spot_sin_outer = spot ? Math::sqrt(MAX(0.0f, 1.0f - local.spot_cos_outer * local.spot_cos_outer)) : 0.0f;
+		if (local.flags & YutrelLocalLightData::HAS_SHADOW) {
+			light.flags = HAS_MASK | CAST_SHADOWS;
+			local_slots[light.light_type - 1] = true;
+			++r_shadowed;
+		}
+		lights.push_back(light);
+		spheres.push_back({ local.position[0], local.position[1], local.position[2], local.range });
+	}
+	for (uint32_t slot = 0; slot < 2; ++slot) {
+		if (local_slots[slot]) {
+			r_shadow_slots.push_back(slot);
+		}
+	}
+	if (lights.is_empty()) {
+		lights.push_back({});
+		spheres.push_back({});
+	}
+	return packed_lights.upload(lights, "Lumen Packed Lights") && influence_spheres.upload(spheres, "Lumen Light Influence Spheres");
+}
+
+bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenScene &p_scene, const LumenSurfaceCache &p_cache, bool p_indirect_history_valid) {
+	const uint32_t pages = p_scene.page_count();
+	const uint32_t atlas_size = p_scene.get_atlas_size();
+	const float speed = CLAMP(p_inputs.environment.lumen.scene_lighting_update_speed, 0.5f, 16.0f);
+	auto &direct = direct_update_context;
+	auto &indirect = indirect_update_context;
+	const uint32_t num_lights = p_inputs.light_snapshot.get_directional_count() + p_inputs.light_snapshot.get_local_count();
+	const uint32_t num_slots = num_lights + 3;
+	LocalVector<uint32_t> shadow_slots;
+	uint32_t shadowed;
+	if (!direct.prepare(atlas_size, uint32_t(Math::round(LumenConstants::DIRECT_LIGHTING_UPDATE_FACTOR / speed)), pages) ||
+			!indirect.prepare(atlas_size, uint32_t(Math::round(LumenConstants::RADIOSITY_UPDATE_FACTOR / speed)), pages) ||
+			!gather_lights(p_inputs, shadow_slots, shadowed) || !prepare_buffers(MIN(direct.max_update_tiles, p_scene.get_mapped_tile_count()), num_lights, shadowed) ||
+			!prepare_shaders(p_cache.uses_packed_lighting())) {
+		return false;
+	}
+	RD *rd = RD::get_singleton();
+	if (black_indirect.is_null()) {
+		RD::TextureFormat format;
+		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+		format.width = format.height = 1;
+		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+		black_indirect = rd->texture_create(format, {}, { Vector<uint8_t>{ 0, 0, 0, 0 } });
+		ERR_FAIL_COND_V(black_indirect.is_null(), false);
+		rd->set_resource_name(black_indirect, "Lumen Black Indirect Lighting");
+	}
+
+	RID sets[PASS_COUNT];
+	auto bind = [&](Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms) {
+		sets[p_pass] = UniformSetCacheRD::get_singleton()->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, p_uniforms);
+	};
+	const RID page_buffer = p_scene.get_page_buffer();
+	const RID cards = p_scene.get_card_buffer();
+	const RID state = p_scene.get_page_lighting_state_buffer();
+	const RD::Uniform scene_params(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, p_scene.get_uniform_buffer());
+	const RID albedo = p_cache.get_atlas(LumenSurfaceCache::ALBEDO);
+	const RID emissive = p_cache.get_atlas(LumenSurfaceCache::EMISSIVE);
+	const RID depth = p_cache.get_atlas(LumenSurfaceCache::DEPTH);
+	const RID lights = packed_lights.get_buffer();
+	const RID history = p_cache.get_tile_shadow_history();
+	const auto &feedback = p_scene.get_feedback();
+	// The feedback stream is optional and may still have last frame's smaller capacity.
+	const RID last_used = feedback.get_last_used(true).is_valid() ? feedback.get_last_used(true) : card_count.rid;
+
+	bind(CLEAR_CONTEXT, { buffer(0, direct.page_count.rid), buffer(1, indirect.page_count.rid), buffer(2, histogram.rid),
+			buffer(3, max_bucket.rid), buffer(4, tile_allocators.rid) });
+	bind(BUILD_HISTOGRAM, { buffer(0, page_buffer), buffer(1, cards), buffer(2, state), buffer(3, last_used), buffer(4, histogram.rid) });
+	bind(SELECT_BUCKET, { buffer(0, histogram.rid), buffer(1, max_bucket.rid) });
+	bind(BUILD_PAGE_LIST, { buffer(0, page_buffer), buffer(1, cards), buffer(2, state), buffer(3, last_used),
+			buffer(4, max_bucket.rid), buffer(5, tile_allocators.rid), buffer(6, direct.page_count.rid), buffer(7, indirect.page_count.rid),
+			buffer(8, direct.page_indices.rid), buffer(9, indirect.page_indices.rid) });
+	bind(PAGE_ARGS, { buffer(0, direct.page_count.rid), buffer(1, indirect.page_count.rid),
+			buffer(2, direct.dispatch_args.rid), buffer(3, indirect.dispatch_args.rid) });
+	bind(SPLICE_TILES, { buffer(0, direct.page_count.rid), buffer(1, direct.page_indices.rid), buffer(2, page_buffer),
+			buffer(3, card_count.rid), buffer(4, card_tiles.rid) });
+	bind(CARD_TILE_ARGS, { buffer(0, card_count.rid), buffer(1, card_args.rid) });
+	bind(DEPTH_RANGES, { buffer(0, card_count.rid), buffer(1, card_tiles.rid), buffer(2, page_buffer), texture(3, depth), buffer(4, depth_ranges.rid) });
+	bind(BUILD_LIGHT_TILES, { buffer(0, card_count.rid), buffer(1, card_tiles.rid), buffer(2, page_buffer), buffer(3, cards),
+			buffer(4, depth_ranges.rid), buffer(5, influence_spheres.get_buffer()), buffer(6, lights), buffer(7, light_count.rid),
+			buffer(8, light_tiles.rid), buffer(9, slot_counts.rid), buffer(10, per_card_allocator.rid), buffer(11, offset_num_per_tile.rid) });
+	bind(LIGHT_OFFSETS, { buffer(0, slot_counts.rid), buffer(1, slot_offsets.rid) });
+	bind(LIGHT_ARGS, { buffer(0, light_count.rid), buffer(1, slot_counts.rid), buffer(2, light_args.rid), buffer(3, slot_args.rid) });
+	bind(COMPACT_TILES, { buffer(0, light_count.rid), buffer(1, light_tiles.rid), buffer(2, slot_offsets.rid), buffer(3, compact_counts.rid),
+			buffer(4, card_tiles.rid), buffer(5, offset_num_per_tile.rid), buffer(6, compact_tiles.rid), buffer(7, lights_per_tile.rid) });
+
+	auto bind_surface = [&](Pass p_pass, const LocalVector<RD::Uniform> &p_extra) {
+		LocalVector<RD::Uniform> uniforms = { buffer(0, page_buffer), buffer(1, cards), scene_params, texture(3, depth),
+			texture(4, p_cache.get_atlas(LumenSurfaceCache::NORMAL)), texture(5, albedo), texture(6, emissive), buffer(7, lights) };
+		for (const RD::Uniform &uniform : p_extra) {
+			uniforms.push_back(uniform);
+		}
+		bind(p_pass, uniforms);
+	};
+	bind_surface(SHADOW_MASK, { buffer(8, slot_counts.rid), buffer(9, slot_offsets.rid), buffer(10, compact_tiles.rid), buffer(11, history),
+			buffer(12, state), buffer(13, masks.rid), buffer(14, trace_count.rid), buffer(15, traces.rid) });
+	bind(SHADOW_ARGS, { buffer(0, trace_count.rid), buffer(1, trace_args.rid) });
+	bind_surface(SHADOW_HWRT, { buffer(8, trace_count.rid), buffer(9, traces.rid), buffer(10, compact_tiles.rid), buffer(11, masks.rid) });
+	bind_surface(BATCH_DIRECT, { buffer(8, card_count.rid), buffer(9, card_tiles.rid), buffer(10, offset_num_per_tile.rid), buffer(11, lights_per_tile.rid),
+			buffer(12, masks.rid), buffer(13, state), buffer(14, history), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, p_cache.get_direct_lighting()) });
+	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	bind(COMBINE, { buffer(0, card_count.rid), buffer(1, card_tiles.rid), buffer(2, page_buffer), RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, p_scene.get_uniform_buffer()),
+			texture(4, albedo), texture(5, emissive), texture(6, p_cache.get_direct_lighting()), texture(7, black_indirect),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_cache.get_final_lighting()) });
+
+	for (RID set : sets) {
+		ERR_FAIL_COND_V(set.is_null(), false);
+	}
+	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[SHADOW_HWRT].shader.get_shader());
+	ERR_FAIL_COND_V(rt_set.is_null(), false);
+	const YutrelScopedLabel label("Lumen Scene Lighting");
+	for (const auto *allocator : { &card_count, &light_count, &per_card_allocator, &trace_count }) {
+		ERR_FAIL_COND_V(rd->buffer_clear(allocator->rid, 0, 4) != OK, false);
+	}
+	ERR_FAIL_COND_V(rd->buffer_clear(slot_counts.rid, 0, num_slots * 4) != OK || rd->buffer_clear(compact_counts.rid, 0, num_slots * 4) != OK, false);
+
+	// Separate compute lists give RD the read/write/indirect dependencies for each stage.
+	auto dispatch = [&](Pass p_pass, Dispatch p_dispatch, const void *p_params = nullptr, uint32_t p_size = 0) {
+		const auto list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
+		rd->compute_list_bind_uniform_set(list, sets[p_pass], 0);
+		if (p_pass == SHADOW_HWRT) {
+			rd->compute_list_bind_uniform_set(list, rt_set, 1);
+		}
+		if (p_size) {
+			rd->compute_list_set_push_constant(list, p_params, p_size);
+		}
+		if (p_dispatch.args.is_valid()) {
+			rd->compute_list_dispatch_indirect(list, p_dispatch.args, p_dispatch.offset);
+		} else {
+			rd->compute_list_dispatch(list, p_dispatch.groups, 1, 1);
+		}
+		rd->compute_list_end();
+	};
+	const PriorityParams priority = make_priority_params(p_inputs.frame, pages, p_scene.get_update_frame_index(), feedback.get_page_capacity(),
+			direct.max_update_tiles, indirect.max_update_tiles, p_indirect_history_valid);
+	const uint32_t page_groups = MAX(1u, (pages + 63) / 64);
+	dispatch(CLEAR_CONTEXT, 1);
+	dispatch(BUILD_HISTOGRAM, page_groups, &priority, sizeof(priority));
+	dispatch(SELECT_BUCKET, 2, priority.max_tiles, sizeof(priority.max_tiles));
+	dispatch(BUILD_PAGE_LIST, page_groups, &priority, sizeof(priority));
+	dispatch(PAGE_ARGS, 1);
+	dispatch(SPLICE_TILES, { direct.dispatch_args, 1 });
+	dispatch(CARD_TILE_ARGS, 1);
+	dispatch(DEPTH_RANGES, { card_args, 1 }, &atlas_size, sizeof(atlas_size));
+	dispatch(BUILD_LIGHT_TILES, { card_args, 1 }, &num_lights, sizeof(num_lights));
+	dispatch(LIGHT_OFFSETS, 1, &num_slots, sizeof(num_slots));
+	dispatch(LIGHT_ARGS, (num_slots + 63) / 64, &num_slots, sizeof(num_slots));
+	dispatch(COMPACT_TILES, { light_args, 1 });
+	for (uint32_t slot : shadow_slots) {
+		dispatch(SHADOW_MASK, { slot_args, slot }, &slot, sizeof(slot));
+	}
+	dispatch(SHADOW_ARGS, 1);
+	dispatch(SHADOW_HWRT, { trace_args, 0 }, &p_inputs.environment.lumen.max_trace_distance, sizeof(float));
+	struct CombineParams {
+		float error[3];
+		uint32_t frame;
+	} combine = { { 1.0f / 1024, 1.0f / 1024, 1.0f / 1024 }, p_inputs.frame.frame_index };
+	if (p_cache.uses_packed_lighting()) {
+		combine.error[0] = combine.error[1] = 1.0f / 64;
+		combine.error[2] = 1.0f / 32;
+	}
+	dispatch(BATCH_DIRECT, { card_args, 1 }, combine.error, sizeof(combine.error));
+	dispatch(COMBINE, { card_args, 1 }, &combine, sizeof(combine));
+	return true;
+}
+
+LumenSceneLighting::~LumenSceneLighting() {
+	if (black_indirect.is_valid()) {
+		RD::get_singleton()->free_rid(black_indirect);
+	}
+}
+
+} // namespace RendererSceneRenderImplementation

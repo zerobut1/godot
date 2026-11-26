@@ -182,7 +182,11 @@ class LumenScene {
 	int atlas_size = 0;
 	bool gpu_dirty = true;
 	YutrelStorageBuffer mesh_buffer, card_buffer, page_buffer, table_buffer, instance_buffer;
-	RID uniform_buffer;
+	RID uniform_buffer, page_lighting_state_buffer;
+	uint32_t lighting_state_capacity = 0;
+	uint32_t mapped_tiles = 0;
+	LocalVector<uint32_t> lighting_state_resets;
+	bool upload_lighting_state();
 	LumenSceneUniformsGPU uniforms = {};
 
 	void release_instance(uint32_t p_slot);
@@ -236,6 +240,8 @@ public:
 	const LumenCard &get_card(uint32_t p_index) const { return cards[p_index]; }
 	void mark_captured(uint32_t p_page);
 
+	uint32_t get_mapped_tile_count() const { return mapped_tiles; }
+	RID get_page_lighting_state_buffer() const { return page_lighting_state_buffer; }
 	RID get_card_buffer() const { return card_buffer.get_buffer(); }
 	RID get_mesh_buffer() const { return mesh_buffer.get_buffer(); }
 	RID get_page_buffer() const { return page_buffer.get_buffer(); }

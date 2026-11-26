@@ -171,6 +171,10 @@ public struct LumenCardPageData
 	public float4 physical_atlas_uv_rect;
 	public float2 card_uv_texel_scale;
 	public uint2 res_level_size_in_tiles;
+};
+
+public struct LumenPageLightingState
+{
 	public uint last_direct_lighting_update_frame_index;
 	public uint last_indirect_lighting_update_frame_index;
 	public uint indirect_lighting_temporal_index;

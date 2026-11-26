@@ -45,7 +45,7 @@ private:
 	struct CardCopyRect {
 		int32_t src[2], dst[2], size[2];
 		uint32_t dilate = 0;
-		uint32_t padding = 0;
+		uint32_t has_history = 0;
 	};
 	static_assert(sizeof(CardCopyRect) == 32);
 	static_assert(offsetof(CardCopyRect, dilate) == 24);
@@ -69,6 +69,14 @@ private:
 	};
 
 	Atlas physical, staging;
+	RID direct_lighting, final_lighting, tile_history;
+	RID capture_direct, capture_history;
+	bool packed_lighting = false;
+	YutrelComputeShader history_resample, lighting_copy;
+	bool create_lighting();
+	void free_lighting();
+	bool resample_lighting(const LocalVector<ResampleRect> &p_rects, const LumenScene &p_scene);
+	bool copy_lighting(const LocalVector<CardCopyRect> &p_rects, float p_boost);
 	int atlas_size = 0;
 	bool compress_requested = false;
 	bool compressed = false;
@@ -77,7 +85,7 @@ private:
 	YutrelShader copy_shader, depth_copy_shader, resample_shader;
 	PipelineCacheRD copy_pipeline, depth_copy_pipeline, resample_pipeline;
 	YutrelComputeShader compress_shader;
-	YutrelStorageBuffer rect_buffer, resample_buffer;
+	YutrelStorageBuffer rect_buffer, resample_buffer, resample_tile_buffer;
 
 	bool copy_material(uint32_t p_count);
 	bool compress_material(const LocalVector<CardCopyRect> &p_rects, bool p_clear);
@@ -86,6 +94,10 @@ private:
 
 public:
 	~LumenSurfaceCache();
+	RID get_direct_lighting() const { return direct_lighting; }
+	RID get_final_lighting() const { return final_lighting; }
+	RID get_tile_shadow_history() const { return tile_history; }
+	bool uses_packed_lighting() const { return packed_lighting; }
 	bool update_and_capture(const IndirectLightingInputs &p_inputs, LumenScene &r_scene);
 	RID get_atlas(Layer p_layer) const { return physical.layers[p_layer]; }
 };
