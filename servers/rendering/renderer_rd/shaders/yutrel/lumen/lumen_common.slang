@@ -59,6 +59,7 @@ public static const float CARD_BUILD_NORMAL_THRESHOLD = 0.25f;
 
 // Surface cache capture
 public static const uint DEFAULT_ATLAS_SIZE = 4096;
+public static const uint CAPTURE_SIZE = 1024;
 public static const uint CARD_CAPTURES_PER_FRAME = 300;
 public static const uint CARD_CAPTURE_FACTOR = 64;
 public static const uint CARD_MAX_RESOLUTION = 512;

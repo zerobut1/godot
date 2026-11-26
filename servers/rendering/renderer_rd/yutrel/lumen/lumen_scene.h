@@ -30,11 +30,16 @@
 
 #pragma once
 
+#include "lumen_binary_heap.h"
 #include "lumen_mesh_cards_builder.h"
+#include "lumen_surface_cache_feedback.h"
 #include "lumen_surface_cache_allocator.h"
 #include "lumen_types.h"
 
+#include "core/templates/hash_set.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+
+#include <memory>
 
 namespace RendererSceneRenderImplementation {
 
@@ -50,7 +55,12 @@ struct LumenSurfaceMipMap {
 	bool locked = false;
 };
 
+using LumenCardSharingId = uint64_t;
+
 struct LumenCard {
+	LumenCardSharingId sharing_id = UINT64_MAX;
+	int last_requested_level = -1;
+	int sharing_slot = -1;
 	LumenCardOBB local;
 	LumenCardOBB world;
 	Vector3 mesh_cards_origin;
@@ -65,6 +75,7 @@ struct LumenCard {
 
 	void set_transform(const Transform3D &p_transform, const Vector3 &p_scale);
 	LumenMipMapDesc get_mip_map_desc(int p_level) const;
+	float distance_to(const Vector3 &p_camera) const;
 	int desired_locked_level(const Vector3 &p_camera, float p_max_distance, bool p_ortho) const;
 };
 
@@ -81,7 +92,50 @@ struct LumenVirtualPage {
 	} sample;
 };
 
+struct CardPageRenderData {
+	uint32_t page_index;
+	Rect2i capture_rect;
+	int copy_card_index = -1;
+	bool copy_axis_x_flipped = false;
+};
+
 class LumenScene {
+	struct SurfaceCacheRequest {
+		uint32_t card;
+		int level;
+		int local_page; // -1 requests the entire locked mip.
+		uint32_t distance_bin;
+	};
+	struct SharingEntry {
+		uint32_t card;
+		int level;
+		bool flipped;
+		bool ready = false;
+	};
+	struct SharingRemoval {
+		LumenCardSharingId id;
+		int slot;
+		bool operator<(const SharingRemoval &p_other) const {
+			return id == p_other.id ? slot < p_other.slot : id < p_other.id;
+		}
+	};
+	struct SharingAddition {
+		LumenCardSharingId id;
+		SharingEntry entry;
+		bool operator<(const SharingAddition &p_other) const {
+			if (id != p_other.id) {
+				return id < p_other.id;
+			}
+			return entry.level == p_other.entry.level ? entry.card < p_other.entry.card : entry.level > p_other.entry.level;
+		}
+	};
+
+	struct Requests {
+		LocalVector<SurfaceCacheRequest> entries;
+		uint32_t histogram[LumenConstants::NUM_DISTANCE_BUCKETS] = {};
+		void add(uint32_t p_card, int p_level, int p_page, float p_distance);
+	};
+
 	// Reuse contiguous spans without moving live card or virtual page indices.
 	struct SpanPool {
 		struct Range {
@@ -110,7 +164,20 @@ class LumenScene {
 	LocalVector<LumenCard> cards;
 	LocalVector<LumenVirtualPage> pages;
 	LumenSurfaceCacheAllocator allocator;
-	uint32_t pending_capture_count = 0;
+	LumenBinaryHeap unlocked_allocation_heap, last_captured_page_heap, pages_to_recapture_heap;
+	std::unique_ptr<LumenSurfaceCacheFeedback> feedback;
+	HashMap<LumenCardSharingId, LocalVector<SharingEntry>> card_sharing_map;
+	HashMap<LumenCardSharingId, LocalVector<int>> free_sharing_slots;
+	LocalVector<SharingRemoval> pending_remove_sharing;
+	HashSet<uint32_t> pending_add_sharing;
+	LocalVector<CardPageRenderData> card_pages_to_render;
+	HashSet<uint32_t> dirty_cards;
+	uint64_t render_frame = UINT64_MAX;
+	uint32_t captures_this_frame = 0;
+	uint32_t refresh_pages_this_frame = 0;
+	int refresh_texels_this_frame = 0;
+	bool compress_requested = false;
+	bool reset_required = false;
 	uint64_t revision = UINT64_MAX;
 	int atlas_size = 0;
 	bool gpu_dirty = true;
@@ -121,16 +188,49 @@ class LumenScene {
 	void release_instance(uint32_t p_slot);
 	void sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge);
 	void free_mip(LumenCard &r_card, int p_level);
-	void allocate_locked_mip(uint32_t p_card, int p_level);
+	LumenSurfaceMipMap &allocate_mip(uint32_t p_card, int p_level, bool p_lock);
+	void unmap_page(uint32_t p_index);
+	bool evict_oldest_allocation(uint32_t p_age);
+	void update_surface_cache_feedback(const Vector3 &p_camera, Requests &r_requests);
+	void process_requests(Requests &r_requests);
+	const SharingEntry *find_matching_card_for_copy(LumenCardSharingId p_id, int p_level) const;
+	void remove_card_sharing(LumenCard &r_card);
+	void flush_pending_card_sharing();
+	void update_sharing_readiness(uint32_t p_card);
+	void queue_capture(uint32_t p_index, LumenSurfaceCacheAllocator &r_capture, int p_copy = -1, bool p_flip = false);
+	void map_page(uint32_t p_index, LumenSurfaceMipMap &r_mip);
 	void update_card_mip_map_hierarchy(LumenCard &r_card);
 	bool upload_tables();
 
 public:
+#ifdef DEV_ENABLED
+	struct Stats {
+		uint32_t num_locked_pages = 0;
+		uint32_t num_hi_res_pages = 0;
+		uint32_t num_shared_copies = 0;
+		uint32_t num_self_downsamples = 0;
+		uint32_t num_evicted_pages = 0;
+		uint32_t num_feedback_elements = 0;
+		bool compressed_active = false;
+	};
+	const Stats &get_stats() const { return stats; }
+	void log_stats(bool p_compressed);
+
+private:
+	bool stats_enabled = false;
+	Stats stats;
+
+public:
+#endif
+	LumenScene();
 	~LumenScene();
 	void update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache);
 	bool upload();
 	int get_atlas_size() const { return atlas_size; }
-	bool has_pending_captures() const { return pending_capture_count != 0; }
+	const LocalVector<CardPageRenderData> &get_captures() const { return card_pages_to_render; }
+	LumenSurfaceCacheFeedback &get_feedback() { return *feedback; }
+	uint32_t get_update_frame_index() const { return uniforms.update_frame_index; }
+	void invalidate_cache() { reset_required = true; }
 	uint32_t page_count() const { return page_spans.end; }
 	const LumenVirtualPage &get_page(uint32_t p_index) const { return pages[p_index]; }
 	const LumenCard &get_card(uint32_t p_index) const { return cards[p_index]; }

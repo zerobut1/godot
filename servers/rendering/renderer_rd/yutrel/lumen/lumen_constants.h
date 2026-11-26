@@ -63,6 +63,7 @@ constexpr float CARD_BUILD_NORMAL_THRESHOLD = 0.25f;
 
 // Surface cache capture
 constexpr uint32_t DEFAULT_ATLAS_SIZE = 4096;
+constexpr uint32_t CAPTURE_SIZE = 1024;
 constexpr uint32_t CARD_CAPTURES_PER_FRAME = 300;
 constexpr uint32_t CARD_CAPTURE_FACTOR = 64;
 constexpr uint32_t CARD_MAX_RESOLUTION = 512;

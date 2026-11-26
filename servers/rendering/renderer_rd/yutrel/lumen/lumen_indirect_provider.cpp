@@ -71,8 +71,10 @@ struct CacheViewParams {
 	uint32_t mode;
 	uint32_t output_linear;
 	uint32_t history_valid;
+	uint32_t hi_res;
+	LumenSurfaceCacheFeedback::Params feedback;
 };
-static_assert(sizeof(CacheViewParams) == 44);
+static_assert(sizeof(CacheViewParams) == 72);
 static_assert(offsetof(CacheViewParams, mode) == 32);
 
 bool is_surface_cache_view(DebugViewMode p_mode) {
@@ -172,6 +174,10 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 		ERR_FAIL_COND_V(shader.is_null(), false);
 		const auto &targets = p_inputs.targets;
 		const auto &history = p_inputs.frame_history;
+		LumenSurfaceCacheFeedback &feedback = lumen_scene.get_feedback();
+		if (!feedback.begin(targets.region.size, lumen_scene.page_count())) {
+			return false;
+		}
 		const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 		const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
 				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
@@ -186,13 +192,17 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, surface_cache.get_atlas(LumenSurfaceCache::EMISSIVE)),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, surface_cache.get_atlas(LumenSurfaceCache::DEPTH)),
 				Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, sampler),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, history.valid ? history.prev_scene_color : targets.scene_color));
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, history.valid ? history.prev_scene_color : targets.scene_color),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 13, feedback.get_allocator()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, feedback.get_feedback()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 15, feedback.get_last_used(false)),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, feedback.get_last_used(true)));
 		const RID rt_set = p_inputs.rt_scene.get_uniform_set(shader);
 		ERR_FAIL_COND_V(set.is_null() || rt_set.is_null(), false);
-		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, history.valid };
+		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, history.valid, 1, feedback.get_params(lumen_scene.get_update_frame_index()) };
 		draw_fullscreen("Lumen Surface Cache Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
 				cache_view_pipeline, set, &params, sizeof(params), false, rt_set);
-		return true;
+		return feedback.submit();
 	}
 
 	WorldGIBindings get_inactive_bindings() {
@@ -269,6 +279,9 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	if (p_inputs.rt_ready && p_inputs.material_bridge) {
 		resources.lumen_scene.update(p_inputs, resources.mesh_cards_cache);
 		resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
+		if (!resources.cache_ready) {
+			resources.lumen_scene.invalidate_cache();
+		}
 	}
 	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
 		outputs.world_gi = r_history.resources->get_inactive_bindings();

@@ -31,6 +31,11 @@
 #include "lumen_scene.h"
 
 #include "core/math/math_funcs_binary.h"
+#ifdef DEV_ENABLED
+#include "core/os/os.h"
+#endif
+
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -132,9 +137,12 @@ LumenMipMapDesc LumenCard::get_mip_map_desc(int p_level) const {
 	return desc;
 }
 
+float LumenCard::distance_to(const Vector3 &p_camera) const {
+	return (world.rotate_local_to_card(p_camera - world.origin).abs() - world.extent).max(Vector3()).length();
+}
+
 int LumenCard::desired_locked_level(const Vector3 &p_camera, float p_max_distance, bool p_ortho) const {
-	const Vector3 outside = (world.rotate_local_to_card(p_camera - world.origin).abs() - world.extent).max(Vector3());
-	const float distance = MAX(1.0f, float(outside.length()));
+	const float distance = MAX(1.0f, distance_to(p_camera));
 	const float extent = float(MAX(world.extent.x, world.extent.y));
 	const float projected = MIN(100.0f * extent / distance, 20.0f * extent);
 	const uint32_t snapped = Math::next_power_of_2(uint32_t(MIN(projected, float(CARD_MAX_RESOLUTION))));
@@ -184,21 +192,34 @@ void LumenScene::SpanPool::release(uint32_t p_start, uint32_t p_count) {
 	}
 }
 
+void LumenScene::unmap_page(uint32_t p_index) {
+	LumenVirtualPage &page = pages[p_index];
+	const auto &allocation = page.allocation;
+	if (allocation.phys_page_coord.x < 0) {
+		return;
+	}
+	const auto &desc = cards[page.card_index].surface_mip_maps[page.res_level - MIN_LEVEL].desc;
+	allocator.free(desc.sub_allocation, desc.page_resolution, allocation.phys_page_coord, allocation.phys_atlas_rect);
+	unlocked_allocation_heap.remove(p_index);
+	last_captured_page_heap.remove(p_index);
+	pages_to_recapture_heap.remove(p_index);
+	page.allocation = {};
+	page.captured = false;
+	page.sample = {};
+	dirty_cards.insert(page.card_index);
+}
+
 void LumenScene::free_mip(LumenCard &r_card, int p_level) {
 	LumenSurfaceMipMap &mip = r_card.surface_mip_maps[p_level - MIN_LEVEL];
 	if (!mip.page_count) {
 		return;
 	}
+	if (mip.locked) {
+		remove_card_sharing(r_card);
+	}
 	for (uint32_t i = 0; i < mip.page_count; ++i) {
-		LumenVirtualPage &page = pages[mip.page_table_offset + i];
-		const auto &a = page.allocation;
-		if (a.phys_page_coord.x >= 0) {
-			if (!page.captured) {
-				--pending_capture_count;
-			}
-			allocator.free(mip.desc.sub_allocation, mip.desc.page_resolution, a.phys_page_coord, a.phys_atlas_rect);
-		}
-		page = {};
+		unmap_page(mip.page_table_offset + i);
+		pages[mip.page_table_offset + i] = {};
 	}
 	page_spans.release(mip.page_table_offset, mip.page_count);
 	mip = {};
@@ -241,25 +262,13 @@ void LumenScene::update_card_mip_map_hierarchy(LumenCard &r_card) {
 	gpu_dirty = true;
 }
 
-void LumenScene::allocate_locked_mip(uint32_t p_card, int p_level) {
+LumenSurfaceMipMap &LumenScene::allocate_mip(uint32_t p_card, int p_level, bool p_lock) {
 	LumenCard &card = cards[p_card];
-	const int previous = card.min_allocated_res_level;
-	if (p_level == previous || (p_level < 0 && previous == INT32_MAX)) {
-		return;
-	}
-	if (previous != INT32_MAX && p_level < previous) {
-		free_mip(card, previous);
-		update_card_mip_map_hierarchy(card);
-	}
-	for (int level = p_level; level >= MIN_LEVEL && level != card.min_allocated_res_level; --level) {
-		const LumenMipMapDesc desc = card.get_mip_map_desc(level);
-		if (!allocator.is_space_available(desc, false)) {
-			continue;
-		}
-		LumenSurfaceMipMap &mip = card.surface_mip_maps[level - MIN_LEVEL];
-		mip.desc = desc;
-		mip.locked = true;
-		mip.page_count = desc.size_in_pages.x * desc.size_in_pages.y;
+	LumenSurfaceMipMap &mip = card.surface_mip_maps[p_level - MIN_LEVEL];
+	if (!mip.page_count) {
+		mip.desc = card.get_mip_map_desc(p_level);
+		const Size2i size = mip.desc.size_in_pages;
+		mip.page_count = size.x * size.y;
 		mip.page_table_offset = page_spans.allocate(mip.page_count);
 		if (pages.size() < page_spans.end) {
 			pages.resize(page_spans.end);
@@ -267,19 +276,135 @@ void LumenScene::allocate_locked_mip(uint32_t p_card, int p_level) {
 		for (uint32_t i = 0; i < mip.page_count; ++i) {
 			LumenVirtualPage &page = pages[mip.page_table_offset + i];
 			page.card_index = p_card;
-			page.res_level = level;
-			page.card_uv_rect = page_card_uv(Point2i(i % desc.size_in_pages.x, i / desc.size_in_pages.x), desc.size_in_pages);
-			if (!allocator.allocate(desc.sub_allocation, desc.page_resolution, page.allocation)) {
-				free_mip(card, level);
+			page.res_level = p_level;
+			page.card_uv_rect = page_card_uv(Point2i(i % size.x, i / size.x), size);
+		}
+	}
+	if (p_lock) {
+		mip.locked = true;
+		for (uint32_t i = 0; i < mip.page_count; ++i) {
+			unlocked_allocation_heap.remove(mip.page_table_offset + i);
+		}
+		card.min_allocated_res_level = p_level;
+		if (card.sharing_id != UINT64_MAX) {
+			pending_add_sharing.insert(p_card);
+		}
+	}
+	dirty_cards.insert(p_card);
+	return mip;
+}
+
+void LumenScene::map_page(uint32_t p_index, LumenSurfaceMipMap &r_mip) {
+	LumenVirtualPage &page = pages[p_index];
+	ERR_FAIL_COND(!allocator.allocate(r_mip.desc.sub_allocation, r_mip.desc.page_resolution, page.allocation));
+	if (!r_mip.locked) {
+		unlocked_allocation_heap.add(feedback->get_frame_index(), p_index);
+	}
+	last_captured_page_heap.add(uniforms.update_frame_index, p_index);
+}
+
+void LumenScene::queue_capture(uint32_t p_index, LumenSurfaceCacheAllocator &r_capture, int p_copy, bool p_flip) {
+	const auto &page = pages[p_index];
+	const auto &desc = cards[page.card_index].surface_mip_maps[page.res_level - MIN_LEVEL].desc;
+	LumenSurfaceCacheAllocator::Allocation allocation;
+	ERR_FAIL_COND(!r_capture.allocate(desc.sub_allocation, desc.page_resolution, allocation));
+	card_pages_to_render.push_back({ p_index, allocation.phys_atlas_rect, p_copy, p_flip });
+	last_captured_page_heap.update(uniforms.update_frame_index, p_index);
+	pages_to_recapture_heap.remove(p_index);
+}
+
+bool LumenScene::evict_oldest_allocation(uint32_t p_age) {
+	if (!unlocked_allocation_heap.size()) {
+		return false;
+	}
+	const uint32_t index = unlocked_allocation_heap.top();
+	if (feedback->get_frame_index() - unlocked_allocation_heap.get_key(index) < p_age) {
+		return false;
+	}
+	unmap_page(index);
+#ifdef DEV_ENABLED
+	if (unlikely(stats_enabled)) {
+		++stats.num_evicted_pages;
+	}
+#endif
+	return true;
+}
+
+const LumenScene::SharingEntry *LumenScene::find_matching_card_for_copy(LumenCardSharingId p_id, int p_level) const {
+	const auto *entries = card_sharing_map.getptr(p_id);
+	if (entries) {
+		for (const SharingEntry &entry : *entries) {
+			if (entry.ready && entry.level >= p_level) {
+				return &entry;
+			}
+		}
+	}
+	return nullptr;
+}
+
+void LumenScene::remove_card_sharing(LumenCard &r_card) {
+	if (r_card.sharing_slot >= 0) {
+		pending_remove_sharing.push_back({ r_card.sharing_id, r_card.sharing_slot });
+		r_card.sharing_slot = -1;
+	}
+}
+
+void LumenScene::flush_pending_card_sharing() {
+	// Keep the UE sparse list order: release slots in ascending order, reuse the
+	// last freed slot first, and insert higher-resolution donors first per ID.
+	pending_remove_sharing.sort();
+	for (const auto &remove : pending_remove_sharing) {
+		card_sharing_map[remove.id][remove.slot].ready = false;
+		free_sharing_slots[remove.id].push_back(remove.slot);
+	}
+	LocalVector<SharingAddition> adds;
+	for (uint32_t index : pending_add_sharing) {
+		const LumenCard &card = cards[index];
+		if (card.min_allocated_res_level != INT32_MAX && card.sharing_id != UINT64_MAX) {
+			adds.push_back({ card.sharing_id, { index, card.min_allocated_res_level, card.axis_x_flipped } });
+		}
+	}
+	adds.sort();
+	for (const auto &add : adds) {
+		auto &entries = card_sharing_map[add.id];
+		auto *holes = free_sharing_slots.getptr(add.id);
+		int slot = int(entries.size());
+		if (holes && !holes->is_empty()) {
+			slot = (*holes)[holes->size() - 1];
+			holes->resize(holes->size() - 1);
+			entries[slot] = add.entry;
+		} else {
+			entries.push_back(add.entry);
+		}
+		cards[add.entry.card].sharing_slot = slot;
+		dirty_cards.insert(add.entry.card);
+	}
+	for (const auto &remove : pending_remove_sharing) {
+		const auto *holes = free_sharing_slots.getptr(remove.id);
+		if (holes && holes->size() == card_sharing_map[remove.id].size()) {
+			card_sharing_map.erase(remove.id);
+			free_sharing_slots.erase(remove.id);
+		}
+	}
+	pending_add_sharing.clear();
+	pending_remove_sharing.clear();
+}
+
+void LumenScene::update_sharing_readiness(uint32_t p_card) {
+	const LumenCard &card = cards[p_card];
+	if (card.sharing_slot < 0) {
+		return;
+	}
+	SharingEntry &entry = card_sharing_map[card.sharing_id][card.sharing_slot];
+	if (!entry.ready) {
+		const auto &mip = card.surface_mip_maps[card.min_allocated_res_level - MIN_LEVEL];
+		for (uint32_t i = 0; i < mip.page_count; ++i) {
+			const uint32_t page = mip.page_table_offset + i;
+			if (!pages[page].captured || pages_to_recapture_heap.is_present(page)) {
 				return;
 			}
-			++pending_capture_count;
 		}
-		if (card.min_allocated_res_level != INT32_MAX) {
-			free_mip(card, card.min_allocated_res_level);
-		}
-		update_card_mip_map_hierarchy(card);
-		return;
+		entry.ready = true;
 	}
 }
 
@@ -316,7 +441,7 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 	}
 	const bool mirrored = transform.basis.determinant() < 0;
 	const bool rebuild = mesh.generation != p_instance.generation || mesh.mesh != p_instance.mesh_rid ||
-			mesh.mesh_version != p_instance.mesh_version || mesh.material_hash != p_instance.material_hash ||
+			mesh.mesh_version != p_instance.mesh_version ||
 			mesh.mirrored != mirrored || !mesh.scale.is_equal_approx(scale);
 	if (rebuild) {
 		release_instance(p_slot);
@@ -361,6 +486,22 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 			mesh.gpu.card_lookup[card.axis_aligned_direction_index] |= 1u << i;
 		}
 		scene_instance_to_mesh_cards[p_slot] = p_slot;
+	} else if (mesh.material_hash != p_instance.material_hash) {
+		mesh.material_hash = p_instance.material_hash;
+		for (uint32_t i = 0; i < mesh.gpu.card_count; ++i) {
+			const uint32_t index = mesh.gpu.first_card + i;
+			LumenCard &card = cards[index];
+			remove_card_sharing(card);
+			pending_add_sharing.insert(index);
+			for (const auto &mip : card.surface_mip_maps) {
+				for (uint32_t j = 0; j < mip.page_count; ++j) {
+					const uint32_t page = mip.page_table_offset + j;
+					if (last_captured_page_heap.is_present(page) && !pages_to_recapture_heap.is_present(page)) {
+						pages_to_recapture_heap.add(uniforms.update_frame_index, page);
+					}
+				}
+			}
+		}
 	} else if (mesh.transform_hash == p_instance.transform_hash) {
 		return;
 	}
@@ -370,21 +511,256 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 	for (int i = 0; i < 3; ++i) {
 		store_xyz(mesh.gpu.world_to_local_rotation[i], transform.basis.get_column(i) / scale[i]);
 	}
+	uint32_t custom_id = hash_murmur3_one_64(mesh.mesh.get_id());
+	custom_id = hash_murmur3_one_64(mesh.mesh_version, custom_id);
+	custom_id = hash_murmur3_one_64(mesh.material_hash, custom_id);
+	for (int axis = 0; axis < 3; ++axis) {
+		custom_id = hash_murmur3_one_32(uint32_t(Math::round(mesh.scale[axis] * 1024.0f)), custom_id);
+	}
 	for (uint32_t i = 0; i < mesh.gpu.card_count; ++i) {
-		cards[mesh.gpu.first_card + i].set_transform(transform, scale);
+		const uint32_t index = mesh.gpu.first_card + i;
+		LumenCard &card = cards[index];
+		card.set_transform(transform, scale);
+		const LumenCardSharingId id = custom_id == UINT32_MAX ? UINT64_MAX :
+				(uint64_t(custom_id) << 32) | (uint64_t(i) << 11) | (card.axis_aligned_direction_index << 8) | (card.res_level_xy_bias.y << 4) | card.res_level_xy_bias.x;
+		if (card.sharing_id != id) {
+			remove_card_sharing(card);
+			card.sharing_id = id;
+			if (card.min_allocated_res_level != INT32_MAX) {
+				pending_add_sharing.insert(index);
+			}
+		}
 	}
 	gpu_dirty = true;
+}
+
+static uint32_t get_mesh_card_distance_bin(float p_distance_m) {
+	const uint32_t offset = uint32_t(MAX(1.0f, p_distance_m * METERS_TO_UE - 1000.0f));
+	return MIN(uint32_t(Math::get_shift_from_power_of_2(Math::previous_power_of_2(offset))), NUM_DISTANCE_BUCKETS - 1);
+}
+
+void LumenScene::Requests::add(uint32_t p_card, int p_level, int p_page, float p_distance) {
+	const uint32_t bin = get_mesh_card_distance_bin(p_distance);
+	++histogram[bin];
+	entries.push_back({ p_card, p_level, p_page, bin });
+}
+
+void LumenScene::update_surface_cache_feedback(const Vector3 &p_camera, Requests &r_requests) {
+	const auto result = feedback->take_latest();
+	if (result.data.size() < int(sizeof(LumenSurfaceCacheFeedbackGPU)) || !result.buffer_size) {
+		return;
+	}
+	const uint32_t capacity = uint32_t(result.data.size() / sizeof(LumenSurfaceCacheFeedbackGPU));
+	const uint32_t *words = reinterpret_cast<const uint32_t *>(result.data.ptr());
+	const uint32_t count = MIN(words[0], capacity - 1);
+#ifdef DEV_ENABLED
+	if (unlikely(stats_enabled)) {
+		stats.num_feedback_elements += count;
+	}
+#endif
+	for (uint32_t i = 1; i <= count; ++i) {
+		const uint32_t a = words[2 * i];
+		const uint32_t b = words[2 * i + 1];
+		const uint32_t index = a & 0xffffffu;
+		const uint32_t hits = b >> 16;
+		if (hits <= LumenSurfaceCacheFeedback::MIN_PAGE_HITS || index >= card_spans.end || cards[index].instance_slot == UINT32_MAX) {
+			continue;
+		}
+		const LumenCard &card = cards[index];
+		const int level = CLAMP(int(a >> 24), MIN_LEVEL, MAX_LEVEL);
+		const Size2i size = card.get_mip_map_desc(level).size_in_pages;
+		const int local = MIN(int(b & 255), size.x - 1) + MIN(int((b >> 8) & 255), size.y - 1) * size.x;
+		const auto &mip = card.surface_mip_maps[level - MIN_LEVEL];
+		const uint32_t page = mip.page_table_offset + local;
+		if (mip.page_count && pages[page].allocation.phys_page_coord.x >= 0) {
+			if (!mip.locked) {
+				unlocked_allocation_heap.update(feedback->get_frame_index(), page);
+			}
+		} else if (level > card.min_allocated_res_level) {
+			const float distance = card.distance_to(p_camera);
+			const float normalized_hits = float(hits) / result.buffer_size;
+			r_requests.add(index, level, local, distance + 25.0f + 25.0f * (1.0f - normalized_hits));
+		}
+	}
+}
+
+void LumenScene::process_requests(Requests &r_requests) {
+	uint32_t offsets[NUM_DISTANCE_BUCKETS] = {};
+	for (uint32_t i = 1; i < NUM_DISTANCE_BUCKETS; ++i) {
+		offsets[i] = offsets[i - 1] + r_requests.histogram[i - 1];
+	}
+	LocalVector<SurfaceCacheRequest> sorted, hi_res;
+	LocalVector<uint32_t> invalidated_copies;
+	sorted.resize(r_requests.entries.size());
+	for (const auto &request : r_requests.entries) {
+		sorted[offsets[request.distance_bin]++] = request;
+	}
+
+	LumenSurfaceCacheAllocator capture;
+	constexpr int side = CAPTURE_SIZE / PHYSICAL_PAGE_SIZE;
+	capture.init(Size2i(side, side));
+	const uint32_t budget = captures_this_frame < CARD_CAPTURES_PER_FRAME ? CARD_CAPTURES_PER_FRAME - captures_this_frame : 0;
+	for (const auto &request : sorted) {
+		if (card_pages_to_render.size() + hi_res.size() >= budget) {
+			break;
+		}
+		LumenCard &card = cards[request.card];
+		if (request.local_page >= 0) {
+			hi_res.push_back(request);
+			continue;
+		}
+		int level = request.level;
+		auto desc = card.get_mip_map_desc(level);
+		while (!allocator.is_space_available(desc, false) && evict_oldest_allocation(2)) {
+		}
+		while (level > MIN_LEVEL && !allocator.is_space_available(desc, false)) {
+			desc = card.get_mip_map_desc(--level);
+		}
+		const uint32_t page_count = desc.size_in_pages.x * desc.size_in_pages.y;
+		if (!allocator.is_space_available(desc, false) || !capture.is_space_available(desc, false) ||
+				page_count > budget - card_pages_to_render.size()) {
+			continue;
+		}
+
+		int copy = -1;
+		bool flip = false;
+		const int previous = card.min_allocated_res_level;
+		bool invalidate_copy = false;
+		if (previous != INT32_MAX && level <= previous) {
+			copy = int(request.card);
+			const auto &old = card.surface_mip_maps[previous - MIN_LEVEL];
+			for (uint32_t i = 0; i < old.page_count; ++i) {
+				invalidate_copy |= pages_to_recapture_heap.is_present(old.page_table_offset + i);
+			}
+		} else if (const auto *donor = find_matching_card_for_copy(card.sharing_id, level)) {
+			copy = int(donor->card);
+			flip = donor->flipped != card.axis_x_flipped;
+		}
+		if (previous != INT32_MAX) {
+			free_mip(card, previous);
+		}
+		for (int lower = MIN_LEVEL; lower < level; ++lower) {
+			free_mip(card, lower);
+		}
+		auto &mip = allocate_mip(request.card, level, true);
+		card.last_requested_level = request.level;
+		for (uint32_t i = 0; i < mip.page_count; ++i) {
+			const uint32_t page = mip.page_table_offset + i;
+			if (pages[page].allocation.phys_page_coord.x < 0) {
+				map_page(page, mip);
+				queue_capture(page, capture, copy, flip);
+				if (invalidate_copy) {
+					invalidated_copies.push_back(page);
+				}
+			}
+		}
+	}
+	for (const auto &request : hi_res) {
+		const LumenCard &card = cards[request.card];
+		if (request.level <= card.min_allocated_res_level || card_pages_to_render.size() >= budget) {
+			continue;
+		}
+		const auto desc = card.get_mip_map_desc(request.level);
+		while (!allocator.is_space_available(desc, true) && evict_oldest_allocation(LumenSurfaceCacheFeedback::TILE_SIZE * LumenSurfaceCacheFeedback::TILE_SIZE)) {
+		}
+		if (!allocator.is_space_available(desc, true) || !capture.is_space_available(desc, true)) {
+			continue;
+		}
+		auto &mip = allocate_mip(request.card, request.level, false);
+		const uint32_t page = mip.page_table_offset + request.local_page;
+		if (pages[page].allocation.phys_page_coord.x < 0) {
+			map_page(page, mip);
+			queue_capture(page, capture);
+		}
+	}
+
+	flush_pending_card_sharing();
+	auto recapture = [&](uint32_t p_index) {
+		const auto &page = pages[p_index];
+		const auto &desc = cards[page.card_index].surface_mip_maps[page.res_level - MIN_LEVEL].desc;
+		if (!capture.is_space_available(desc, true)) {
+			return false;
+		}
+		queue_capture(p_index, capture);
+		return true;
+	};
+	while (pages_to_recapture_heap.size() && card_pages_to_render.size() < budget) {
+		if (!recapture(pages_to_recapture_heap.top())) {
+			break;
+		}
+	}
+
+	const int capture_pages = int((uint32_t(atlas_size / Math::sqrt(float(CARD_CAPTURE_FACTOR)) + 0.5f) + PHYSICAL_PAGE_SIZE - 1) / PHYSICAL_PAGE_SIZE);
+	const int capture_side = CLAMP(capture_pages * int(PHYSICAL_PAGE_SIZE), int(CARD_MAX_RESOLUTION), atlas_size);
+	const int max_refresh_texels = MAX(int(capture_side * capture_side * CARD_CAPTURE_REFRESH_FRACTION), int(PHYSICAL_PAGE_SIZE * PHYSICAL_PAGE_SIZE));
+	int refresh_texels = max_refresh_texels - refresh_texels_this_frame;
+	const uint32_t max_refresh_pages = CLAMP(uint32_t(CARD_CAPTURES_PER_FRAME * CARD_CAPTURE_REFRESH_FRACTION), 1u, CARD_CAPTURES_PER_FRAME);
+	const uint32_t remaining_refresh = refresh_pages_this_frame < max_refresh_pages ? max_refresh_pages - refresh_pages_this_frame : 0;
+	uint32_t refresh_pages = MIN(remaining_refresh, card_pages_to_render.size() < budget ? budget - card_pages_to_render.size() : 0u);
+	while (last_captured_page_heap.size() && refresh_pages) {
+		const uint32_t page = last_captured_page_heap.top();
+		refresh_texels -= pages[page].allocation.phys_atlas_rect.get_area();
+		if (last_captured_page_heap.get_key(page) == uniforms.update_frame_index || refresh_texels < 0 || !recapture(page)) {
+			break;
+		}
+		refresh_texels_this_frame += pages[page].allocation.phys_atlas_rect.get_area();
+		++refresh_pages_this_frame;
+		--refresh_pages;
+	}
+	if (evict_oldest_allocation(UNUSED_PAGE_RETENTION_FRAMES)) {
+		while (evict_oldest_allocation(UNUSED_PAGE_RETENTION_FRAMES)) {
+		}
+		// A refresh or invalidation queued above may have lost its physical page.
+		for (uint32_t i = card_pages_to_render.size(); i > 0; --i) {
+			if (!last_captured_page_heap.is_present(card_pages_to_render[i - 1].page_index)) {
+				card_pages_to_render.remove_at(i - 1);
+			}
+		}
+	}
+	for (uint32_t index : invalidated_copies) {
+		pages_to_recapture_heap.add(uniforms.update_frame_index, index);
+	}
+	captures_this_frame += card_pages_to_render.size();
+	for (uint32_t index : dirty_cards) {
+		if (index < card_spans.end && cards[index].instance_slot != UINT32_MAX) {
+			update_card_mip_map_hierarchy(cards[index]);
+			update_sharing_readiness(index);
+		}
+	}
+	dirty_cards.clear();
 }
 
 void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache) {
 	const YutrelSceneSnapshot &snapshot = p_inputs.rt_scene.get_snapshot();
 	const YutrelSceneDelta &delta = snapshot.delta;
 	const int size = p_inputs.environment.lumen.surface_cache_atlas_size;
-	if (size != atlas_size || (revision != delta.revision && delta.full_reset)) {
+	card_pages_to_render.clear();
+	const uint64_t frame = RendererCompositor::get_singleton()->get_frame_number();
+	if (render_frame != frame) {
+		render_frame = frame;
+		captures_this_frame = 0;
+		refresh_pages_this_frame = 0;
+		refresh_texels_this_frame = 0;
+		if (++uniforms.update_frame_index == 0) {
+			++uniforms.update_frame_index;
+		}
+	}
+	if (reset_required || size != atlas_size || compress_requested != p_inputs.environment.lumen.surface_cache_compress ||
+			(revision != delta.revision && delta.full_reset)) {
+		reset_required = false;
+		compress_requested = p_inputs.environment.lumen.surface_cache_compress;
 		atlas_size = size;
 		const int side = size / int(PHYSICAL_PAGE_SIZE);
 		allocator.init(Size2i(side, side));
-		pending_capture_count = 0;
+		feedback = std::make_unique<LumenSurfaceCacheFeedback>();
+		unlocked_allocation_heap.clear();
+		last_captured_page_heap.clear();
+		pages_to_recapture_heap.clear();
+		card_sharing_map.clear();
+		free_sharing_slots.clear();
+		pending_remove_sharing.clear();
+		pending_add_sharing.clear();
+		dirty_cards.clear();
 		cards.clear();
 		pages.clear();
 		meshes.clear();
@@ -395,6 +771,9 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		gpu_dirty = true;
 	}
 	const uint32_t old_size = meshes.size();
+	for (uint32_t i = snapshot.instances.size(); i < old_size; ++i) {
+		release_instance(i);
+	}
 	meshes.resize(snapshot.instances.size());
 	scene_instance_to_mesh_cards.resize(meshes.size());
 	for (uint32_t i = old_size; i < meshes.size(); ++i) {
@@ -406,7 +785,9 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		const bool incremental = revision != UINT64_MAX && delta.revision == revision + 1 && delta.has_changes();
 		if (incremental) {
 			for (uint32_t slot : delta.removed_slots) {
-				release_instance(slot);
+				if (slot < meshes.size()) {
+					release_instance(slot);
+				}
 			}
 			for (const auto *slots : { &delta.added_slots, &delta.mesh_changed_slots, &delta.material_changed_slots, &delta.transform_changed_slots }) {
 				for (uint32_t slot : *slots) {
@@ -423,12 +804,34 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 	}
 	const float *camera = p_inputs.frame.camera_position;
 	const Vector3 origin(camera[0], camera[1], camera[2]);
+	Requests requests;
 	for (uint32_t i = 0; i < card_spans.end; ++i) {
-		const LumenCard &card = cards[i];
-		if (card.instance_slot != UINT32_MAX) {
-			allocate_locked_mip(i, card.desired_locked_level(origin, p_inputs.environment.lumen.max_trace_distance, p_inputs.frame.camera_forward[3] != 0));
+		LumenCard &card = cards[i];
+		if (card.instance_slot == UINT32_MAX) {
+			continue;
+		}
+		const int level = card.desired_locked_level(origin, p_inputs.environment.lumen.max_trace_distance, p_inputs.frame.camera_forward[3] != 0);
+		if (level == card.last_requested_level) {
+			continue;
+		}
+		if (level < 0) {
+			for (int mip = MIN_LEVEL; mip <= MAX_LEVEL; ++mip) {
+				free_mip(card, mip);
+			}
+			card.min_allocated_res_level = INT32_MAX;
+			card.max_allocated_res_level = -1;
+			card.last_requested_level = -1;
+		} else {
+			float distance = MAX(1.0f, card.distance_to(origin));
+			if (card.last_requested_level >= 0) {
+				const int delta_level = Math::abs(level - card.last_requested_level);
+				distance += (1.0f - MIN((delta_level + 1.0f) / 3.0f, 1.0f)) * 25.0f;
+			}
+			requests.add(i, level, -1, distance);
 		}
 	}
+	update_surface_cache_feedback(origin, requests);
+	process_requests(requests);
 	uniforms.num_cards = card_spans.end;
 	uniforms.num_mesh_cards = meshes.size();
 	uniforms.num_card_pages = page_spans.end;
@@ -436,15 +839,13 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 	uniforms.physical_atlas_size[0] = uniforms.physical_atlas_size[1] = float(size);
 	uniforms.inv_physical_atlas_size[0] = uniforms.inv_physical_atlas_size[1] = 1.0f / size;
 	uniforms.diffuse_color_boost = 1.0f / MAX(1.0f, p_inputs.environment.lumen.diffuse_color_boost);
-	++uniforms.update_frame_index;
 }
 
 void LumenScene::mark_captured(uint32_t p_page) {
 	LumenVirtualPage &page = pages[p_page];
-	ERR_FAIL_COND(page.captured || page.allocation.phys_page_coord.x < 0);
+	ERR_FAIL_COND(page.allocation.phys_page_coord.x < 0);
 	page.captured = true;
-	--pending_capture_count;
-	update_card_mip_map_hierarchy(cards[page.card_index]);
+	dirty_cards.insert(page.card_index);
 }
 
 bool LumenScene::upload_tables() {
@@ -518,6 +919,13 @@ bool LumenScene::upload_tables() {
 }
 
 bool LumenScene::upload() {
+	for (uint32_t card : dirty_cards) {
+		if (card < card_spans.end && cards[card].instance_slot != UINT32_MAX) {
+			update_card_mip_map_hierarchy(cards[card]);
+			update_sharing_readiness(card);
+		}
+	}
+	dirty_cards.clear();
 	if (gpu_dirty && !upload_tables()) {
 		return false;
 	}
@@ -530,6 +938,33 @@ bool LumenScene::upload() {
 	}
 	return rd->buffer_update(uniform_buffer, 0, sizeof(uniforms), &uniforms) == OK;
 }
+
+LumenScene::LumenScene() {
+#ifdef DEV_ENABLED
+	stats_enabled = OS::get_singleton()->get_environment("YUTREL_LUMEN_L3_LOG_STATS") == "1";
+#endif
+}
+
+#ifdef DEV_ENABLED
+void LumenScene::log_stats(bool p_compressed) {
+	if (likely(!stats_enabled)) {
+		return;
+	}
+	stats.num_hi_res_pages = unlocked_allocation_heap.size();
+	stats.num_locked_pages = last_captured_page_heap.size() - stats.num_hi_res_pages;
+	stats.compressed_active = p_compressed;
+	for (const auto &capture : card_pages_to_render) {
+		if (capture.copy_card_index == int(pages[capture.page_index].card_index)) {
+			++stats.num_self_downsamples;
+		} else if (capture.copy_card_index >= 0) {
+			++stats.num_shared_copies;
+		}
+	}
+	print_line(vformat("Lumen L3 frame=%d num_locked_pages=%d num_hi_res_pages=%d num_shared_copies=%d num_self_downsamples=%d num_evicted_pages=%d num_feedback_elements=%d compressed_active=%d",
+			uniforms.update_frame_index, stats.num_locked_pages, stats.num_hi_res_pages, stats.num_shared_copies, stats.num_self_downsamples,
+			stats.num_evicted_pages, stats.num_feedback_elements, int(p_compressed)));
+}
+#endif
 
 LumenScene::~LumenScene() {
 	if (uniform_buffer.is_valid()) {

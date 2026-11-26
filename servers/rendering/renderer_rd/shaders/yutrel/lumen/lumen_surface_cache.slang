@@ -212,3 +212,38 @@ public LumenSurfaceCacheHit evaluate_surface_cache_hit(LumenSurfaceCacheResource
 		mesh = cache.instance_mapping[instance_id];
 	return sample_lumen_mesh_cards(cache, mesh, world_pos, world_normal, bias, hi_res);
 }
+
+public struct LumenFeedbackParams
+{
+	public uint tile_wrap_mask, jitter_x, jitter_y;
+	public float res_level_bias;
+	public uint buffer_size, update_frame_index;
+};
+
+public uint2 compute_surface_cache_feedback(LumenCardData card, LumenCardSample sample, float sample_radius, float res_level_bias)
+{
+	float resolution = max(card.world_extent.x, card.world_extent.y) / max(sample_radius, 0.01);
+	uint level = uint(clamp(log2(resolution) + res_level_bias, float(MIN_RES_LEVEL), float(MAX_RES_LEVEL)));
+	uint2 levels = uint2(max(int2(level) - int2(card.res_level_xy_bias), int2(SUB_ALLOCATION_RES_LEVEL)));
+	uint2 local_page = uint2(sample.card_uv * ((1u << levels) >> SUB_ALLOCATION_RES_LEVEL));
+	return uint2(sample.card_index | (level << 24), local_page.x | (local_page.y << 8));
+}
+
+public void write_surface_cache_feedback(LumenFeedbackParams params, uint2 dither_coord, LumenSurfaceCacheHit hit,
+		LumenCardData card, float sample_radius, bool hi_res, RWStructuredBuffer<uint> allocator,
+		RWStructuredBuffer<uint2> feedback, RWStructuredBuffer<uint> last_used, RWStructuredBuffer<uint> hi_res_last_used)
+{
+	if (all((dither_coord & params.tile_wrap_mask) == uint2(params.jitter_x, params.jitter_y)) && params.buffer_size > 0 && hit.weight_sum > 0.1)
+	{
+		if (hi_res)
+		{
+			uint offset;
+			InterlockedAdd(allocator[0], 1, offset);
+			if (offset < params.buffer_size)
+				feedback[offset] = compute_surface_cache_feedback(card, hit.winning_card, sample_radius, params.res_level_bias);
+			hi_res_last_used[hit.winning_card.page_index] = params.update_frame_index;
+		}
+		else
+			last_used[hit.winning_card.page_index] = params.update_frame_index;
+	}
+}

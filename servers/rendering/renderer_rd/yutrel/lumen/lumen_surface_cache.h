@@ -42,28 +42,50 @@ public:
 	enum Layer { ALBEDO, NORMAL, EMISSIVE, DEPTH, LAYER_COUNT };
 
 private:
-	static constexpr int CAPTURE_SIZE = 1024;
+	struct CardCopyRect {
+		int32_t src[2], dst[2], size[2];
+		uint32_t dilate = 0;
+		uint32_t padding = 0;
+	};
+	static_assert(sizeof(CardCopyRect) == 32);
+	static_assert(offsetof(CardCopyRect, dilate) == 24);
+
+	struct ResampleRect {
+		int32_t dst[2], size[2];
+		float uv[4];
+		uint32_t card, flip;
+		uint32_t padding[2];
+	};
+	static_assert(sizeof(ResampleRect) == 48);
+	static_assert(offsetof(ResampleRect, uv) == 16);
+	static_assert(offsetof(ResampleRect, card) == 32);
 	struct Atlas {
 		RID layers[LAYER_COUNT];
 		RID framebuffer;
+		RID depth_framebuffer;
 		void clear();
-		bool create(int p_size, bool p_physical);
+		bool create(int p_size, bool p_physical, bool p_compressed = false);
 		~Atlas() { clear(); }
 	};
 
 	Atlas physical, staging;
 	int atlas_size = 0;
-	uint64_t capture_frame = UINT64_MAX;
-	uint32_t captures_this_frame = 0;
-	uint32_t capture_cursor = 0;
+	bool compress_requested = false;
+	bool compressed = false;
+	RID temp_compressed;
 	YutrelOffscreenCaptureBatch batch;
-	YutrelShader copy_shader;
-	PipelineCacheRD copy_pipeline;
-	YutrelStorageBuffer rect_buffer;
+	YutrelShader copy_shader, depth_copy_shader, resample_shader;
+	PipelineCacheRD copy_pipeline, depth_copy_pipeline, resample_pipeline;
+	YutrelComputeShader compress_shader;
+	YutrelStorageBuffer rect_buffer, resample_buffer;
 
+	bool copy_material(uint32_t p_count);
+	bool compress_material(const LocalVector<CardCopyRect> &p_rects, bool p_clear);
+	bool resample_cards(const LocalVector<ResampleRect> &p_rects, const LumenScene &p_scene);
 	bool capture_pages(const IndirectLightingInputs &p_inputs, LumenScene &r_scene);
 
 public:
+	~LumenSurfaceCache();
 	bool update_and_capture(const IndirectLightingInputs &p_inputs, LumenScene &r_scene);
 	RID get_atlas(Layer p_layer) const { return physical.layers[p_layer]; }
 };

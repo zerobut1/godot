@@ -32,7 +32,7 @@
 
 #include "lumen_scene.h"
 
-#include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -41,15 +41,20 @@ namespace RendererSceneRenderImplementation {
 
 namespace {
 
-struct CardCopyRect {
-	int32_t src[2];
-	int32_t dst[2];
-	int32_t size[2];
-	uint32_t padding[2];
-};
-static_assert(sizeof(CardCopyRect) == 32);
-static_assert(offsetof(CardCopyRect, dst) == 8);
-static_assert(offsetof(CardCopyRect, size) == 16);
+constexpr int CAPTURE_SIZE = LumenConstants::CAPTURE_SIZE;
+constexpr RD::DataFormat BC_FORMATS[] = { RD::DATA_FORMAT_BC7_UNORM_BLOCK, RD::DATA_FORMAT_BC5_UNORM_BLOCK, RD::DATA_FORMAT_BC6H_UFLOAT_BLOCK };
+constexpr uint32_t BC_USAGE = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+constexpr uint32_t DEPTH_USAGE = BC_USAGE | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+
+bool supports_compression(RD *p_rd) {
+	for (RD::DataFormat format : BC_FORMATS) {
+		if (!p_rd->texture_is_format_supported_for_usage(format, BC_USAGE)) {
+			return false;
+		}
+	}
+	return p_rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R16_UNORM, DEPTH_USAGE) &&
+			p_rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R32G32B32A32_UINT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT);
+}
 
 Projection page_projection(const LumenCardOBB &p_world, const Vector4 &p_uv) {
 	const Vector3 &e = p_world.extent;
@@ -69,6 +74,10 @@ void LumenSurfaceCache::Atlas::clear() {
 		rd->free_rid(framebuffer);
 		framebuffer = RID();
 	}
+	if (depth_framebuffer.is_valid()) {
+		rd->free_rid(depth_framebuffer);
+		depth_framebuffer = RID();
+	}
 	for (RID &layer : layers) {
 		if (layer.is_valid()) {
 			rd->free_rid(layer);
@@ -77,7 +86,7 @@ void LumenSurfaceCache::Atlas::clear() {
 	}
 }
 
-bool LumenSurfaceCache::Atlas::create(int p_size, bool p_physical) {
+bool LumenSurfaceCache::Atlas::create(int p_size, bool p_physical, bool p_compressed) {
 	clear();
 	constexpr RD::DataFormat material_formats[LAYER_COUNT] = { RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::DATA_FORMAT_R8G8_UNORM, RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32, RD::DATA_FORMAT_R16_UNORM };
 	constexpr RD::DataFormat capture_formats[LAYER_COUNT] = { RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::DATA_FORMAT_D32_SFLOAT };
@@ -90,9 +99,13 @@ bool LumenSurfaceCache::Atlas::create(int p_size, bool p_physical) {
 		format.width = format.height = p_size;
 		format.format = p_physical ? material_formats[i] : capture_formats[i];
 		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | ((!p_physical && i == DEPTH) ? RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT);
-		if (p_physical) {
+		const bool bc_layer = p_physical && p_compressed && i != DEPTH;
+		if (bc_layer) {
+			format.format = BC_FORMATS[i];
+			format.usage_bits = BC_USAGE;
+		} else if (p_physical) {
 			format.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
-			if (rd->texture_is_format_supported_for_usage(format.format, format.usage_bits | RD::TEXTURE_USAGE_STORAGE_BIT)) {
+			if (!p_compressed && rd->texture_is_format_supported_for_usage(format.format, format.usage_bits | RD::TEXTURE_USAGE_STORAGE_BIT)) {
 				format.usage_bits |= RD::TEXTURE_USAGE_STORAGE_BIT;
 			}
 		}
@@ -102,118 +115,219 @@ bool LumenSurfaceCache::Atlas::create(int p_size, bool p_physical) {
 			return false;
 		}
 		rd->set_resource_name(layers[i], String(p_physical ? "Lumen Surface Cache " : "Lumen Capture ") + names[i]);
-		if (p_physical && rd->texture_clear(layers[i], clears[i], 0, 1, 0, 1) != OK) {
+		if (p_physical && !bc_layer && rd->texture_clear(layers[i], clears[i], 0, 1, 0, 1) != OK) {
 			clear();
 			return false;
 		}
-		attachments.push_back(layers[i]);
+		if (!bc_layer) {
+			attachments.push_back(layers[i]);
+		}
 	}
-	framebuffer = rd->framebuffer_create(attachments);
-	return framebuffer.is_valid();
+	RID &target = p_compressed ? depth_framebuffer : framebuffer;
+	target = rd->framebuffer_create(attachments);
+	return target.is_valid();
 }
 
-bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, LumenScene &r_scene) {
-	const uint64_t frame = RendererCompositor::get_singleton()->get_frame_number();
-	if (frame != capture_frame) {
-		capture_frame = frame;
-		captures_this_frame = 0;
-	}
-	const uint32_t budget = LumenConstants::CARD_CAPTURES_PER_FRAME - captures_this_frame;
-	if (!r_scene.has_pending_captures() || !budget) {
+bool LumenSurfaceCache::resample_cards(const LocalVector<ResampleRect> &p_rects, const LumenScene &p_scene) {
+	if (p_rects.is_empty()) {
 		return true;
 	}
-	batch.clear();
-	LocalVector<CardCopyRect> rects;
-	LocalVector<uint32_t> selected;
-	Point2i cursor;
-	int row_height = 0;
-	const auto &instances = p_inputs.rt_scene.get_snapshot().instances;
-	const uint32_t count = r_scene.page_count();
-	const uint32_t start = capture_cursor % count;
-	for (uint32_t n = 0; n < count && rects.size() < budget; ++n) {
-		const uint32_t index = (start + n) % count;
-		const LumenVirtualPage &page = r_scene.get_page(index);
-		if (page.card_index == UINT32_MAX || page.captured || page.allocation.phys_page_coord.x < 0) {
-			continue;
-		}
-		const Rect2i &dst = page.allocation.phys_atlas_rect;
-		if (cursor.x + dst.size.x > CAPTURE_SIZE) {
-			cursor = Point2i(0, cursor.y + row_height);
-			row_height = 0;
-		}
-		if (cursor.y + dst.size.y > CAPTURE_SIZE) {
-			break;
-		}
-		const LumenCard &card = r_scene.get_card(page.card_index);
-		const uint32_t view = batch.add_view(page_projection(card.world, page.card_uv_rect), Rect2i(cursor, dst.size), false, index);
-		batch.add_instance(view, instances[card.instance_slot], *p_inputs.material_bridge);
-		rects.push_back({ { cursor.x, cursor.y }, { dst.position.x, dst.position.y }, { dst.size.x, dst.size.y }, {} });
-		selected.push_back(index);
-		cursor.x += dst.size.x;
-		row_height = MAX(row_height, dst.size.y);
-	}
-	if (selected.is_empty()) {
-		return true;
-	}
-
-	YutrelOffscreenCaptureBatch::Config config;
-	config.shader_path = "lumen/lumen_card_capture.slang";
-	if (!batch.prepare(config)) {
-		return false;
-	}
-	if (refresh_shader(copy_shader, "lumen/lumen_card_copy.slang")) {
-		copy_pipeline.setup(copy_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled(LAYER_COUNT));
+	if (refresh_shader(resample_shader, "lumen/lumen_card_resample.slang")) {
+		RD::PipelineDepthStencilState depth;
+		// Vulkan disables depth writes when depthTestEnable is false.
+		depth.enable_depth_test = true;
+		depth.enable_depth_write = true;
+		depth.depth_compare_operator = RD::COMPARE_OP_ALWAYS;
+		resample_pipeline.setup(resample_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, depth, RD::PipelineColorBlendState::create_disabled(3));
 	}
 	RD *rd = RD::get_singleton();
-	const RID shader = copy_shader.get_shader();
+	const RID shader = resample_shader.get_shader();
+	ERR_FAIL_COND_V(shader.is_null() || !resample_buffer.upload(p_rects, "Lumen Resample Rects"), false);
+	const RID pipeline = resample_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(staging.framebuffer));
+	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, resample_buffer.get_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_scene.get_uniform_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_table_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, physical.layers[ALBEDO]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, physical.layers[NORMAL]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, physical.layers[EMISSIVE]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, physical.layers[DEPTH]),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler));
+	ERR_FAIL_COND_V(set.is_null() || pipeline.is_null(), false);
+	const YutrelScopedLabel label("ResampleLumenCards");
+	const RD::DrawListID list = rd->draw_list_begin(staging.framebuffer);
+	ERR_FAIL_COND_V(list == RD::INVALID_ID, false);
+	rd->draw_list_bind_render_pipeline(list, pipeline);
+	rd->draw_list_bind_uniform_set(list, set, 0);
+	rd->draw_list_draw(list, false, p_rects.size(), 6);
+	rd->draw_list_end();
+	return true;
+}
+
+bool LumenSurfaceCache::copy_material(uint32_t p_count) {
+	YutrelShader &copy = compressed ? depth_copy_shader : copy_shader;
+	PipelineCacheRD &cache = compressed ? depth_copy_pipeline : copy_pipeline;
+	if (refresh_shader(copy, compressed ? "lumen/lumen_card_copy_depth.slang" : "lumen/lumen_card_copy.slang")) {
+		cache.setup(copy.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled(compressed ? 1 : LAYER_COUNT));
+	}
+	RD *rd = RD::get_singleton();
+	const RID shader = copy.get_shader();
 	ERR_FAIL_COND_V(shader.is_null(), false);
-	const RID pipeline = copy_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(physical.framebuffer));
-	ERR_FAIL_COND_V(pipeline.is_null() || !rect_buffer.upload(rects, "Lumen Card Copy Rects"), false);
+	const RID framebuffer = compressed ? physical.depth_framebuffer : physical.framebuffer;
+	const RID pipeline = cache.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(framebuffer));
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[NORMAL]),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, staging.layers[EMISSIVE]),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, staging.layers[DEPTH]));
-	ERR_FAIL_COND_V(set.is_null(), false);
-	const Vector<Color> clears = { Color(0, 0, 0, 0), Color(0.5f, 0.5f, 0, 0), Color(0, 0, 0, 0) };
-	if (!batch.render(staging.framebuffer, RD::DRAW_CLEAR_ALL, clears, 0.0f, "Lumen Card Capture")) {
-		return false;
-	}
-
-	const YutrelScopedLabel label("Lumen Dilate And Copy Card Pages", Color(0.6f, 0.5f, 0.8f));
-	const RD::DrawListID list = rd->draw_list_begin(physical.framebuffer, RD::DRAW_DEFAULT_ALL);
+	ERR_FAIL_COND_V(set.is_null() || pipeline.is_null(), false);
+	const RD::DrawListID list = rd->draw_list_begin(framebuffer);
 	ERR_FAIL_COND_V(list == RD::INVALID_ID, false);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
 	rd->draw_list_bind_uniform_set(list, set, 0);
 	const float inv_size = 1.0f / atlas_size;
 	rd->draw_list_set_push_constant(list, &inv_size, sizeof(inv_size));
-	rd->draw_list_draw(list, false, rects.size(), 6);
+	rd->draw_list_draw(list, false, p_count, 6);
 	rd->draw_list_end();
+	return true;
+}
 
-	for (uint32_t index : selected) {
-		r_scene.mark_captured(index);
+bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rects, bool p_clear) {
+	if (!compress_shader.prepare("lumen/lumen_card_compress.slang")) {
+		return false;
 	}
-	captures_this_frame += selected.size();
-	capture_cursor = selected[selected.size() - 1] + 1;
+	RD *rd = RD::get_singleton();
+	if (temp_compressed.is_null()) {
+		RD::TextureFormat format;
+		format.width = format.height = CAPTURE_SIZE / 4;
+		format.format = RD::DATA_FORMAT_R32G32B32A32_UINT;
+		format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+		temp_compressed = rd->texture_create(format, {});
+		ERR_FAIL_COND_V(temp_compressed.is_null(), false);
+		rd->set_resource_name(temp_compressed, "Lumen Compressed Capture Blocks");
+	}
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(compress_shader.shader.get_shader(), 0,
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[NORMAL]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, staging.layers[EMISSIVE]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, staging.layers[DEPTH]),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, temp_compressed));
+	ERR_FAIL_COND_V(set.is_null(), false);
+	Size2i max_size;
+	for (const auto &rect : p_rects) {
+		max_size = max_size.max(Size2i(rect.size[0], rect.size[1]));
+	}
+	for (uint32_t layer = ALBEDO; layer <= EMISSIVE; ++layer) {
+		const uint32_t params[] = { layer, uint32_t(p_clear) };
+		const RD::ComputeListID list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, compress_shader.pipeline);
+		rd->compute_list_bind_uniform_set(list, set, 0);
+		rd->compute_list_set_push_constant(list, params, sizeof(params));
+		rd->compute_list_dispatch(list, (max_size.x + 31) / 32, (max_size.y + 31) / 32, p_rects.size());
+		rd->compute_list_end();
+
+		// VkImageCopy extent is in source texels. One UINT texel is one BC block.
+		if (p_clear) {
+			for (int y = 0; y < atlas_size; y += CAPTURE_SIZE) {
+				for (int x = 0; x < atlas_size; x += CAPTURE_SIZE) {
+					const Vector3 size(MIN(CAPTURE_SIZE, atlas_size - x) / 4, MIN(CAPTURE_SIZE, atlas_size - y) / 4, 1);
+					if (rd->texture_copy(temp_compressed, physical.layers[layer], {}, Vector3(x, y, 0), size, 0, 0, 0, 0) != OK) {
+						return false;
+					}
+				}
+			}
+		} else {
+			for (const auto &rect : p_rects) {
+				if (rd->texture_copy(temp_compressed, physical.layers[layer], Vector3(rect.src[0] / 4, rect.src[1] / 4, 0),
+							Vector3(rect.dst[0], rect.dst[1], 0), Vector3(rect.size[0] / 4, rect.size[1] / 4, 1), 0, 0, 0, 0) != OK) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
+bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, LumenScene &r_scene) {
+	const auto &captures = r_scene.get_captures();
+	if (captures.is_empty()) {
+		return true;
+	}
+	batch.clear();
+	LocalVector<CardCopyRect> rects;
+	LocalVector<ResampleRect> resamples;
+	const auto &instances = p_inputs.rt_scene.get_snapshot().instances;
+	for (const auto &capture : captures) {
+		const auto &page = r_scene.get_page(capture.page_index);
+		const Rect2i &src = capture.capture_rect;
+		const Rect2i &dst = page.allocation.phys_atlas_rect;
+		rects.push_back({ { src.position.x, src.position.y }, { dst.position.x, dst.position.y }, { src.size.x, src.size.y } });
+		if (capture.copy_card_index >= 0) {
+			const Vector4 &uv = page.card_uv_rect;
+			resamples.push_back({ { src.position.x, src.position.y }, { src.size.x, src.size.y },
+					{ float(uv.x), float(uv.y), float(uv.z), float(uv.w) }, uint32_t(capture.copy_card_index), uint32_t(capture.copy_axis_x_flipped), {} });
+		} else {
+			const LumenCard &card = r_scene.get_card(page.card_index);
+			const uint32_t view = batch.add_view(page_projection(card.world, page.card_uv_rect), src, false, capture.page_index);
+			batch.add_instance(view, instances[card.instance_slot], *p_inputs.material_bridge);
+		}
+	}
+
+	YutrelOffscreenCaptureBatch::Config config;
+	config.shader_path = "lumen/lumen_card_capture.slang";
+	if (batch.has_draws() && !batch.prepare(config)) {
+		return false;
+	}
+	const Vector<Color> clears = { Color(0, 0, 0, 0), Color(0.5f, 0.5f, 0, 0), Color(0, 0, 0, 0) };
+	if (!batch.render(staging.framebuffer, RD::DRAW_CLEAR_ALL, clears, 0.0f, "Lumen Card Capture") || !resample_cards(resamples, r_scene)) {
+		return false;
+	}
+	if (!rect_buffer.upload(rects, "Lumen Card Copy Rects") || (compressed && !compress_material(rects, false)) || !copy_material(rects.size())) {
+		return false;
+	}
+	for (const auto &capture : captures) {
+		r_scene.mark_captured(capture.page_index);
+	}
 	return true;
 }
 
 bool LumenSurfaceCache::update_and_capture(const IndirectLightingInputs &p_inputs, LumenScene &r_scene) {
-	if (atlas_size != r_scene.get_atlas_size() || physical.framebuffer.is_null()) {
-		if (!physical.create(r_scene.get_atlas_size(), true)) {
-			return false;
-		}
-		atlas_size = r_scene.get_atlas_size();
-		capture_cursor = 0;
-	}
 	if (staging.framebuffer.is_null() && !staging.create(CAPTURE_SIZE, false)) {
 		return false;
 	}
-	if (!capture_pages(p_inputs, r_scene)) {
+	const bool requested = p_inputs.environment.lumen.surface_cache_compress;
+	if (atlas_size != r_scene.get_atlas_size() || (physical.framebuffer.is_null() && physical.depth_framebuffer.is_null()) || requested != compress_requested) {
+		atlas_size = r_scene.get_atlas_size();
+		compress_requested = requested;
+		compressed = requested && supports_compression(RD::get_singleton());
+		if (!physical.create(atlas_size, true, compressed)) {
+			return false;
+		}
+		if (compressed) {
+			const LocalVector<CardCopyRect> clear_rect = { { { 0, 0 }, { 0, 0 }, { CAPTURE_SIZE, CAPTURE_SIZE } } };
+			if (!rect_buffer.upload(clear_rect, "Lumen Atlas Clear Rect") || !compress_material(clear_rect, true)) {
+				physical.clear();
+				return false;
+			}
+		}
+	}
+	if (!capture_pages(p_inputs, r_scene) || !r_scene.upload()) {
 		return false;
 	}
-	return r_scene.upload();
+#ifdef DEV_ENABLED
+	r_scene.log_stats(compressed);
+#endif
+	return true;
+}
+
+LumenSurfaceCache::~LumenSurfaceCache() {
+	if (temp_compressed.is_valid()) {
+		RD::get_singleton()->free_rid(temp_compressed);
+	}
 }
 
 } // namespace RendererSceneRenderImplementation
