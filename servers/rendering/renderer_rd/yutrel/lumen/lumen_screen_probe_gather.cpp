@@ -63,7 +63,7 @@ struct LumenScreenProbeGather::Pool {
 
 	RID raw_diffuse, raw_rough_specular, light_is_moving;
 	RID diffuse_history[2], rough_specular_history[2], num_frames_history[2];
-	RID short_range_ao_history[2], inactive_srao, hzb_sampler;
+	RID short_range_ao_history[2], hzb_sampler;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	bool temporal_history_valid = false;
 	uint32_t last_srao_frame = 0;
@@ -268,14 +268,13 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 		outputs.atlas_size = outputs.view_size;
 		outputs.atlas_size.y += (outputs.max_num_adaptive_probes + outputs.view_size.x - 1) / outputs.view_size.x;
 		pool = memnew(Pool);
-		pool->inactive_srao = get_inactive_short_range_ao();
-		if (pool->inactive_srao.is_null() || !pool->create(outputs, p_cache, quality)) {
+		if (!pool->create(outputs, p_cache, quality)) {
 			disable();
 			return false;
 		}
 	}
 	static const char *const paths[] = {
-		"lumen/lumen_spg_downsample_uniform.slang", "lumen/lumen_spg_adaptive_mark.slang", "lumen/lumen_spg_adaptive_spawn.slang",
+		"lumen/lumen_spg_place.slang", "lumen/lumen_spg_adaptive_mark.slang", "lumen/lumen_spg_adaptive_spawn.slang",
 		"lumen/lumen_spg_setup_args.slang", "lumen/lumen_spg_gather_screen_data.slang", "lumen/lumen_spg_mark_radiance_cache.slang",
 		"lumen/lumen_spg_lighting_pdf.slang", "lumen/lumen_spg_generate_rays.slang", "lumen/lumen_spg_compact_traces.slang", "lumen/lumen_spg_compact_args.slang"
 	};
@@ -550,7 +549,8 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const Size2i groups = divide_up(o.viewport_size, 8);
 	const bool use_srao = p_raw_short_range_ao.is_valid();
-	const RID raw_srao = use_srao ? p_raw_short_range_ao : pool->inactive_srao;
+	const RID raw_srao = use_srao ? p_raw_short_range_ao : get_inactive_short_range_ao();
+	ERR_FAIL_COND_V(raw_srao.is_null(), false);
 	ScreenProbeUniformsGPU params = {};
 	params.srao_enabled = use_srao;
 	params.srao_history_valid = use_srao && pool->can_reproject_temporal(p_inputs) && pool->srao_history_valid && pool->last_srao_frame + 1 == p_inputs.frame.frame_index;

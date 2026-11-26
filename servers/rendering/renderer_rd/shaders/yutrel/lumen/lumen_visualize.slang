@@ -49,14 +49,12 @@ import lumen_surface_cache;
 [[vk::binding(10, 0)]] Texture2D<float> depth_atlas;
 [[vk::binding(11, 0)]] SamplerState point_sampler;
 [[vk::binding(12, 0)]] Texture2D<float3> direct_lighting_atlas;
-[[vk::binding(17, 0)]] Texture2D<float3> final_lighting_atlas;
-
-[[vk::binding(18, 0)]] Texture2D<float3> indirect_lighting_atlas;
-
 [[vk::binding(13, 0)]] RWStructuredBuffer<uint> feedback_allocator;
 [[vk::binding(14, 0)]] RWStructuredBuffer<uint2> feedback_buffer;
 [[vk::binding(15, 0)]] RWStructuredBuffer<uint> card_page_last_used;
 [[vk::binding(16, 0)]] RWStructuredBuffer<uint> card_page_hi_res_last_used;
+[[vk::binding(17, 0)]] Texture2D<float3> final_lighting_atlas;
+[[vk::binding(18, 0)]] Texture2D<float3> indirect_lighting_atlas;
 
 struct CacheViewParams
 {
@@ -140,6 +138,7 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	uint mode = params.mode;
 	if (mode == 23)
 	{
+		// Albedo and normal above mesh cards and final lighting.
 		mode = uv.y < 0.5 ? (uv.x < 0.5 ? 24 : 25) : (uv.x < 0.5 ? 30 : 29);
 		uv = frac(uv * 2.0);
 	}

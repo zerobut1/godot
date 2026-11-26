@@ -1,0 +1,145 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="White"]
+metallic_specular = 0.0
+
+[sub_resource type="StandardMaterial3D" id="Red"]
+albedo_color = Color(1, 0, 0, 1)
+metallic_specular = 0.0
+
+[sub_resource type="StandardMaterial3D" id="Emitter"]
+albedo_color = Color(0, 0, 0, 1)
+metallic_specular = 0.0
+emission_enabled = true
+emission = Color(1, 0, 0, 1)
+emission_energy_multiplier = 4.0
+
+[sub_resource type="StandardMaterial3D" id="Mirror"]
+metallic = 1.0
+roughness = 0.02
+
+[sub_resource type="StandardMaterial3D" id="Glossy"]
+metallic = 1.0
+roughness = 0.22
+
+[sub_resource type="StandardMaterial3D" id="Transition"]
+metallic = 1.0
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="Rough"]
+metallic = 1.0
+roughness = 0.65
+
+[sub_resource type="QuadMesh" id="Receiver"]
+material = SubResource("White")
+size = Vector2(8, 4)
+
+[sub_resource type="BoxMesh" id="Wall"]
+material = SubResource("Red")
+size = Vector3(0.2, 3.3, 4)
+
+[sub_resource type="BoxMesh" id="Ceiling"]
+material = SubResource("White")
+size = Vector3(2.4, 0.2, 2.6)
+
+[sub_resource type="BoxMesh" id="Floor"]
+material = SubResource("White")
+size = Vector3(8, 0.2, 6.5)
+
+[sub_resource type="BoxMesh" id="Box"]
+material = SubResource("White")
+size = Vector3(1.2, 1.05, 1.2)
+
+[sub_resource type="QuadMesh" id="MirrorPanel"]
+material = SubResource("Mirror")
+size = Vector2(0.88, 1.35)
+
+[sub_resource type="QuadMesh" id="GlossyPanel"]
+material = SubResource("Glossy")
+size = Vector2(0.88, 1.35)
+
+[sub_resource type="QuadMesh" id="TransitionPanel"]
+material = SubResource("Transition")
+size = Vector2(0.88, 1.35)
+
+[sub_resource type="QuadMesh" id="RoughPanel"]
+material = SubResource("Rough")
+size = Vector2(0.88, 1.35)
+
+[sub_resource type="QuadMesh" id="EmissiveWall"]
+material = SubResource("Emitter")
+size = Vector2(20, 10)
+
+[node name="LumenTest" type="Node3D"]
+
+[node name="Sky" type="YutrelEnvironment" parent="."]
+gi_mode = 2
+tone_mapping = 3
+sky_color = Color(1, 1, 1, 1)
+sky_intensity = 0.0
+lumen_surface_cache_atlas_size = 1024
+lumen_scene_lighting_update_speed = 4.0
+lumen_radiosity_enabled = true
+lumen_radiance_cache_enabled = true
+lumen_screen_traces_enabled = true
+lumen_short_range_ao_enabled = true
+lumen_reflections_enabled = true
+lumen_reflection_max_roughness = 0.4
+lumen_reflection_fade_length = 0.1
+
+[node name="Camera" type="Camera3D" parent="."]
+projection = 1
+size = 5.2
+position = Vector3(0, 3, 7)
+rotation = Vector3(-0.38, 0, 0)
+
+[node name="Cavity" type="Node3D" parent="."]
+
+[node name="Receiver" type="MeshInstance3D" parent="Cavity"]
+position = Vector3(0, 0.4, -1.8)
+mesh = SubResource("Receiver")
+
+[node name="RedWall" type="MeshInstance3D" parent="Cavity"]
+position = Vector3(3.55, 0.55, 0.15)
+mesh = SubResource("Wall")
+
+[node name="Ceiling" type="MeshInstance3D" parent="Cavity"]
+position = Vector3(2.4, 1.85, -0.6)
+mesh = SubResource("Ceiling")
+
+[node name="Sun" type="DirectionalLight3D" parent="Cavity"]
+rotation = Vector3(0, -1.5707963, 0)
+light_energy = 4.0
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+position = Vector3(0, -1.2, 1)
+mesh = SubResource("Floor")
+
+[node name="Box" type="MeshInstance3D" parent="."]
+position = Vector3(-1.55, -0.575, 1.5)
+mesh = SubResource("Box")
+
+[node name="Panels" type="Node3D" parent="."]
+position = Vector3(-1.6, 0.55, -0.9)
+rotation = Vector3(-0.38, 0, 0)
+
+[node name="Mirror" type="MeshInstance3D" parent="Panels"]
+position = Vector3(-1.32, 0, 0)
+mesh = SubResource("MirrorPanel")
+
+[node name="Glossy" type="MeshInstance3D" parent="Panels"]
+position = Vector3(-0.44, 0, 0)
+mesh = SubResource("GlossyPanel")
+
+[node name="Transition" type="MeshInstance3D" parent="Panels"]
+position = Vector3(0.44, 0, 0)
+mesh = SubResource("TransitionPanel")
+
+[node name="Rough" type="MeshInstance3D" parent="Panels"]
+position = Vector3(1.32, 0, 0)
+mesh = SubResource("RoughPanel")
+
+[node name="Emitter" type="MeshInstance3D" parent="."]
+position = Vector3(0, 4.7, 9.5)
+rotation = Vector3(0, 3.14159265, 0)
+mesh = SubResource("EmissiveWall")

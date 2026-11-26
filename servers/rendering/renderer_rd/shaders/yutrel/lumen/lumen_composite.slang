@@ -47,7 +47,6 @@ import lumen_common;
 [[vk::binding(10, 0)]] Texture2D<float4> diffuse_indirect;
 [[vk::binding(11, 0)]] Texture2D<float4> rough_specular_indirect;
 [[vk::binding(12, 0)]] Texture2D<uint> short_range_ao;
-
 [[vk::binding(13, 0)]] Texture2D<float4> lumen_reflections;
 
 struct LumenCompositeParams
@@ -55,7 +54,6 @@ struct LumenCompositeParams
 	YutrelSkyParams sky;
 	float prefilter_max_mip;
 	float indirect_intensity;
-	// The sky fallback covers every roughness until a traced reflection is available.
 	float reflection_max_roughness;
 	float reflection_fade_length;
 	uint use_screen_probe_gather;
@@ -83,6 +81,7 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
 	ShadingData p = prepare_shading(surface, frame, world, dfg_lut, linear_clamp);
 	float3 response = lerp(p.dfg.xxx, p.dfg.yyy, p.f0) * p.compensation;
+	float material_specular_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + surface.material_ao);
 	if (params.use_screen_probe_gather != 0)
 	{
 		int3 local_px = int3(pixel.xy - int2(frame.viewport_origin), 0);
@@ -95,8 +94,8 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 			diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), ao);
 			specular_occlusion = calculate_specular_occlusion(p.N, p.perceptual_roughness, ao, p.V, bent_normal);
 		}
+		// Screen probe integration already applied material AO to diffuse irradiance.
 		float3 diffuse = diffuse_indirect.Load(local_px).rgb * p.diffuse * saturate(1.0 - response) * diffuse_occlusion;
-		float material_specular_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + surface.material_ao);
 		float3 rough_specular = rough_specular_indirect.Load(local_px).rgb * specular_occlusion;
 		float3 specular_lighting = rough_specular;
 		if (params.use_lumen_reflections != 0)
@@ -116,8 +115,7 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	float3 r = normalize_or(lerp(reflect(-p.V, p.N), p.N, p.roughness * p.roughness), p.N);
 	r = inverse_sky_rotation(r, params.sky.sin_rot, params.sky.cos_rot);
 	float mip = params.prefilter_max_mip * p.perceptual_roughness * (2.0 - p.perceptual_roughness);
-	float specular_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + surface.material_ao);
-	float3 specular = prefilter_cubemap.SampleLevel(cube_sampler, r, mip).rgb * response * specular_ao;
+	float3 specular = prefilter_cubemap.SampleLevel(cube_sampler, r, mip).rgb * response * material_specular_ao;
 	float3 color = (diffuse + specular) * (params.sky.intensity * params.indirect_intensity);
 	return float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
 }

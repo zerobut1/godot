@@ -92,22 +92,6 @@ bool is_surface_cache_view(DebugViewMode p_mode) {
 	return p_mode >= DebugViewMode::LUMEN_OVERVIEW && p_mode <= DebugViewMode::LUMEN_MESH_CARDS;
 }
 
-struct VisualizeParams {
-	Rect2i region;
-	Rect2i output_region;
-	uint32_t mode;
-	uint32_t output_linear;
-	uint32_t history_valid;
-	uint32_t hzb_mip;
-	YutrelSkyParams sky;
-	float reflection_max_roughness;
-	float reflection_fade_length;
-};
-static_assert(sizeof(VisualizeParams) == 68);
-static_assert(offsetof(VisualizeParams, mode) == 32);
-static_assert(offsetof(VisualizeParams, sky) == 48);
-static_assert(offsetof(VisualizeParams, reflection_fade_length) == 64);
-
 #ifdef DEV_ENABLED
 bool check_live_mesh_cache(const IndirectLightingInputs &p_inputs, String &r_report) {
 	LumenMeshCardsCache cache;
@@ -172,9 +156,7 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 	YutrelShader cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
 	YutrelShader composite_shader;
-	YutrelShader visualize_shader;
 	PipelineCacheRD composite_pipeline;
-	PipelineCacheRD visualize_pipeline;
 	WorldGIBindings inactive;
 
 	bool render_surface_cache_view(const IndirectLightingInputs &p_inputs) {
@@ -449,6 +431,7 @@ bool LumenIndirectProvider::render_debug_view(const History &p_history, const In
 		}
 		const bool enabled = gather.has_short_range_ao();
 		const RID bent_normal = enabled ? gather.get_short_range_ao() : gather.get_inactive_short_range_ao();
+		ERR_FAIL_COND_V(bent_normal.is_null(), false);
 		return p_history.resources->short_range_ao.render_debug_view(p_inputs, bent_normal, enabled);
 	}
 	if (p_inputs.debug_view == DebugViewMode::LUMEN_RADIANCE_CACHE) {
@@ -457,32 +440,7 @@ bool LumenIndirectProvider::render_debug_view(const History &p_history, const In
 	if (is_surface_cache_view(p_inputs.debug_view)) {
 		return resources.render_surface_cache_view(p_inputs);
 	}
-	if (!p_inputs.hzb.is_valid() || !p_inputs.ibl_ready) {
-		return false;
-	}
-	if (refresh_shader(resources.visualize_shader, "lumen/lumen_visualize_inputs.slang")) {
-		resources.visualize_pipeline.setup(resources.visualize_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
-	}
-	const RID shader = resources.visualize_shader.get_shader();
-	ERR_FAIL_COND_V(shader.is_null(), false);
-	const YutrelPipelineTargets &targets = p_inputs.targets;
-	const YutrelFrameHistoryView &history = p_inputs.frame_history;
-	const RID previous = history.valid ? history.prev_scene_color : targets.scene_color;
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, targets.gbuffer_a),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.gbuffer_b),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_c),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.hzb.closest_hzb),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.hzb.furthest_hzb),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, previous),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.ibl_pass.get_sh_buffer()),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, targets.scene_depth));
-	ERR_FAIL_COND_V(set.is_null(), false);
-	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
-	const VisualizeParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, history.valid,
-		MIN(2u, p_inputs.hzb.mip_count - 1), p_inputs.sky_params, settings.reflections_enabled ? settings.reflection_max_roughness : 0.0f, settings.reflection_fade_length };
-	draw_fullscreen("Yutrel Lumen Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, resources.visualize_pipeline, set, &params, sizeof(params));
-	return true;
+	return false;
 }
 
 void LumenIndirectProvider::draw_debug_overlay(const History &, const IndirectLightingInputs &, const IndirectLightingOutputs &) {

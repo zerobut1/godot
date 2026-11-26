@@ -45,17 +45,22 @@ def prepare_project(fixture, work):
 def embedded_only(shaders, work):
     backup = work / "shader-source-hold"
     backup.mkdir(exist_ok=True)
-    if any(backup.iterdir()):
+    if any(p.is_file() for p in backup.rglob("*")):
         raise RuntimeError(f"Restore the shader sources from {backup} before rerunning")
     moved = []
     try:
-        for original in shaders.glob("*.slang"):
-            path = original.rename(backup / original.name)
+        for original in shaders.rglob("*.slang"):
+            path = backup / original.relative_to(shaders)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            original.rename(path)
             moved.append((path, original))
         yield
     finally:
         for path, original in reversed(moved):
             path.rename(original)
+        for directory in sorted(backup.rglob("*"), reverse=True):
+            if directory.is_dir():
+                directory.rmdir()
 
 
 def run(exe, project, appdata, shaders, label, suite, dependencies):

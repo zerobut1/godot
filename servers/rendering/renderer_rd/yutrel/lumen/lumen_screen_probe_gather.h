@@ -127,7 +127,7 @@ private:
 	RID diffuse_indirect, rough_specular_indirect;
 	RID short_range_ao;
 	bool short_range_ao_applied_in_integrate = false;
-	// Composite also needs this descriptor when no screen probe pool is allocated.
+	// Composite and SPG need an R32_UINT descriptor even when Short-Range AO is disabled.
 	RID inactive_short_range_ao;
 	bool has_external_history = false;
 	bool ready = false, filter_ready = false, updated_radiance_cache = false;
