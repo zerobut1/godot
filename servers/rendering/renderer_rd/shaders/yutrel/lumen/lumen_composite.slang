@@ -44,6 +44,8 @@ import lumen_common;
 [[vk::binding(7, 0)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(8, 0)]] SamplerState cube_sampler;
 [[vk::binding(9, 0)]] StructuredBuffer<float4> sky_sh;
+[[vk::binding(10, 0)]] Texture2D<float4> diffuse_indirect;
+[[vk::binding(11, 0)]] Texture2D<float4> rough_specular_indirect;
 
 struct LumenCompositeParams
 {
@@ -53,6 +55,7 @@ struct LumenCompositeParams
 	// The sky fallback covers every roughness until a traced reflection is available.
 	float reflection_max_roughness;
 	float reflection_fade_length;
+	uint use_screen_probe_gather;
 };
 [[vk::push_constant]] ConstantBuffer<LumenCompositeParams> params;
 
@@ -75,6 +78,15 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
 	ShadingData p = prepare_shading(surface, frame, world, dfg_lut, linear_clamp);
 	float3 response = lerp(p.dfg.xxx, p.dfg.yyy, p.f0) * p.compensation;
+	if (params.use_screen_probe_gather != 0)
+	{
+		int3 local_px = int3(pixel.xy - int2(frame.viewport_origin), 0);
+		float3 diffuse = diffuse_indirect.Load(local_px).rgb * p.diffuse * saturate(1.0 - response);
+		float specular_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + surface.material_ao);
+		float3 specular = rough_specular_indirect.Load(local_px).rgb * response * specular_ao;
+		float3 color = (diffuse + specular) * params.indirect_intensity;
+		return float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
+	}
 	float3 n = inverse_sky_rotation(p.N, params.sky.sin_rot, params.sky.cos_rot);
 	float3 diffuse = evaluate_sh3(sky_sh, n) * p.diffuse * saturate(1.0 - response) * surface.material_ao;
 

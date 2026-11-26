@@ -105,6 +105,7 @@ public:
 	RID get_final_lighting() const { return final_lighting; }
 	RID get_tile_shadow_history() const { return tile_history; }
 	bool uses_packed_lighting() const { return packed_lighting; }
+	bool uses_r8_frames() const { return r8_frames; }
 	bool update_and_capture(const IndirectLightingInputs &p_inputs, LumenScene &r_scene);
 	RID get_atlas(Layer p_layer) const { return physical.layers[p_layer]; }
 };

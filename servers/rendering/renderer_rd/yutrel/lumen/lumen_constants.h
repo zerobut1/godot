@@ -101,6 +101,17 @@ constexpr float SPG_SCREEN_TRACE_DEPTH_THICKNESS = 0.02f;
 constexpr uint32_t SPG_SCREEN_TRACE_CERTAINTY_STEPS = 4;
 constexpr float SPG_HISTORY_DEPTH_THICKNESS = 0.005f;
 constexpr float SPG_ROUGH_DIFFUSE_LERP_THRESHOLD = 0.8f;
+constexpr float SPG_PROBE_MAX_HIT_DISTANCE_M = 655.04f;
+constexpr float SPG_MAX_RAY_INTENSITY = 10.0f;
+constexpr float SPG_SPATIAL_FILTER_MAX_ANGLE_DEG = 10.0f;
+constexpr float SPG_SPATIAL_FILTER_POSITION_WEIGHT_SCALE = 1000.0f;
+constexpr float SPG_FULL_RES_JITTER_WIDTH = 1.0f;
+constexpr float SPG_FULL_RES_JITTER_FADE_DIST_M = 5.0f;
+constexpr float SPG_MAX_AO_MULTIBOUNCE_ALBEDO = 0.5f;
+constexpr float SPG_TEMPORAL_DISTANCE_THRESHOLD = 0.01f;
+constexpr float SPG_TEMPORAL_FRACTION_MOVING = 0.1f;
+constexpr float SPG_TEMPORAL_MAX_FAST_UPDATE = 0.9f;
+constexpr float SPG_ROUGH_SPECULAR_MIN_ROUGHNESS = 0.2f;
 
 // Short-range ambient occlusion
 constexpr uint32_t SRAO_NUM_SLICES = 2;

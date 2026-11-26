@@ -69,21 +69,6 @@ ProbeDepth decode_probe_depth(uint encoded)
 	return depth;
 }
 
-uint2 octahedral_map_wrap_border(uint2 coord, uint res, uint border)
-{
-	if (coord.x < border || coord.x >= res - border)
-	{
-		coord.x = (coord.x < border ? 2 * border : 2 * (res - border)) - 1 - coord.x;
-		coord.y = res - 1 - coord.y;
-	}
-	if (coord.y < border || coord.y >= res - border)
-	{
-		coord.y = (coord.y < border ? 2 * border : 2 * (res - border)) - 1 - coord.y;
-		coord.x = res - 1 - coord.x;
-	}
-	return coord - border;
-}
-
 float2 ray_intersect_sphere(float3 origin, float3 dir, float4 sphere)
 {
 	float3 local = origin - sphere.xyz;

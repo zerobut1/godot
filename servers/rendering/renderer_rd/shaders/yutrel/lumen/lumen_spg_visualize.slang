@@ -1,6 +1,5 @@
 #define SPG_ADAPTIVE_INTERPOLATION
-#include "lumen_screen_probe_common.slang"
-[[vk::binding(13)]] StructuredBuffer<float4> irradiance;
+#include "lumen_spg_irradiance_common.slang"
 struct DebugParams { int2 output_origin, output_size; uint linear_output; };
 [[vk::push_constant]] ConstantBuffer<DebugParams> params;
 
@@ -16,12 +15,8 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	if (!m.valid)
 		return float4(0, 0, 0, 1);
 	ProbeSample probes = calculate_upsample_interpolation_weights(pixel, m);
-	float4 weights = dot(probes.weights, float4(1)) >= 0.01 ? probes.weights : probes.fallback;
-	float3 lighting = 0;
-	for (uint i = 0; i < 4; ++i)
-		if (weights[i] > 0)
-			lighting += weights[i] * irradiance[probe_index(probes.coords[i])].xyz;
-	lighting = max(sanitize_finite(lighting / max(dot(weights, float4(1)), 1e-8)), 0.0);
+	normalize_probe_weights(probes);
+	float3 lighting = 4.0 * evaluate_sh_irradiance(m.normal, 1.0, interpolate_probe_sh(probes));
 	float3 color = lighting / (1.0 + lighting);
 	uint2 tile = screen_tile(pixel);
 	uint count = adaptive_header.Load(int3(tile, 0));

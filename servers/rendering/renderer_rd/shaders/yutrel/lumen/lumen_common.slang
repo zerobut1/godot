@@ -97,6 +97,17 @@ public static const float SPG_SCREEN_TRACE_DEPTH_THICKNESS = 0.02f;
 public static const uint SPG_SCREEN_TRACE_CERTAINTY_STEPS = 4;
 public static const float SPG_HISTORY_DEPTH_THICKNESS = 0.005f;
 public static const float SPG_ROUGH_DIFFUSE_LERP_THRESHOLD = 0.8f;
+public static const float SPG_PROBE_MAX_HIT_DISTANCE_M = 655.04f;
+public static const float SPG_MAX_RAY_INTENSITY = 10.0f;
+public static const float SPG_SPATIAL_FILTER_MAX_ANGLE_DEG = 10.0f;
+public static const float SPG_SPATIAL_FILTER_POSITION_WEIGHT_SCALE = 1000.0f;
+public static const float SPG_FULL_RES_JITTER_WIDTH = 1.0f;
+public static const float SPG_FULL_RES_JITTER_FADE_DIST_M = 5.0f;
+public static const float SPG_MAX_AO_MULTIBOUNCE_ALBEDO = 0.5f;
+public static const float SPG_TEMPORAL_DISTANCE_THRESHOLD = 0.01f;
+public static const float SPG_TEMPORAL_FRACTION_MOVING = 0.1f;
+public static const float SPG_TEMPORAL_MAX_FAST_UPDATE = 0.9f;
+public static const float SPG_ROUGH_SPECULAR_MIN_ROUGHNESS = 0.2f;
 
 // Short-range ambient occlusion
 public static const uint SRAO_NUM_SLICES = 2;
@@ -209,6 +220,21 @@ public float lumen_rough_reflections_diffuse_lerp(float roughness)
 {
 	// Screen probe gather uses a 0.2-wide transition ending at the threshold.
 	return saturate((roughness - SPG_ROUGH_DIFFUSE_LERP_THRESHOLD + 0.2) / 0.2);
+}
+
+public uint2 octahedral_map_wrap_border(uint2 coord, uint res, uint border)
+{
+	if (coord.x < border || coord.x >= res - border)
+	{
+		coord.x = (coord.x < border ? 2 * border : 2 * (res - border)) - 1 - coord.x;
+		coord.y = res - 1 - coord.y;
+	}
+	if (coord.y < border || coord.y >= res - border)
+	{
+		coord.y = (coord.y < border ? 2 * border : 2 * (res - border)) - 1 - coord.y;
+		coord.x = res - 1 - coord.x;
+	}
+	return coord - border;
 }
 
 // Equal-area octahedral parameterization used by UE's MonteCarlo.ush.

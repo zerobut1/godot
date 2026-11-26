@@ -64,10 +64,12 @@ struct LumenCompositeParams {
 	float indirect_intensity;
 	float reflection_max_roughness;
 	float reflection_fade_length;
+	uint32_t use_screen_probe_gather;
 };
-static_assert(sizeof(LumenCompositeParams) == 28);
+static_assert(sizeof(LumenCompositeParams) == 32);
 static_assert(offsetof(LumenCompositeParams, prefilter_max_mip) == 12);
 static_assert(offsetof(LumenCompositeParams, reflection_fade_length) == 24);
+static_assert(offsetof(LumenCompositeParams, use_screen_probe_gather) == 28);
 
 struct CacheViewParams {
 	Rect2i region;
@@ -294,6 +296,7 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	}
 	const bool radiosity_enabled = p_inputs.environment.lumen.radiosity_enabled && YutrelRayTracingScene::is_supported(8);
 	if (!radiosity_enabled && !resources.radiosity.disable(resources.surface_cache)) {
+		gather.disable();
 		resources.cache_ready = false;
 		return outputs;
 	}
@@ -318,11 +321,18 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		}
 	}
 	if (resources.cache_ready && YutrelRayTracingScene::is_supported(8)) {
-		if (!gather.trace(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache, radiance_cache_enabled)) {
-			if (radiance_cache_enabled && !gather.has_updated_radiance_cache() &&
-					!resources.radiance_cache.update(p_inputs, resources.lumen_scene, resources.surface_cache)) {
-				resources.radiance_cache.disable();
-			}
+		bool gathered = gather.trace(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache, radiance_cache_enabled);
+		if (gathered) {
+			gathered = gather.filter(p_inputs, resources.surface_cache);
+		} else if (radiance_cache_enabled && !gather.has_updated_radiance_cache() &&
+				!resources.radiance_cache.update(p_inputs, resources.lumen_scene, resources.surface_cache)) {
+			resources.radiance_cache.disable();
+		}
+		if (gathered) {
+			// Screen-space short-range AO belongs here, before full-resolution integration.
+			gathered = gather.integrate_and_temporal(p_inputs, resources.surface_cache);
+		}
+		if (!gathered) {
 			gather.disable();
 		}
 	} else {
@@ -336,11 +346,16 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 }
 
 void LumenIndirectProvider::composite_opaque(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &) {
-	if (p_history.resources.is_null() || !p_inputs.ibl_ready || !p_inputs.has_opaque_draws ||
+	if (p_history.resources.is_null() || !p_inputs.has_opaque_draws ||
 			(!p_inputs.is_lighting_view() && !is_lumen_debug_view(p_inputs.debug_view))) {
 		return;
 	}
 	SharedResources &resources = *p_history.resources->shared.ptr();
+	const LumenScreenProbeGather &gather = p_history.resources->screen_probe_gather;
+	const bool use_spg = gather.has_indirect_lighting();
+	if (!use_spg && !p_inputs.ibl_ready) {
+		return;
+	}
 	if (refresh_shader(resources.composite_shader, "lumen/lumen_composite.slang")) {
 		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled();
 		auto &attachment = blend.attachments.write[0];
@@ -353,7 +368,12 @@ void LumenIndirectProvider::composite_opaque(const History &p_history, const Ind
 	const RID shader = resources.composite_shader.get_shader();
 	ERR_FAIL_COND(shader.is_null());
 	const YutrelPipelineTargets &targets = p_inputs.targets;
+	TextureStorage *textures = TextureStorage::get_singleton();
+	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	// SPG can composite emissive and bounced lighting while the sky bake is unavailable.
+	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_prefilter_cubemap() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
+	const RID sky_sh = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : gather.get_outputs()->brdf_pdf_sh;
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.gbuffer_a),
@@ -362,11 +382,13 @@ void LumenIndirectProvider::composite_opaque(const History &p_history, const Ind
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.dfg_lut),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_inputs.ibl_pass.get_prefilter_cubemap()),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, p_inputs.ibl_pass.get_cube_sampler()),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, p_inputs.ibl_pass.get_sh_buffer()));
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, sky),
+			Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : sampler),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, sky_sh),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, use_spg ? gather.get_diffuse_indirect() : black),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, use_spg ? gather.get_rough_specular_indirect() : black));
 	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
-	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length };
+	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length, use_spg };
 	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.lighting_framebuffer, resources.composite_pipeline, set, &params, sizeof(params));
 }
 

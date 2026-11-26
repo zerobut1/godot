@@ -5,6 +5,13 @@ import gbuffer;
 import lumen_common;
 import lumen_lighting_common;
 
+#ifndef LIGHTING_FORMAT
+#define LIGHTING_FORMAT "r11g11b10f"
+#endif
+#ifndef FRAMES_FORMAT
+#define FRAMES_FORMAT "r8"
+#endif
+
 struct LumenScreenProbeUniforms
 {
 	uint2 viewport_origin, viewport_size;
@@ -21,6 +28,13 @@ struct LumenScreenProbeUniforms
 	float sky_prefilter_max_mip;
 	float3 quantization_error;
 	float padding2;
+	uint state_frame_index, temporal_history_valid;
+	float full_res_jitter_width, spatial_filter_max_angle;
+	float2 sample_radiance_atlas_uv_mul, sample_radiance_probe_uv_mul;
+	float2 sample_radiance_probe_uv_add;
+	float max_frames_accumulated, inv_fraction_moving;
+	float3 prev_camera_forward;
+	float max_fast_update_amount;
 };
 
 [[vk::binding(0)]] ConstantBuffer<LumenScreenProbeUniforms> sp;
@@ -69,6 +83,17 @@ void decode_screen_probe_trace_texel(uint data, out uint index, out uint2 coord)
 uint encode_probe_ray_distance(float distance, bool hit, bool moving, bool reached_cache)
 {
 	return (asuint(max(distance, 0.0)) & 0x7ffffffcu) | uint(hit) | (uint(moving) << 1) | (uint(reached_cache) << 31);
+}
+// Reserve zero for a gather texel that received no rays. Both storage formats
+// round-trip that sentinel, including when the minimum valid distance is zero.
+float encode_probe_hit_distance_for_filtering(float d)
+{
+	return d < 0.0 ? 0.0 : sqrt(saturate(d / SPG_PROBE_MAX_HIT_DISTANCE_M)) * (254.0 / 255.0) + 1.0 / 255.0;
+}
+float decode_probe_hit_distance_for_filtering(float e)
+{
+	float t = saturate((e - 1.0 / 255.0) * (255.0 / 254.0));
+	return e < 0.5 / 255.0 ? -1.0 : t * t * SPG_PROBE_MAX_HIT_DISTANCE_M;
 }
 struct ProbeRayDistance { float distance; bool hit, moving, reached_cache; };
 ProbeRayDistance decode_probe_ray_distance(uint data)
@@ -154,17 +179,20 @@ float view_depth(float3 position) { return dot(frame.camera_position.xyz - posit
 float2 previous_uv(float2 uv, float3 motion) { return uv + motion.xy + (frame.prev_jitter_uv - frame.jitter_uv); }
 
 struct ProbeMaterial { float3 normal, position; float scene_z, device_z; bool valid; };
-ProbeMaterial read_probe_material(uint2 pixel, float2 uv)
+ProbeMaterial make_probe_material(float2 uv, float device_z, SurfaceData surface)
 {
-	int3 p = int3(pixel + sp.viewport_origin, 0);
 	ProbeMaterial m;
-	m.device_z = scene_depth.Load(p);
-	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(p), gbuffer_b.Load(p), 0);
+	m.device_z = device_z;
 	m.normal = surface.normal_ws;
 	m.position = m.device_z > 0 ? world_from_uv(uv, m.device_z) : frame.camera_position.xyz;
 	m.scene_z = view_depth(m.position);
 	m.valid = m.device_z > 0 && surface.shading_model_id != SHADING_UNLIT;
 	return m;
+}
+ProbeMaterial read_probe_material(uint2 pixel, float2 uv)
+{
+	int3 p = int3(pixel + sp.viewport_origin, 0);
+	return make_probe_material(uv, scene_depth.Load(p), decode_gbuffer(gbuffer_a.Load(p), gbuffer_b.Load(p), 0));
 }
 ProbeMaterial read_probe_material(uint2 pixel) { return read_probe_material(pixel, (pixel + 0.5) / float2(sp.viewport_size)); }
 
@@ -237,9 +265,9 @@ ProbeSample calculate_uniform_upsample_interpolation_weights(float2 pixel, float
 #ifdef SPG_ADAPTIVE_INTERPOLATION
 [[vk::binding(17)]] Texture2D<uint> adaptive_header;
 [[vk::binding(18)]] [[vk::image_format("r16ui")]] Texture2D<uint> adaptive_indices;
-ProbeSample calculate_upsample_interpolation_weights(uint2 pixel, ProbeMaterial m)
+ProbeSample calculate_upsample_interpolation_weights(uint2 pixel, float2 noise_offset, ProbeMaterial m)
 {
-	ProbeSample result = calculate_uniform_upsample_interpolation_weights(pixel, 0, m, false);
+	ProbeSample result = calculate_uniform_upsample_interpolation_weights(pixel, noise_offset, m, false);
 	[unroll] for (uint i = 0; i < 4; ++i)
 	{
 		uint2 tile = result.coords[i];
@@ -261,6 +289,10 @@ ProbeSample calculate_upsample_interpolation_weights(uint2 pixel, ProbeMaterial 
 	}
 	return result;
 }
+ProbeSample calculate_upsample_interpolation_weights(uint2 pixel, ProbeMaterial m)
+{
+	return calculate_upsample_interpolation_weights(pixel, 0, m);
+}
 #endif
 
 struct SH3 { float4 v0, v1; float v2; };
@@ -280,6 +312,7 @@ SH3 calc_diffuse_transfer_sh3(float3 n)
 	sh.v2 *= 3.14159265359 / 4;
 	return sh;
 }
+SH3 scale_sh3(SH3 sh, float w) { SH3 result = { sh.v0 * w, sh.v1 * w, sh.v2 * w }; return result; }
 SH3 add_sh3(SH3 a, SH3 b) { SH3 sum = { a.v0+b.v0, a.v1+b.v1, a.v2+b.v2 }; return sum; }
 float dot_sh3(SH3 a, SH3 b) { return dot(a.v0,b.v0) + dot(a.v1,b.v1) + a.v2*b.v2; }
 #endif
