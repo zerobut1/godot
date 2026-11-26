@@ -168,6 +168,10 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_lumen_reflection_max_roughness"), &YutrelEnvironment::get_lumen_reflection_max_roughness);
 	ClassDB::bind_method(D_METHOD("set_lumen_reflection_fade_length", "value"), &YutrelEnvironment::set_lumen_reflection_fade_length);
 	ClassDB::bind_method(D_METHOD("get_lumen_reflection_fade_length"), &YutrelEnvironment::get_lumen_reflection_fade_length);
+	ClassDB::bind_method(D_METHOD("set_lumen_reflection_hit_lighting", "value"), &YutrelEnvironment::set_lumen_reflection_hit_lighting);
+	ClassDB::bind_method(D_METHOD("get_lumen_reflection_hit_lighting"), &YutrelEnvironment::get_lumen_reflection_hit_lighting);
+	ClassDB::bind_method(D_METHOD("set_lumen_reflection_max_bounces", "value"), &YutrelEnvironment::set_lumen_reflection_max_bounces);
+	ClassDB::bind_method(D_METHOD("get_lumen_reflection_max_bounces"), &YutrelEnvironment::get_lumen_reflection_max_bounces);
 	ClassDB::bind_method(D_METHOD("set_lumen_diffuse_color_boost", "value"), &YutrelEnvironment::set_lumen_diffuse_color_boost);
 	ClassDB::bind_method(D_METHOD("get_lumen_diffuse_color_boost"), &YutrelEnvironment::get_lumen_diffuse_color_boost);
 	ClassDB::bind_method(D_METHOD("set_lumen_indirect_intensity", "value"), &YutrelEnvironment::set_lumen_indirect_intensity);
@@ -188,6 +192,8 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_reflections_enabled"), "set_lumen_reflections_enabled", "get_lumen_reflections_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_reflection_max_roughness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lumen_reflection_max_roughness", "get_lumen_reflection_max_roughness");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_reflection_fade_length", PROPERTY_HINT_RANGE, "0.001,1,0.001"), "set_lumen_reflection_fade_length", "get_lumen_reflection_fade_length");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_reflection_hit_lighting"), "set_lumen_reflection_hit_lighting", "get_lumen_reflection_hit_lighting");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_reflection_max_bounces", PROPERTY_HINT_RANGE, "1,4,1"), "set_lumen_reflection_max_bounces", "get_lumen_reflection_max_bounces");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_diffuse_color_boost", PROPERTY_HINT_RANGE, "1,4,0.01"), "set_lumen_diffuse_color_boost", "get_lumen_diffuse_color_boost");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_indirect_intensity", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_lumen_indirect_intensity", "get_lumen_indirect_intensity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_sky_light_leaking", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_lumen_sky_light_leaking", "get_lumen_sky_light_leaking");
@@ -472,6 +478,16 @@ void YutrelEnvironment::set_lumen_reflection_max_roughness(float p_value) {
 void YutrelEnvironment::set_lumen_reflection_fade_length(float p_value) {
 	ERR_FAIL_COND(!Math::is_finite(p_value));
 	lumen.reflection_fade_length = CLAMP(p_value, 0.001f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_reflection_hit_lighting(bool p_value) {
+	lumen.reflection_hit_lighting = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_reflection_max_bounces(int p_value) {
+	lumen.reflection_max_bounces = CLAMP(p_value, 1, 4);
 	_publish_settings();
 }
 

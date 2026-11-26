@@ -44,6 +44,9 @@ func panel(image: Image, name: String) -> Color:
 
 
 func image_hash() -> void:
+	# Keep the original Surface Cache image as the disk/embedded regression fixture.
+	var hit_lighting := sky.lumen_reflection_hit_lighting
+	sky.lumen_reflection_hit_lighting = false
 	# Fill the orthographic frustum with one plane and place only the off-screen
 	# emitter in a separate surface-cache distance bin (>10m) so physical atlas
 	# placement (and its per-texel R11G11B10F quantization dither) is independent
@@ -91,6 +94,7 @@ func image_hash() -> void:
 		room.get_node(node_name).show()
 	camera.transform = room_camera
 	sky.sky_intensity = 0
+	sky.lumen_reflection_hit_lighting = hit_lighting
 
 
 func hot_reload() -> void:
@@ -147,7 +151,79 @@ func short_range_ao() -> void:
 	sky.lumen_screen_traces_enabled = true
 
 
+func reflection_quad(parent: Node3D, size: Vector2, pos: Vector3, yaw: float, material: StandardMaterial3D) -> MeshInstance3D:
+	var quad := QuadMesh.new()
+	quad.size = size
+	quad.material = material
+	var instance := MeshInstance3D.new()
+	instance.mesh = quad
+	instance.position = pos
+	instance.rotation.y = yaw
+	parent.add_child(instance)
+	return instance
+
+
+func hit_lighting_reflections() -> void:
+	var room_camera := camera.transform
+	camera.transform = Transform3D(Basis.IDENTITY, Vector3(32, 0, 0))
+	var fixture := Node3D.new()
+	camera.add_child(fixture)
+	var radiosity_enabled := sky.lumen_radiosity_enabled
+	sky.lumen_radiosity_enabled = false
+	var metal := StandardMaterial3D.new()
+	metal.metallic = 1
+	metal.roughness = 0
+	var primary := reflection_quad(fixture, Vector2(3, 1.5), Vector3(0, 0, -2), 0, metal)
+	var white := StandardMaterial3D.new()
+	white.metallic_specular = 0
+	var receiver := reflection_quad(fixture, Vector2(3, 1.5), Vector3(0, 0, 2), PI, white)
+	check(camera.is_position_behind(receiver.global_position), "Hit lighting receiver is behind the camera")
+	var sun := DirectionalLight3D.new()
+	sun.rotation.y = atan2(0.6, -0.8)
+	sun.light_energy = PI / 0.8
+	sun.shadow_enabled = true
+	fixture.add_child(sun)
+	# One metre in front of the receiver, this strip casts a shadow 0.75 m to its left.
+	var blocker := reflection_quad(fixture, Vector2(0.36, 1.0), Vector3(0.25, 0, 1), 0, white)
+	blocker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	# The right-hand part of the primary sees a 45-degree mirror, then a blue emitter along +X.
+	reflection_quad(fixture, Vector2(0.9, 1.3), Vector3(0.95, 0, 1), 0.75 * PI, metal)
+	var blue := StandardMaterial3D.new()
+	blue.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	blue.albedo_color = Color.BLACK
+	blue.emission_enabled = true
+	blue.emission = Color.BLUE
+	blue.emission_energy_multiplier = 2
+	reflection_quad(fixture, Vector2(1.3, 1.3), Vector3(3, 0, 1), -0.5 * PI, blue)
+
+	sky.lumen_reflection_max_bounces = 1
+	var single := await snapshot(12)
+	var lit := Samples.probe(single, camera, primary.to_global(Vector3(-0.85, 0, 0))).get_luminance()
+	var shadow := Samples.probe(single, camera, primary.to_global(Vector3(-0.5, 0, 0))).get_luminance()
+	var mirror_point := primary.to_global(Vector3(0.95, 0, 0))
+	# White Lambertian, NoL = 0.8, incident radiance = PI / 0.8.
+	check(finite_hdr(single) and absf(lit - 1.0) < 0.18 and shadow < 0.12,
+			"Reflected direct light has unit radiance beside a crisp shadow: lit=%s shadow=%s" % [lit, shadow])
+	sun.shadow_enabled = false
+	var unshadowed := await snapshot(8)
+	var restored := Samples.probe(unshadowed, camera, primary.to_global(Vector3(-0.5, 0, 0))).get_luminance()
+	var first := Samples.probe(unshadowed, camera, mirror_point)
+	check(absf(restored - lit) < 0.15, "Disabling inline shadows restores reflected direct light: %s" % restored)
+
+	sky.lumen_reflection_max_bounces = 2
+	var double_bounce := await snapshot(8)
+	var second := Samples.probe(double_bounce, camera, mirror_point)
+	check(finite_hdr(double_bounce) and first.b < 0.12 and absf(second.b - 2.0) < 0.35 and maxf(second.r, second.g) < 0.12,
+			"Only the second mirror bounce reaches the blue HDR emitter: one=%s two=%s" % [first, second])
+	fixture.free()
+	camera.transform = room_camera
+	sky.lumen_radiosity_enabled = radiosity_enabled
+
+
 func reflections() -> void:
+	var hit_lighting := sky.lumen_reflection_hit_lighting
+	var max_bounces := sky.lumen_reflection_max_bounces
+	sky.lumen_reflection_hit_lighting = false
 	check(camera.is_position_behind(room.get_node("Emitter").global_position), "Reflection source is behind the camera")
 	var lit := await snapshot(24)
 	var mirror := panel(lit, "Mirror")
@@ -167,6 +243,7 @@ func reflections() -> void:
 	var hwrt := await snapshot(12)
 	check(Samples.red_reflection(panel(hwrt, "Mirror")), "HWRT preserves the off-screen mirror reflection without screen traces")
 	sky.lumen_radiance_cache_enabled = false
+	sky.lumen_reflection_hit_lighting = true
 	var no_cache := await snapshot(4)
 	check(Samples.red_reflection(panel(no_cache, "Mirror")), "Mirror HWRT remains valid without the radiance cache")
 	sky.lumen_reflections_enabled = false
@@ -176,6 +253,13 @@ func reflections() -> void:
 	sky.lumen_reflections_enabled = true
 	sky.lumen_screen_traces_enabled = true
 	check(Samples.red_reflection(panel(await snapshot(12), "Mirror")), "Traced reflections recover")
+	sky.lumen_screen_traces_enabled = false
+	sky.lumen_radiance_cache_enabled = false
+	await hit_lighting_reflections()
+	sky.lumen_radiance_cache_enabled = true
+	sky.lumen_screen_traces_enabled = true
+	sky.lumen_reflection_hit_lighting = hit_lighting
+	sky.lumen_reflection_max_bounces = max_bounces
 
 
 func switch_modes() -> void:

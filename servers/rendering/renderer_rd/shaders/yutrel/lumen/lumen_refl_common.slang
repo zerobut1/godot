@@ -23,7 +23,8 @@ struct LumenReflectionUniforms
 	float3 prev_camera_forward;
 	uint max_hwrt_groups_x;
 	uint write_feedback, screen_traces_enabled;
-	uint2 padding;
+	uint directional_light_count, local_light_count;
+	uint max_reflection_bounces, padding0, padding1, padding2;
 };
 [[vk::binding(0)]] ConstantBuffer<LumenReflectionUniforms> rf;
 [[vk::binding(1)]] ConstantBuffer<FrameData> frame;
@@ -133,6 +134,22 @@ float4 importance_sample_visible_ggx_pdf(float2 e, float alpha, float3 tangent_v
 	// Visible-normal PDF after the reflection Jacobian, with NoV cancelled.
 	float pdf = d_ggx(a2, h.z) / (2.0 * (NoV + sqrt(a2 + (1.0 - a2) * NoV * NoV)));
 	return float4(h, pdf);
+}
+float3 sample_reflection_direction(float3 n, float3 v, float roughness, uint2 seed, out float cone)
+{
+	float3 h = n;
+	cone = 1e-5;
+	if (roughness >= 0.001)
+	{
+		float3 tangent = normalize(cross(abs(n.z) < 0.999 ? float3(0,0,1) : float3(1,0,0), n));
+		float3 bitangent = cross(n, tangent);
+		float2 e = seed / 65536.0;
+		e.y *= 1.0 - REFLECTION_GGX_SAMPLING_BIAS;
+		float4 sample = importance_sample_visible_ggx_pdf(e, roughness * roughness, float3(dot(v,tangent), dot(v,bitangent), dot(v,n)));
+		h = tangent * sample.x + bitangent * sample.y + n * sample.z;
+		cone = max(rcp(max(sample.w, 1e-4)), 1e-5);
+	}
+	return reflect(-v, h);
 }
 float3 clamp_ray_intensity(float3 radiance)
 {

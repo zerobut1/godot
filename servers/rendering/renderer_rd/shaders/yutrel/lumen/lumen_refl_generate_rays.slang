@@ -24,19 +24,9 @@ void generate_rays(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	}
 	float3 world = world_at(px), n = normal_at(px), v = view_dir(world);
 	float roughness = gbuffer_c[rf.viewport_origin + px].r;
-	float3 h = n;
-	float cone = 1e-5;
 	uint3 seed = rand3d_pcg16(uint3(px, rf.state_frame_index));
-	if (roughness >= 0.001)
-	{
-		float3 tangent = normalize(cross(abs(n.z) < 0.999 ? float3(0,0,1) : float3(1,0,0), n));
-		float3 bitangent = cross(n, tangent);
-		float2 e = seed.xy / 65536.0;
-		e.y *= 1.0 - REFLECTION_GGX_SAMPLING_BIAS;
-		float4 sample = importance_sample_visible_ggx_pdf(e, roughness * roughness, float3(dot(v,tangent), dot(v,bitangent), dot(v,n)));
-		h = tangent * sample.x + bitangent * sample.y + n * sample.z;
-		cone = max(rcp(max(sample.w, 1e-4)), 1e-5);
-	}
+	float cone;
+	float3 direction = sample_reflection_direction(n, v, roughness, seed.xy, cone);
 	float dist = rf.max_trace_distance;
 	bool use_rc = false;
 	float rc_roughness = roughness + seed.z / 65536.0 * REFLECTION_RC_ROUGHNESS_FADE_LENGTH;
@@ -51,6 +41,6 @@ void generate_rays(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 		}
 	}
 	out_ray_depth[px] = view_depth(world);
-	out_ray_buffer[px] = float4(reflect(-v, h), cone);
+	out_ray_buffer[px] = float4(direction, cone);
 	out_ray_trace_distance[px] = pack_ray_trace_distance(dist, use_rc);
 }

@@ -43,15 +43,19 @@ public float3 decode_surface_cache_normal(LumenCardData card, float2 encoded)
 	return normalize(card_to_world_vector(card, decode_surface_cache_card_space_normal(encoded)));
 }
 
-public float3 decode_surface_cache_albedo(float3 encoded, float diffuse_color_boost)
+public float3 apply_diffuse_color_boost(float3 albedo, float diffuse_color_boost)
 {
-	float3 albedo = encoded * encoded;
 	if (diffuse_color_boost < 1.0)
 	{
 		float lum = dot(albedo, float3(0.2126390059, 0.7151686788, 0.0721923154));
 		albedo = min(saturate(albedo * (pow(lum, diffuse_color_boost) / max(lum, 1e-8))), 0.99);
 	}
 	return albedo;
+}
+
+public float3 decode_surface_cache_albedo(float3 encoded, float diffuse_color_boost)
+{
+	return apply_diffuse_color_boost(encoded * encoded, diffuse_color_boost);
 }
 
 public struct LumenCardSample

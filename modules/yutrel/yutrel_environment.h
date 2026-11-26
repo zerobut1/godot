@@ -155,6 +155,10 @@ public:
 
 	void set_lumen_reflection_fade_length(float p_value);
 	float get_lumen_reflection_fade_length() const { return lumen.reflection_fade_length; }
+	void set_lumen_reflection_hit_lighting(bool p_value);
+	bool get_lumen_reflection_hit_lighting() const { return lumen.reflection_hit_lighting; }
+	void set_lumen_reflection_max_bounces(int p_value);
+	int get_lumen_reflection_max_bounces() const { return lumen.reflection_max_bounces; }
 
 	void set_lumen_diffuse_color_boost(float p_value);
 	float get_lumen_diffuse_color_boost() const { return lumen.diffuse_color_boost; }

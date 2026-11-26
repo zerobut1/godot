@@ -95,6 +95,8 @@ struct YutrelLumenSettings {
 	bool reflections_enabled = true;
 	float reflection_max_roughness = 0.4f;
 	float reflection_fade_length = 0.1f;
+	bool reflection_hit_lighting = true;
+	int reflection_max_bounces = 1;
 	float diffuse_color_boost = 1.0f;
 	float indirect_intensity = 1.0f;
 	float sky_light_leaking = 0.0f;

@@ -193,6 +193,41 @@ struct RTSurfaceMaps : ISurfaceMaps
 	}
 };
 
+SurfaceData evaluate_rt_surface(RTInstance inst, RTSurface s, Triangle tri, MaterialData mat, float3 face, float double_area,
+		float3 dir, float hit_t, float2 ray_cone, bool front_face, bool skip_normal_map)
+{
+	float3 w = tri.weights;
+	RTVertex a = tri.a, b = tri.b, c = tri.c;
+	float2 uv = tri.uv(mat);
+	bool use_cone = ray_cone.x > 0;
+	float uv_lod = 0;
+	if (use_cone)
+	{
+		float2 duv1 = float2(b.u - a.u, b.v - a.v) * mat.uv_transform.xy;
+		float2 duv2 = float2(c.u - a.u, c.v - a.v) * mat.uv_transform.xy;
+		float uv_area = abs(duv1.x * duv2.y - duv1.y * duv2.x);
+		float width = (ray_cone.x + hit_t * ray_cone.y) / max(abs(dot(dir, face)), 0.1);
+		uv_lod = 0.5 * log2(max(1e-30, width * width * uv_area / max(double_area, 1e-20)));
+	}
+	RTSurfaceMaps maps = { rt_material_textures[s.material_id], uv, uv_lod, use_cone };
+	float3 n = normalize_or(mul_normal_3x3(inst.normal, a.normal * w.x + b.normal * w.y + c.normal * w.z), face);
+	float3 t = 0, binormal = 0;
+	if (!skip_normal_map && (mat.flags & HAS_NORMAL_MAP) != 0)
+	{
+		float4 tangent = a.tangent * w.x + b.tangent * w.y + c.tangent * w.z;
+		if (abs(tangent.w) > 0.0001 && maps.lod(SurfaceTexture::Normal) < 2.0)
+		{
+			t = mul_normal_3x3(inst.model, tangent.xyz);
+			binormal = cross(n, t) * ((inst.flags & 1) != 0 ? -tangent.w : tangent.w);
+		}
+	}
+	float4 color = 1;
+	if ((mat.flags & VERTEX_COLOR) != 0)
+		color = linear_vertex_color(mat, a.color) * w.x + linear_vertex_color(mat, b.color) * w.y + linear_vertex_color(mat, c.color) * w.z;
+	float4 base = evaluate_base(mat, maps.sample_texture(SurfaceTexture::Albedo), color);
+	return evaluate_surface(mat, maps, base, n, t, binormal, front_face);
+}
+
 public bool trace_surface(float3 origin, float3 dir, float t_min, float t_max, out RTHit hit, bool include_backfaces = false, bool distance_only = false,
 		float2 ray_cone = float2(0), bool skip_normal_map = false, bool include_transparent = false)
 {
@@ -235,38 +270,11 @@ public bool trace_surface(float3 origin, float3 dir, float t_min, float t_max, o
 
 	float3 w = tri.weights;
 	RTVertex a = tri.a, b = tri.b, c = tri.c;
-	float2 uv = tri.uv(mat);
-	bool use_cone = ray_cone.x > 0;
-	float uv_lod = 0;
-	if (use_cone)
-	{
-		float2 duv1 = float2(b.u - a.u, b.v - a.v) * mat.uv_transform.xy;
-		float2 duv2 = float2(c.u - a.u, c.v - a.v) * mat.uv_transform.xy;
-		float uv_area = abs(duv1.x * duv2.y - duv1.y * duv2.x);
-		float width = (ray_cone.x + hit.t * ray_cone.y) / max(abs(dot(dir, face)), 0.1);
-		uv_lod = 0.5 * log2(max(1e-30, width * width * uv_area / max(double_area, 1e-20)));
-	}
 	float3 local = a.position + (b.position - a.position) * w.y + (c.position - a.position) * w.z;
 	hit.world_pos = mul_3x4(inst.model, float4(local, 1));
 	hit.geometric_normal = hit.is_front_face ? face : -face;
 	hit.transparent = (mat.flags & TRANSPARENT) != 0;
 	hit.blend_mode = mat.blend_mode;
-	RTSurfaceMaps maps = { rt_material_textures[s.material_id], uv, uv_lod, use_cone };
-	float3 n = normalize_or(mul_normal_3x3(inst.normal, a.normal * w.x + b.normal * w.y + c.normal * w.z), face);
-	float3 t = 0, binormal = 0;
-	if (!skip_normal_map && (mat.flags & HAS_NORMAL_MAP) != 0)
-	{
-		float4 tangent = a.tangent * w.x + b.tangent * w.y + c.tangent * w.z;
-		if (abs(tangent.w) > 0.0001 && maps.lod(SurfaceTexture::Normal) < 2.0)
-		{
-			t = mul_normal_3x3(inst.model, tangent.xyz);
-			binormal = cross(n, t) * ((inst.flags & 1) != 0 ? -tangent.w : tangent.w);
-		}
-	}
-	float4 color = 1;
-	if ((mat.flags & VERTEX_COLOR) != 0)
-		color = linear_vertex_color(mat, a.color) * w.x + linear_vertex_color(mat, b.color) * w.y + linear_vertex_color(mat, c.color) * w.z;
-	float4 base = evaluate_base(mat, maps.sample_texture(SurfaceTexture::Albedo), color);
-	hit.surface = evaluate_surface(mat, maps, base, n, t, binormal, hit.is_front_face);
+	hit.surface = evaluate_rt_surface(inst, s, tri, mat, face, double_area, dir, hit.t, ray_cone, hit.is_front_face, skip_normal_map);
 	return true;
 }

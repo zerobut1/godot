@@ -144,7 +144,10 @@ bool DirectionalLightPass::upload_lights(const LocalVector<DirectionalLightItem>
 	LocalVector<DirectionalLightParams> records;
 	records.reserve(MAX(1u, p_lights.size()));
 	for (const DirectionalLightItem &light : p_lights) {
-		records.push_back(light.params);
+		// Inline rays use the light's shadow setting before the screen shadow mask is rendered.
+		DirectionalLightParams record = light.params;
+		record.has_shadow = light.shadow_enabled;
+		records.push_back(record);
 	}
 	r_hash = rt_hash_bytes(5381, records.ptr(), records.size() * sizeof(DirectionalLightParams));
 	if (records.is_empty()) {

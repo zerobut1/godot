@@ -9,6 +9,7 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 namespace RendererSceneRenderImplementation {
@@ -28,9 +29,10 @@ struct alignas(16) ReflectionUniformsGPU {
 	float quantization_error[3], one_over_tonemap_range;
 	float prev_camera_forward[3];
 	uint32_t max_hwrt_groups_x;
-	uint32_t write_feedback, screen_traces_enabled, padding[2];
+	uint32_t write_feedback, screen_traces_enabled, directional_light_count, local_light_count;
+	uint32_t max_reflection_bounces, padding[3];
 };
-static_assert(alignof(ReflectionUniformsGPU) == 16 && sizeof(ReflectionUniformsGPU) == 144);
+static_assert(alignof(ReflectionUniformsGPU) == 16 && sizeof(ReflectionUniformsGPU) == 160);
 static_assert(offsetof(ReflectionUniformsGPU, tile_grid_size) == 16);
 static_assert(offsetof(ReflectionUniformsGPU, max_roughness_to_trace) == 32);
 static_assert(offsetof(ReflectionUniformsGPU, hzb_uv_factor) == 48);
@@ -40,6 +42,9 @@ static_assert(offsetof(ReflectionUniformsGPU, quantization_error) == 96);
 static_assert(offsetof(ReflectionUniformsGPU, prev_camera_forward) == 112);
 static_assert(offsetof(ReflectionUniformsGPU, max_hwrt_groups_x) == 124);
 static_assert(offsetof(ReflectionUniformsGPU, write_feedback) == 128);
+static_assert(offsetof(ReflectionUniformsGPU, directional_light_count) == 136);
+static_assert(offsetof(ReflectionUniformsGPU, local_light_count) == 140);
+static_assert(offsetof(ReflectionUniformsGPU, max_reflection_bounces) == 144);
 
 struct DebugParams {
 	Rect2i region, output_region;
@@ -71,6 +76,7 @@ enum ReflectionPass { CLASSIFY,
 	TRACE_SCREEN,
 	COMPACT,
 	HWRT,
+	HWRT_HIT_LIGHTING,
 	RESOLVE,
 	TEMPORAL,
 	SPATIAL,
@@ -93,6 +99,7 @@ struct LumenReflections::Pool {
 	RID specular_and_second_moment[2], num_frames_history[2];
 	RID inactive_uniforms, inactive_indirection, inactive_rc_depth, hzb_sampler;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
+	uint32_t last_hit_lighting_bounces = 0;
 	bool temporal_history_valid = false;
 	float prev_camera_forward[3] = {};
 
@@ -156,7 +163,7 @@ struct LumenReflections::Pool {
 		return !allocation_failed;
 	}
 
-	bool prepare(const LumenSurfaceCache &p_cache) {
+	bool prepare(const LumenSurfaceCache &p_cache, bool p_hit_lighting) {
 		return shaders[CLASSIFY].prepare("lumen/lumen_refl_classify_tiles.slang") &&
 				shaders[SETUP_ARGS].prepare("lumen/lumen_refl_hwrt_args.slang") &&
 				shaders[COMPACT].prepare("lumen/lumen_refl_compact.slang") &&
@@ -164,6 +171,7 @@ struct LumenReflections::Pool {
 				p_cache.prepare_lighting_shader(shaders[GENERATE_RAYS], "refl_generate_rays") &&
 				p_cache.prepare_lighting_shader(shaders[TRACE_SCREEN], "refl_trace_screen") &&
 				p_cache.prepare_lighting_shader(shaders[HWRT], "refl_hwrt") &&
+				(!p_hit_lighting || p_cache.prepare_lighting_shader(shaders[HWRT_HIT_LIGHTING], "refl_hwrt_hit_lighting")) &&
 				p_cache.prepare_lighting_shader(shaders[RESOLVE], "refl_resolve") &&
 				shaders[TEMPORAL].prepare(r8_frames ? "lumen/lumen_refl_temporal.slang" : "lumen/lumen_refl_temporal_r16f.slang") &&
 				p_cache.prepare_lighting_shader(shaders[SPATIAL], "refl_spatial");
@@ -226,16 +234,22 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 			return false;
 		}
 	}
-	if (!pool->prepare(p_cache)) {
+	const auto &settings = p_inputs.environment.lumen;
+	// Hit lighting also samples GBuffer C and the DFG LUT alongside the bindless material table.
+	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && YutrelRayTracingScene::is_supported(10);
+	if (!pool->prepare(p_cache, hit_lighting)) {
 		return false;
 	}
 
 	const YutrelScopedLabel label("Lumen Reflections");
 	RD *rd = RD::get_singleton();
-	const auto &settings = p_inputs.environment.lumen;
 	const auto &history = p_inputs.frame_history;
-	const bool continuous = history.valid && p_inputs.frame.history_valid && !p_inputs.reset;
 	ReflectionUniformsGPU params = {};
+	params.directional_light_count = p_inputs.light_snapshot.get_directional_count();
+	params.local_light_count = p_inputs.light_snapshot.get_local_count();
+	params.max_reflection_bounces = CLAMP(settings.reflection_max_bounces, 1, 4);
+	const uint32_t hit_lighting_bounces = hit_lighting ? params.max_reflection_bounces : 0;
+	const bool continuous = history.valid && p_inputs.frame.history_valid && !p_inputs.reset && pool->last_hit_lighting_bounces == hit_lighting_bounces;
 	for (int i = 0; i < 2; ++i) {
 		params.viewport_origin[i] = targets.region.position[i];
 		params.viewport_size[i] = size[i];
@@ -298,7 +312,8 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		return false;
 	}
 
-	const RID rt_set = p_inputs.rt_scene.get_uniform_set(pool->shaders[HWRT].shader.get_shader());
+	const ReflectionPass hwrt_pass = hit_lighting ? HWRT_HIT_LIGHTING : HWRT;
+	const RID rt_set = p_inputs.rt_scene.get_uniform_set(pool->shaders[hwrt_pass].shader.get_shader());
 	ERR_FAIL_COND_V(rt_set.is_null(), false);
 	using TextureStorage = RendererRD::TextureStorage;
 	auto *textures = TextureStorage::get_singleton();
@@ -308,8 +323,29 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		return false;
 	}
 	const auto feedback_params = feedback.get_params(r_scene.get_update_frame_index());
-	if (!pool->dispatch(HWRT, { rf, frame, z, b, counts, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear), rc, texture(31, p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection), buffer(32, p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : r_scene.get_mesh_buffer()), texture(33, p_radiance_cache_enabled ? p_radiance_cache.get_final_radiance_atlas() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK)), texture(34, p_radiance_cache_enabled ? p_radiance_cache.get_depth_probe_atlas() : pool->inactive_rc_depth), sampler(35, linear), ubo(40, r_scene.get_uniform_buffer()), buffer(41, r_scene.get_mesh_buffer()), buffer(42, r_scene.get_card_buffer()), buffer(43, r_scene.get_page_buffer()), buffer(44, r_scene.get_table_buffer()), buffer(45, r_scene.get_instance_buffer()), texture(46, p_cache.get_atlas(LumenSurfaceCache::DEPTH)), texture(47, p_cache.get_final_lighting()), sampler(48, point), buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
-				COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set) ||
+	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	LocalVector<RD::Uniform> hwrt_uniforms = {
+		rf, frame, z, b, counts, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit,
+		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear), rc,
+		texture(31, p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection),
+		buffer(32, p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : r_scene.get_mesh_buffer()),
+		texture(33, p_radiance_cache_enabled ? p_radiance_cache.get_final_radiance_atlas() : black),
+		texture(34, p_radiance_cache_enabled ? p_radiance_cache.get_depth_probe_atlas() : pool->inactive_rc_depth), sampler(35, linear),
+		ubo(40, r_scene.get_uniform_buffer()), buffer(41, r_scene.get_mesh_buffer()), buffer(42, r_scene.get_card_buffer()),
+		buffer(43, r_scene.get_page_buffer()), buffer(44, r_scene.get_table_buffer()), buffer(45, r_scene.get_instance_buffer()),
+		texture(46, p_cache.get_atlas(LumenSurfaceCache::DEPTH)), sampler(48, point), buffer(49, feedback.get_allocator()),
+		buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true))
+	};
+	if (hit_lighting) {
+		hwrt_uniforms.push_back(c);
+		hwrt_uniforms.push_back(p_inputs.light_snapshot.directional_uniform(13));
+		hwrt_uniforms.push_back(texture(14, p_inputs.dfg_lut));
+		hwrt_uniforms.push_back(p_inputs.light_snapshot.local_uniform(16));
+		hwrt_uniforms.push_back(texture(47, settings.radiosity_enabled ? p_cache.get_indirect_lighting() : black));
+	} else {
+		hwrt_uniforms.push_back(texture(47, p_cache.get_final_lighting()));
+	}
+	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set) ||
 			(p_allow_feedback_submit && !feedback.submit())) {
 		return false;
 	}
@@ -322,6 +358,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	pool->temporal_slot ^= 1u;
 	pool->temporal_history_valid = true;
 	pool->last_temporal_frame = params.state_frame_index;
+	pool->last_hit_lighting_bounces = hit_lighting_bounces;
 	memcpy(pool->prev_camera_forward, p_inputs.frame.camera_forward, sizeof(pool->prev_camera_forward));
 	ready = true;
 	return true;
