@@ -33,7 +33,6 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/main/viewport.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 #include "servers/rendering/rendering_server_default.h"
 
 using RendererSceneRenderImplementation::ToneMappingMode;
@@ -48,6 +47,7 @@ static_assert(int(YutrelEnvironment::SKY_MODE_HDRI) == int(RendererSceneRenderIm
 
 static_assert(int(YutrelEnvironment::GI_MODE_OFF) == int(RendererSceneRenderImplementation::GIMode::OFF));
 static_assert(int(YutrelEnvironment::GI_MODE_DDGI) == int(RendererSceneRenderImplementation::GIMode::DDGI));
+static_assert(int(YutrelEnvironment::GI_MODE_LUMEN) == int(RendererSceneRenderImplementation::GIMode::LUMEN));
 
 static_assert(int(YutrelEnvironment::SHADOW_MODE_CSM) == int(RendererSceneRenderImplementation::ShadowMode::CSM));
 static_assert(int(YutrelEnvironment::SHADOW_MODE_RAY_TRACED) == int(RendererSceneRenderImplementation::ShadowMode::RAY_TRACED));
@@ -98,6 +98,7 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(SKY_MODE_HDRI);
 	BIND_ENUM_CONSTANT(GI_MODE_OFF);
 	BIND_ENUM_CONSTANT(GI_MODE_DDGI);
+	BIND_ENUM_CONSTANT(GI_MODE_LUMEN);
 
 	ClassDB::bind_method(D_METHOD("set_gi_mode", "mode"), &YutrelEnvironment::set_gi_mode);
 	ClassDB::bind_method(D_METHOD("get_gi_mode"), &YutrelEnvironment::get_gi_mode);
@@ -142,7 +143,55 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_intensity", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_sky_intensity", "get_sky_intensity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_rotation", PROPERTY_HINT_RANGE, "-180.0,180.0,0.5"), "set_sky_rotation", "get_sky_rotation");
 	ADD_GROUP("Global Illumination", "gi_");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_mode", PROPERTY_HINT_ENUM, "Off,DDGI"), "set_gi_mode", "get_gi_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_mode", PROPERTY_HINT_ENUM, "Off,DDGI,Lumen"), "set_gi_mode", "get_gi_mode");
+	ClassDB::bind_method(D_METHOD("set_lumen_surface_cache_atlas_size", "value"), &YutrelEnvironment::set_lumen_surface_cache_atlas_size);
+	ClassDB::bind_method(D_METHOD("get_lumen_surface_cache_atlas_size"), &YutrelEnvironment::get_lumen_surface_cache_atlas_size);
+	ClassDB::bind_method(D_METHOD("set_lumen_surface_cache_compress", "value"), &YutrelEnvironment::set_lumen_surface_cache_compress);
+	ClassDB::bind_method(D_METHOD("get_lumen_surface_cache_compress"), &YutrelEnvironment::get_lumen_surface_cache_compress);
+	ClassDB::bind_method(D_METHOD("set_lumen_max_trace_distance", "value"), &YutrelEnvironment::set_lumen_max_trace_distance);
+	ClassDB::bind_method(D_METHOD("get_lumen_max_trace_distance"), &YutrelEnvironment::get_lumen_max_trace_distance);
+	ClassDB::bind_method(D_METHOD("set_lumen_scene_lighting_update_speed", "value"), &YutrelEnvironment::set_lumen_scene_lighting_update_speed);
+	ClassDB::bind_method(D_METHOD("get_lumen_scene_lighting_update_speed"), &YutrelEnvironment::get_lumen_scene_lighting_update_speed);
+	ClassDB::bind_method(D_METHOD("set_lumen_final_gather_quality", "value"), &YutrelEnvironment::set_lumen_final_gather_quality);
+	ClassDB::bind_method(D_METHOD("get_lumen_final_gather_quality"), &YutrelEnvironment::get_lumen_final_gather_quality);
+	ClassDB::bind_method(D_METHOD("set_lumen_radiosity_enabled", "value"), &YutrelEnvironment::set_lumen_radiosity_enabled);
+	ClassDB::bind_method(D_METHOD("get_lumen_radiosity_enabled"), &YutrelEnvironment::get_lumen_radiosity_enabled);
+	ClassDB::bind_method(D_METHOD("set_lumen_radiance_cache_enabled", "value"), &YutrelEnvironment::set_lumen_radiance_cache_enabled);
+	ClassDB::bind_method(D_METHOD("get_lumen_radiance_cache_enabled"), &YutrelEnvironment::get_lumen_radiance_cache_enabled);
+	ClassDB::bind_method(D_METHOD("set_lumen_screen_traces_enabled", "value"), &YutrelEnvironment::set_lumen_screen_traces_enabled);
+	ClassDB::bind_method(D_METHOD("get_lumen_screen_traces_enabled"), &YutrelEnvironment::get_lumen_screen_traces_enabled);
+	ClassDB::bind_method(D_METHOD("set_lumen_short_range_ao_enabled", "value"), &YutrelEnvironment::set_lumen_short_range_ao_enabled);
+	ClassDB::bind_method(D_METHOD("get_lumen_short_range_ao_enabled"), &YutrelEnvironment::get_lumen_short_range_ao_enabled);
+	ClassDB::bind_method(D_METHOD("set_lumen_reflections_enabled", "value"), &YutrelEnvironment::set_lumen_reflections_enabled);
+	ClassDB::bind_method(D_METHOD("get_lumen_reflections_enabled"), &YutrelEnvironment::get_lumen_reflections_enabled);
+	ClassDB::bind_method(D_METHOD("set_lumen_reflection_max_roughness", "value"), &YutrelEnvironment::set_lumen_reflection_max_roughness);
+	ClassDB::bind_method(D_METHOD("get_lumen_reflection_max_roughness"), &YutrelEnvironment::get_lumen_reflection_max_roughness);
+	ClassDB::bind_method(D_METHOD("set_lumen_reflection_fade_length", "value"), &YutrelEnvironment::set_lumen_reflection_fade_length);
+	ClassDB::bind_method(D_METHOD("get_lumen_reflection_fade_length"), &YutrelEnvironment::get_lumen_reflection_fade_length);
+	ClassDB::bind_method(D_METHOD("set_lumen_diffuse_color_boost", "value"), &YutrelEnvironment::set_lumen_diffuse_color_boost);
+	ClassDB::bind_method(D_METHOD("get_lumen_diffuse_color_boost"), &YutrelEnvironment::get_lumen_diffuse_color_boost);
+	ClassDB::bind_method(D_METHOD("set_lumen_indirect_intensity", "value"), &YutrelEnvironment::set_lumen_indirect_intensity);
+	ClassDB::bind_method(D_METHOD("get_lumen_indirect_intensity"), &YutrelEnvironment::get_lumen_indirect_intensity);
+	ClassDB::bind_method(D_METHOD("set_lumen_sky_light_leaking", "value"), &YutrelEnvironment::set_lumen_sky_light_leaking);
+	ClassDB::bind_method(D_METHOD("get_lumen_sky_light_leaking"), &YutrelEnvironment::get_lumen_sky_light_leaking);
+
+	ADD_GROUP("Lumen", "lumen_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_surface_cache_atlas_size", PROPERTY_HINT_ENUM, "1024:1024,2048:2048,4096:4096"), "set_lumen_surface_cache_atlas_size", "get_lumen_surface_cache_atlas_size");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_surface_cache_compress"), "set_lumen_surface_cache_compress", "get_lumen_surface_cache_compress");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_max_trace_distance", PROPERTY_HINT_RANGE, "0.01,20971.52,0.01,or_greater,suffix:m"), "set_lumen_max_trace_distance", "get_lumen_max_trace_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_scene_lighting_update_speed", PROPERTY_HINT_RANGE, "0.5,4,0.05,or_greater"), "set_lumen_scene_lighting_update_speed", "get_lumen_scene_lighting_update_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_final_gather_quality", PROPERTY_HINT_RANGE, "0.25,2,0.05,or_greater"), "set_lumen_final_gather_quality", "get_lumen_final_gather_quality");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiosity_enabled"), "set_lumen_radiosity_enabled", "get_lumen_radiosity_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiance_cache_enabled"), "set_lumen_radiance_cache_enabled", "get_lumen_radiance_cache_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_screen_traces_enabled"), "set_lumen_screen_traces_enabled", "get_lumen_screen_traces_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_short_range_ao_enabled"), "set_lumen_short_range_ao_enabled", "get_lumen_short_range_ao_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_reflections_enabled"), "set_lumen_reflections_enabled", "get_lumen_reflections_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_reflection_max_roughness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lumen_reflection_max_roughness", "get_lumen_reflection_max_roughness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_reflection_fade_length", PROPERTY_HINT_RANGE, "0.001,1,0.001"), "set_lumen_reflection_fade_length", "get_lumen_reflection_fade_length");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_diffuse_color_boost", PROPERTY_HINT_RANGE, "1,4,0.01"), "set_lumen_diffuse_color_boost", "get_lumen_diffuse_color_boost");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_indirect_intensity", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_lumen_indirect_intensity", "get_lumen_indirect_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_sky_light_leaking", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_lumen_sky_light_leaking", "get_lumen_sky_light_leaking");
+
 	ADD_GROUP("RTAO", "rtao_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rtao_enabled"), "set_rtao_enabled", "get_rtao_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rtao_half_resolution"), "set_rtao_half_resolution", "get_rtao_half_resolution");
@@ -355,8 +404,92 @@ void YutrelEnvironment::set_exposure(float p_exposure) {
 }
 
 void YutrelEnvironment::set_gi_mode(GIMode p_mode) {
-	ERR_FAIL_COND(p_mode != GI_MODE_OFF && p_mode != GI_MODE_DDGI);
+	ERR_FAIL_COND(p_mode < GI_MODE_OFF || p_mode > GI_MODE_LUMEN);
 	gi_mode = p_mode;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_surface_cache_atlas_size(int p_value) {
+	ERR_FAIL_COND(p_value != 1024 && p_value != 2048 && p_value != 4096);
+	lumen.surface_cache_atlas_size = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_surface_cache_compress(bool p_value) {
+	lumen.surface_cache_compress = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_max_trace_distance(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.max_trace_distance = MAX(p_value, 0.01f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_scene_lighting_update_speed(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.scene_lighting_update_speed = MAX(p_value, 0.5f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_final_gather_quality(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.final_gather_quality = MAX(p_value, 0.25f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_radiosity_enabled(bool p_value) {
+	lumen.radiosity_enabled = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_radiance_cache_enabled(bool p_value) {
+	lumen.radiance_cache_enabled = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_screen_traces_enabled(bool p_value) {
+	lumen.screen_traces_enabled = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_short_range_ao_enabled(bool p_value) {
+	lumen.short_range_ao_enabled = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_reflections_enabled(bool p_value) {
+	lumen.reflections_enabled = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_reflection_max_roughness(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.reflection_max_roughness = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_reflection_fade_length(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.reflection_fade_length = CLAMP(p_value, 0.001f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_diffuse_color_boost(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.diffuse_color_boost = CLAMP(p_value, 1.0f, 4.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_indirect_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.indirect_intensity = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_sky_light_leaking(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.sky_light_leaking = CLAMP(p_value, 0.0f, 1.0f);
 	_publish_settings();
 }
 
@@ -609,6 +742,7 @@ void YutrelEnvironment::_publish_settings() {
 		settings.shadow_rt_half_resolution = shadow_rt_half_resolution;
 		settings.shadow_rt_samples = shadow_rt_samples;
 		settings.gi_mode = RendererSceneRenderImplementation::GIMode(gi_mode);
+		settings.lumen = lumen;
 		settings.rtao_enabled = rtao_enabled;
 		settings.rtao_half_resolution = rtao_half_resolution;
 		settings.rtao_radius = rtao_radius;

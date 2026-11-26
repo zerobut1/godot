@@ -85,7 +85,12 @@ bool YutrelShader::_compile(bool p_from_disk) {
 	if (p_from_disk) {
 		request.module_path = disk_path;
 #ifdef YUTREL_SHADER_SOURCE_DIR
-		request.search_paths.push_back(String::utf8(YUTREL_SHADER_SOURCE_DIR));
+		const String root = String::utf8(YUTREL_SHADER_SOURCE_DIR);
+		request.search_paths.push_back(root);
+		const String directory = disk_path.get_base_dir();
+		if (!directory.is_empty() && directory != root) {
+			request.search_paths.push_back(directory);
+		}
 #endif
 	} else {
 		for (const YutrelEmbeddedShaders::File &file : YutrelEmbeddedShaders::files) {
@@ -93,6 +98,10 @@ bool YutrelShader::_compile(bool p_from_disk) {
 		}
 		request.module_path = module_path;
 		request.search_paths.push_back(".");
+		const String directory = module_path.get_base_dir();
+		if (!directory.is_empty() && directory != ".") {
+			request.search_paths.push_back(directory);
+		}
 		request.virtual_files = &embedded_files;
 	}
 

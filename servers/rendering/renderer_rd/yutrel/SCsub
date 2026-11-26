@@ -10,3 +10,4 @@ if env.dev_build or env.editor_build:
 
 env_yutrel.add_source_files(env.servers_sources, "*.cpp")
 env_yutrel.add_source_files(env.servers_sources, "passes/*.cpp")
+env_yutrel.add_source_files(env.servers_sources, "lumen/*.cpp")

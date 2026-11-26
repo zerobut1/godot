@@ -37,6 +37,7 @@ namespace RendererSceneRenderImplementation {
 
 // Non-owning shader bindings. Inactive backends still supply valid descriptors for sky-only lighting.
 struct WorldGIBindings {
+	static constexpr uint32_t UNIFORM_BUFFER_SIZE = 128; // WorldGIUniformData in world_gi.slang.
 	static constexpr uint32_t TEXTURE_COUNT = 3;
 	RID uniform_buffer;
 	RID textures[TEXTURE_COUNT];

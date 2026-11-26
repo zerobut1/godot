@@ -36,7 +36,7 @@
 
 namespace RendererSceneRenderImplementation {
 
-// Mode values are shared with debug_view.slang and rt_debug_view.slang.
+// Mode values are shared with the viewport debug shaders.
 enum class DebugViewMode : uint32_t {
 	FINAL,
 	ALBEDO,
@@ -61,10 +61,26 @@ enum class DebugViewMode : uint32_t {
 	RT_EMISSIVE = 20,
 	RT_HIT_FACE = 21,
 	MOTION_VECTORS = 22,
+	LUMEN_OVERVIEW = 23,
+	LUMEN_SURFACE_CACHE_ALBEDO = 24,
+	LUMEN_SURFACE_CACHE_NORMAL = 25,
+	LUMEN_SURFACE_CACHE_EMISSIVE = 26,
+	LUMEN_SURFACE_CACHE_DIRECT = 27,
+	LUMEN_SURFACE_CACHE_INDIRECT = 28,
+	LUMEN_SURFACE_CACHE_FINAL = 29,
+	LUMEN_MESH_CARDS = 30,
+	LUMEN_SCREEN_PROBES = 31,
+	LUMEN_RADIANCE_CACHE = 32,
+	LUMEN_SHORT_RANGE_AO = 33,
+	LUMEN_REFLECTIONS = 34,
 };
 
 inline bool is_rt_surface_debug_view(DebugViewMode p_mode) {
 	return uint32_t(p_mode) >= uint32_t(DebugViewMode::RT_ALBEDO) && uint32_t(p_mode) <= uint32_t(DebugViewMode::RT_HIT_FACE);
+}
+
+inline bool is_lumen_debug_view(DebugViewMode p_mode) {
+	return p_mode >= DebugViewMode::LUMEN_OVERVIEW && p_mode <= DebugViewMode::LUMEN_REFLECTIONS;
 }
 
 struct YutrelViewportSettings {

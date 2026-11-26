@@ -1,0 +1,207 @@
+/**************************************************************************/
+/*  lumen_common.slang                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+import common;
+
+// UE 5.8.4 Epic settings. Keep in sync with lumen_constants.h.
+// World units
+public static const float UE_TO_METERS = 0.01f;
+public static const float METERS_TO_UE = 100.0f;
+
+// Surface cache pages (Lumen.h)
+public static const uint PHYSICAL_PAGE_SIZE = 128;
+public static const uint VIRTUAL_PAGE_SIZE = 127;
+public static const uint MIN_CARD_RESOLUTION = 8;
+public static const uint MIN_RES_LEVEL = 3;
+public static const uint MAX_RES_LEVEL = 11;
+public static const uint SUB_ALLOCATION_RES_LEVEL = 7;
+public static const uint NUM_RES_LEVELS = 9;
+public static const uint MAX_MIP_SIZE_IN_PAGES = 16;
+public static const uint CARD_TILE_SIZE = 8;
+public static const uint CARD_TILE_SHADOW_DOWNSAMPLE_DWORDS = 8;
+public static const uint NUM_DISTANCE_BUCKETS = 16;
+
+// Mesh card generation
+public static const uint MAX_LUMEN_MESH_CARDS = 12;
+public static const uint MAX_LOOKUP_CARDS = 32;
+public static const float CARD_BUILD_VOXEL_SIZE_M = 0.10f;
+public static const uint CARD_BUILD_MAX_VOXELS_PER_AXIS = 64;
+public static const uint CARD_BUILD_TARGET_SURFELS = 10000;
+public static const uint CARD_BUILD_SAMPLES_PER_CELL = 32;
+public static const float CARD_BUILD_NORMAL_THRESHOLD = 0.25f;
+
+// Surface cache capture
+public static const uint DEFAULT_ATLAS_SIZE = 4096;
+public static const uint CARD_CAPTURES_PER_FRAME = 300;
+public static const uint CARD_CAPTURE_FACTOR = 64;
+public static const uint CARD_MAX_RESOLUTION = 512;
+public static const float CARD_CAPTURE_REFRESH_FRACTION = 0.125f;
+public static const uint UNUSED_PAGE_RETENTION_FRAMES = 256;
+
+// Direct lighting and radiosity
+public static const uint MAX_LIGHTS_PER_CARD_TILE = 8;
+public static const uint DIRECT_LIGHTING_UPDATE_FACTOR = 32;
+public static const uint RADIOSITY_UPDATE_FACTOR = 64;
+public static const uint RADIOSITY_PROBE_SPACING = 4;
+public static const uint RADIOSITY_HEMISPHERE_RESOLUTION = 4;
+public static const uint RADIOSITY_MAX_FRAMES_ACCUMULATED = 4;
+
+// World-space radiance cache
+public static const uint RC_NUM_CLIPMAPS = 4;
+public static const uint RC_CLIPMAP_GRID_RES = 48;
+public static const float RC_CLIPMAP0_HALF_EXTENT_M = 25.0f;
+public static const uint RC_PROBE_RESOLUTION = 32;
+public static const uint RC_FINAL_PROBE_BORDER = 1;
+public static const uint RC_FINAL_PROBE_RESOLUTION = 34;
+public static const uint RC_ATLAS_PROBES_X = 128;
+public static const uint RC_ATLAS_PROBES_Y = 128;
+public static const uint RC_TRACE_BUDGET_EPIC = 150;
+public static const uint RC_UNUSED_PROBE_FRAMES = 8;
+
+// Screen probe gather
+public static const uint SPG_DOWNSAMPLE_FACTOR = 16;
+public static const uint SPG_OCT_RESOLUTION = 8;
+public static const float SPG_ADAPTIVE_ALLOCATION_FRACTION = 0.5f;
+public static const uint SPG_SPATIAL_FILTER_PASSES = 3;
+public static const uint SPG_TEMPORAL_MAX_FRAMES = 10;
+public static const uint SPG_SCREEN_TRACE_ITERATIONS = 50;
+public static const float SPG_SCREEN_TRACE_DEPTH_THICKNESS = 0.02f;
+public static const uint SPG_SCREEN_TRACE_CERTAINTY_STEPS = 4;
+public static const float SPG_HISTORY_DEPTH_THICKNESS = 0.005f;
+public static const float SPG_ROUGH_DIFFUSE_LERP_THRESHOLD = 0.8f;
+
+// Short-range ambient occlusion
+public static const uint SRAO_NUM_SLICES = 2;
+public static const uint SRAO_STEPS_PER_SLICE = 3;
+public static const float SRAO_NEIGHBORHOOD_CLAMP_SCALE = 1.0f;
+
+// Reflections
+public static const uint REFLECTION_TILE_SIZE = 8;
+public static const uint REFLECTION_RESOLVE_SAMPLES = 5;
+public static const uint REFLECTION_TEMPORAL_MAX_FRAMES = 12;
+public static const uint REFLECTION_SPATIAL_SAMPLES = 4;
+public static const float REFLECTION_RC_MIN_ROUGHNESS = 0.2f;
+public static const float REFLECTION_RC_MAX_ROUGHNESS = 0.35f;
+public static const float REFLECTION_RC_MIN_DIST_M = 10.0f;
+public static const float REFLECTION_RC_MAX_DIST_M = 50.0f;
+
+public struct YutrelSkyParams
+{
+	public float intensity;
+	public float sin_rot;
+	public float cos_rot;
+};
+
+// std430 layouts shared with lumen_types.h.
+public struct LumenDispatchIndirectArgs
+{
+	public uint x;
+	public uint y;
+	public uint z;
+};
+
+public struct LumenPageTableEntry
+{
+	public uint packed[2];
+};
+
+public struct LumenCardData
+{
+	public float3 local_center;
+	public uint res_level_xy; // X and Y in the low two bytes, flags in the high half.
+	public float3 local_extent;
+	public uint axis_aligned_dir_idx;
+	public float4 local_axis_x;
+	public float4 local_axis_y;
+	public float4 local_axis_z;
+	public uint page_table_offset;
+	public uint size_in_pages_x;
+	public uint size_in_pages_y;
+	public uint res_level_bias;
+};
+
+public struct LumenMeshCardsData
+{
+	public float4 world_to_local[3];
+	public float3 local_bounds_min;
+	public uint first_card;
+	public float3 local_bounds_max;
+	public uint card_count;
+	public uint card_lookup[6]; // One card bitmask per axis-aligned direction.
+	public uint flags;
+	public uint padding;
+};
+
+public struct LumenSurfaceCacheFeedback
+{
+	public uint card_index_and_res;
+	public uint local_page_coord;
+};
+
+public float lumen_combine_reflections_alpha(float roughness, float max_roughness, float fade_length)
+{
+	return saturate((max_roughness - roughness) / clamp(fade_length, 0.001, 1.0));
+}
+
+public float lumen_rough_reflections_diffuse_lerp(float roughness)
+{
+	// Screen probe gather uses a 0.2-wide transition ending at the threshold.
+	return saturate((roughness - SPG_ROUGH_DIFFUSE_LERP_THRESHOLD + 0.2) / 0.2);
+}
+
+// Equal-area octahedral parameterization used by UE's MonteCarlo.ush.
+public float3 equi_area_spherical_mapping(float2 uv)
+{
+	float2 p = 2.0 * uv - 1.0;
+	float d = 1.0 - abs(p.x) - abs(p.y);
+	float r = 1.0 - abs(d);
+	float phi = r == 0.0 ? 0.0 : 0.7853981633974483 * (1.0 + (abs(p.y) - abs(p.x)) / r);
+	float2 xy = r * sqrt(2.0 - r * r) * abs(float2(cos(phi), sin(phi)));
+	return float3(sign(p) * xy, sign(d) * (1.0 - r * r));
+}
+
+public float2 inverse_equi_area_spherical_mapping(float3 direction)
+{
+	float3 n = normalize(direction);
+	float3 a = abs(n);
+	float r = sqrt(1.0 - a.z);
+	float x = min(a.x, a.y) / (max(a.x, a.y) + 5.42101086243e-20);
+	// Minimax approximation of 2 * atan(x) / pi on [0, 1].
+	float phi = 0.04190388180291657 - 0.02513909723434835 * x;
+	phi = 0.08817706647753163 + phi * x;
+	phi = -0.24733373328126894 + phi * x;
+	phi = 0.006157201789828021 + phi * x;
+	phi = 0.6362265452740161 + phi * x;
+	phi = 0.000004067585662467885 + phi * x;
+	phi = a.x < a.y ? 1.0 - phi : phi;
+	float2 uv = float2(r - phi * r, phi * r);
+	uv = n.z < 0.0 ? 1.0 - uv.yx : uv;
+	return 0.5 + 0.5 * asfloat(asuint(uv) ^ (asuint(n.xy) & 0x80000000u));
+}

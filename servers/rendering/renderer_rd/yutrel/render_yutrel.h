@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "lumen/lumen_indirect_provider.h"
 #include "passes/auto_exposure_pass.h"
 #include "passes/base_pass.h"
 #include "passes/bloom_pass.h"
@@ -95,8 +96,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	YutrelMaterialBridge material_bridge;
 	RID frame_buffer;
 	BasePass base_pass;
-	FrameHistoryPass frame_history_pass;
-	HZBPass hzb_pass;
+	ObjectID indirect_frame_passes_id;
 	CSMShadowPass csm_shadow_pass;
 	ShadowMaskPass shadow_mask_pass;
 	DirectionalLightPass directional_light_pass;
@@ -114,6 +114,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	YutrelRayTracingScene rt_scene;
 	PathTracerPass path_tracer_pass;
 	StandardIndirectProvider indirect_provider;
+	LumenIndirectProvider lumen_provider;
 	RTGeometryPass rt_geometry_pass;
 	RTShadowPass rt_shadow_pass;
 	bool runtime_path_tracing = false;

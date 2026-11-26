@@ -1,0 +1,224 @@
+/**************************************************************************/
+/*  lumen_indirect_provider.cpp                                           */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "lumen_indirect_provider.h"
+
+#include "lumen_constants.h"
+#include "lumen_types.h"
+
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
+
+namespace RendererSceneRenderImplementation {
+
+namespace {
+
+using Uniform = RD::Uniform;
+using TextureStorage = RendererRD::TextureStorage;
+
+static_assert(YutrelLumenSettings{}.surface_cache_atlas_size == LumenConstants::DEFAULT_ATLAS_SIZE);
+
+struct LumenCompositeParams {
+	YutrelSkyParams sky;
+	float prefilter_max_mip;
+	float indirect_intensity;
+	float reflection_max_roughness;
+	float reflection_fade_length;
+};
+static_assert(sizeof(LumenCompositeParams) == 28);
+static_assert(offsetof(LumenCompositeParams, prefilter_max_mip) == 12);
+static_assert(offsetof(LumenCompositeParams, reflection_fade_length) == 24);
+
+struct VisualizeParams {
+	Rect2i region;
+	Rect2i output_region;
+	uint32_t mode;
+	uint32_t output_linear;
+	uint32_t history_valid;
+	uint32_t hzb_mip;
+	YutrelSkyParams sky;
+	float reflection_max_roughness;
+	float reflection_fade_length;
+};
+static_assert(sizeof(VisualizeParams) == 68);
+static_assert(offsetof(VisualizeParams, mode) == 32);
+static_assert(offsetof(VisualizeParams, sky) == 48);
+static_assert(offsetof(VisualizeParams, reflection_fade_length) == 64);
+
+} // namespace
+
+struct LumenIndirectProvider::Resources : public RefCounted {
+	YutrelShader composite_shader;
+	YutrelShader visualize_shader;
+	PipelineCacheRD composite_pipeline;
+	PipelineCacheRD visualize_pipeline;
+	WorldGIBindings inactive;
+
+	WorldGIBindings get_inactive_bindings() {
+		RD *rd = RD::get_singleton();
+		if (inactive.uniform_buffer.is_null()) {
+			Vector<uint8_t> zero;
+			zero.resize(WorldGIBindings::UNIFORM_BUFFER_SIZE);
+			zero.fill(0);
+			inactive.uniform_buffer = rd->uniform_buffer_create(WorldGIBindings::UNIFORM_BUFFER_SIZE, zero);
+			ERR_FAIL_COND_V(inactive.uniform_buffer.is_null(), WorldGIBindings());
+			rd->set_resource_name(inactive.uniform_buffer, "Lumen Inactive World GI");
+		}
+		if (inactive.textures[0].is_null()) {
+			RD::TextureFormat format;
+			format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+			format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+			format.width = format.height = format.array_layers = 1;
+			format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+			const RID atlas = rd->texture_create(format, {}, { Vector<uint8_t>{ 0, 0, 0, 0 } });
+			ERR_FAIL_COND_V(atlas.is_null(), WorldGIBindings());
+			rd->set_resource_name(atlas, "Lumen Inactive World GI Atlas");
+			for (RID &texture : inactive.textures) {
+				texture = atlas;
+			}
+		}
+		return inactive;
+	}
+
+	~Resources() override {
+		for (RID rid : { inactive.uniform_buffer, inactive.textures[0] }) {
+			if (rid.is_valid()) {
+				RD::get_singleton()->free_rid(rid);
+			}
+		}
+	}
+};
+
+void LumenIndirectProvider::History::begin_frame(const IndirectLightingInputs &p_inputs) {
+	if (p_inputs.debug_view == DebugViewMode::PATH_TRACER) {
+		clear();
+	}
+}
+
+void LumenIndirectProvider::History::clear() {
+	resources.unref();
+}
+
+LumenIndirectProvider::Requirements LumenIndirectProvider::get_requirements(const IndirectLightingInputs &p_inputs) const {
+	Requirements requirements;
+	requirements.lighting = p_inputs.is_lighting_view() || is_lumen_debug_view(p_inputs.debug_view);
+	return requirements;
+}
+
+IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_history, const IndirectLightingInputs &p_inputs, const Requirements &p_requirements) {
+	IndirectLightingOutputs outputs;
+	// The generic viewport debug shader always binds these two screen-space textures.
+	outputs.ao_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	outputs.rt_reflection_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
+	if (!p_requirements.lighting) {
+		return outputs;
+	}
+
+	if (r_history.resources.is_null()) {
+		r_history.resources = acquire_indirect_resources<Resources>(shared_resources);
+	}
+	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
+		outputs.world_gi = r_history.resources->get_inactive_bindings();
+	}
+	return outputs;
+}
+
+void LumenIndirectProvider::composite_opaque(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &) {
+	if (p_history.resources.is_null() || !p_inputs.ibl_ready || !p_inputs.has_opaque_draws ||
+			(!p_inputs.is_lighting_view() && !is_lumen_debug_view(p_inputs.debug_view))) {
+		return;
+	}
+	Resources &resources = *p_history.resources.ptr();
+	if (refresh_shader(resources.composite_shader, "lumen/lumen_composite.slang")) {
+		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled();
+		auto &attachment = blend.attachments.write[0];
+		attachment.enable_blend = true;
+		attachment.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+		attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+		attachment.write_a = false;
+		resources.composite_pipeline.setup(resources.composite_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, blend);
+	}
+	const RID shader = resources.composite_shader.get_shader();
+	ERR_FAIL_COND(shader.is_null());
+	const YutrelPipelineTargets &targets = p_inputs.targets;
+	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
+			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.gbuffer_a),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_b),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_c),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.dfg_lut),
+			Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_inputs.ibl_pass.get_prefilter_cubemap()),
+			Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, p_inputs.ibl_pass.get_cube_sampler()),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, p_inputs.ibl_pass.get_sh_buffer()));
+	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
+	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length };
+	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.lighting_framebuffer, resources.composite_pipeline, set, &params, sizeof(params));
+}
+
+bool LumenIndirectProvider::render_debug_view(const History &p_history, const IndirectLightingInputs &p_inputs) {
+	if (!is_lumen_debug_view(p_inputs.debug_view) || p_history.resources.is_null() || !p_inputs.hzb.is_valid() || !p_inputs.ibl_ready) {
+		return false;
+	}
+	Resources &resources = *p_history.resources.ptr();
+	if (refresh_shader(resources.visualize_shader, "lumen/lumen_visualize.slang")) {
+		resources.visualize_pipeline.setup(resources.visualize_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
+	}
+	const RID shader = resources.visualize_shader.get_shader();
+	ERR_FAIL_COND_V(shader.is_null(), false);
+	const YutrelPipelineTargets &targets = p_inputs.targets;
+	const YutrelFrameHistoryView &history = p_inputs.frame_history;
+	const RID previous = history.valid ? history.prev_scene_color : targets.scene_color;
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, targets.gbuffer_a),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.gbuffer_b),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_c),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.scene_color),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.hzb.closest_hzb),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.hzb.furthest_hzb),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, previous),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.ibl_pass.get_sh_buffer()),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, targets.scene_depth));
+	ERR_FAIL_COND_V(set.is_null(), false);
+	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
+	const VisualizeParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, history.valid,
+		MIN(2u, p_inputs.hzb.mip_count - 1), p_inputs.sky_params, settings.reflections_enabled ? settings.reflection_max_roughness : 0.0f, settings.reflection_fade_length };
+	draw_fullscreen("Yutrel Lumen Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, resources.visualize_pipeline, set, &params, sizeof(params));
+	return true;
+}
+
+void LumenIndirectProvider::draw_debug_overlay(const History &, const IndirectLightingInputs &, const IndirectLightingOutputs &) {
+	// Card and probe overlays become available with their respective caches.
+}
+
+} // namespace RendererSceneRenderImplementation

@@ -34,6 +34,7 @@
 #include "hzb_pass.h"
 #include "rt_geometry_pass.h"
 
+#include "core/object/ref_counted.h"
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
@@ -45,6 +46,21 @@ namespace RendererSceneRenderImplementation {
 class IBLPass;
 struct YutrelLightSnapshot;
 class YutrelRayTracingScene;
+
+// Viewports share renderer resources while at least one history holds a strong reference.
+// The render thread owns the weak ID and only assigns instances of T to it.
+template <typename T>
+Ref<T> acquire_indirect_resources(ObjectID &r_id) {
+	if (r_id.is_valid()) {
+		if (T *existing = static_cast<T *>(ObjectDB::get_instance(r_id))) {
+			return Ref<T>(existing);
+		}
+	}
+	Ref<T> resources;
+	resources.instantiate();
+	r_id = resources->get_instance_id();
+	return resources;
+}
 
 // Host-owned frame resources. The host prepares the sky and updates the shared RT scene.
 struct IndirectLightingInputs {

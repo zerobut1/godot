@@ -34,6 +34,7 @@
 #include "scene/resources/3d/world_3d.h"
 #include "scene/resources/environment.h"
 #include "scene/resources/texture.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 
 class YutrelEnvironment : public Node {
 	GDCLASS(YutrelEnvironment, Node);
@@ -73,6 +74,7 @@ public:
 	enum GIMode {
 		GI_MODE_OFF,
 		GI_MODE_DDGI,
+		GI_MODE_LUMEN,
 	};
 
 	enum ToneMapping {
@@ -117,6 +119,51 @@ public:
 
 	void set_gi_mode(GIMode p_mode);
 	GIMode get_gi_mode() const { return gi_mode; }
+
+	void set_lumen_surface_cache_atlas_size(int p_value);
+	int get_lumen_surface_cache_atlas_size() const { return lumen.surface_cache_atlas_size; }
+
+	void set_lumen_surface_cache_compress(bool p_value);
+	bool get_lumen_surface_cache_compress() const { return lumen.surface_cache_compress; }
+
+	void set_lumen_max_trace_distance(float p_value);
+	float get_lumen_max_trace_distance() const { return lumen.max_trace_distance; }
+
+	void set_lumen_scene_lighting_update_speed(float p_value);
+	float get_lumen_scene_lighting_update_speed() const { return lumen.scene_lighting_update_speed; }
+
+	void set_lumen_final_gather_quality(float p_value);
+	float get_lumen_final_gather_quality() const { return lumen.final_gather_quality; }
+
+	void set_lumen_radiosity_enabled(bool p_value);
+	bool get_lumen_radiosity_enabled() const { return lumen.radiosity_enabled; }
+
+	void set_lumen_radiance_cache_enabled(bool p_value);
+	bool get_lumen_radiance_cache_enabled() const { return lumen.radiance_cache_enabled; }
+
+	void set_lumen_screen_traces_enabled(bool p_value);
+	bool get_lumen_screen_traces_enabled() const { return lumen.screen_traces_enabled; }
+
+	void set_lumen_short_range_ao_enabled(bool p_value);
+	bool get_lumen_short_range_ao_enabled() const { return lumen.short_range_ao_enabled; }
+
+	void set_lumen_reflections_enabled(bool p_value);
+	bool get_lumen_reflections_enabled() const { return lumen.reflections_enabled; }
+
+	void set_lumen_reflection_max_roughness(float p_value);
+	float get_lumen_reflection_max_roughness() const { return lumen.reflection_max_roughness; }
+
+	void set_lumen_reflection_fade_length(float p_value);
+	float get_lumen_reflection_fade_length() const { return lumen.reflection_fade_length; }
+
+	void set_lumen_diffuse_color_boost(float p_value);
+	float get_lumen_diffuse_color_boost() const { return lumen.diffuse_color_boost; }
+
+	void set_lumen_indirect_intensity(float p_value);
+	float get_lumen_indirect_intensity() const { return lumen.indirect_intensity; }
+
+	void set_lumen_sky_light_leaking(float p_value);
+	float get_lumen_sky_light_leaking() const { return lumen.sky_light_leaking; }
 
 	void set_rtao_enabled(bool p_enabled);
 	bool get_rtao_enabled() const { return rtao_enabled; }
@@ -236,6 +283,7 @@ private:
 	ToneMapping tone_mapping = TONE_MAPPING_AGX_PUNCHY;
 	float exposure = 1.0f;
 	GIMode gi_mode = GI_MODE_DDGI;
+	RendererSceneRenderImplementation::YutrelLumenSettings lumen;
 	bool rtao_enabled = true;
 	bool rtao_half_resolution = true;
 	float rtao_radius = 1.0f;

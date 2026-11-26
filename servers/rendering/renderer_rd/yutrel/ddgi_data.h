@@ -51,7 +51,7 @@ struct alignas(16) DDGIVolumeData {
 	float min_frontface_distance, fixed_ray_backface_threshold;
 	uint32_t relocation_enabled, classification_enabled;
 };
-static_assert(sizeof(DDGIVolumeData) == 128);
+static_assert(sizeof(DDGIVolumeData) == WorldGIBindings::UNIFORM_BUFFER_SIZE);
 static_assert(alignof(DDGIVolumeData) == 16);
 static_assert(offsetof(DDGIVolumeData, spacing) == 16);
 static_assert(offsetof(DDGIVolumeData, probe_counts) == 32);

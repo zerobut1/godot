@@ -58,6 +58,7 @@ enum class SkyMode : uint32_t {
 enum class GIMode : uint32_t {
 	OFF,
 	DDGI,
+	LUMEN,
 };
 
 enum class UpscalerMode : uint32_t {
@@ -81,6 +82,24 @@ struct YutrelSkyParams {
 
 static_assert(sizeof(YutrelSkyParams) == 12);
 
+struct YutrelLumenSettings {
+	int surface_cache_atlas_size = 4096;
+	bool surface_cache_compress = true;
+	float max_trace_distance = 200.0f;
+	float scene_lighting_update_speed = 1.0f;
+	float final_gather_quality = 1.0f;
+	bool radiosity_enabled = true;
+	bool radiance_cache_enabled = true;
+	bool screen_traces_enabled = true;
+	bool short_range_ao_enabled = true;
+	bool reflections_enabled = true;
+	float reflection_max_roughness = 0.4f;
+	float reflection_fade_length = 0.1f;
+	float diffuse_color_boost = 1.0f;
+	float indirect_intensity = 1.0f;
+	float sky_light_leaking = 0.0f;
+};
+
 struct YutrelEnvironmentSettings {
 	ToneMappingMode tone_mapping = ToneMappingMode::AGX_PUNCHY;
 	float exposure = 1.0f;
@@ -94,6 +113,7 @@ struct YutrelEnvironmentSettings {
 	bool shadow_rt_half_resolution = true;
 	int shadow_rt_samples = 1;
 	GIMode gi_mode = GIMode::DDGI;
+	YutrelLumenSettings lumen;
 	bool rtao_enabled = true;
 	bool rtao_half_resolution = true;
 	float rtao_radius = 1.0f;
