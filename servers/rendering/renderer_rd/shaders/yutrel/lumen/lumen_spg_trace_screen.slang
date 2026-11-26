@@ -1,0 +1,51 @@
+#define SPG_WRITE_TRACE
+#include "lumen_spg_trace_common.slang"
+#include "lumen_screen_tracing.slang"
+
+[[vk::binding(16)]] Texture2D<float4> prev_color;
+[[vk::binding(17)]] Texture2D<float> prev_depth;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
+{
+	uint2 atlas = tid.xy / sp.tracing_oct_res;
+	if (!active_probe(atlas) || get_screen_probe_depth(atlas, probe_depth) <= 0)
+		return;
+	uint index = probe_index(atlas);
+	ProbeRay ray = get_probe_ray(index, tid.xy % sp.tracing_oct_res);
+	float2 uv = probe_screen_uv(index);
+	float z = scene_depth.Load(int3(sp.viewport_origin + pixel_from_uv(uv), 0));
+	float3 origin = apply_screen_space_ray_bias(ray.world, get_screen_probe_normal(atlas), uv, z);
+	float4 clip = mul_4x4(frame.view_projection, float4(origin, 1));
+	if (clip.w <= 0 || any(abs(clip.xy) > clip.w))
+		return;
+	RadianceCacheCoverage coverage = probe_cache_coverage(ray.world);
+	float limit = coverage.valid ? min(sp.max_trace_distance, coverage.min_trace_distance_before_interpolation) : sp.max_trace_distance;
+	ScreenTraceHit result = trace_hzb(origin, ray.direction, limit, SPG_SCREEN_TRACE_CERTAINTY_STEPS);
+	bool hit = result.hit && !result.uncertain;
+	float3 hit_world = world_from_uv(result.uvz.xy, result.uvz.z);
+	float distance = min(length(ray.world - hit_world) + (!hit && !result.uncertain ? 0.02 : 0), sp.max_trace_distance);
+	bool moving = false;
+	if (hit)
+	{
+		float3 motion = velocity.Load(int3(sp.viewport_origin + pixel_from_uv(result.uvz.xy), 0)).xyz;
+		float2 prev_uv = previous_uv(result.uvz.xy, motion);
+		float prev_z = result.uvz.z + motion.z;
+		float noise = interleaved_gradient_noise(tid.xy + 0.5, sp.frame_index_mod8);
+		float vignette = min(compute_hit_vignette_from_screen_pos(result.uvz.xy * 2-1), compute_hit_vignette_from_screen_pos(prev_uv * 2-1));
+		hit = vignette >= noise && all(prev_uv >= 0) && all(prev_uv <= 1);
+		if (hit)
+			hit = abs(prev_depth.Load(int3(pixel_from_uv(prev_uv), 0)) - prev_z) <
+					SPG_HISTORY_DEPTH_THICKNESS * sp.depth_thickness_scale * lerp(0.5, 2.0, noise);
+		if (hit)
+		{
+			float3 lighting = prev_color.Load(int3(pixel_from_uv(prev_uv), 0)).rgb;
+			lighting = max(sanitize_finite(lighting), 0.0) * (frame.pre_exposure / frame.prev_pre_exposure) + skylight_leaking(ray.direction, distance) * frame.pre_exposure;
+			out_radiance[tid.xy] = float4(quantize_for_float_render_target(lighting, noise, sp.quantization_error), 0);
+			moving = is_trace_moving(atlas, get_screen_probe_depth(atlas, probe_depth),
+					hit_world - reconstruct_prev_world_position(prev_uv, prev_z, frame));
+		}
+	}
+	out_hit[tid.xy] = encode_probe_ray_distance(distance, hit, moving, coverage.valid && distance >= limit);
+}

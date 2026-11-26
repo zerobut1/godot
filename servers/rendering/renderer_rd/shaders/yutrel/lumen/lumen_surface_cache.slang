@@ -127,6 +127,78 @@ public float3 gather_lighting(Texture2D<float3> atlas, SamplerState sampler_stat
 			dot(atlas.GatherBlue(sampler_state, uv), weights));
 }
 
+public struct LumenCardLookupResources
+{
+	public LumenSceneUniforms scene;
+	public StructuredBuffer<LumenCardData> cards;
+	public StructuredBuffer<LumenCardPageData> pages;
+	public StructuredBuffer<uint2> page_table;
+	public Texture2D<float> depth;
+	public SamplerState point_sampler;
+};
+
+public uint mesh_card_mask(LumenMeshCardsData mesh, float3 world_pos, float3 world_normal, out float3 mesh_pos, out float3 axis_weights)
+{
+	float3 mesh_normal;
+	[unroll] for (int i = 0; i < 3; ++i)
+	{
+		mesh_pos[i] = dot(world_pos - mesh.world_origin, mesh.world_to_local_rotation[i].xyz);
+		mesh_normal[i] = dot(world_normal, mesh.world_to_local_rotation[i].xyz);
+	}
+	axis_weights = mesh_normal * mesh_normal;
+	uint mask = 0;
+	[unroll] for (uint axis = 0; axis < 3; ++axis)
+	{
+		if (axis_weights[axis] > 0)
+			mask |= mesh.card_lookup[2 * axis + (mesh_normal[axis] < 0 ? 0 : 1)];
+	}
+	return mask;
+}
+
+public bool next_card_sample(LumenCardLookupResources cache, LumenMeshCardsData mesh, float3 world_pos, float3 mesh_pos,
+		float3 axis_weights, float bias, bool hi_res, inout uint mask, out LumenCardData card, out LumenCardSample sample,
+		out float4 w, out float weight)
+{
+	card = {};
+	sample = {};
+	w = 0;
+	weight = 0;
+	while (mask != 0)
+	{
+		uint bit = firstbitlow(mask);
+		mask &= mask - 1;
+		uint index = mesh.first_card + bit;
+		if (bit >= mesh.card_count || index >= cache.scene.num_cards)
+			continue;
+		card = cache.cards[index];
+		if ((card.flags & 1) == 0 || any(abs(mesh_pos - card.mesh_cards_origin) > card.mesh_cards_extent + 0.5 * bias))
+			continue;
+		float3 d = world_pos - card.world_origin;
+		float3 local = float3(dot(d, card.world_to_card_x.xyz), dot(d, card.world_to_card_y.xyz), dot(d, card.world_to_card_z.xyz));
+		if (any(abs(local) > card.world_extent + 0.5 * bias))
+			continue;
+		sample = compute_surface_cache_sample(card, index, local.xy, cache.page_table,
+				cache.scene.physical_atlas_size, cache.scene.inv_physical_atlas_size, hi_res);
+		if (!sample.valid || sample.page_index >= cache.scene.num_card_pages)
+			continue;
+		if (cache.pages[sample.page_index].card_index != index)
+			continue;
+
+		float4 depths = cache.depth.GatherRed(cache.point_sampler, sample.atlas_uv);
+		float hit_depth = 0.5 - 0.5 * local.z / card.world_extent.z;
+		float threshold = bias / card.world_extent.z;
+		float4 visibility = 1.0 - saturate((abs(hit_depth - depths) - threshold) / max(0.25 * threshold, 1e-8));
+		w = select(depths < 1.0, visibility, 0.0) * sample.texel_bilinear_weights;
+		float sum = dot(w, float4(1.0));
+		weight = sum * axis_weights[card.axis_aligned_dir / 2];
+		if (weight <= 0)
+			continue;
+		w /= sum;
+		return true;
+	}
+	return false;
+}
+
 public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources cache, uint mesh_index,
 		float3 world_pos, float3 world_normal, float bias, bool hi_res)
 {
@@ -139,52 +211,16 @@ public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources c
 		return result;
 	if ((mesh.flags & 1) != 0)
 		bias += 0.50;
-	float3 mesh_pos, mesh_normal;
-	[unroll] for (int i = 0; i < 3; ++i)
-	{
-		mesh_pos[i] = dot(world_pos - mesh.world_origin, mesh.world_to_local_rotation[i].xyz);
-		mesh_normal[i] = dot(world_normal, mesh.world_to_local_rotation[i].xyz);
-	}
-	float3 axis_weights = mesh_normal * mesh_normal;
-	uint mask = 0;
-	[unroll] for (uint axis = 0; axis < 3; ++axis)
-	{
-		if (axis_weights[axis] > 0)
-			mask |= mesh.card_lookup[2 * axis + (mesh_normal[axis] < 0 ? 0 : 1)];
-	}
-
+	float3 mesh_pos, axis_weights;
+	uint mask = mesh_card_mask(mesh, world_pos, world_normal, mesh_pos, axis_weights);
+	LumenCardLookupResources lookup = { cache.scene, cache.cards, cache.pages, cache.page_table, cache.depth, cache.point_sampler };
+	LumenCardData card;
+	LumenCardSample sample;
+	float4 w;
+	float weight;
 	float best = 0;
-	while (mask != 0)
+	while (next_card_sample(lookup, mesh, world_pos, mesh_pos, axis_weights, bias, hi_res, mask, card, sample, w, weight))
 	{
-		uint bit = firstbitlow(mask);
-		mask &= mask - 1;
-		uint index = mesh.first_card + bit;
-		if (bit >= mesh.card_count || index >= cache.scene.num_cards)
-			continue;
-		LumenCardData card = cache.cards[index];
-		if ((card.flags & 1) == 0 || any(abs(mesh_pos - card.mesh_cards_origin) > card.mesh_cards_extent + 0.5 * bias))
-			continue;
-		float3 d = world_pos - card.world_origin;
-		float3 local = float3(dot(d, card.world_to_card_x.xyz), dot(d, card.world_to_card_y.xyz), dot(d, card.world_to_card_z.xyz));
-		if (any(abs(local) > card.world_extent + 0.5 * bias))
-			continue;
-		LumenCardSample sample = compute_surface_cache_sample(card, index, local.xy, cache.page_table,
-				cache.scene.physical_atlas_size, cache.scene.inv_physical_atlas_size, hi_res);
-		if (!sample.valid || sample.page_index >= cache.scene.num_card_pages)
-			continue;
-		if (cache.pages[sample.page_index].card_index != index)
-			continue;
-
-		float4 depths = cache.depth.GatherRed(cache.point_sampler, sample.atlas_uv);
-		float hit_depth = 0.5 - 0.5 * local.z / card.world_extent.z;
-		float threshold = bias / card.world_extent.z;
-		float4 visibility = 1.0 - saturate((abs(hit_depth - depths) - threshold) / max(0.25 * threshold, 1e-8));
-		float4 w = select(depths < 1.0, visibility, 0.0) * sample.texel_bilinear_weights;
-		float sum = dot(w, float4(1.0));
-		float weight = sum * axis_weights[card.axis_aligned_dir / 2];
-		if (weight <= 0)
-			continue;
-		w /= sum;
 		float2 uv = sample.atlas_uv;
 		float3 albedo = float3(dot(cache.albedo.GatherRed(cache.point_sampler, uv), w),
 				dot(cache.albedo.GatherGreen(cache.point_sampler, uv), w), dot(cache.albedo.GatherBlue(cache.point_sampler, uv), w));

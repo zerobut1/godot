@@ -183,7 +183,7 @@ struct RadianceCacheSample
 struct RadianceCacheTextures
 {
 	Texture2D<float3> final_radiance_atlas;
-	Texture2D<uint> depth_probe_atlas;
+	[[vk::image_format("r16ui")]] Texture2D<uint> depth_probe_atlas;
 	SamplerState linear_clamp;
 };
 
@@ -198,7 +198,8 @@ RadianceCacheSample sample_radiance_cache_probe(uint probe_index, float3 world_d
 				/ float(RC_FINAL_PROBE_RESOLUTION * RC_ATLAS_PROBES_X);
 		result.radiance = textures.final_radiance_atlas.SampleLevel(textures.linear_clamp, final_uv, 0);
 		ProbeDepth depth = decode_probe_depth(textures.depth_probe_atlas.Load(int3(base * RC_PROBE_RESOLUTION + depth_texel(uv), 0)));
-		result.trace_hit_distance = depth.hit_distance;
+		// L6 stores physical hit distances in meters. Convert UE's reserved miss distance before interpolation.
+		result.trace_hit_distance = depth.hit ? depth.hit_distance : 655.03;
 		result.backface = !depth.frontface && !depth.two_sided;
 	}
 	return result;

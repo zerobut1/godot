@@ -232,7 +232,7 @@ public:
 	bool upload();
 	int get_atlas_size() const { return atlas_size; }
 	const LocalVector<CardPageRenderData> &get_captures() const { return card_pages_to_render; }
-	LumenSurfaceCacheFeedback &get_feedback() { return *feedback; }
+	LumenSurfaceCacheFeedback &get_feedback() const { return *feedback; }
 	uint32_t get_update_frame_index() const { return uniforms.update_frame_index; }
 	void invalidate_cache() { reset_required = true; }
 	uint32_t page_count() const { return page_spans.end; }

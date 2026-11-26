@@ -35,6 +35,7 @@
 #include "lumen_radiosity.h"
 #include "lumen_scene.h"
 #include "lumen_scene_lighting.h"
+#include "lumen_screen_probe_gather.h"
 #include "lumen_surface_cache.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -152,7 +153,7 @@ void run_l1_self_tests(const IndirectLightingInputs &p_inputs, bool &r_pending) 
 
 } // namespace
 
-struct LumenIndirectProvider::Resources : public RefCounted {
+struct LumenIndirectProvider::SharedResources : public RefCounted {
 	LumenMeshCardsCache mesh_cards_cache;
 	LumenScene lumen_scene;
 	LumenSurfaceCache surface_cache;
@@ -237,13 +238,18 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 		return inactive;
 	}
 
-	~Resources() override {
+	~SharedResources() override {
 		for (RID rid : { inactive.uniform_buffer, inactive.textures[0] }) {
 			if (rid.is_valid()) {
 				RD::get_singleton()->free_rid(rid);
 			}
 		}
 	}
+};
+
+struct LumenIndirectProvider::Resources : public RefCounted {
+	Ref<SharedResources> shared;
+	LumenScreenProbeGather screen_probe_gather;
 };
 
 void LumenIndirectProvider::History::begin_frame(const IndirectLightingInputs &p_inputs) {
@@ -274,12 +280,14 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	outputs.ao_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	outputs.rt_reflection_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
 	if (p_requirements.lighting && r_history.resources.is_null()) {
-		r_history.resources = acquire_indirect_resources<Resources>(shared_resources);
+		r_history.resources.instantiate();
+		r_history.resources->shared = acquire_indirect_resources<SharedResources>(shared_resources);
 	}
 	if (r_history.resources.is_null()) {
 		return outputs;
 	}
-	Resources &resources = *r_history.resources.ptr();
+	SharedResources &resources = *r_history.resources->shared.ptr();
+	LumenScreenProbeGather &gather = r_history.resources->screen_probe_gather;
 	const bool radiance_cache_enabled = p_inputs.environment.lumen.radiance_cache_enabled && YutrelRayTracingScene::is_supported(8);
 	if (!radiance_cache_enabled || (!p_requirements.lighting && p_inputs.reset)) {
 		resources.radiance_cache.disable();
@@ -290,6 +298,9 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		return outputs;
 	}
 	if (!p_requirements.lighting) {
+		if (p_inputs.reset) {
+			gather.disable();
+		}
 		return outputs;
 	}
 	resources.cache_ready = false;
@@ -306,13 +317,20 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 			resources.lumen_scene.invalidate_cache();
 		}
 	}
-	if (resources.cache_ready && radiance_cache_enabled) {
-		resources.radiance_cache.update(p_inputs, resources.lumen_scene, resources.surface_cache);
-	} else if (!resources.cache_ready) {
+	if (resources.cache_ready && YutrelRayTracingScene::is_supported(8)) {
+		if (!gather.trace(p_inputs, resources.lumen_scene, resources.surface_cache, resources.radiance_cache, radiance_cache_enabled)) {
+			if (radiance_cache_enabled && !gather.has_updated_radiance_cache() &&
+					!resources.radiance_cache.update(p_inputs, resources.lumen_scene, resources.surface_cache)) {
+				resources.radiance_cache.disable();
+			}
+			gather.disable();
+		}
+	} else {
+		gather.disable();
 		resources.radiance_cache.disable();
 	}
 	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
-		outputs.world_gi = r_history.resources->get_inactive_bindings();
+		outputs.world_gi = resources.get_inactive_bindings();
 	}
 	return outputs;
 }
@@ -322,7 +340,7 @@ void LumenIndirectProvider::composite_opaque(const History &p_history, const Ind
 			(!p_inputs.is_lighting_view() && !is_lumen_debug_view(p_inputs.debug_view))) {
 		return;
 	}
-	Resources &resources = *p_history.resources.ptr();
+	SharedResources &resources = *p_history.resources->shared.ptr();
 	if (refresh_shader(resources.composite_shader, "lumen/lumen_composite.slang")) {
 		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled();
 		auto &attachment = blend.attachments.write[0];
@@ -356,7 +374,10 @@ bool LumenIndirectProvider::render_debug_view(const History &p_history, const In
 	if (!is_lumen_debug_view(p_inputs.debug_view) || p_history.resources.is_null()) {
 		return false;
 	}
-	Resources &resources = *p_history.resources.ptr();
+	SharedResources &resources = *p_history.resources->shared.ptr();
+	if (p_inputs.debug_view == DebugViewMode::LUMEN_SCREEN_PROBES) {
+		return resources.cache_ready && p_history.resources->screen_probe_gather.render_debug_view(p_inputs);
+	}
 	if (p_inputs.debug_view == DebugViewMode::LUMEN_RADIANCE_CACHE) {
 		return resources.cache_ready && resources.radiance_cache.render_debug_view(p_inputs);
 	}

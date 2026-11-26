@@ -1,0 +1,419 @@
+#include "lumen_screen_probe_gather.h"
+
+#include "lumen_constants.h"
+#include "lumen_radiance_cache.h"
+#include "lumen_scene.h"
+#include "lumen_surface_cache.h"
+
+#include "core/math/math_funcs_binary.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+
+namespace RendererSceneRenderImplementation {
+
+using namespace LumenConstants;
+
+namespace {
+
+RD::Uniform ubo(int p_slot, RID p_rid) {
+	return RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, p_slot, p_rid);
+}
+RD::Uniform buffer(int p_slot, RID p_rid) {
+	return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_slot, p_rid);
+}
+RD::Uniform texture(int p_slot, RID p_rid) {
+	return RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, p_slot, p_rid);
+}
+RD::Uniform image(int p_slot, RID p_rid) {
+	return RD::Uniform(RD::UNIFORM_TYPE_IMAGE, p_slot, p_rid);
+}
+RD::Uniform sampler(int p_slot, RID p_rid) {
+	return RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, p_slot, p_rid);
+}
+
+Size2i divide_up(Size2i p_size, int p_divisor) {
+	return (p_size + Size2i(p_divisor - 1, p_divisor - 1)) / p_divisor;
+}
+
+} // namespace
+
+struct LumenScreenProbeGather::Pool {
+	LocalVector<RID> owned;
+	bool packed = false;
+	RID resume_distances, inactive_uniforms, inactive_indirection, debug_irradiance;
+	YutrelStorageBuffer previous_models;
+	struct InstanceHistory {
+		const RenderGeometryInstanceBase *geometry = nullptr;
+		uint32_t generation = 0;
+		Transform3D transform;
+	};
+	LocalVector<InstanceHistory> instances;
+	uint32_t last_frame = UINT32_MAX;
+
+	RID own(RID p_rid, const char *p_name) {
+		if (p_rid.is_valid()) {
+			owned.push_back(p_rid);
+			RD::get_singleton()->set_resource_name(p_rid, p_name);
+		}
+		return p_rid;
+	}
+
+	RID make_image(RD::DataFormat p_format, Size2i p_size, const char *p_name, bool p_atomic = false) {
+		RD::TextureFormat format;
+		format.format = p_format;
+		format.width = p_size.x;
+		format.height = p_size.y;
+		format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		if (p_atomic) {
+			format.usage_bits |= RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+		}
+		return own(RD::get_singleton()->texture_create(format, {}), p_name);
+	}
+
+	RID make_buffer(uint32_t p_bytes, const char *p_name, bool p_indirect = false) {
+		BitField<RD::StorageBufferUsage> usage = 0;
+		if (p_indirect) {
+			usage.set_flag(RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+		}
+		return own(RD::get_singleton()->storage_buffer_create(p_bytes, {}, usage), p_name);
+	}
+
+	bool create(Outputs &r, bool p_packed) {
+		packed = p_packed;
+		RD *rd = RD::get_singleton();
+		const Size2i trace_size = r.atlas_size * r.tracing_oct_res;
+		const uint64_t texels = uint64_t(trace_size.x) * trace_size.y;
+		ERR_FAIL_COND_V(texels > UINT32_MAX / sizeof(uint32_t), false);
+		r.uniform_buffer = own(rd->uniform_buffer_create(sizeof(ScreenProbeUniformsGPU)), "Lumen Screen Probe Uniforms");
+		r.screen_probe_scene_depth = make_image(RD::DATA_FORMAT_R32_UINT, r.atlas_size, "Lumen Screen Probe Depth");
+		r.screen_probe_world_normal = make_image(RD::DATA_FORMAT_R8G8_UNORM, r.atlas_size, "Lumen Screen Probe Normal");
+		r.screen_probe_world_speed = make_image(RD::DATA_FORMAT_R16_UINT, r.atlas_size, "Lumen Screen Probe Speed");
+		r.screen_probe_world_position = make_image(RD::DATA_FORMAT_R32G32B32A32_SFLOAT, r.atlas_size, "Lumen Screen Probe Position");
+		r.adaptive_probe_placement_mask = make_image(RD::DATA_FORMAT_R16_UINT, r.view_size, "Lumen Adaptive Placement Mask");
+		r.screen_tile_adaptive_probe_header = make_image(RD::DATA_FORMAT_R32_UINT, r.view_size, "Lumen Adaptive Probe Header", true);
+		r.screen_tile_adaptive_probe_indices = make_image(RD::DATA_FORMAT_R16_UINT, r.view_size * r.downsample_factor, "Lumen Adaptive Probe Indices");
+		r.num_adaptive_probes = make_buffer(4, "Lumen Adaptive Probe Count");
+		r.adaptive_probe_data = make_buffer(4 * MAX(r.max_num_adaptive_probes, 1u), "Lumen Adaptive Probe Data");
+		r.probe_indirect_args = make_buffer(ARG_COUNT * sizeof(LumenDispatchIndirectArgs), "Lumen Probe Indirect Args", true);
+		r.brdf_pdf_sh = make_buffer(9 * sizeof(float) * r.atlas_size.x * r.atlas_size.y, "Lumen Probe BRDF PDF SH3");
+		r.lighting_pdf = make_image(RD::DATA_FORMAT_R16_SFLOAT, trace_size, "Lumen Probe Lighting PDF");
+		r.structured_is_ray_infos = make_image(RD::DATA_FORMAT_R16_UINT, trace_size, "Lumen Probe Ray Infos");
+		r.trace_radiance = make_image(packed ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT, trace_size, "Lumen Probe Trace Radiance");
+		r.trace_hit = make_image(RD::DATA_FORMAT_R32_UINT, trace_size, "Lumen Probe Trace Hit");
+		r.compacted_trace_allocator = make_buffer(8, "Lumen Compacted Trace Count");
+		r.compacted_trace_data = make_buffer(uint32_t(texels * 4), "Lumen Compacted Traces");
+		r.compacted_trace_indirect_args = make_buffer(4 * sizeof(LumenDispatchIndirectArgs), "Lumen Compacted Trace Args", true);
+		resume_distances = make_buffer(uint32_t(texels * 4), "Lumen Compacted Trace Resume Distances");
+
+		// A disabled cache still needs type-correct descriptors in the shared pipelines.
+		inactive_uniforms = own(rd->uniform_buffer_create(sizeof(LumenRadianceCacheUniformsGPU)), "Lumen Inactive Probe Cache Uniforms");
+		RD::TextureFormat volume;
+		volume.texture_type = RD::TEXTURE_TYPE_3D;
+		volume.format = RD::DATA_FORMAT_R32_UINT;
+		volume.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+		inactive_indirection = own(rd->texture_create(volume, {}), "Lumen Inactive Probe Indirection");
+		for (RID rid : { r.uniform_buffer, r.screen_probe_scene_depth, r.screen_probe_world_normal, r.screen_probe_world_speed,
+					 r.screen_probe_world_position, r.adaptive_probe_placement_mask, r.screen_tile_adaptive_probe_header, r.screen_tile_adaptive_probe_indices,
+					 r.num_adaptive_probes, r.adaptive_probe_data, r.probe_indirect_args, r.brdf_pdf_sh, r.lighting_pdf, r.structured_is_ray_infos,
+					 r.trace_radiance, r.trace_hit, r.compacted_trace_allocator, r.compacted_trace_data, r.compacted_trace_indirect_args,
+					 resume_distances, inactive_uniforms, inactive_indirection }) {
+			ERR_FAIL_COND_V(rid.is_null(), false);
+		}
+		return true;
+	}
+
+	bool upload_previous_models(const IndirectLightingInputs &p_inputs) {
+		const auto &snapshot = p_inputs.rt_scene.get_snapshot();
+		struct Model {
+			float rows[12];
+		};
+		LocalVector<Model> models;
+		models.resize_initialized(MAX(snapshot.instances.size(), 1u));
+		instances.resize(snapshot.instances.size());
+		const bool continuous = !p_inputs.reset && p_inputs.frame.history_valid && last_frame != UINT32_MAX && last_frame + 1 == p_inputs.frame.frame_index;
+		for (uint32_t i = 0; i < snapshot.instances.size(); ++i) {
+			const auto &instance = snapshot.instances[i];
+			InstanceHistory &previous = instances[i];
+			const bool reuse = continuous && instance.active && previous.geometry == instance.geometry && previous.generation == instance.generation;
+			RendererRD::MaterialStorage::store_transform_transposed_3x4(reuse ? previous.transform : instance.transform, models[i].rows);
+			previous = { instance.geometry, instance.generation, instance.transform };
+		}
+		last_frame = p_inputs.frame.frame_index;
+		return previous_models.upload(models, "Lumen Screen Probe Previous Instance Transforms");
+	}
+
+	~Pool() {
+		for (RID rid : owned) {
+			RD::get_singleton()->free_rid(rid);
+		}
+	}
+};
+
+LumenScreenProbeGather::~LumenScreenProbeGather() {
+	disable();
+}
+
+void LumenScreenProbeGather::disable() {
+	if (pool) {
+		memdelete(pool);
+		pool = nullptr;
+	}
+	outputs = {};
+	history = {};
+	ready = false;
+	updated_radiance_cache = false;
+}
+
+bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache) {
+	const Size2i size = p_inputs.targets.region.size;
+	ERR_FAIL_COND_V(size.x <= 0 || size.y <= 0, false);
+	const float quality = MAX(p_inputs.environment.lumen.final_gather_quality, 0.0f);
+	const uint32_t resolution = CLAMP(Math::next_power_of_2(uint32_t(Math::sqrt(quality) * SPG_OCT_RESOLUTION)), 4u, 16u);
+	const int max_dimension = int(RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_2D));
+	const Size2i worst_size(size.x, size.y + size.y / 2);
+	const Size2i min_factor = divide_up(worst_size * (resolution + 2), max_dimension);
+	const uint32_t min_downsample = Math::next_power_of_2(uint32_t(MAX(min_factor.x, min_factor.y)));
+	const uint32_t downsample = CLAMP(SPG_DOWNSAMPLE_FACTOR / (quality >= 6.0f ? 2u : 1u), MAX(4u, min_downsample), 64u);
+	if (!pool || outputs.viewport_size != size || outputs.downsample_factor != downsample ||
+			outputs.tracing_oct_res != resolution || pool->packed != p_cache.uses_packed_lighting()) {
+		disable();
+		outputs.viewport_size = size;
+		outputs.view_size = divide_up(size, downsample);
+		outputs.downsample_factor = downsample;
+		outputs.tracing_oct_res = outputs.gather_oct_res = resolution;
+		const uint32_t uniform_count = outputs.view_size.x * outputs.view_size.y;
+		// Tile list entries are 16 bit. Preserve the half-probe budget for odd heights by reserving the final partial row.
+		outputs.max_num_adaptive_probes = MIN(uint32_t(uniform_count * SPG_ADAPTIVE_ALLOCATION_FRACTION), 65536u);
+		ERR_FAIL_COND_V(uniform_count + outputs.max_num_adaptive_probes > (1u << 20), false);
+		outputs.atlas_size = outputs.view_size;
+		outputs.atlas_size.y += (outputs.max_num_adaptive_probes + outputs.view_size.x - 1) / outputs.view_size.x;
+		pool = memnew(Pool);
+		if (!pool->create(outputs, p_cache.uses_packed_lighting())) {
+			disable();
+			return false;
+		}
+	}
+	static const char *const paths[] = {
+		"lumen/lumen_spg_downsample_uniform.slang", "lumen/lumen_spg_adaptive_mark.slang", "lumen/lumen_spg_adaptive_spawn.slang",
+		"lumen/lumen_spg_setup_args.slang", "lumen/lumen_spg_gather_screen_data.slang", "lumen/lumen_spg_mark_radiance_cache.slang",
+		"lumen/lumen_spg_lighting_pdf.slang", "lumen/lumen_spg_generate_rays.slang", "lumen/lumen_spg_compact_traces.slang", "lumen/lumen_spg_compact_args.slang"
+	};
+	static_assert(sizeof(paths) / sizeof(paths[0]) == CLEAR_TRACES);
+	for (int i = 0; i < CLEAR_TRACES; ++i) {
+		const char *path = paths[i];
+		if (i == LIGHTING_PDF || i == GENERATE_RAYS) {
+			if (resolution == 4) {
+				path = i == LIGHTING_PDF ? "lumen/lumen_spg_lighting_pdf_4.slang" : "lumen/lumen_spg_generate_rays_4.slang";
+			} else if (resolution == 16) {
+				path = i == LIGHTING_PDF ? "lumen/lumen_spg_lighting_pdf_16.slang" : "lumen/lumen_spg_generate_rays_16.slang";
+			}
+			const RID previous = shaders[i].shader.get_shader();
+			shaders[i].shader.load(path);
+			if (previous != shaders[i].shader.get_shader()) {
+				shaders[i].pipeline = RID();
+			}
+		}
+		if (!shaders[i].prepare(path)) {
+			return false;
+		}
+	}
+	return p_cache.prepare_lighting_shader(shaders[CLEAR_TRACES], "spg_clear_traces") &&
+			p_cache.prepare_lighting_shader(shaders[TRACE_SCREEN], "spg_trace_screen") &&
+			p_cache.prepare_lighting_shader(shaders[HWRT], "spg_hwrt") &&
+			p_cache.prepare_lighting_shader(shaders[APPLY_SKY], "spg_apply_rc_sky");
+}
+
+bool LumenScreenProbeGather::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups,
+		RID p_args, uint32_t p_index, RID p_rt_set, const void *p_push, uint32_t p_push_size) {
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, p_uniforms);
+	ERR_FAIL_COND_V(set.is_null(), false);
+	RD *rd = RD::get_singleton();
+	const auto list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
+	rd->compute_list_bind_uniform_set(list, set, 0);
+	if (p_rt_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
+	}
+	if (p_push_size) {
+		rd->compute_list_set_push_constant(list, p_push, p_push_size);
+	}
+	if (p_args.is_valid()) {
+		rd->compute_list_dispatch_indirect(list, p_args, p_index * sizeof(LumenDispatchIndirectArgs));
+	} else {
+		rd->compute_list_dispatch(list, p_groups.x, p_groups.y, 1);
+	}
+	rd->compute_list_end();
+	return true;
+}
+
+bool LumenScreenProbeGather::compact(bool p_for_sky) {
+	const Outputs &o = outputs;
+	const uint32_t sky = p_for_sky;
+	return RD::get_singleton()->buffer_clear(o.compacted_trace_allocator, 0, 8) == OK &&
+			dispatch(COMPACT, { ubo(0, o.uniform_buffer), texture(2, o.screen_probe_scene_depth), buffer(6, o.num_adaptive_probes), texture(13, o.trace_hit), buffer(14, o.compacted_trace_allocator), buffer(15, o.compacted_trace_data), buffer(16, pool->resume_distances) },
+					{}, o.probe_indirect_args, TRACE_COMPACTION, {}, &sky, sizeof(sky)) &&
+			dispatch(COMPACT_ARGS, { buffer(0, o.compacted_trace_allocator), buffer(1, o.compacted_trace_indirect_args) });
+}
+
+bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
+		LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) {
+	const ProbeHistory previous = history;
+	history = {};
+	ready = false;
+	updated_radiance_cache = false;
+	if (!prepare(p_inputs, p_cache)) {
+		return false;
+	}
+	const YutrelScopedLabel label("Lumen Screen Probe Gather");
+	const Outputs &o = outputs;
+	const auto &targets = p_inputs.targets;
+	const auto &settings = p_inputs.environment.lumen;
+	const bool use_history = !p_inputs.reset && p_inputs.frame.history_valid && previous.scene_depth.is_valid() &&
+			previous.world_position.is_valid() && previous.radiance.is_valid() && previous.viewport_size == o.viewport_size &&
+			previous.downsample_factor == o.downsample_factor && previous.gather_oct_res == o.gather_oct_res;
+	ScreenProbeUniformsGPU params = {};
+	params.viewport_origin = targets.region.position;
+	params.viewport_size = o.viewport_size;
+	params.view_size = o.view_size;
+	params.atlas_size = o.atlas_size;
+	params.downsample_factor = o.downsample_factor;
+	params.tracing_oct_res = o.tracing_oct_res;
+	params.gather_oct_res = o.gather_oct_res;
+	params.gather_oct_res_with_border = o.gather_oct_res + 2;
+	params.num_uniform = o.view_size.x * o.view_size.y;
+	params.max_adaptive = o.max_num_adaptive_probes;
+	params.frame_index_mod8 = params.ray_dir_frame_index = p_inputs.frame.frame_index & 7u;
+	params.max_trace_distance = CLAMP(settings.max_trace_distance, 0.0001f, 10485.76f);
+	params.sky_prefilter_max_mip = IBLPass::get_prefilter_max_mip();
+	params.sky_light_leaking = settings.sky_light_leaking;
+	params.rc_enabled = p_radiance_cache_enabled;
+	params.probe_history_valid = use_history;
+	params.hzb_uv_factor[0] = p_inputs.hzb.uv_factor.x;
+	params.hzb_uv_factor[1] = p_inputs.hzb.uv_factor.y;
+	params.hzb_inv_uv_factor[0] = p_inputs.hzb.inv_uv_factor.x;
+	params.hzb_inv_uv_factor[1] = p_inputs.hzb.inv_uv_factor.y;
+	params.hzb_base_texel_size[0] = p_inputs.hzb.base_texel_size.x;
+	params.hzb_base_texel_size[1] = p_inputs.hzb.base_texel_size.y;
+	params.depth_thickness_scale = 1.0f;
+	if (p_inputs.frame.camera_forward[3] != 0.0f) {
+		const float depth_span_cm = MAX(1.0f, (p_inputs.frame.z_far - p_inputs.frame.z_near) * METERS_TO_UE);
+		const int exponent = int(CLAMP(Math::log(depth_span_cm) / Math::log(10.0f), 0.0f, 9.0f));
+		params.depth_thickness_scale = Math::pow(10.0f, -float(exponent));
+	}
+	memcpy(params.sky_params, &p_inputs.sky_params, sizeof(params.sky_params));
+	params.quantization_error[0] = params.quantization_error[1] = pool->packed ? 1.0f / 64 : 1.0f / 1024;
+	params.quantization_error[2] = pool->packed ? 1.0f / 32 : 1.0f / 1024;
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_COND_V(rd->buffer_update(o.uniform_buffer, 0, sizeof(params), &params) != OK, false);
+
+	const RD::Uniform sp = ubo(0, o.uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
+	const RD::Uniform depth = texture(2, o.screen_probe_scene_depth), position = texture(3, o.screen_probe_world_position);
+	const RD::Uniform normal = texture(4, o.screen_probe_world_normal), speed = texture(5, o.screen_probe_world_speed);
+	const RD::Uniform count = buffer(6, o.num_adaptive_probes), adaptive = buffer(7, o.adaptive_probe_data);
+	const RD::Uniform rays = texture(8, o.structured_is_ray_infos), z = texture(9, targets.scene_depth);
+	const RD::Uniform a = texture(10, targets.gbuffer_a), b = texture(11, targets.gbuffer_b), velocity = texture(12, targets.velocity);
+	const RD::Uniform write_depth = image(13, o.screen_probe_scene_depth), write_normal = image(14, o.screen_probe_world_normal);
+	const RD::Uniform write_speed = image(15, o.screen_probe_world_speed), write_position = image(16, o.screen_probe_world_position);
+	const RID args = o.probe_indirect_args;
+	const Size2i adaptive_groups = divide_up(Size2i(o.view_size.x * 4, o.view_size.y * 2), 8);
+	if (!dispatch(DOWNSAMPLE, { sp, frame, z, a, b, velocity, write_depth, write_normal, write_speed, write_position }, divide_up(o.view_size, 8)) ||
+			rd->texture_clear(o.screen_tile_adaptive_probe_header, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK ||
+			rd->buffer_clear(o.num_adaptive_probes, 0, 4) != OK) {
+		return false;
+	}
+	if (!dispatch(MARK, { sp, frame, depth, position, z, a, b, image(17, o.adaptive_probe_placement_mask) }, adaptive_groups) ||
+			!dispatch(SPAWN, { sp, frame, z, a, b, velocity, write_depth, write_normal, write_speed, write_position, texture(17, o.adaptive_probe_placement_mask), image(18, o.screen_tile_adaptive_probe_header), image(19, o.screen_tile_adaptive_probe_indices), buffer(20, o.num_adaptive_probes), buffer(21, o.adaptive_probe_data) }, adaptive_groups) ||
+			!dispatch(SETUP_ARGS, { sp, count, buffer(13, args) }) ||
+			!dispatch(SCREEN_DATA, { sp, frame, depth, position, count, adaptive, z, a, b, buffer(13, o.brdf_pdf_sh) }, {}, args, GROUP_PER_PROBE)) {
+		return false;
+	}
+	if (p_radiance_cache_enabled) {
+		if (!p_radiance_cache.begin_mark(p_inputs, p_scene, p_cache) ||
+				!dispatch(MARK_RC, { sp, depth, position, count, ubo(30, p_radiance_cache.get_uniform_buffer()), image(31, p_radiance_cache.get_current_indirection()) },
+						{}, args, THREAD_PER_PROBE) ||
+				!p_radiance_cache.update_after_mark(p_inputs, p_scene, p_cache)) {
+			return false;
+		}
+		updated_radiance_cache = true;
+	}
+
+	const RID point = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_cubemap() : RID();
+	const RID cube = sky.is_valid() ? sky : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
+	const RD::Uniform sky_texture = texture(26, cube), sky_sampler = sampler(27, sky.is_valid() ? p_inputs.ibl_pass.get_cube_sampler() : point);
+	const RID filtered = sky.is_valid() ? p_inputs.ibl_pass.get_prefilter_cubemap() : cube;
+	const RD::Uniform filtered_sky = texture(28, filtered);
+	const RD::Uniform rc = ubo(30, updated_radiance_cache ? p_radiance_cache.get_uniform_buffer() : pool->inactive_uniforms);
+	const RD::Uniform indirection = texture(31, updated_radiance_cache ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection);
+	const RD::Uniform offsets = buffer(32, updated_radiance_cache ? p_radiance_cache.get_world_offset() : o.brdf_pdf_sh);
+	const RD::Uniform rc_radiance = texture(33, updated_radiance_cache ? p_radiance_cache.get_final_radiance_atlas() : o.screen_probe_world_position);
+	const RD::Uniform rc_depth = texture(34, updated_radiance_cache ? p_radiance_cache.get_depth_probe_atlas() : o.screen_probe_world_speed);
+	const RD::Uniform write_radiance = image(13, o.trace_radiance), write_hit = image(14, o.trace_hit);
+	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, use_history ? previous.scene_depth : o.screen_probe_scene_depth), texture(15, use_history ? previous.world_position : o.screen_probe_world_position), texture(16, use_history ? previous.radiance : o.screen_probe_world_position), rc, indirection, offsets, rc_radiance, rc_depth, sampler(35, linear) },
+				{}, args, GROUP_PER_PROBE) ||
+			!dispatch(GENERATE_RAYS, { sp, depth, count, buffer(13, o.brdf_pdf_sh), texture(14, o.lighting_pdf), image(15, o.structured_is_ray_infos) },
+					{}, args, GROUP_PER_PROBE) ||
+			!dispatch(CLEAR_TRACES, { sp, write_radiance, write_hit }, {}, args, THREAD_PER_TRACE)) {
+		return false;
+	}
+	if (settings.screen_traces_enabled && p_inputs.frame_history.valid && p_inputs.hzb.is_valid() &&
+			!dispatch(TRACE_SCREEN, { sp, frame, depth, position, normal, speed, count, adaptive, rays, z, velocity, write_radiance, write_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, p_inputs.frame_history.prev_scene_color), texture(17, p_inputs.frame_history.prev_scene_depth), sampler(19, point), sky_texture, sky_sampler, filtered_sky, rc }, {}, args, THREAD_PER_TRACE)) {
+		return false;
+	}
+
+	LumenSurfaceCacheFeedback &feedback = p_scene.get_feedback();
+	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[HWRT].shader.get_shader());
+	if (rt_set.is_null() || !pool->upload_previous_models(p_inputs) || !compact(false) || !feedback.begin(o.viewport_size, p_scene.page_count())) {
+		return false;
+	}
+	const auto feedback_params = feedback.get_params(p_scene.get_update_frame_index());
+	const RD::Uniform compact_count = buffer(20, o.compacted_trace_allocator), compact_data = buffer(21, o.compacted_trace_data);
+	if (!dispatch(HWRT, { sp, frame, depth, position, normal, speed, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, buffer(22, pool->resume_distances), buffer(23, pool->previous_models.get_buffer()), sky_texture, sky_sampler, filtered_sky, rc, ubo(40, p_scene.get_uniform_buffer()), buffer(41, p_scene.get_mesh_buffer()), buffer(42, p_scene.get_card_buffer()), buffer(43, p_scene.get_page_buffer()), buffer(44, p_scene.get_table_buffer()), buffer(45, p_scene.get_instance_buffer()), texture(46, p_cache.get_atlas(LumenSurfaceCache::DEPTH)), texture(47, p_cache.get_final_lighting()), sampler(48, point), buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
+				{}, o.compacted_trace_indirect_args, 0, rt_set, &feedback_params, sizeof(feedback_params)) ||
+			!feedback.submit() || !compact(true)) {
+		return false;
+	}
+	ready = dispatch(APPLY_SKY, { sp, frame, position, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, sky_texture, sky_sampler, filtered_sky, rc, indirection, offsets, rc_radiance, rc_depth, sampler(35, linear) },
+			{}, o.compacted_trace_indirect_args);
+	return ready;
+}
+
+bool LumenScreenProbeGather::render_debug_view(const IndirectLightingInputs &p_inputs) {
+	if (!ready) {
+		return false;
+	}
+	if (refresh_shader(debug_shader, "lumen/lumen_spg_visualize.slang")) {
+		debug_pipeline.setup(debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
+	}
+	ERR_FAIL_COND_V(debug_shader.get_shader().is_null(), false);
+	const auto &targets = p_inputs.targets;
+	const Outputs &o = outputs;
+	if (pool->debug_irradiance.is_null()) {
+		pool->debug_irradiance = pool->make_buffer(o.atlas_size.x * o.atlas_size.y * 16, "Lumen Debug Probe Irradiance");
+	}
+	if (pool->debug_irradiance.is_null() || !shaders[DEBUG_IRRADIANCE].prepare("lumen/lumen_spg_visualize_irradiance.slang") ||
+			!dispatch(DEBUG_IRRADIANCE, { ubo(0, o.uniform_buffer), texture(2, o.screen_probe_scene_depth), texture(4, o.screen_probe_world_normal), buffer(6, o.num_adaptive_probes), buffer(7, o.adaptive_probe_data), texture(8, o.structured_is_ray_infos), texture(13, o.trace_radiance), buffer(14, pool->debug_irradiance) }, {}, o.probe_indirect_args, GROUP_PER_PROBE)) {
+		return false;
+	}
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(debug_shader.get_shader(), 0,
+			ubo(0, o.uniform_buffer), ubo(1, p_inputs.frame_buffer), texture(2, o.screen_probe_scene_depth), texture(3, o.screen_probe_world_position),
+			buffer(7, o.adaptive_probe_data), texture(9, targets.scene_depth), texture(10, targets.gbuffer_a), texture(11, targets.gbuffer_b), buffer(13, pool->debug_irradiance),
+			texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices));
+	ERR_FAIL_COND_V(set.is_null(), false);
+	struct DebugParams {
+		Rect2i output_region;
+		uint32_t output_linear;
+	};
+	static_assert(sizeof(DebugParams) == 20);
+	const DebugParams debug_params = { targets.output_region, targets.output_linear };
+	draw_fullscreen("Lumen Screen Probe Irradiance", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
+			debug_pipeline, set, &debug_params, sizeof(debug_params));
+	return true;
+}
+
+} // namespace RendererSceneRenderImplementation

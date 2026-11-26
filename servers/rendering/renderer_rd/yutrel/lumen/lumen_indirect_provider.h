@@ -35,8 +35,9 @@
 namespace RendererSceneRenderImplementation {
 
 class LumenIndirectProvider {
+	struct SharedResources;
 	struct Resources;
-	// Active viewport histories own the shared shaders, pipelines and transparent fallback.
+	// Scene caches are shared. Screen probes and their history belong to the viewport.
 	ObjectID shared_resources;
 
 public:
