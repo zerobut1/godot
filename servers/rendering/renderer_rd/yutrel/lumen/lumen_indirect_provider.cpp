@@ -31,6 +31,7 @@
 #include "lumen_indirect_provider.h"
 
 #include "lumen_constants.h"
+#include "lumen_radiance_cache.h"
 #include "lumen_radiosity.h"
 #include "lumen_scene.h"
 #include "lumen_scene_lighting.h"
@@ -157,6 +158,7 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	LumenSurfaceCache surface_cache;
 	LumenSceneLighting scene_lighting;
 	LumenRadiosity radiosity;
+	LumenRadianceCache radiance_cache;
 	bool cache_ready = false;
 	YutrelShader cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
@@ -278,6 +280,10 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		return outputs;
 	}
 	Resources &resources = *r_history.resources.ptr();
+	const bool radiance_cache_enabled = p_inputs.environment.lumen.radiance_cache_enabled && YutrelRayTracingScene::is_supported(8);
+	if (!radiance_cache_enabled || (!p_requirements.lighting && p_inputs.reset)) {
+		resources.radiance_cache.disable();
+	}
 	const bool radiosity_enabled = p_inputs.environment.lumen.radiosity_enabled && YutrelRayTracingScene::is_supported(8);
 	if (!radiosity_enabled && !resources.radiosity.disable(resources.surface_cache)) {
 		resources.cache_ready = false;
@@ -299,6 +305,11 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		} else {
 			resources.lumen_scene.invalidate_cache();
 		}
+	}
+	if (resources.cache_ready && radiance_cache_enabled) {
+		resources.radiance_cache.update(p_inputs, resources.lumen_scene, resources.surface_cache);
+	} else if (!resources.cache_ready) {
+		resources.radiance_cache.disable();
 	}
 	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
 		outputs.world_gi = r_history.resources->get_inactive_bindings();
@@ -346,6 +357,9 @@ bool LumenIndirectProvider::render_debug_view(const History &p_history, const In
 		return false;
 	}
 	Resources &resources = *p_history.resources.ptr();
+	if (p_inputs.debug_view == DebugViewMode::LUMEN_RADIANCE_CACHE) {
+		return resources.cache_ready && resources.radiance_cache.render_debug_view(p_inputs);
+	}
 	if (is_surface_cache_view(p_inputs.debug_view)) {
 		return resources.render_surface_cache_view(p_inputs);
 	}
