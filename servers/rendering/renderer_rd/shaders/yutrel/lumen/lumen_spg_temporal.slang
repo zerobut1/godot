@@ -10,6 +10,30 @@
 [[vk::binding(20)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_diffuse;
 [[vk::binding(21)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_rough_specular;
 [[vk::binding(22)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_fast_update_num_frames;
+[[vk::binding(23)]] Texture2D<uint> in_short_range_ao;
+[[vk::binding(24)]] Texture2D<uint> history_short_range_ao;
+[[vk::binding(25)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_short_range_ao;
+
+// One-texel border around the 8x8 workgroup for the 3x3 variance clamp.
+groupshared float4 shared_srao[10][10];
+
+float4 clamp_srao_history(float4 history, uint2 lane)
+{
+	float4 m1 = 0, m2 = 0;
+	[unroll] for (uint x = 0; x < 3; ++x)
+	{
+		[unroll] for (uint y = 0; y < 3; ++y)
+		{
+			float4 sample_ao = shared_srao[lane.x + x][lane.y + y];
+			m1 += sample_ao;
+			m2 += sample_ao * sample_ao;
+		}
+	}
+	m1 /= 9.0;
+	m2 /= 9.0;
+	float4 extent = sp.srao_neighborhood_clamp_scale * sqrt(max(m2 - m1 * m1, 0.0));
+	return clamp(history, m1 - extent, m1 + extent);
+}
 
 // High nibble rounds motion upward so that only a stationary sample encodes zero.
 float pack_fast_update_and_num_frames(float fast_update, float num_frames)
@@ -33,8 +57,8 @@ float previous_view_depth(float2 uv, float device_z)
 	return dot(frame.prev_camera_position.xyz - world, sp.prev_camera_forward);
 }
 
-void reproject_history(uint2 pixel, ProbeMaterial m, float encoded_moving, float random_scalar,
-		inout float3 diffuse, inout float3 specular, inout float out_fast, inout float new_frames)
+void reproject_history(uint2 pixel, uint2 lane, ProbeMaterial m, float encoded_moving, float random_scalar,
+		inout float3 diffuse, inout float3 specular, inout float4 srao, inout float out_fast, inout float new_frames)
 {
 	float2 uv = (float2(pixel) + 0.5) / float2(sp.viewport_size);
 	float3 motion = velocity.Load(int3(pixel + sp.viewport_origin, 0)).xyz;
@@ -52,6 +76,8 @@ void reproject_history(uint2 pixel, ProbeMaterial m, float encoded_moving, float
 	threshold *= max(abs(depth), 0.01) / lerp(0.1, 1.0, saturate(dot(m.normal, v)));
 
 	float3 hist_diffuse = 0, hist_specular = 0;
+	float4 hist_srao = 0;
+	bool use_srao_history = sp.srao_enabled != 0 && sp.srao_history_valid != 0;
 	float hist_fast = 0, hist_count = 0, weight_sum = 0;
 	[unroll] for (uint t = 0; t < 4; ++t)
 	{
@@ -64,6 +90,8 @@ void reproject_history(uint2 pixel, ProbeMaterial m, float encoded_moving, float
 			float w = weights[t];
 			hist_diffuse += history_diffuse.Load(int3(tap, 0)).rgb * w;
 			hist_specular += history_rough_specular.Load(int3(tap, 0)).rgb * w;
+			if (use_srao_history)
+				hist_srao += unpack_shared_short_range_ao(history_short_range_ao.Load(int3(tap, 0))) * w;
 			float fast, count;
 			unpack_fast_update_and_num_frames(history_fast_update_num_frames.Load(int3(tap, 0)), fast, count);
 			hist_fast += fast * w;
@@ -83,12 +111,31 @@ void reproject_history(uint2 pixel, ProbeMaterial m, float encoded_moving, float
 	float exposure_corr = frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6);
 	diffuse = lerp(hist_diffuse / weight_sum * exposure_corr, diffuse, alpha);
 	specular = lerp(hist_specular / weight_sum * exposure_corr, specular, alpha);
+	if (use_srao_history)
+	{
+		hist_srao /= weight_sum;
+		if (sp.srao_neighborhood_clamp_scale > 0.0)
+			hist_srao = clamp_srao_history(hist_srao, lane);
+		srao = lerp(hist_srao, srao, alpha);
+	}
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
+void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 {
+	if (sp.srao_enabled != 0)
+	{
+		for (uint y = lane.y; y < 10; y += 8)
+		{
+			for (uint x = lane.x; x < 10; x += 8)
+			{
+				int2 p = clamp(int2(group.xy * 8) + int2(x, y) - 1, int2(0), int2(sp.viewport_size) - 1);
+				shared_srao[x][y] = unpack_shared_short_range_ao(in_short_range_ao.Load(int3(p, 0)));
+			}
+		}
+		GroupMemoryBarrierWithGroupSync();
+	}
 	uint2 pixel = tid.xy;
 	if (any(pixel >= sp.viewport_size))
 		return;
@@ -98,6 +145,8 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
 		out_diffuse[pixel] = 0;
 		out_rough_specular[pixel] = 0;
 		out_fast_update_num_frames[pixel] = 0;
+		if (sp.srao_enabled != 0)
+			out_short_range_ao[pixel] = pack_shared_short_range_ao(float4(0, 1, 0, 1));
 		return;
 	}
 	float3 diffuse = in_diffuse.Load(int3(pixel, 0)).rgb;
@@ -105,8 +154,13 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
 	float moving = in_light_is_moving.Load(int3(pixel, 0));
 	float random_scalar = float(rand3d_pcg16(uint3(pixel, sp.state_frame_index)).x) / 65536.0;
 	float fast = 0, count = 0;
+	float4 srao = float4(0, 1, 0, 1);
+	if (sp.srao_enabled != 0)
+		srao = shared_srao[lane.x + 1][lane.y + 1];
 	if (sp.temporal_history_valid != 0)
-		reproject_history(pixel, m, moving, random_scalar, diffuse, specular, fast, count);
+		reproject_history(pixel, lane.xy, m, moving, random_scalar, diffuse, specular, srao, fast, count);
+	if (sp.srao_enabled != 0)
+		out_short_range_ao[pixel] = pack_shared_short_range_ao(srao);
 	diffuse = max(sanitize_finite(diffuse), 0.0);
 	specular = max(sanitize_finite(specular), 0.0);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);

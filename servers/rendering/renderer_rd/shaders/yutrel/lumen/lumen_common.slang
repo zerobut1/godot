@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 import common;
+import brdf;
 
 // UE 5.8.4 Epic settings. Keep in sync with lumen_constants.h.
 // World units
@@ -113,6 +114,9 @@ public static const float SPG_ROUGH_SPECULAR_MIN_ROUGHNESS = 0.2f;
 public static const uint SRAO_NUM_SLICES = 2;
 public static const uint SRAO_STEPS_PER_SLICE = 3;
 public static const float SRAO_NEIGHBORHOOD_CLAMP_SCALE = 1.0f;
+public static const float SRAO_FOREGROUND_REJECT_DIST_FRACTION = 0.3f;
+public static const float SRAO_FOREGROUND_REJECT_POWER = 1.0f;
+public static const float SRAO_MIN_VISIBILITY = 0.03f;
 
 // Reflections
 public static const uint REFLECTION_TILE_SIZE = 8;
@@ -123,6 +127,75 @@ public static const float REFLECTION_RC_MIN_ROUGHNESS = 0.2f;
 public static const float REFLECTION_RC_MAX_ROUGHNESS = 0.35f;
 public static const float REFLECTION_RC_MIN_DIST_M = 10.0f;
 public static const float REFLECTION_RC_MAX_DIST_M = 50.0f;
+
+public uint3 rand3d_pcg16(uint3 seed)
+{
+	uint3 v = seed * 1664525u + 1013904223u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	return v >> 16u;
+}
+
+public float3 quantize_for_float_render_target(float3 color, float noise, float3 quantization_error)
+{
+	return color + asfloat(asuint(color * quantization_error) & 0xff800000u) * noise;
+}
+
+public float3 quantize_for_float_render_target(float3 color, uint3 seed, float3 quantization_error)
+{
+	return quantize_for_float_render_target(color, float(rand3d_pcg16(seed).x) / 65536.0, quantization_error);
+}
+
+// RGB111110 stores world-space direction and visibility together as a scaled vector.
+public uint pack_screen_bent_normal(float3 bent_normal)
+{
+	float3 e = saturate(bent_normal * 0.5 + 0.5);
+	return (uint(round(e.x * 2047.0)) << 21) | (uint(round(e.y * 2047.0)) << 10) | uint(round(e.z * 1023.0));
+}
+
+public float3 unpack_screen_bent_normal(uint packed)
+{
+	float3 e = float3(float(packed >> 21) / 2047.0, float((packed >> 10) & 2047u) / 2047.0, float(packed & 1023u) / 1023.0);
+	return e * 2.0 - 1.0;
+}
+
+public uint pack_shared_short_range_ao(float4 unit_bent_normal_and_ao)
+{
+	return pack_screen_bent_normal(normalize_or(unit_bent_normal_and_ao.xyz, float3(0, 1, 0)) * saturate(unit_bent_normal_and_ao.w));
+}
+
+public float4 unpack_shared_short_range_ao(uint packed)
+{
+	float3 bent = unpack_screen_bent_normal(packed);
+	float len = length(bent);
+	return float4(len > 1e-4 ? bent / len : float3(0, 1, 0), saturate(len));
+}
+
+public float3 ao_multi_bounce(float3 albedo, float ao)
+{
+	float3 a = 2.0404 * albedo - 0.3324;
+	float3 b = -4.7951 * albedo + 0.6417;
+	float3 c = 2.7552 * albedo + 0.6903;
+	return max(ao, ((ao * a + b) * ao + c) * ao);
+}
+
+public float approximate_cone_cone_intersection(float arc0, float arc1, float angle_between)
+{
+	float diff = abs(arc0 - arc1);
+	return smoothstep(0.0, 1.0, 1.0 - saturate((angle_between - diff) / max(arc0 + arc1 - diff, 1e-5)));
+}
+
+public float calculate_specular_occlusion(float3 N, float roughness, float ao, float3 V, float3 bent_normal_occlusion)
+{
+	float reflection_angle = max(roughness, 0.1) * PI;
+	float unoccluded_angle = ao * PI;
+	float angle_between = acos(clamp(dot(bent_normal_occlusion, reflect(-V, N)) / max(ao, 0.001), -1.0, 1.0));
+	return approximate_cone_cone_intersection(reflection_angle, unoccluded_angle, angle_between) * saturate((unoccluded_angle - 0.1) / 0.2);
+}
 
 public struct YutrelSkyParams
 {

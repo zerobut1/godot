@@ -46,6 +46,7 @@ import lumen_common;
 [[vk::binding(9, 0)]] StructuredBuffer<float4> sky_sh;
 [[vk::binding(10, 0)]] Texture2D<float4> diffuse_indirect;
 [[vk::binding(11, 0)]] Texture2D<float4> rough_specular_indirect;
+[[vk::binding(12, 0)]] Texture2D<uint> short_range_ao;
 
 struct LumenCompositeParams
 {
@@ -56,6 +57,7 @@ struct LumenCompositeParams
 	float reflection_max_roughness;
 	float reflection_fade_length;
 	uint use_screen_probe_gather;
+	uint use_short_range_ao;
 };
 [[vk::push_constant]] ConstantBuffer<LumenCompositeParams> params;
 
@@ -81,9 +83,18 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	if (params.use_screen_probe_gather != 0)
 	{
 		int3 local_px = int3(pixel.xy - int2(frame.viewport_origin), 0);
-		float3 diffuse = diffuse_indirect.Load(local_px).rgb * p.diffuse * saturate(1.0 - response);
-		float specular_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + surface.material_ao);
-		float3 specular = rough_specular_indirect.Load(local_px).rgb * response * specular_ao;
+		float3 diffuse_occlusion = float3(1.0);
+		float specular_occlusion = 1.0;
+		if (params.use_short_range_ao != 0)
+		{
+			float3 bent_normal = unpack_screen_bent_normal(short_range_ao.Load(local_px));
+			float ao = saturate(length(bent_normal));
+			diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), ao);
+			specular_occlusion = calculate_specular_occlusion(p.N, p.perceptual_roughness, ao, p.V, bent_normal);
+		}
+		float3 diffuse = diffuse_indirect.Load(local_px).rgb * p.diffuse * saturate(1.0 - response) * diffuse_occlusion;
+		float material_specular_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + surface.material_ao);
+		float3 specular = rough_specular_indirect.Load(local_px).rgb * response * (material_specular_ao * specular_occlusion);
 		float3 color = (diffuse + specular) * params.indirect_intensity;
 		return float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
 	}

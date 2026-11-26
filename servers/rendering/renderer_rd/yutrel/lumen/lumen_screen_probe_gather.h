@@ -22,9 +22,11 @@ struct alignas(16) ScreenProbeUniformsGPU {
 	float sample_radiance_atlas_uv_mul[2], sample_radiance_probe_uv_mul[2];
 	float sample_radiance_probe_uv_add[2], max_frames_accumulated, inv_fraction_moving;
 	float prev_camera_forward[3], max_fast_update_amount;
+	uint32_t srao_enabled, srao_history_valid, srao_apply_during_integration;
+	float srao_neighborhood_clamp_scale;
 };
 static_assert(alignof(ScreenProbeUniformsGPU) == 16);
-static_assert(sizeof(ScreenProbeUniformsGPU) == 208);
+static_assert(sizeof(ScreenProbeUniformsGPU) == 224);
 static_assert(offsetof(ScreenProbeUniformsGPU, downsample_factor) == 32);
 static_assert(offsetof(ScreenProbeUniformsGPU, num_uniform) == 48);
 static_assert(offsetof(ScreenProbeUniformsGPU, max_trace_distance) == 64);
@@ -38,6 +40,10 @@ static_assert(offsetof(ScreenProbeUniformsGPU, sample_radiance_probe_uv_add) == 
 static_assert(offsetof(ScreenProbeUniformsGPU, max_frames_accumulated) == 184);
 static_assert(offsetof(ScreenProbeUniformsGPU, prev_camera_forward) == 192);
 static_assert(offsetof(ScreenProbeUniformsGPU, max_fast_update_amount) == 204);
+static_assert(offsetof(ScreenProbeUniformsGPU, srao_enabled) == 208);
+static_assert(offsetof(ScreenProbeUniformsGPU, srao_history_valid) == 212);
+static_assert(offsetof(ScreenProbeUniformsGPU, srao_apply_during_integration) == 216);
+static_assert(offsetof(ScreenProbeUniformsGPU, srao_neighborhood_clamp_scale) == 220);
 
 class LumenScreenProbeGather {
 public:
@@ -76,10 +82,14 @@ public:
 	bool trace(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
 			LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled);
 	bool filter(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache);
-	bool integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache);
+	bool integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao = RID(), bool p_apply_during_integration = false);
 	bool has_indirect_lighting() const { return diffuse_indirect.is_valid(); }
 	RID get_diffuse_indirect() const { return diffuse_indirect; }
 	RID get_rough_specular_indirect() const { return rough_specular_indirect; }
+	bool has_short_range_ao() const { return short_range_ao.is_valid(); }
+	bool should_apply_short_range_ao_in_composite() const { return has_short_range_ao() && !short_range_ao_applied_in_integrate; }
+	RID get_short_range_ao() const { return short_range_ao; }
+	RID get_inactive_short_range_ao();
 	bool render_debug_view(const IndirectLightingInputs &p_inputs);
 	void disable();
 	LumenScreenProbeGather() = default;
@@ -115,6 +125,10 @@ private:
 	Outputs outputs;
 	ProbeHistory history;
 	RID diffuse_indirect, rough_specular_indirect;
+	RID short_range_ao;
+	bool short_range_ao_applied_in_integrate = false;
+	// Composite also needs this descriptor when no screen probe pool is allocated.
+	RID inactive_short_range_ao;
 	bool has_external_history = false;
 	bool ready = false, filter_ready = false, updated_radiance_cache = false;
 	YutrelComputeShader shaders[PASS_COUNT];

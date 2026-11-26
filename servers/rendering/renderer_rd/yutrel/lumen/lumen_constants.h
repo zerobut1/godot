@@ -117,6 +117,9 @@ constexpr float SPG_ROUGH_SPECULAR_MIN_ROUGHNESS = 0.2f;
 constexpr uint32_t SRAO_NUM_SLICES = 2;
 constexpr uint32_t SRAO_STEPS_PER_SLICE = 3;
 constexpr float SRAO_NEIGHBORHOOD_CLAMP_SCALE = 1.0f;
+constexpr float SRAO_FOREGROUND_REJECT_DIST_FRACTION = 0.3f;
+constexpr float SRAO_FOREGROUND_REJECT_POWER = 1.0f;
+constexpr float SRAO_MIN_VISIBILITY = 0.03f;
 
 // Reflections
 constexpr uint32_t REFLECTION_TILE_SIZE = 8;

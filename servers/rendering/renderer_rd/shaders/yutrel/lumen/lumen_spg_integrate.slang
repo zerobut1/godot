@@ -9,6 +9,7 @@ import brdf;
 [[vk::binding(21)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_diffuse;
 [[vk::binding(22)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_rough_specular;
 [[vk::binding(23)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_light_is_moving;
+[[vk::binding(24)]] Texture2D<uint> raw_short_range_ao;
 
 float2 full_res_jitter(uint2 pixel, ProbeMaterial m)
 {
@@ -26,14 +27,6 @@ float2 full_res_jitter(uint2 pixel, ProbeMaterial m)
 			return offset;
 	}
 	return 0;
-}
-
-float3 ao_multi_bounce(float3 albedo, float ao)
-{
-	float3 a = 2.0404 * albedo - 0.3324;
-	float3 b = -4.7951 * albedo + 0.6417;
-	float3 c = 2.7552 * albedo + 0.6903;
-	return max(ao, ((ao * a + b) * ao + c) * ao);
 }
 
 float3 interpolate_from_screen_probes(float3 dir, ProbeSample probes)
@@ -66,7 +59,7 @@ float lighting_luminance(float3 c) { return dot(c, float3(0.2126390059, 0.715168
 float3 tonemap_lighting(float3 c) { return c / (1.0 + lighting_luminance(c)); }
 float3 inverse_tonemap_lighting(float3 c) { return c / max(1.0 - lighting_luminance(c), 1e-4); }
 
-float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, ProbeSample probes)
+float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, ProbeSample probes, float ao, float3 bent_normal)
 {
 	float3 v = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - m.position, m.normal);
 	float3 n = m.normal;
@@ -79,6 +72,9 @@ float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, P
 	uint2 seed = rand3d_pcg16(uint3(pixel, sp.frame_index_mod8)).xy;
 	float2 alpha = float2(roughness * roughness);
 	float3 sum = 0;
+	float occlusion = 1.0;
+	if (sp.srao_enabled != 0 && sp.srao_apply_during_integration != 0)
+		occlusion = calculate_specular_occlusion(n, roughness, ao, v, bent_normal);
 	[unroll] for (uint i = 0; i < 4; ++i)
 	{
 		float2 e = hammersley16(i, 4u, seed);
@@ -86,7 +82,7 @@ float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, P
 		float3 tangent_h = importance_sample_visible_ggx(e, alpha, tangent_v);
 		float3 h = normalize(tangent * tangent_h.x + bitangent * tangent_h.y + n * tangent_h.z);
 		float3 l = normalize(2.0 * dot(v, h) * h - v);
-		sum += tonemap_lighting(interpolate_from_screen_probes(l, probes));
+		sum += tonemap_lighting(interpolate_from_screen_probes(l, probes) * occlusion);
 	}
 	return inverse_tonemap_lighting(sum * 0.25);
 }
@@ -112,7 +108,16 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	ProbeSample probes = calculate_upsample_interpolation_weights(pixel, full_res_jitter(pixel, m), m);
 	bool valid = normalize_probe_weights(probes);
 	float3 albedo = surface.base_color * (1.0 - surface.metallic);
-	float3 diffuse = 4.0 * PI * evaluate_sh_irradiance(m.normal, 1.0, interpolate_probe_sh(probes));
+	float ao = 1.0;
+	float3 lighting_normal = m.normal, bent_normal = m.normal;
+	if (sp.srao_enabled != 0 && sp.srao_apply_during_integration != 0)
+	{
+		bent_normal = unpack_screen_bent_normal(raw_short_range_ao.Load(int3(pixel, 0)));
+		ao = saturate(length(bent_normal));
+		float3 unit_bent = ao > 1e-4 ? bent_normal / ao : m.normal;
+		lighting_normal = normalize_or(lerp(unit_bent, m.normal, ao), m.normal);
+	}
+	float3 diffuse = 4.0 * PI * evaluate_sh_irradiance(lighting_normal, ao, interpolate_probe_sh(probes));
 	diffuse *= ao_multi_bounce(min(albedo, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), surface.material_ao);
 	diffuse /= PI;
 
@@ -124,7 +129,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	if (diffuse_lerp < 1.0)
 	{
 		float roughness = max(surface.roughness, SPG_ROUGH_SPECULAR_MIN_ROUGHNESS);
-		specular = lerp(integrate_rough_specular(pixel, m, roughness, probes), diffuse, diffuse_lerp);
+		specular = lerp(integrate_rough_specular(pixel, m, roughness, probes, ao, bent_normal), diffuse, diffuse_lerp);
 	}
 	uint3 seed = uint3(pixel, sp.frame_index_mod8);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, seed, sp.quantization_error), 0);

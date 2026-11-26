@@ -63,8 +63,11 @@ struct LumenScreenProbeGather::Pool {
 
 	RID raw_diffuse, raw_rough_specular, light_is_moving;
 	RID diffuse_history[2], rough_specular_history[2], num_frames_history[2];
+	RID short_range_ao_history[2], inactive_srao;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	bool temporal_history_valid = false;
+	uint32_t last_srao_frame = 0;
+	bool srao_history_valid = false;
 	float prev_camera_forward[3] = {};
 
 	YutrelStorageBuffer previous_models;
@@ -143,6 +146,7 @@ struct LumenScreenProbeGather::Pool {
 			diffuse_history[i] = make_image(lighting, r.viewport_size, "Lumen Diffuse Indirect History");
 			rough_specular_history[i] = make_image(lighting, r.viewport_size, "Lumen Rough Specular History");
 			num_frames_history[i] = make_image(scalar, r.viewport_size, "Lumen Fast Update and Frame Count History");
+			short_range_ao_history[i] = make_image(RD::DATA_FORMAT_R32_UINT, r.viewport_size, "Lumen Short Range AO History");
 		}
 		probe_radiance_history = make_image(lighting, gather_size, "Lumen Screen Probe Radiance History");
 		hit_distance = make_image(scalar, gather_size, "Lumen Screen Probe Filter Hit Distance");
@@ -163,6 +167,11 @@ struct LumenScreenProbeGather::Pool {
 		volume.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
 		inactive_indirection = own(rd->texture_create(volume, {}), "Lumen Inactive Probe Indirection");
 		return !allocation_failed;
+	}
+
+	bool can_reproject_temporal(const IndirectLightingInputs &p_inputs) const {
+		return !p_inputs.reset && p_inputs.frame.history_valid && p_inputs.frame_history.valid &&
+				temporal_history_valid && last_temporal_frame + 1 == p_inputs.frame.frame_index;
 	}
 
 	bool upload_previous_models(const IndirectLightingInputs &p_inputs) {
@@ -194,6 +203,22 @@ struct LumenScreenProbeGather::Pool {
 
 LumenScreenProbeGather::~LumenScreenProbeGather() {
 	disable();
+	if (inactive_short_range_ao.is_valid()) {
+		RD::get_singleton()->free_rid(inactive_short_range_ao);
+	}
+}
+
+RID LumenScreenProbeGather::get_inactive_short_range_ao() {
+	if (inactive_short_range_ao.is_null()) {
+		RD::TextureFormat format;
+		format.format = RD::DATA_FORMAT_R32_UINT;
+		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+		RD *rd = RD::get_singleton();
+		inactive_short_range_ao = rd->texture_create(format, {});
+		ERR_FAIL_COND_V(inactive_short_range_ao.is_null(), RID());
+		rd->set_resource_name(inactive_short_range_ao, "Lumen Inactive Short Range AO");
+	}
+	return inactive_short_range_ao;
 }
 
 void LumenScreenProbeGather::disable() {
@@ -206,6 +231,8 @@ void LumenScreenProbeGather::disable() {
 	has_external_history = false;
 	diffuse_indirect = RID();
 	rough_specular_indirect = RID();
+	short_range_ao = RID();
+	short_range_ao_applied_in_integrate = false;
 	filter_ready = false;
 	ready = false;
 	updated_radiance_cache = false;
@@ -240,7 +267,8 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 		outputs.atlas_size = outputs.view_size;
 		outputs.atlas_size.y += (outputs.max_num_adaptive_probes + outputs.view_size.x - 1) / outputs.view_size.x;
 		pool = memnew(Pool);
-		if (!pool->create(outputs, p_cache, quality)) {
+		pool->inactive_srao = get_inactive_short_range_ao();
+		if (pool->inactive_srao.is_null() || !pool->create(outputs, p_cache, quality)) {
 			disable();
 			return false;
 		}
@@ -310,6 +338,8 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	history = {};
 	diffuse_indirect = RID();
 	rough_specular_indirect = RID();
+	short_range_ao = RID();
+	short_range_ao_applied_in_integrate = false;
 	filter_ready = false;
 	ready = false;
 	updated_radiance_cache = false;
@@ -358,8 +388,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	params.rc_enabled = p_radiance_cache_enabled;
 	params.probe_history_valid = use_history;
 	params.state_frame_index = p_inputs.frame.frame_index;
-	params.temporal_history_valid = continuous && p_inputs.frame_history.valid && pool->temporal_history_valid &&
-			pool->last_temporal_frame + 1 == p_inputs.frame.frame_index;
+	params.temporal_history_valid = pool->can_reproject_temporal(p_inputs);
 	params.full_res_jitter_width = settings.final_gather_quality >= 4.0f ? 0.5f : SPG_FULL_RES_JITTER_WIDTH;
 	params.spatial_filter_max_angle = Math::deg_to_rad(SPG_SPATIAL_FILTER_MAX_ANGLE_DEG);
 	for (int axis = 0; axis < 2; ++axis) {
@@ -509,7 +538,7 @@ bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, cons
 	return true;
 }
 
-bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache) {
+bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao, bool p_apply_during_integration) {
 	ERR_FAIL_COND_V(!filter_ready || has_indirect_lighting(), false);
 	const YutrelScopedLabel label("Lumen Screen Probe Integration and Temporal Reprojection");
 	if (!p_cache.prepare_lighting_shader(shaders[INTEGRATE], "spg_integrate", true) ||
@@ -522,10 +551,20 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	const RD::Uniform z = texture(9, targets.scene_depth), a = texture(10, targets.gbuffer_a), b = texture(11, targets.gbuffer_b);
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const Size2i groups = divide_up(o.viewport_size, 8);
+	const bool use_srao = p_raw_short_range_ao.is_valid();
+	const RID raw_srao = use_srao ? p_raw_short_range_ao : pool->inactive_srao;
+	ScreenProbeUniformsGPU params = {};
+	params.srao_enabled = use_srao;
+	params.srao_history_valid = use_srao && pool->can_reproject_temporal(p_inputs) && pool->srao_history_valid && pool->last_srao_frame + 1 == p_inputs.frame.frame_index;
+	params.srao_apply_during_integration = use_srao && p_apply_during_integration;
+	params.srao_neighborhood_clamp_scale = SRAO_NEIGHBORHOOD_CLAMP_SCALE;
+	constexpr uint32_t srao_offset = offsetof(ScreenProbeUniformsGPU, srao_enabled);
+	ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(o.uniform_buffer, srao_offset, sizeof(params) - srao_offset, &params.srao_enabled) != OK, false);
 	if (!dispatch(INTEGRATE, { sp, frame, texture(2, o.screen_probe_scene_depth), texture(3, o.screen_probe_world_position), buffer(7, o.adaptive_probe_data), z, a, b,
 								 texture(13, pool->sh_ambient), texture(14, pool->sh_directional), texture(15, targets.gbuffer_c), texture(16, pool->probe_moving),
 								 texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices), texture(19, pool->radiance_with_border),
-								 sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving) }, groups)) {
+								 sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving),
+								 texture(24, raw_srao) }, groups)) {
 		return false;
 	}
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
@@ -533,11 +572,18 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	if (!dispatch(TEMPORAL, { sp, frame, z, a, b, texture(12, targets.velocity), texture(13, pool->raw_diffuse),
 								texture(14, pool->raw_rough_specular), texture(15, pool->light_is_moving), texture(16, prev_z),
 								texture(17, pool->diffuse_history[src]), texture(18, pool->rough_specular_history[src]), texture(19, pool->num_frames_history[src]),
-								image(20, pool->diffuse_history[dst]), image(21, pool->rough_specular_history[dst]), image(22, pool->num_frames_history[dst]) }, groups)) {
+								image(20, pool->diffuse_history[dst]), image(21, pool->rough_specular_history[dst]), image(22, pool->num_frames_history[dst]),
+								texture(23, raw_srao), texture(24, pool->short_range_ao_history[src]), image(25, pool->short_range_ao_history[dst]) }, groups)) {
 		return false;
 	}
 	diffuse_indirect = pool->diffuse_history[dst];
 	rough_specular_indirect = pool->rough_specular_history[dst];
+	pool->srao_history_valid = use_srao;
+	if (use_srao) {
+		short_range_ao = pool->short_range_ao_history[dst];
+		short_range_ao_applied_in_integrate = p_apply_during_integration;
+		pool->last_srao_frame = p_inputs.frame.frame_index;
+	}
 	memcpy(pool->prev_camera_forward, p_inputs.frame.camera_forward, sizeof(pool->prev_camera_forward));
 	pool->last_temporal_frame = p_inputs.frame.frame_index;
 	pool->temporal_history_valid = true;

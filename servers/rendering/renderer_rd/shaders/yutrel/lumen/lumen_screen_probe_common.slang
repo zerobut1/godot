@@ -3,7 +3,6 @@
 import common;
 import gbuffer;
 import lumen_common;
-import lumen_lighting_common;
 
 #ifndef LIGHTING_FORMAT
 #define LIGHTING_FORMAT "r11g11b10f"
@@ -35,6 +34,8 @@ struct LumenScreenProbeUniforms
 	float max_frames_accumulated, inv_fraction_moving;
 	float3 prev_camera_forward;
 	float max_fast_update_amount;
+	uint srao_enabled, srao_history_valid, srao_apply_during_integration;
+	float srao_neighborhood_clamp_scale;
 };
 
 [[vk::binding(0)]] ConstantBuffer<LumenScreenProbeUniforms> sp;
