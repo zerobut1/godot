@@ -243,7 +243,10 @@ ProbeSample calculate_uniform_upsample_interpolation_weights(float2 pixel, float
 {
 	uint2 local = uint2(clamp(pixel - get_screen_tile_jitter(sp.frame_index_mod8) + noise_offset, 0.0, float2(sp.viewport_size - 1u)));
 	uint2 base = first_corner(local);
-	float2 f = (local - base * sp.downsample_factor + 1u) / float(sp.downsample_factor + 2u);
+	// Clamp tile offset to [0, downsample_factor] so bottom/right border pixels (where base is capped at
+	// view_size - 2) stay within UE's [1/(D+2), (D+1)/(D+2)] bilinear range instead of extrapolating negative
+	// corner weights that cancel out and blow up during normalization.
+	float2 f = (float2(min(local - base * sp.downsample_factor, sp.downsample_factor)) + 1.0) / float(sp.downsample_factor + 2u);
 	ProbeSample result;
 	float4 bilinear = float4(1-f.x, f.x, 1-f.x, f.x) * float4(1-f.y, 1-f.y, f.y, f.y);
 	[unroll] for (uint i = 0; i < 4; ++i)
@@ -254,7 +257,8 @@ ProbeSample calculate_uniform_upsample_interpolation_weights(float2 pixel, float
 		float depth = get_screen_probe_depth(coord, probe_depth);
 		if (depth > 0)
 		{
-			float2 uv = (coord * sp.downsample_factor + get_screen_tile_jitter(sp.frame_index_mod8) + 0.5) / sp.viewport_size;
+			uint2 probe_px = min(coord * sp.downsample_factor + get_screen_tile_jitter(sp.frame_index_mod8), sp.viewport_size - 1u);
+			float2 uv = (float2(probe_px) + 0.5) / float2(sp.viewport_size);
 			w = plane_weights(world_from_view_depth(uv, depth), m, foliage) * bilinear[i];
 		}
 		result.weights[i] = w.x;

@@ -56,7 +56,7 @@ float3 importance_sample_visible_ggx(float2 e, float2 alpha, float3 v)
 }
 
 float lighting_luminance(float3 c) { return dot(c, float3(0.2126390059, 0.7151686788, 0.0721923154)); }
-float3 tonemap_lighting(float3 c) { return c / (1.0 + lighting_luminance(c)); }
+float3 tonemap_lighting(float3 c) { c = max(c, 0.0); return c / (1.0 + lighting_luminance(c)); }
 float3 inverse_tonemap_lighting(float3 c) { return c / max(1.0 - lighting_luminance(c), 1e-4); }
 
 float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, ProbeSample probes, float ao, float3 bent_normal)
