@@ -73,6 +73,7 @@ class LumenSceneLighting {
 	LumenLightingBuffer masks, trace_count, traces, trace_args;
 	YutrelStorageBuffer packed_lights, influence_spheres;
 	RID black_indirect;
+	RID priority_uniform_buffer;
 
 	bool prepare_buffers(uint32_t p_tiles, uint32_t p_lights, uint32_t p_shadowed);
 	bool prepare_shaders(const LumenSurfaceCache &p_cache);

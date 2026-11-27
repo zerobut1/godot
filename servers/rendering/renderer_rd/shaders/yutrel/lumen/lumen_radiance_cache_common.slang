@@ -21,9 +21,9 @@ struct LumenRadianceCacheUniforms
 	uint num_frames_to_keep, num_probes_to_trace_budget, max_probes_to_trace;
 	float max_trace_distance;
 	float spatial_filter_max_angle, sky_light_leaking;
-	uint frame_index_mod8, padding0;
+	uint frame_index_mod8, temp_atlas_modulo_mask;
 	float3 sky_params; // intensity, sin(rotation), cos(rotation)
-	float padding1;
+	uint temp_atlas_divide_shift;
 	float3 quantization_error;
 	float padding2;
 };
@@ -151,7 +151,7 @@ RadianceCacheCoverage get_radiance_cache_coverage(float3 world_pos, float dither
 }
 
 uint2 probe_atlas_coord(uint index) { return uint2(index & 127, index >> 7); }
-uint2 temp_probe_coord(uint index) { return uint2(index & 31, index >> 5); }
+uint2 temp_probe_coord(uint index) { return uint2(index & rc.temp_atlas_modulo_mask, index >> rc.temp_atlas_divide_shift); }
 
 uint2 depth_texel(float2 uv)
 {

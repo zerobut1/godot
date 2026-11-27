@@ -111,7 +111,7 @@ bool check_live_mesh_cache(const IndirectLightingInputs &p_inputs, String &r_rep
 			r_report = "Live mesh cache build or reuse failed for RID " + itos(mesh.get_id());
 			return false;
 		}
-		// The snapshot includes instance overrides. Cards use the mesh's own materials.
+		// This mesh-only query exercises the base materials, including meshes with no eligible surfaces.
 		if (data->cards.is_empty()) {
 			++empty_meshes;
 		}

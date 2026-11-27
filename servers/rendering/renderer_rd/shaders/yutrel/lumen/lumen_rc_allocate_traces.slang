@@ -34,7 +34,7 @@ void AllocateProbeTracesCS(uint3 id : SV_DispatchThreadID)
 	{
 		uint previous;
 		InterlockedAdd(min_new_probe_cost[0], cost - 1, previous);
-		downsample = previous + cost - 1 > rc.num_probes_to_trace_budget * 4;
+		downsample = previous + cost - 1 > probe_trace_cost_budget();
 	}
 	InterlockedAdd(probes_trace_cost[0], cost);
 	uint trace_index;

@@ -101,6 +101,21 @@ struct CardPageRenderData {
 };
 
 class LumenScene {
+public:
+	struct ActiveView {
+		uint64_t view_id = 0;
+		RID scenario;
+		Vector3 origin;
+		float max_trace_distance = 0.0f;
+		bool ortho = false;
+		uint64_t last_seen_frame = 0;
+		float frustum_planes[5][4] = {};
+
+		ActiveView() = default;
+		explicit ActiveView(const YutrelFrameData &p_frame);
+	};
+
+private:
 	struct SurfaceCacheRequest {
 		uint32_t card;
 		int level;
@@ -108,6 +123,7 @@ class LumenScene {
 		uint32_t distance_bin;
 	};
 	struct SharingEntry {
+		uint64_t cards_variant_id;
 		uint32_t card;
 		int level;
 		bool flipped;
@@ -157,17 +173,9 @@ class LumenScene {
 		RID mesh;
 		uint64_t mesh_version = 0;
 		uint64_t cards_version = 0;
+		uint64_t cards_variant_id = 0;
 		uint64_t material_hash = 0;
 		uint64_t transform_hash = 0;
-	};
-
-	struct ActiveView {
-		uint64_t view_id = 0;
-		RID scenario;
-		Vector3 origin;
-		float max_trace_distance = 0.0f;
-		bool ortho = false;
-		uint64_t last_seen_frame = 0;
 	};
 
 	LocalVector<MeshCards> meshes;
@@ -211,7 +219,7 @@ class LumenScene {
 	bool evict_oldest_allocation(uint32_t p_age);
 	void update_surface_cache_feedback(Requests &r_requests);
 	void process_requests(Requests &r_requests);
-	const SharingEntry *find_matching_card_for_copy(LumenCardSharingId p_id, int p_level) const;
+	const SharingEntry *find_matching_card_for_copy(const LumenCard &p_card, int p_level) const;
 	void remove_card_sharing(LumenCard &r_card);
 	void flush_pending_card_sharing();
 	void update_sharing_readiness(uint32_t p_card);
@@ -243,6 +251,8 @@ public:
 	LumenScene();
 	~LumenScene();
 	bool register_view(uint64_t p_view_id, RID p_scenario, const IndirectLightingInputs &p_inputs, uint64_t p_frame);
+	// Registration order, with the current viewport at the back.
+	const LocalVector<ActiveView> &get_active_views() const { return active_views; }
 	void unregister_view(uint64_t p_view_id);
 	void update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache, uint64_t p_view_id = 0);
 	bool upload();

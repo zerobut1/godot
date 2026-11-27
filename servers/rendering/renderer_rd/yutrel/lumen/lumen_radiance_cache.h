@@ -17,8 +17,9 @@ struct alignas(16) LumenRadianceCacheUniformsGPU {
 	uint32_t num_frames_to_keep, num_probes_to_trace_budget, max_probes_to_trace;
 	float max_trace_distance;
 	float spatial_filter_max_angle, sky_light_leaking;
-	uint32_t frame_index_mod8, padding0;
-	float sky_params[3], padding1;
+	uint32_t frame_index_mod8, temp_atlas_modulo_mask;
+	float sky_params[3];
+	uint32_t temp_atlas_divide_shift;
 	float quantization_error[3], padding2;
 };
 static_assert(alignof(LumenRadianceCacheUniformsGPU) == 16);
@@ -29,7 +30,9 @@ static_assert(offsetof(LumenRadianceCacheUniformsGPU, camera_position) == 144);
 static_assert(offsetof(LumenRadianceCacheUniformsGPU, inv_clipmap_fade_size) == 160);
 static_assert(offsetof(LumenRadianceCacheUniformsGPU, num_frames_to_keep) == 176);
 static_assert(offsetof(LumenRadianceCacheUniformsGPU, spatial_filter_max_angle) == 192);
+static_assert(offsetof(LumenRadianceCacheUniformsGPU, temp_atlas_modulo_mask) == 204);
 static_assert(offsetof(LumenRadianceCacheUniformsGPU, sky_params) == 208);
+static_assert(offsetof(LumenRadianceCacheUniformsGPU, temp_atlas_divide_shift) == 220);
 static_assert(offsetof(LumenRadianceCacheUniformsGPU, quantization_error) == 224);
 
 class LumenRadianceCache {

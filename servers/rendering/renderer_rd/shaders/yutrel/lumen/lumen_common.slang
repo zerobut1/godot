@@ -68,6 +68,7 @@ public static const float CARD_CAPTURE_REFRESH_FRACTION = 0.125f;
 public static const uint UNUSED_PAGE_RETENTION_FRAMES = 256;
 
 // Direct lighting and radiosity
+public static const uint MAX_LIGHTING_PRIORITY_VIEWS = 8;
 public static const uint MAX_LIGHTS_PER_CARD_TILE = 8;
 public static const uint DIRECT_LIGHTING_UPDATE_FACTOR = 32;
 public static const uint RADIOSITY_UPDATE_FACTOR = 64;

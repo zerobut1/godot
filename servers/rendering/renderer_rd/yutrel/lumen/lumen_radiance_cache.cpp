@@ -19,11 +19,9 @@ using namespace LumenConstants;
 namespace {
 
 constexpr uint32_t MAX_NUM_PROBES = RC_ATLAS_PROBES_X * RC_ATLAS_PROBES_Y;
-constexpr uint32_t MAX_PROBES_TO_TRACE = 1024;
-constexpr uint32_t TEMP_PROBES_PER_SIDE = 32;
 constexpr uint32_t GRID_GROUPS = RC_CLIPMAP_GRID_RES / 4;
 constexpr uint32_t GRID_GROUPS_X = GRID_GROUPS * RC_NUM_CLIPMAPS;
-static_assert(TEMP_PROBES_PER_SIDE * TEMP_PROBES_PER_SIDE == MAX_PROBES_TO_TRACE);
+static_assert(RC_ATLAS_PROBES_X == RC_ATLAS_PROBES_Y);
 static_assert(RC_CLIPMAP_GRID_RES % 4 == 0 && RC_PROBE_RESOLUTION == 32 && RC_ATLAS_PROBES_X == 128);
 
 RD::Uniform buffer(uint32_t p_binding, const LumenLightingBuffer &p_buffer) {
@@ -65,6 +63,7 @@ struct LumenRadianceCache::Pool {
 	bool packed = false;
 	uint32_t current = 0;
 	uint32_t frame_number = 0;
+	uint32_t temp_probes_per_side = 0;
 	double previous_corner[RC_NUM_CLIPMAPS][3] = {};
 	RID indirection[2], radiance_probe_atlas, final_radiance_atlas, depth_probe_atlas, temp_radiance_atlas;
 	RID uniforms, visualize_depth;
@@ -86,12 +85,10 @@ struct LumenRadianceCache::Pool {
 		}
 		constexpr uint32_t size = RC_ATLAS_PROBES_X * RC_PROBE_RESOLUTION;
 		constexpr uint32_t final_size = RC_ATLAS_PROBES_X * RC_FINAL_PROBE_RESOLUTION;
-		constexpr uint32_t temp_size = TEMP_PROBES_PER_SIDE * RC_PROBE_RESOLUTION;
 		radiance_probe_atlas = create_texture(lighting, size, size, 1, clearable, "Lumen RC Radiance");
 		final_radiance_atlas = create_texture(lighting, final_size, final_size, 1, clearable, "Lumen RC Final Radiance");
 		depth_probe_atlas = create_texture(RD::DATA_FORMAT_R16_UINT, size, size, 1, clearable, "Lumen RC Depth");
-		temp_radiance_atlas = create_texture(lighting, temp_size, temp_size, 1, rw, "Lumen RC Filtered Radiance");
-		ERR_FAIL_COND_V(radiance_probe_atlas.is_null() || final_radiance_atlas.is_null() || depth_probe_atlas.is_null() || temp_radiance_atlas.is_null(), false);
+		ERR_FAIL_COND_V(radiance_probe_atlas.is_null() || final_radiance_atlas.is_null() || depth_probe_atlas.is_null(), false);
 
 		RD *rd = RD::get_singleton();
 		uniforms = rd->uniform_buffer_create(sizeof(LumenRadianceCacheUniformsGPU));
@@ -101,8 +98,8 @@ struct LumenRadianceCache::Pool {
 		return probe_allocator.ensure(4) && free_list_allocator.ensure(4) && free_list.ensure(4 * MAX_NUM_PROBES) &&
 				last_used.ensure(4 * MAX_NUM_PROBES) && last_traced.ensure(4 * MAX_NUM_PROBES) && world_offset.ensure(16 * MAX_NUM_PROBES) &&
 				priority_histogram.ensure(16 * 4) && max_bucket.ensure(4) && max_traces_from_bucket.ensure(4) && probes_trace_cost.ensure(2 * 4) &&
-				min_new_probe_cost.ensure(4) && trace_allocator.ensure(4) && trace_data.ensure(16 * MAX_PROBES_TO_TRACE) &&
-				tile_allocator.ensure(4) && tile_data.ensure(8 * MAX_PROBES_TO_TRACE * 16) && generate_tiles_args.ensure(stride, true) &&
+				min_new_probe_cost.ensure(4) && trace_allocator.ensure(4) && tile_allocator.ensure(4) &&
+				generate_tiles_args.ensure(stride, true) &&
 				trace_tiles_args.ensure(stride, true) && filter_probes_args.ensure(stride, true) && fixup_borders_args.ensure(stride, true);
 	}
 
@@ -224,8 +221,31 @@ bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, cons
 	data.num_frames_to_keep = RC_UNUSED_PROBE_FRAMES;
 	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
 	const float speed = CLAMP(settings.scene_lighting_update_speed, 0.5f, 4.0f);
-	data.num_probes_to_trace_budget = CLAMP(uint32_t(Math::round(float(RC_TRACE_BUDGET_EPIC) * speed)), 1u, MAX_PROBES_TO_TRACE);
-	data.max_probes_to_trace = MAX_PROBES_TO_TRACE;
+	const uint32_t steady_budget = CLAMP(uint32_t(Math::round(float(RC_TRACE_BUDGET_EPIC) * speed)), 1u, MAX_NUM_PROBES);
+	uint32_t temp_side = RC_ATLAS_PROBES_X;
+	if (reuse_history) {
+		const uint32_t max_temp_probes = MAX(MAX_NUM_PROBES / 16u, 4u * steady_budget);
+		temp_side = CLAMP(Math::next_power_of_2(uint32_t(Math::ceil(Math::sqrt(double(max_temp_probes))))), 1u, RC_ATLAS_PROBES_X);
+	}
+	RD *rd = RD::get_singleton();
+	if (p.temp_radiance_atlas.is_null() || p.temp_probes_per_side != temp_side) {
+		if (p.temp_radiance_atlas.is_valid()) {
+			rd->free_rid(p.temp_radiance_atlas);
+		}
+		const RD::DataFormat format = rd->texture_get_format(p.radiance_probe_atlas).format;
+		const uint32_t size = temp_side * RC_PROBE_RESOLUTION;
+		p.temp_radiance_atlas = create_texture(format, size, size, 1, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT, "Lumen RC Filtered Radiance");
+		ERR_FAIL_COND_V(p.temp_radiance_atlas.is_null(), false);
+		p.temp_probes_per_side = temp_side;
+	}
+	const uint32_t max_probes_to_trace = temp_side * temp_side;
+	if (!p.trace_data.ensure(16 * max_probes_to_trace) || !p.tile_data.ensure(8 * max_probes_to_trace * 16)) {
+		return false;
+	}
+	data.num_probes_to_trace_budget = reuse_history ? MIN(steady_budget, max_probes_to_trace) : (UINT32_MAX / 4u);
+	data.max_probes_to_trace = max_probes_to_trace;
+	data.temp_atlas_modulo_mask = temp_side - 1u;
+	data.temp_atlas_divide_shift = uint32_t(Math::get_shift_from_power_of_2(temp_side));
 	data.max_trace_distance = settings.max_trace_distance;
 	data.spatial_filter_max_angle = 0.2f;
 	// Match UE 5.8.4 (SkylightLeaking = CalculateIrradiance): Screen Probe Gather applies
@@ -235,7 +255,6 @@ bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, cons
 	memcpy(data.sky_params, &p_inputs.sky_params, sizeof(data.sky_params));
 	data.quantization_error[0] = data.quantization_error[1] = p.packed ? 1.0f / 64 : 1.0f / 1024;
 	data.quantization_error[2] = p.packed ? 1.0f / 32 : 1.0f / 1024;
-	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(rd->buffer_update(p.uniforms, 0, sizeof(data), &data) != OK, false);
 
 	if (!reuse_history) {

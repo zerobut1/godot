@@ -63,41 +63,51 @@ struct InfluenceSphere {
 };
 static_assert(sizeof(InfluenceSphere) == 16);
 
-struct PriorityParams {
+struct alignas(16) PriorityViewGPU {
 	float planes[5][4];
-	float camera[3];
-	uint32_t feedback_capacity;
-	uint32_t page_count, frame;
-	uint32_t max_tiles[2];
-	uint32_t indirect_history_valid, padding[3];
+	float camera[4];
 };
-static_assert(sizeof(PriorityParams) == 128);
-static_assert(offsetof(PriorityParams, max_tiles) == 104);
+static_assert(alignof(PriorityViewGPU) == 16);
+static_assert(sizeof(PriorityViewGPU) == 96);
+static_assert(offsetof(PriorityViewGPU, planes) == 0);
+static_assert(offsetof(PriorityViewGPU, camera) == 80);
 
-PriorityParams make_priority_params(const YutrelFrameData &p_frame, uint32_t p_page_count, uint32_t p_frame_index, uint32_t p_feedback_capacity,
+struct alignas(16) PriorityUniformsGPU {
+	PriorityViewGPU views[LumenConstants::MAX_LIGHTING_PRIORITY_VIEWS];
+	uint32_t view_count, feedback_capacity, page_count, frame;
+	uint32_t max_tiles[2], indirect_history_valid, padding;
+};
+static_assert(alignof(PriorityUniformsGPU) == 16);
+static_assert(sizeof(PriorityUniformsGPU) == 800);
+static_assert(offsetof(PriorityUniformsGPU, views) == 0);
+static_assert(offsetof(PriorityUniformsGPU, view_count) == 768);
+static_assert(offsetof(PriorityUniformsGPU, feedback_capacity) == 772);
+static_assert(offsetof(PriorityUniformsGPU, page_count) == 776);
+static_assert(offsetof(PriorityUniformsGPU, frame) == 780);
+static_assert(offsetof(PriorityUniformsGPU, max_tiles) == 784);
+static_assert(offsetof(PriorityUniformsGPU, indirect_history_valid) == 792);
+static_assert(offsetof(PriorityUniformsGPU, padding) == 796);
+
+PriorityUniformsGPU make_priority_params(const LumenScene &p_scene, const YutrelFrameData &p_frame, uint32_t p_feedback_capacity,
 		uint32_t p_direct_tiles, uint32_t p_indirect_tiles, bool p_indirect_history_valid) {
-	PriorityParams params = {};
-	const auto &m = p_frame.unjittered_view_projection;
-	for (int col = 0; col < 4; ++col) {
-		// Outward normals: inside requires z <= w (reverse-Z near), -w <= x,y <= w.
-		params.planes[0][col] = m[2][col] - m[3][col];
-		params.planes[1][col] = -m[0][col] - m[3][col];
-		params.planes[2][col] = m[0][col] - m[3][col];
-		params.planes[3][col] = m[1][col] - m[3][col];
-		params.planes[4][col] = -m[1][col] - m[3][col];
-	}
-	for (auto &plane : params.planes) {
-		const float length = Vector3(plane[0], plane[1], plane[2]).length();
-		if (length > 0) {
-			for (float &v : plane) {
-				v /= length;
-			}
+	PriorityUniformsGPU params = {};
+	auto add_view = [&](const LumenScene::ActiveView &p_view) {
+		PriorityViewGPU &view = params.views[params.view_count++];
+		memcpy(view.planes, p_view.frustum_planes, sizeof(view.planes));
+		for (int axis = 0; axis < 3; ++axis) {
+			view.camera[axis] = p_view.origin[axis];
 		}
+	};
+	const LocalVector<LumenScene::ActiveView> &views = p_scene.get_active_views();
+	for (uint32_t i = views.size(); i > 0 && params.view_count < LumenConstants::MAX_LIGHTING_PRIORITY_VIEWS; --i) {
+		add_view(views[i - 1]);
 	}
-	memcpy(params.camera, p_frame.camera_position, sizeof(params.camera));
+	if (views.is_empty()) {
+		add_view(LumenScene::ActiveView(p_frame));
+	}
 	params.feedback_capacity = p_feedback_capacity;
-	params.page_count = p_page_count;
-	params.frame = p_frame_index;
+	params.page_count = p_scene.page_count();
+	params.frame = p_scene.get_update_frame_index();
 	params.max_tiles[0] = p_direct_tiles;
 	params.max_tiles[1] = p_indirect_tiles;
 	params.indirect_history_valid = p_indirect_history_valid;
@@ -298,13 +308,22 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	// The feedback stream is optional and may still have last frame's smaller capacity.
 	const RID last_used = feedback.get_last_used(true).is_valid() ? feedback.get_last_used(true) : card_count.rid;
 
+	if (priority_uniform_buffer.is_null()) {
+		priority_uniform_buffer = rd->uniform_buffer_create(sizeof(PriorityUniformsGPU));
+		ERR_FAIL_COND_V(priority_uniform_buffer.is_null(), false);
+	}
+	const PriorityUniformsGPU priority = make_priority_params(p_scene, p_inputs.frame, feedback.get_page_capacity(),
+			direct.max_update_tiles, p_radiosity_enabled ? indirect.max_update_tiles : 0, p_indirect_history_valid);
+	ERR_FAIL_COND_V(rd->buffer_update(priority_uniform_buffer, 0, sizeof(priority), &priority) != OK, false);
+
 	bind(CLEAR_CONTEXT, { buffer(0, direct.page_count.rid), buffer(1, indirect.page_count.rid), buffer(2, histogram.rid),
 			buffer(3, max_bucket.rid), buffer(4, tile_allocators.rid) });
-	bind(BUILD_HISTOGRAM, { buffer(0, page_buffer), buffer(1, cards), buffer(2, state), buffer(3, last_used), buffer(4, histogram.rid) });
+	bind(BUILD_HISTOGRAM, { buffer(0, page_buffer), buffer(1, cards), buffer(2, state), buffer(3, last_used), buffer(4, histogram.rid),
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, priority_uniform_buffer) });
 	bind(SELECT_BUCKET, { buffer(0, histogram.rid), buffer(1, max_bucket.rid) });
 	bind(BUILD_PAGE_LIST, { buffer(0, page_buffer), buffer(1, cards), buffer(2, state), buffer(3, last_used),
 			buffer(4, max_bucket.rid), buffer(5, tile_allocators.rid), buffer(6, direct.page_count.rid), buffer(7, indirect.page_count.rid),
-			buffer(8, direct.page_indices.rid), buffer(9, indirect.page_indices.rid) });
+			buffer(8, direct.page_indices.rid), buffer(9, indirect.page_indices.rid), RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 10, priority_uniform_buffer) });
 	bind(PAGE_ARGS, { buffer(0, direct.page_count.rid), buffer(1, indirect.page_count.rid),
 			buffer(2, direct.dispatch_args.rid), buffer(3, indirect.dispatch_args.rid) });
 	bind(SPLICE_TILES, { buffer(0, direct.page_count.rid), buffer(1, direct.page_indices.rid), buffer(2, page_buffer),
@@ -362,13 +381,11 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 		}
 		rd->compute_list_end();
 	};
-	const PriorityParams priority = make_priority_params(p_inputs.frame, pages, p_scene.get_update_frame_index(), feedback.get_page_capacity(),
-			direct.max_update_tiles, p_radiosity_enabled ? indirect.max_update_tiles : 0, p_indirect_history_valid);
 	const uint32_t page_groups = MAX(1u, (pages + 63) / 64);
 	dispatch(CLEAR_CONTEXT, 1);
-	dispatch(BUILD_HISTOGRAM, page_groups, &priority, sizeof(priority));
+	dispatch(BUILD_HISTOGRAM, page_groups);
 	dispatch(SELECT_BUCKET, 2, priority.max_tiles, sizeof(priority.max_tiles));
-	dispatch(BUILD_PAGE_LIST, page_groups, &priority, sizeof(priority));
+	dispatch(BUILD_PAGE_LIST, page_groups);
 	dispatch(PAGE_ARGS, 1);
 	dispatch(SPLICE_TILES, { direct.dispatch_args, 1 });
 	dispatch(CARD_TILE_ARGS, 1);
@@ -408,6 +425,9 @@ bool LumenSceneLighting::combine_lighting(RID p_card_count, RID p_card_tiles, RI
 }
 
 LumenSceneLighting::~LumenSceneLighting() {
+	if (priority_uniform_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(priority_uniform_buffer);
+	}
 	if (black_indirect.is_valid()) {
 		RD::get_singleton()->free_rid(black_indirect);
 	}

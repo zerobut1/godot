@@ -8,6 +8,11 @@ uint priority_bucket(uint last_traced, uint last_used, uint clipmap)
 	return uint(15.0 - clamp(log2(frames / (clipmap + 1.0)), 0.0, 14.0));
 }
 
+uint probe_trace_cost_budget()
+{
+	return min(rc.num_probes_to_trace_budget, 0x3fffffffu) * 4u;
+}
+
 uint probe_trace_cost(float3 translated_center)
 {
 	float distance_sq = dot(translated_center, translated_center);

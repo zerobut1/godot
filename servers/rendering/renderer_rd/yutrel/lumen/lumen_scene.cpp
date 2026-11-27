@@ -333,11 +333,13 @@ bool LumenScene::evict_oldest_allocation(uint32_t p_age) {
 	return true;
 }
 
-const LumenScene::SharingEntry *LumenScene::find_matching_card_for_copy(LumenCardSharingId p_id, int p_level) const {
-	const auto *entries = card_sharing_map.getptr(p_id);
+const LumenScene::SharingEntry *LumenScene::find_matching_card_for_copy(const LumenCard &p_card, int p_level) const {
+	const auto *entries = card_sharing_map.getptr(p_card.sharing_id);
 	if (entries) {
+		// The sharing ID contains a 32-bit hash. Check the donor's full layout identity.
+		const uint64_t variant_id = meshes[p_card.instance_slot].cards_variant_id;
 		for (const SharingEntry &entry : *entries) {
-			if (entry.ready && entry.level >= p_level) {
+			if (entry.ready && entry.level >= p_level && entry.cards_variant_id == variant_id) {
 				return &entry;
 			}
 		}
@@ -364,7 +366,7 @@ void LumenScene::flush_pending_card_sharing() {
 	for (uint32_t index : pending_add_sharing) {
 		const LumenCard &card = cards[index];
 		if (card.min_allocated_res_level != INT32_MAX && card.sharing_id != UINT64_MAX) {
-			adds.push_back({ card.sharing_id, { index, card.min_allocated_res_level, card.axis_x_flipped } });
+			adds.push_back({ card.sharing_id, { meshes[card.instance_slot].cards_variant_id, index, card.min_allocated_res_level, card.axis_x_flipped } });
 		}
 	}
 	adds.sort();
@@ -444,30 +446,31 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 		return;
 	}
 	const bool mirrored = transform.basis.determinant() < 0;
-	bool rebuild = mesh.generation != p_instance.generation || mesh.mesh != p_instance.mesh_rid ||
-			mesh.mesh_version != p_instance.mesh_version ||
-			mesh.cards_version != p_cache.get_version(p_instance.mesh_rid) ||
-			mesh.mirrored != mirrored || !mesh.scale.is_equal_approx(scale);
 	const LumenMeshCardsBuildData *build = nullptr;
+	uint64_t cards_version, cards_variant_id;
+	const auto status = p_cache.request_or_get(p_instance.mesh_rid, p_bridge, &p_rt_scene, build, {}, true, p_instance.geometry, &cards_version, &cards_variant_id);
+	if (status != LumenMeshCardsCache::QueryStatus::READY || !build) {
+		release_instance(p_slot);
+		if (status == LumenMeshCardsCache::QueryStatus::PENDING) {
+			pending_card_slots.insert(p_slot);
+		}
+		return;
+	}
+	bool rebuild = mesh.generation != p_instance.generation || mesh.mesh != p_instance.mesh_rid ||
+			mesh.mesh_version != p_instance.mesh_version || mesh.cards_version != cards_version || mesh.cards_variant_id != cards_variant_id ||
+			mesh.mirrored != mirrored || !mesh.scale.is_equal_approx(scale);
 	bool emissive = mesh.emissive;
 	if (rebuild || mesh.material_hash != p_instance.material_hash) {
 		emissive = is_emissive(p_instance, p_bridge);
-		const auto status = p_cache.request_or_get(p_instance.mesh_rid, p_bridge, &p_rt_scene, build);
-		if (status != LumenMeshCardsCache::QueryStatus::READY || !build) {
-			release_instance(p_slot);
-			if (status == LumenMeshCardsCache::QueryStatus::PENDING) {
-				pending_card_slots.insert(p_slot);
-			}
-			return;
-		}
-		rebuild |= mesh.cards_version != p_cache.get_version(p_instance.mesh_rid) || mesh.emissive != emissive;
+		rebuild |= mesh.emissive != emissive;
 	}
 	if (rebuild) {
 		release_instance(p_slot);
 		mesh.generation = p_instance.generation;
 		mesh.mesh = p_instance.mesh_rid;
 		mesh.mesh_version = p_instance.mesh_version;
-		mesh.cards_version = p_cache.get_version(p_instance.mesh_rid);
+		mesh.cards_version = cards_version;
+		mesh.cards_variant_id = cards_variant_id;
 		mesh.material_hash = p_instance.material_hash;
 		mesh.scale = scale;
 		mesh.mirrored = mirrored;
@@ -531,6 +534,7 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 	uint32_t custom_id = hash_murmur3_one_64(mesh.mesh.get_id());
 	custom_id = hash_murmur3_one_64(mesh.mesh_version, custom_id);
 	custom_id = hash_murmur3_one_64(mesh.cards_version, custom_id);
+	custom_id = hash_murmur3_one_64(mesh.cards_variant_id, custom_id);
 	custom_id = hash_murmur3_one_64(mesh.material_hash, custom_id);
 	for (int axis = 0; axis < 3; ++axis) {
 		custom_id = hash_murmur3_one_32(uint32_t(Math::round(mesh.scale[axis] * 1024.0f)), custom_id);
@@ -657,7 +661,7 @@ void LumenScene::process_requests(Requests &r_requests) {
 			for (uint32_t i = 0; i < old.page_count; ++i) {
 				invalidate_copy |= pages_to_recapture_heap.is_present(old.page_table_offset + i);
 			}
-		} else if (const auto *donor = find_matching_card_for_copy(card.sharing_id, level)) {
+		} else if (const auto *donor = find_matching_card_for_copy(card, level)) {
 			copy = int(donor->card);
 			flip = donor->flipped != card.axis_x_flipped;
 		}
@@ -756,34 +760,52 @@ void LumenScene::process_requests(Requests &r_requests) {
 	dirty_cards.clear();
 }
 
+LumenScene::ActiveView::ActiveView(const YutrelFrameData &p_frame) :
+		origin(p_frame.camera_position[0], p_frame.camera_position[1], p_frame.camera_position[2]),
+		ortho(p_frame.camera_forward[3] != 0) {
+	const auto &m = p_frame.unjittered_view_projection;
+	for (int col = 0; col < 4; ++col) {
+		// Outward normals: inside requires z <= w (reverse-Z near), -w <= x,y <= w.
+		frustum_planes[0][col] = m[2][col] - m[3][col];
+		frustum_planes[1][col] = -m[0][col] - m[3][col];
+		frustum_planes[2][col] = m[0][col] - m[3][col];
+		frustum_planes[3][col] = m[1][col] - m[3][col];
+		frustum_planes[4][col] = -m[1][col] - m[3][col];
+	}
+	for (auto &plane : frustum_planes) {
+		const float length = Vector3(plane[0], plane[1], plane[2]).length();
+		if (length > 0) {
+			for (float &v : plane) {
+				v /= length;
+			}
+		}
+	}
+}
+
 bool LumenScene::register_view(uint64_t p_view_id, RID p_scenario, const IndirectLightingInputs &p_inputs, uint64_t p_frame) {
+	bool is_new_view = true;
 	for (uint32_t i = active_views.size(); i > 0; --i) {
 		const ActiveView &entry = active_views[i - 1];
 		if (entry.scenario != p_scenario || (p_frame > entry.last_seen_frame && p_frame - entry.last_seen_frame > 1)) {
-			active_views.remove_at_unordered(i - 1);
+			active_views.remove_at(i - 1);
+		} else if (entry.view_id == p_view_id) {
+			active_views.remove_at(i - 1);
+			is_new_view = false;
 		}
 	}
-	const float *camera = p_inputs.frame.camera_position;
-	const Vector3 origin(camera[0], camera[1], camera[2]);
-	const float max_trace_distance = p_inputs.environment.lumen.max_trace_distance;
-	const bool ortho = p_inputs.frame.camera_forward[3] != 0;
-	for (ActiveView &entry : active_views) {
-		if (entry.view_id == p_view_id) {
-			entry.origin = origin;
-			entry.max_trace_distance = max_trace_distance;
-			entry.ortho = ortho;
-			entry.last_seen_frame = p_frame;
-			return false;
-		}
-	}
-	active_views.push_back({ p_view_id, p_scenario, origin, max_trace_distance, ortho, p_frame });
-	return true;
+	ActiveView view(p_inputs.frame);
+	view.view_id = p_view_id;
+	view.scenario = p_scenario;
+	view.max_trace_distance = p_inputs.environment.lumen.max_trace_distance;
+	view.last_seen_frame = p_frame;
+	active_views.push_back(view);
+	return is_new_view;
 }
 
 void LumenScene::unregister_view(uint64_t p_view_id) {
 	for (uint32_t i = active_views.size(); i > 0; --i) {
 		if (active_views[i - 1].view_id == p_view_id) {
-			active_views.remove_at_unordered(i - 1);
+			active_views.remove_at(i - 1);
 		}
 	}
 }
@@ -882,7 +904,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 				continue;
 			}
 			const auto &instance = snapshot.instances[slot];
-			if (instance.active && (completed.has(instance.mesh_rid) || p_cache.is_ready(instance.mesh_rid))) {
+			if (instance.active && (completed.has(instance.mesh_rid) || p_cache.is_ready(instance.mesh_rid, instance.geometry, p_inputs.material_bridge))) {
 				slots.insert(slot);
 			}
 		}

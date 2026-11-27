@@ -71,6 +71,7 @@ constexpr float CARD_CAPTURE_REFRESH_FRACTION = 0.125f;
 constexpr uint32_t UNUSED_PAGE_RETENTION_FRAMES = 256;
 
 // Direct lighting and radiosity
+constexpr uint32_t MAX_LIGHTING_PRIORITY_VIEWS = 8;
 constexpr uint32_t MAX_LIGHTS_PER_CARD_TILE = 8;
 constexpr uint32_t DIRECT_LIGHTING_UPDATE_FACTOR = 32;
 constexpr uint32_t RADIOSITY_UPDATE_FACTOR = 64;

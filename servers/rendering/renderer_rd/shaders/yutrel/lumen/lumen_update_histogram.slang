@@ -5,7 +5,7 @@ import lumen_update_priority;
 [[vk::binding(2)]] StructuredBuffer<LumenPageLightingState> page_state;
 [[vk::binding(3)]] StructuredBuffer<uint> high_res_last_used;
 [[vk::binding(4)]] RWStructuredBuffer<uint> histogram;
-[[vk::push_constant]] ConstantBuffer<PriorityParams> params;
+[[vk::binding(5)]] ConstantBuffer<PriorityParams> params;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

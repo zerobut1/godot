@@ -10,7 +10,7 @@ import lumen_update_priority;
 [[vk::binding(7)]] RWStructuredBuffer<uint> indirect_count;
 [[vk::binding(8)]] RWStructuredBuffer<uint> direct_pages;
 [[vk::binding(9)]] RWStructuredBuffer<uint> indirect_pages;
-[[vk::push_constant]] ConstantBuffer<PriorityParams> params;
+[[vk::binding(10)]] ConstantBuffer<PriorityParams> params;
 
 bool allocate_page(uint c, uint bucket, uint tiles)
 {
