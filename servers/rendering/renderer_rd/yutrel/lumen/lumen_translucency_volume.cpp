@@ -239,17 +239,21 @@ bool LumenTranslucencyVolume::mark_radiance_probes(const IndirectLightingInputs 
 	return dispatch(pool->mark, { ubo(0, pool->uniform_buffer), texture(2, furthest_hzb(p_inputs)), sampler(3, pool->hzb_sampler), ubo(30, r_radiance_cache.get_uniform_buffer()), image(31, r_radiance_cache.get_current_indirection()) }, pool->froxel_groups);
 }
 
-LumenTranslucencyBindings LumenTranslucencyVolume::get_bindings(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, const LumenScene &p_scene) const {
+TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, const LumenScene &p_scene) const {
 	if (!is_ready()) {
 		return {};
 	}
 	const uint32_t last_dst = pool->temporal_slot ^ 1u;
 	using TextureStorage = RendererRD::TextureStorage;
-	return { pool->sample_uniform_buffer, pool->sh_history0[last_dst], pool->sh_history1[last_dst],
-		p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : pool->inactive_uniforms,
-		p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection,
-		p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : p_scene.get_mesh_buffer(),
-		p_radiance_cache_enabled ? p_radiance_cache.get_final_radiance_atlas() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK) };
+	return { "lumen/lumen_transparent.slang", "lumen/lumen_transparent_rt.slang", {
+			ubo(20, pool->sample_uniform_buffer),
+			texture(21, pool->sh_history0[last_dst]),
+			texture(22, pool->sh_history1[last_dst]),
+			ubo(23, p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : pool->inactive_uniforms),
+			texture(24, p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection),
+			buffer(25, p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : p_scene.get_mesh_buffer()),
+			texture(26, p_radiance_cache_enabled ? p_radiance_cache.get_final_radiance_atlas() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK)),
+	} };
 }
 
 bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,

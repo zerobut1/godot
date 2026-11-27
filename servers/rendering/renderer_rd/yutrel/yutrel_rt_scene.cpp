@@ -174,8 +174,6 @@ struct YutrelRayTracingScene::MeshEntry {
 	LocalVector<YutrelRTVertex> vertices;
 	LocalVector<uint32_t> indices;
 	AABB local_aabb;
-	uint32_t arena_vertex = 0;
-	uint32_t arena_index = 0;
 	RID vertex_buffer, index_buffer, blas;
 	YutrelRayTracingScene *owner = nullptr;
 	DependencyTracker dependency;
@@ -190,7 +188,7 @@ struct YutrelRayTracingScene::MeshEntry {
 				MeshEntry *entry = static_cast<MeshEntry *>(p_tracker->userdata);
 				entry->dirty = true;
 				if (entry->owner) {
-					entry->owner->scene_invalidated = true;
+					entry->owner->_invalidate_all_scenarios();
 				}
 			}
 		};
@@ -301,20 +299,20 @@ bool YutrelRayTracingScene::get_mesh_geometry(RID p_mesh, MeshGeometryView &r_vi
 	return true;
 }
 
-bool YutrelRayTracingScene::_update_arena(const Vector<RID> &p_meshes) {
+bool YutrelRayTracingScene::_update_arena(ScenarioState &r_state, const Vector<RID> &p_meshes) {
 	Vector<RID> active_blas;
 	for (RID rid : p_meshes) {
 		active_blas.push_back(meshes[rid]->blas);
 	}
-	if (tables_valid && arena_blas == active_blas) {
+	if (r_state.tables_valid && r_state.arena_blas == active_blas) {
 		return true;
 	}
 	LocalVector<YutrelRTVertex> merged_vertices;
 	LocalVector<uint32_t> merged_indices;
+	r_state.arena_offsets.clear();
 	for (RID rid : p_meshes) {
-		MeshEntry &mesh = *meshes[rid];
-		mesh.arena_vertex = merged_vertices.size();
-		mesh.arena_index = merged_indices.size();
+		const MeshEntry &mesh = *meshes[rid];
+		r_state.arena_offsets.insert(rid, { merged_vertices.size(), merged_indices.size() });
 		for (const YutrelRTVertex &vertex : mesh.vertices) {
 			merged_vertices.push_back(vertex);
 		}
@@ -328,11 +326,11 @@ bool YutrelRayTracingScene::_update_arena(const Vector<RID> &p_meshes) {
 	}
 	{
 		const YutrelScopedLabel upload_label("Yutrel RT Arena Upload", Color(0.45, 0.55, 0.75));
-		if (!vertices.upload(merged_vertices, "Yutrel RT Vertices") || !indices.upload(merged_indices, "Yutrel RT Indices")) {
+		if (!r_state.vertices.upload(merged_vertices, "Yutrel RT Vertices") || !r_state.indices.upload(merged_indices, "Yutrel RT Indices")) {
 			return false;
 		}
 	}
-	arena_blas = std::move(active_blas);
+	r_state.arena_blas = std::move(active_blas);
 	return true;
 }
 
@@ -344,12 +342,12 @@ struct YutrelRayTracingScene::InstanceUpdate {
 	uint32_t remaining_free = 0;
 	uint32_t slot_count = 0;
 
-	bool assign_slots(const YutrelRayTracingScene &p_scene) {
-		const auto &previous = p_scene.snapshot.instances;
+	bool assign_slots(const ScenarioState &p_state) {
+		const auto &previous = p_state.snapshot.instances;
 		if (delta.full_reset) {
 			slot_count = 0;
 			remaining_free = 0;
-			const uint32_t next_gen = p_scene.reset_generation + 1;
+			const uint32_t next_gen = p_state.reset_generation + 1;
 			for (YutrelSceneInstanceSnapshot &item : active) {
 				ERR_FAIL_COND_V_MSG(slot_count >= (1u << 24), false, "Yutrel RT exceeded the Vulkan 24-bit instance index limit.");
 				item.slot_id = slot_count++;
@@ -364,11 +362,11 @@ struct YutrelRayTracingScene::InstanceUpdate {
 			return true;
 		}
 		slot_count = previous.size();
-		remaining_free = p_scene.free_slots.size();
+		remaining_free = p_state.free_slots.size();
 		LocalVector<bool> retained;
 		retained.resize_initialized(slot_count);
 		for (YutrelSceneInstanceSnapshot &item : active) {
-			const uint32_t *slot = p_scene.geometry_to_slot.getptr(item.geometry);
+			const uint32_t *slot = p_state.geometry_to_slot.getptr(item.geometry);
 			if (slot) {
 				const YutrelSceneInstanceSnapshot &old = previous[*slot];
 				retained[*slot] = true;
@@ -386,7 +384,7 @@ struct YutrelRayTracingScene::InstanceUpdate {
 			} else {
 				// Only slots retired by earlier updates are eligible for reuse.
 				if (remaining_free > 0) {
-					item.slot_id = p_scene.free_slots[--remaining_free];
+					item.slot_id = p_state.free_slots[--remaining_free];
 					item.generation = previous[item.slot_id].generation + 1;
 				} else {
 					ERR_FAIL_COND_V_MSG(slot_count >= (1u << 24), false, "Yutrel RT exceeded the Vulkan 24-bit instance index limit.");
@@ -403,21 +401,21 @@ struct YutrelRayTracingScene::InstanceUpdate {
 		return true;
 	}
 
-	void publish(YutrelRayTracingScene &r_scene, uint64_t p_hash) {
-		YutrelSceneSnapshot &out = r_scene.snapshot;
+	void publish(ScenarioState &r_state, uint64_t p_hash) {
+		YutrelSceneSnapshot &out = r_state.snapshot;
 		if (delta.full_reset) {
-			++r_scene.reset_generation;
-			r_scene.free_slots.clear();
-			r_scene.geometry_to_slot.clear();
+			++r_state.reset_generation;
+			r_state.free_slots.clear();
+			r_state.geometry_to_slot.clear();
 			out.instances.clear();
 		} else {
-			r_scene.free_slots.resize(remaining_free);
+			r_state.free_slots.resize(remaining_free);
 			for (uint32_t slot : delta.removed_slots) {
 				YutrelSceneInstanceSnapshot &old = out.instances[slot];
-				r_scene.geometry_to_slot.erase(old.geometry);
+				r_state.geometry_to_slot.erase(old.geometry);
 				old.active = false;
 				old.geometry = nullptr;
-				r_scene.free_slots.push_back(slot);
+				r_state.free_slots.push_back(slot);
 			}
 		}
 		out.instances.resize(slot_count);
@@ -425,31 +423,57 @@ struct YutrelRayTracingScene::InstanceUpdate {
 			out.instances[item.slot_id] = item;
 		}
 		for (uint32_t slot : delta.added_slots) {
-			r_scene.geometry_to_slot.insert(out.instances[slot].geometry, slot);
+			r_state.geometry_to_slot.insert(out.instances[slot].geometry, slot);
 		}
 		delta.revision = out.delta.revision + uint64_t(delta.has_changes() || p_hash != out.scene_hash);
 		out.delta = std::move(delta);
 		out.active_instance_count = active.size();
 		out.scene_hash = p_hash;
-		out.tlas = r_scene.tlas;
+		out.tlas = r_state.tlas;
+		r_state.initialized = true;
 	}
 };
 
+const YutrelSceneSnapshot &YutrelRayTracingScene::get_snapshot() const {
+	static const YutrelSceneSnapshot empty_snapshot;
+	return active_scenario ? active_scenario->snapshot : empty_snapshot;
+}
+
+YutrelRayTracingScene::ScenarioState &YutrelRayTracingScene::_get_or_create_scenario(RID p_scenario) {
+	ScenarioState *&state = scenarios[p_scenario];
+	if (!state) {
+		state = memnew(ScenarioState);
+	}
+	return *state;
+}
+
+void YutrelRayTracingScene::_invalidate_all_scenarios() {
+	for (const KeyValue<RID, ScenarioState *> &entry : scenarios) {
+		entry.value->scene_invalidated = true;
+	}
+}
+
 void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry) {
-	scene_invalidated = true;
-	if (const uint32_t *slot = geometry_to_slot.getptr(p_geometry)) {
-		// The last TLAS still contains this slot. Retire it on update even if the allocator reuses the address.
-		snapshot.instances[*slot].geometry = nullptr;
-		geometry_to_slot.erase(p_geometry);
+	for (const KeyValue<RID, ScenarioState *> &entry : scenarios) {
+		ScenarioState &state = *entry.value;
+		if (const uint32_t *slot = state.geometry_to_slot.getptr(p_geometry)) {
+			// Retire the old slot even if the allocator reuses this geometry's address.
+			state.scene_invalidated = true;
+			state.snapshot.instances[*slot].geometry = nullptr;
+			state.geometry_to_slot.erase(p_geometry);
+		}
 	}
 }
 
 void YutrelRayTracingScene::_free_mesh(RID p_mesh) {
-	scene_invalidated = true;
 	MeshEntry *mesh = meshes[p_mesh];
-	if (arena_blas.has(mesh->blas)) {
-		tables_valid = false;
-		snapshot.tlas = RID();
+	for (const KeyValue<RID, ScenarioState *> &entry : scenarios) {
+		ScenarioState &state = *entry.value;
+		state.scene_invalidated = true;
+		if (state.arena_blas.has(mesh->blas)) {
+			state.tables_valid = false;
+			state.snapshot.tlas = RID();
+		}
 	}
 	memdelete(mesh);
 	meshes.erase(p_mesh);
@@ -458,9 +482,22 @@ void YutrelRayTracingScene::_free_mesh(RID p_mesh) {
 bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge) {
 	const uint64_t current_frame = RendererCompositor::get_singleton()->get_frame_number();
 	const RID scenario = get_scenario(p_data);
+	for (auto it = scenarios.begin(); it;) {
+		auto entry = it;
+		++it;
+		if (entry->key.is_valid() && entry->key != scenario && !RendererSceneCull::singleton->scenario_owner.owns(entry->key)) {
+			if (active_scenario == entry->value) {
+				active_scenario = nullptr;
+			}
+			memdelete(entry->value);
+			scenarios.remove(entry);
+		}
+	}
+	ScenarioState &state = _get_or_create_scenario(scenario);
+	active_scenario = &state;
 	const uint32_t layer_mask = p_data.scene_data->camera_visible_layers & SCENE_LAYER_MASK;
-	if (tables_valid && !scene_invalidated && scenario.is_valid() && scenario == last_scenario &&
-			layer_mask == last_layer_mask && last_update_frame == current_frame) {
+	if (state.tables_valid && !state.scene_invalidated && scenario.is_valid() &&
+			layer_mask == state.last_layer_mask && state.last_update_frame == current_frame) {
 		return true;
 	}
 
@@ -480,7 +517,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 	LocalVector<YutrelRTInstance> records;
 	LocalVector<YutrelRTSurface> surface_records;
 	InstanceUpdate frame;
-	frame.delta.full_reset = scenario != last_scenario;
+	frame.delta.full_reset = !state.initialized;
 	HashSet<RID> used;
 	RTMaterials frame_materials(p_bridge.get_white_texture());
 
@@ -594,7 +631,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		hash = hash_djb2_one_64(build.mask, hash);
 	}
 
-	if (!frame.assign_slots(*this)) {
+	if (!frame.assign_slots(state)) {
 		return false;
 	}
 	Vector<RID> active;
@@ -602,17 +639,17 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		active.push_back(mesh);
 	}
 	active.sort();
-	if (!_update_arena(active)) {
-		tables_valid = false;
-		snapshot.tlas = RID();
+	if (!_update_arena(state, active)) {
+		state.tables_valid = false;
+		state.snapshot.tlas = RID();
 		return false;
 	}
 	for (uint32_t i = 0; i < records.size(); i++) {
-		const MeshEntry &mesh = *meshes[frame.active[i].mesh_rid];
+		const ScenarioState::ArenaOffset &offset = state.arena_offsets[frame.active[i].mesh_rid];
 		for (uint32_t j = 0; j < records[i].surface_count; j++) {
 			YutrelRTSurface &s = surface_records[records[i].first_surface + j];
-			s.vertex_offset = mesh.arena_vertex;
-			s.index_offset += mesh.arena_index;
+			s.vertex_offset = offset.vertex;
+			s.index_offset += offset.index;
 		}
 	}
 	hash = rt_hash_bytes(hash, records.ptr(), records.size() * sizeof(YutrelRTInstance));
@@ -622,12 +659,11 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 	for (RID texture : frame_materials.table) {
 		hash = hash_djb2_one_64(texture.get_id(), hash);
 	}
-	if (tables_valid && hash == snapshot.scene_hash && !frame.delta.has_changes()) {
-		snapshot.delta.clear_events();
-		last_scenario = scenario;
-		last_layer_mask = layer_mask;
-		last_update_frame = current_frame;
-		scene_invalidated = false;
+	if (state.tables_valid && hash == state.snapshot.scene_hash && !frame.delta.has_changes()) {
+		state.snapshot.delta.clear_events();
+		state.last_layer_mask = layer_mask;
+		state.last_update_frame = current_frame;
+		state.scene_invalidated = false;
 		return true;
 	}
 
@@ -640,46 +676,45 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		slot_records[slot] = records[i];
 	}
 	RD *rd = RD::get_singleton();
-	tables_valid = false;
-	snapshot.tlas = RID();
-	if (capacity < MAX(1u, builds.size())) {
-		if (tlas.is_valid()) {
-			rd->free_rid(tlas);
+	state.tables_valid = false;
+	state.snapshot.tlas = RID();
+	if (state.capacity < MAX(1u, builds.size())) {
+		if (state.tlas.is_valid()) {
+			rd->free_rid(state.tlas);
 		}
-		capacity = Math::next_power_of_2(MAX(1u, builds.size()));
-		tlas = rd->tlas_create(capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
-		if (tlas.is_null()) {
-			capacity = 0;
+		state.capacity = Math::next_power_of_2(MAX(1u, builds.size()));
+		state.tlas = rd->tlas_create(state.capacity, RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
+		if (state.tlas.is_null()) {
+			state.capacity = 0;
 			return false;
 		}
-		rd->set_resource_name(tlas, "Yutrel Scene TLAS");
+		rd->set_resource_name(state.tlas, "Yutrel Scene TLAS");
 	}
 	const YutrelScopedLabel tlas_label("Yutrel RT TLAS Build", Color(0.45, 0.55, 0.75));
-	ERR_FAIL_COND_V(rd->tlas_build(tlas, builds) != OK, false);
+	ERR_FAIL_COND_V(rd->tlas_build(state.tlas, builds) != OK, false);
 	if (records.is_empty()) {
 		// Bind real descriptors even when the shader only evaluates the sky.
 		surface_records.push_back({});
 		frame_materials.material_records.push_back({});
 		frame_materials.texture_records.push_back({});
 	}
-	if (!instances.upload(slot_records, "Yutrel RT Instances") || !surfaces.upload(surface_records, "Yutrel RT Surfaces") ||
-			!materials.upload(frame_materials.material_records, "Yutrel RT Materials") || !material_textures.upload(frame_materials.texture_records, "Yutrel RT Material Textures")) {
+	if (!state.instances.upload(slot_records, "Yutrel RT Instances") || !state.surfaces.upload(surface_records, "Yutrel RT Surfaces") ||
+			!state.materials.upload(frame_materials.material_records, "Yutrel RT Materials") || !state.material_textures.upload(frame_materials.texture_records, "Yutrel RT Material Textures")) {
 		return false;
 	}
-	if (textures != frame_materials.table) {
-		_free_sets();
-		textures = frame_materials.table;
+	if (state.textures != frame_materials.table) {
+		state.free_sets();
+		state.textures = frame_materials.table;
 	}
-	frame.publish(*this, hash);
-	last_scenario = scenario;
-	last_layer_mask = layer_mask;
-	last_update_frame = current_frame;
-	scene_invalidated = false;
-	tables_valid = true;
+	frame.publish(state, hash);
+	state.last_layer_mask = layer_mask;
+	state.last_update_frame = current_frame;
+	state.scene_invalidated = false;
+	state.tables_valid = true;
 	return true;
 }
 
-void YutrelRayTracingScene::_free_sets() {
+void YutrelRayTracingScene::ScenarioState::free_sets() {
 	RD *rd = RD::get_singleton();
 	for (const ShaderSet &entry : shader_sets) {
 		if (rd->uniform_set_is_valid(entry.set)) {
@@ -690,19 +725,21 @@ void YutrelRayTracingScene::_free_sets() {
 }
 
 RID YutrelRayTracingScene::get_uniform_set(RID p_shader, uint32_t p_set_index) {
+	ERR_FAIL_NULL_V(active_scenario, RID());
+	ScenarioState &state = *active_scenario;
 	RD *rd = RD::get_singleton();
 	// Ray-traced passes share the TLAS in the same frame. Keep their descriptor sets
 	// alive, pruning dependencies invalidated by shader reloads or buffer growth.
-	for (uint32_t i = shader_sets.size(); i > 0; --i) {
-		const ShaderSet &entry = shader_sets[i - 1];
+	for (uint32_t i = state.shader_sets.size(); i > 0; --i) {
+		const ShaderSet &entry = state.shader_sets[i - 1];
 		if (!rd->uniform_set_is_valid(entry.set)) {
-			shader_sets.remove_at_unordered(i - 1);
+			state.shader_sets.remove_at_unordered(i - 1);
 		} else if (entry.shader == p_shader && entry.set_index == p_set_index) {
 			return entry.set;
 		}
 	}
-	Vector<RD::Uniform> bindings = { RD::Uniform(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 0, tlas) };
-	for (RID buffer : { vertices.get_buffer(), indices.get_buffer(), instances.get_buffer(), surfaces.get_buffer(), materials.get_buffer(), material_textures.get_buffer() }) {
+	Vector<RD::Uniform> bindings = { RD::Uniform(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 0, state.tlas) };
+	for (RID buffer : { state.vertices.get_buffer(), state.indices.get_buffer(), state.instances.get_buffer(), state.surfaces.get_buffer(), state.materials.get_buffer(), state.material_textures.get_buffer() }) {
 		bindings.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, bindings.size(), buffer));
 	}
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
@@ -711,21 +748,29 @@ RID YutrelRayTracingScene::get_uniform_set(RID p_shader, uint32_t p_set_index) {
 	images.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 	images.binding = 8;
 	for (int i = 0; i < int(MAX_TEXTURES); i++) {
-		images.append_id(i < textures.size() ? textures[i] : textures[0]);
+		images.append_id(i < state.textures.size() ? state.textures[i] : state.textures[0]);
 	}
 	bindings.push_back(images);
 	const RID set = rd->uniform_set_create(bindings, p_shader, p_set_index);
 	if (set.is_valid()) {
-		shader_sets.push_back({ p_shader, p_set_index, set });
+		state.shader_sets.push_back({ p_shader, p_set_index, set });
 	}
 	return set;
 }
 
-YutrelRayTracingScene::~YutrelRayTracingScene() {
-	_free_sets();
+YutrelRayTracingScene::ScenarioState::~ScenarioState() {
+	free_sets();
 	if (tlas.is_valid()) {
 		RD::get_singleton()->free_rid(tlas);
 	}
+}
+
+YutrelRayTracingScene::~YutrelRayTracingScene() {
+	for (const KeyValue<RID, ScenarioState *> &entry : scenarios) {
+		memdelete(entry.value);
+	}
+	scenarios.clear();
+	active_scenario = nullptr;
 	for (const KeyValue<RID, MeshEntry *> &entry : meshes) {
 		memdelete(entry.value);
 	}

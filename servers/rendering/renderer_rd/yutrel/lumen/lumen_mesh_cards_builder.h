@@ -118,7 +118,7 @@ class LumenMeshCardsCache {
 	HashSet<AsyncBuildTask *> active_tasks;
 	BinaryMutex completed_mutex;
 	LocalVector<AsyncBuildTask *> completed_tasks;
-	LocalVector<RID> synchronous_replacements;
+	uint64_t completion_revision = 0;
 	std::atomic<bool> shutting_down{ false };
 	// Unique even when erase()/clear() recreates a mesh with an outstanding task.
 	uint64_t next_variant_id = 1;
@@ -143,7 +143,8 @@ public:
 			const LumenMeshCardsBuildData *&r_data, const LumenMeshCardsBuildSettings &p_settings = {}, bool p_allow_async = true,
 			const RenderGeometryInstanceBase *p_geometry = nullptr, uint64_t *r_version = nullptr, uint64_t *r_variant_id = nullptr);
 	const LumenMeshCardsBuildData *get_or_build(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {}, const YutrelRayTracingScene *p_rt_scene = nullptr, const RenderGeometryInstanceBase *p_geometry = nullptr);
-	void poll_completed(LocalVector<RID> &r_completed_meshes);
+	uint64_t poll_completed();
+	bool mesh_completed_since(RID p_mesh, uint64_t p_revision) const;
 	void finish_frame_telemetry();
 	bool has_pending_builds() const { return !active_tasks.is_empty(); }
 	bool is_ready(RID p_mesh, const RenderGeometryInstanceBase *p_geometry = nullptr, YutrelMaterialBridge *p_bridge = nullptr, const LumenMeshCardsBuildSettings &p_settings = {}) const;

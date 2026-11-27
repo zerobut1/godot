@@ -113,7 +113,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	DebugViewPass debug_view_pass;
 	YutrelRayTracingScene rt_scene;
 	PathTracerPass path_tracer_pass;
-	StandardIndirectProvider indirect_provider;
+	StandardIndirectProvider standard_provider;
 	LumenIndirectProvider lumen_provider;
 	RTGeometryPass rt_geometry_pass;
 	RTShadowPass rt_shadow_pass;
@@ -122,6 +122,8 @@ class RenderYutrel : public RendererSceneRenderRD {
 	EditorGizmoPass editor_gizmos;
 #endif
 
+	IndirectLightingProvider *_select_indirect_provider(YutrelEnvironmentSettings &r_environment);
+	bool _is_provider_debug_view(DebugViewMode p_mode) const;
 	void _copy_output_depth(const YutrelPipelineTargets &p_targets, Vector2 p_jitter_px);
 	void _collect_geometry(const RenderDataRD &p_data);
 	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerQuality p_quality, YutrelPipelineTargets &r_targets) const;

@@ -811,8 +811,8 @@ void LumenScene::unregister_view(uint64_t p_view_id) {
 }
 
 void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache, uint64_t p_view_id) {
-	LocalVector<RID> completed_meshes;
-	p_cache.poll_completed(completed_meshes);
+	// Each scenario observes completions independently, including updates polled by another world.
+	const uint64_t completion_revision = p_cache.poll_completed();
 	const YutrelSceneSnapshot &snapshot = p_inputs.rt_scene.get_snapshot();
 	const YutrelSceneDelta &delta = snapshot.delta;
 	const int size = p_inputs.environment.lumen.surface_cache_atlas_size;
@@ -893,24 +893,22 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		revision = delta.revision;
 		gpu_dirty = true;
 	}
-	if (!completed_meshes.is_empty() || !pending_card_slots.is_empty()) {
-		HashSet<RID> completed;
-		for (RID mesh : completed_meshes) {
-			completed.insert(mesh);
-		}
+	const bool cards_changed = completion_revision != mesh_cards_completion_revision;
+	if (cards_changed || !pending_card_slots.is_empty()) {
 		HashSet<uint32_t> slots;
 		for (uint32_t slot : pending_card_slots) {
 			if (slot >= snapshot.instances.size()) {
 				continue;
 			}
 			const auto &instance = snapshot.instances[slot];
-			if (instance.active && (completed.has(instance.mesh_rid) || p_cache.is_ready(instance.mesh_rid, instance.geometry, p_inputs.material_bridge))) {
+			const bool completed = cards_changed && p_cache.mesh_completed_since(instance.mesh_rid, mesh_cards_completion_revision);
+			if (instance.active && (completed || p_cache.is_ready(instance.mesh_rid, instance.geometry, p_inputs.material_bridge))) {
 				slots.insert(slot);
 			}
 		}
-		if (!completed.is_empty()) {
+		if (cards_changed) {
 			for (uint32_t slot = 0; slot < meshes.size(); ++slot) {
-				if (snapshot.instances[slot].active && meshes[slot].mesh.is_valid() && completed.has(meshes[slot].mesh)) {
+				if (snapshot.instances[slot].active && meshes[slot].mesh.is_valid() && p_cache.mesh_completed_since(meshes[slot].mesh, mesh_cards_completion_revision)) {
 					slots.insert(slot);
 				}
 			}
@@ -920,6 +918,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			gpu_dirty = true;
 		}
 	}
+	mesh_cards_completion_revision = completion_revision;
 	Requests requests;
 	for (uint32_t i = 0; i < card_spans.end; ++i) {
 		LumenCard &card = cards[i];

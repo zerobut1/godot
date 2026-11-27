@@ -83,7 +83,7 @@ protected:
 
 	explicit YutrelGeometryBatch(Pass p_pass) : pass(p_pass) {}
 	bool upload_geometry();
-	bool prepare_shader(YutrelShader &r_shader, PipelineTable &r_pipelines, const char *p_path);
+	bool prepare_shader(YutrelShader &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path = false);
 	static void setup_cull_pipelines(CullPipelines &r_pipelines, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
 	static void resolve_draw(DrawItem &r_item, RD::FramebufferFormatID p_format, PipelineCacheRD &p_pipeline, bool p_specialize);
 	void resolve_draws(RD::FramebufferFormatID p_format, PipelineTable &p_pipelines);

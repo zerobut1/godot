@@ -194,9 +194,9 @@ public:
 	}
 };
 
-inline bool refresh_shader(YutrelShader &p_shader, const char *p_path) {
+inline bool refresh_shader(YutrelShader &p_shader, const char *p_path, bool p_variable_path = false) {
 	const uint64_t version = p_shader.get_version();
-	if (!p_shader.is_loaded()) {
+	if (p_variable_path || !p_shader.is_loaded()) {
 		p_shader.load(p_path);
 	}
 	p_shader.poll_hot_reload();

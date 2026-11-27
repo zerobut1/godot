@@ -6852,31 +6852,18 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 		popup->add_radio_check_item(TTRC("RT Hit & Facing"), int(DebugViewMode::RT_HIT_FACE));
 		popup->set_item_tooltip(-1, TTR("Green: front face, Yellow: double-sided back face, Red: single-sided back face, Black: miss."));
 
-		popup->add_separator(TTRC("Lumen"));
-		popup->add_radio_check_item(TTRC("Overview"), int(DebugViewMode::LUMEN_OVERVIEW));
-		popup->set_item_tooltip(-1, TTR("Shows shading normals, the previous opaque frame, and closest and furthest HZB depth."));
-		popup->add_radio_check_item(TTRC("Surface Cache Albedo"), int(DebugViewMode::LUMEN_SURFACE_CACHE_ALBEDO));
-		popup->set_item_tooltip(-1, TTR("Previews base color from the current G-Buffer."));
-		popup->add_radio_check_item(TTRC("Surface Cache Normal"), int(DebugViewMode::LUMEN_SURFACE_CACHE_NORMAL));
-		popup->set_item_tooltip(-1, TTR("Previews world-space shading normals from the current G-Buffer."));
-		popup->add_radio_check_item(TTRC("Surface Cache Emissive"), int(DebugViewMode::LUMEN_SURFACE_CACHE_EMISSIVE));
-		popup->set_item_tooltip(-1, TTR("Shows scene emission before lighting."));
-		popup->add_radio_check_item(TTRC("Surface Cache Direct"), int(DebugViewMode::LUMEN_SURFACE_CACHE_DIRECT));
-		popup->set_item_tooltip(-1, TTR("Previews closest HZB depth for visibility."));
-		popup->add_radio_check_item(TTRC("Surface Cache Indirect"), int(DebugViewMode::LUMEN_SURFACE_CACHE_INDIRECT));
-		popup->set_item_tooltip(-1, TTR("Previews sky diffuse lighting on the current surface."));
-		popup->add_radio_check_item(TTRC("Surface Cache Final"), int(DebugViewMode::LUMEN_SURFACE_CACHE_FINAL));
-		popup->set_item_tooltip(-1, TTR("Shows the previous opaque frame before transparency and upscaling."));
-		popup->add_radio_check_item(TTRC("Mesh Cards"), int(DebugViewMode::LUMEN_MESH_CARDS));
-		popup->set_item_tooltip(-1, TTR("Shows the dominant axis and sign of each surface normal."));
-		popup->add_radio_check_item(TTRC("Screen Probes"), int(DebugViewMode::LUMEN_SCREEN_PROBES));
-		popup->set_item_tooltip(-1, TTR("Previews furthest HZB depth for screen traces."));
-		popup->add_radio_check_item(TTRC("Radiance Cache"), int(DebugViewMode::LUMEN_RADIANCE_CACHE));
-		popup->set_item_tooltip(-1, TTR("Shows sky irradiance in equal-area spherical coordinates."));
-		popup->add_radio_check_item(TTRC("Short Range AO"), int(DebugViewMode::LUMEN_SHORT_RANGE_AO));
-		popup->set_item_tooltip(-1, TTR("Previews material ambient occlusion."));
-		popup->add_radio_check_item(TTRC("Reflections"), int(DebugViewMode::LUMEN_REFLECTIONS));
-		popup->set_item_tooltip(-1, TTR("Shows reflection trace weight across the roughness fade."));
+		for (const DebugViewSection &section : YutrelViewportSettings::get_debug_view_sections()) {
+			if (section.views.is_empty()) {
+				continue;
+			}
+			popup->add_separator(TTRGET(section.title));
+			for (const DebugViewDescriptor &view : section.views) {
+				popup->add_radio_check_item(TTRGET(view.label), int(view.mode));
+				if (view.tooltip && view.tooltip[0] != '\0') {
+					popup->set_item_tooltip(-1, TTRGET(view.tooltip));
+				}
+			}
+		}
 
 		popup->set_item_checked(popup->get_item_index(int(DebugViewMode::FINAL)), true);
 		popup->connect(SceneStringName(id_pressed), callable_mp(this, &Node3DEditorViewport::_yutrel_menu_option));

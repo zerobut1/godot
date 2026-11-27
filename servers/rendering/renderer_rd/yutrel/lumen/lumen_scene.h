@@ -201,6 +201,7 @@ private:
 	bool compress_requested = false;
 	bool reset_required = false;
 	uint64_t revision = UINT64_MAX;
+	uint64_t mesh_cards_completion_revision = 0;
 	int atlas_size = 0;
 	bool gpu_dirty = true;
 	YutrelStorageBuffer mesh_buffer, card_buffer, page_buffer, table_buffer, instance_buffer;

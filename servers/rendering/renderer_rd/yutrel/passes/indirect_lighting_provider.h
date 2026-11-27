@@ -39,6 +39,8 @@
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
 
+#include <memory>
+
 class RenderDataRD;
 
 namespace RendererSceneRenderImplementation {
@@ -97,23 +99,63 @@ struct IndirectLightingGeometry {
 	const RTGeometryPass::View &half_geo;
 };
 
-struct LumenTranslucencyBindings {
-	RID volume_uniforms, volume_sh0, volume_sh1;
-	RID rc_uniforms, rc_indirection, rc_offsets, rc_radiance;
-	static constexpr uint32_t TEXTURE_COUNT = 4;
+struct IndirectGeometryPreparer {
+	IndirectLightingGeometry (*callback)(void *) = nullptr;
+	void *userdata = nullptr;
 
-	bool is_valid() const {
-		return volume_uniforms.is_valid() && volume_sh0.is_valid() && volume_sh1.is_valid() && rc_uniforms.is_valid() &&
-				rc_indirection.is_valid() && rc_offsets.is_valid() && rc_radiance.is_valid();
-	}
+	IndirectLightingGeometry operator()() const { return callback(userdata); }
+};
+
+struct IndirectLightingRequirements {
+	bool rt_scene = false;
+	bool sky = false;
+	bool hzb = false;
+	bool frame_history = false;
+	bool half_geo = false;
+	bool full_geo = false;
+	uint32_t transparent_rt_textures = WorldGIBindings::TEXTURE_COUNT;
+
+	bool needs_rt_scene() const { return rt_scene; }
+	bool needs_sky() const { return sky; }
+	bool needs_hzb() const { return hzb; }
+	bool needs_frame_history() const { return frame_history; }
+	bool needs_half_geo() const { return half_geo; }
+	bool needs_full_geo() const { return full_geo; }
+};
+
+struct TransparentIndirectExtension {
+	const char *shader_path = nullptr;
+	const char *rt_shader_path = nullptr;
+	LocalVector<RD::Uniform> uniforms;
+
+	bool is_valid() const { return shader_path && rt_shader_path && !uniforms.is_empty(); }
 };
 
 struct IndirectLightingOutputs {
-	LumenTranslucencyBindings lumen_translucency;
+	TransparentIndirectExtension transparent_indirect;
 	WorldGIBindings world_gi;
 	RID ao_texture;
 	RID rt_reflection_texture;
 	uint64_t volume_config_version = 0;
+};
+
+class IndirectLightingProvider {
+public:
+	struct History {
+		virtual ~History() = default;
+		virtual void begin_frame(const IndirectLightingInputs &p_inputs) = 0;
+		virtual void clear() = 0;
+	};
+
+	virtual ~IndirectLightingProvider() = default;
+	virtual std::unique_ptr<History> create_history() const = 0;
+	virtual bool handles_debug_view(DebugViewMode p_mode) const { return false; }
+	virtual IndirectLightingRequirements get_requirements(const IndirectLightingInputs &p_inputs) const = 0;
+	virtual IndirectLightingOutputs prepare_indirect(History &r_history, const IndirectLightingInputs &p_inputs,
+			const IndirectLightingRequirements &p_requirements, IndirectGeometryPreparer p_prepare_geometry) = 0;
+	virtual void composite_opaque(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) = 0;
+	virtual bool render_debug_view(const History &p_history, const IndirectLightingInputs &p_inputs) { return false; }
+	virtual void draw_debug_overlay(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) {}
 };
 
 } // namespace RendererSceneRenderImplementation

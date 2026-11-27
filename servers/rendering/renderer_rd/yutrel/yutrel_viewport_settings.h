@@ -32,7 +32,11 @@
 
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
+#include "core/templates/span.h"
+
+#include <cstring>
 
 namespace RendererSceneRenderImplementation {
 
@@ -79,9 +83,16 @@ inline bool is_rt_surface_debug_view(DebugViewMode p_mode) {
 	return uint32_t(p_mode) >= uint32_t(DebugViewMode::RT_ALBEDO) && uint32_t(p_mode) <= uint32_t(DebugViewMode::RT_HIT_FACE);
 }
 
-inline bool is_lumen_debug_view(DebugViewMode p_mode) {
-	return p_mode >= DebugViewMode::LUMEN_OVERVIEW && p_mode <= DebugViewMode::LUMEN_REFLECTIONS;
-}
+struct DebugViewDescriptor {
+	DebugViewMode mode;
+	const char *label;
+	const char *tooltip;
+};
+
+struct DebugViewSection {
+	const char *title = nullptr;
+	Span<const DebugViewDescriptor> views;
+};
 
 struct YutrelViewportSettings {
 	DebugViewMode debug_view = DebugViewMode::FINAL;
@@ -104,7 +115,28 @@ struct YutrelViewportSettings {
 		settings_by_target.erase(p_render_target);
 	}
 
+	// Titles, descriptors and their strings must have static lifetime.
+	static void register_debug_view_section(const char *p_title, Span<const DebugViewDescriptor> p_views) {
+		if (!p_title || p_views.is_empty()) {
+			return;
+		}
+		MutexLock lock(mutex);
+		for (DebugViewSection &section : debug_view_sections) {
+			if (strcmp(section.title, p_title) == 0) {
+				section.views = p_views;
+				return;
+			}
+		}
+		debug_view_sections.push_back({ p_title, p_views });
+	}
+
+	static LocalVector<DebugViewSection> get_debug_view_sections() {
+		MutexLock lock(mutex);
+		return LocalVector<DebugViewSection>(debug_view_sections);
+	}
+
 private:
+	static inline LocalVector<DebugViewSection> debug_view_sections;
 	static inline Mutex mutex;
 	static inline HashMap<RID, YutrelViewportSettings> settings_by_target;
 };

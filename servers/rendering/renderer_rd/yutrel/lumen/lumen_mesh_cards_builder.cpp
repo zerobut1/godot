@@ -837,6 +837,7 @@ struct LumenMeshCardsCache::MeshEntry {
 	LumenMeshCardsCache *cache;
 	DependencyTracker dependency;
 	LocalVector<VariantEntry *> variants;
+	uint64_t completion_revision = 0;
 
 	VariantEntry *find_variant(uint64_t p_settings_key, const LocalVector<SurfaceMode> &p_modes) const {
 		for (VariantEntry *variant : variants) {
@@ -1005,7 +1006,7 @@ LumenMeshCardsCache::QueryStatus LumenMeshCardsCache::request_or_get(RID p_mesh,
 	if (variant->version) {
 		// A disk hit or synchronous rebuild also replaces cards for instances
 		// whose own material override did not change in the current delta.
-		synchronous_replacements.push_back(p_mesh);
+		mesh->completion_revision = ++completion_revision;
 	}
 	variant->active_key = key;
 	variant->dirty = false;
@@ -1040,10 +1041,8 @@ void LumenMeshCardsCache::worker_build_task(void *p_userdata) {
 	owner->completed_tasks.push_back(task);
 }
 
-void LumenMeshCardsCache::poll_completed(LocalVector<RID> &r_completed_meshes) {
+uint64_t LumenMeshCardsCache::poll_completed() {
 	release_retired();
-	r_completed_meshes = std::move(synchronous_replacements);
-	synchronous_replacements.clear();
 	LocalVector<AsyncBuildTask *> completed;
 	{
 		MutexLock lock(completed_mutex);
@@ -1072,7 +1071,7 @@ void LumenMeshCardsCache::poll_completed(LocalVector<RID> &r_completed_meshes) {
 					++variant->version;
 				}
 				// A dirty or failed result also wakes slots to retry their current variant.
-				r_completed_meshes.push_back(task->mesh);
+				(*found)->completion_revision = ++completion_revision;
 				break;
 			}
 		}
@@ -1081,6 +1080,12 @@ void LumenMeshCardsCache::poll_completed(LocalVector<RID> &r_completed_meshes) {
 	if (disk_cache.get_pending_write_count() >= 64 || (active_tasks.is_empty() && disk_cache.get_pending_write_count())) {
 		disk_cache.flush();
 	}
+	return completion_revision;
+}
+
+bool LumenMeshCardsCache::mesh_completed_since(RID p_mesh, uint64_t p_revision) const {
+	MeshEntry *const *mesh = entries.getptr(p_mesh);
+	return mesh && (*mesh)->completion_revision > p_revision;
 }
 
 void LumenMeshCardsCache::finish_frame_telemetry() {

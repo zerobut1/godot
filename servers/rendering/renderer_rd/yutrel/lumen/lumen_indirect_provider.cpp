@@ -41,6 +41,7 @@
 #include "lumen_surface_cache.h"
 #include "lumen_translucency_volume.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -62,6 +63,21 @@ using Uniform = RD::Uniform;
 using TextureStorage = RendererRD::TextureStorage;
 
 static_assert(YutrelLumenSettings{}.surface_cache_atlas_size == LumenConstants::DEFAULT_ATLAS_SIZE);
+
+static constexpr DebugViewDescriptor LUMEN_DEBUG_VIEWS[] = {
+	{ DebugViewMode::LUMEN_OVERVIEW, TTRC("Overview"), TTRC("2x2 overview of Surface Cache Albedo, Normal, Mesh Cards, and Final Lighting.") },
+	{ DebugViewMode::LUMEN_SURFACE_CACHE_ALBEDO, TTRC("Surface Cache Albedo"), TTRC("Shows albedo captured in the Lumen Surface Cache (magenta: missing card, yellow: missing mesh cards).") },
+	{ DebugViewMode::LUMEN_SURFACE_CACHE_NORMAL, TTRC("Surface Cache Normal"), TTRC("Shows world-space normals captured in the Lumen Surface Cache.") },
+	{ DebugViewMode::LUMEN_SURFACE_CACHE_EMISSIVE, TTRC("Surface Cache Emissive"), TTRC("Shows tone-mapped emissive radiance captured in the Lumen Surface Cache.") },
+	{ DebugViewMode::LUMEN_SURFACE_CACHE_DIRECT, TTRC("Surface Cache Direct"), TTRC("Shows tone-mapped direct lighting computed on Lumen Surface Cache cards.") },
+	{ DebugViewMode::LUMEN_SURFACE_CACHE_INDIRECT, TTRC("Surface Cache Indirect"), TTRC("Shows tone-mapped multi-bounce radiosity lighting on Lumen Surface Cache cards.") },
+	{ DebugViewMode::LUMEN_SURFACE_CACHE_FINAL, TTRC("Surface Cache Final"), TTRC("Shows tone-mapped combined direct, indirect, and emissive lighting in the Lumen Surface Cache.") },
+	{ DebugViewMode::LUMEN_MESH_CARDS, TTRC("Mesh Cards"), TTRC("Color-codes individual Lumen Mesh Cards and overlays their physical tile grid.") },
+	{ DebugViewMode::LUMEN_SCREEN_PROBES, TTRC("Screen Probes"), TTRC("Shows interpolated Screen Probe irradiance with adaptive probe placements highlighted.") },
+	{ DebugViewMode::LUMEN_RADIANCE_CACHE, TTRC("Radiance Cache"), TTRC("Visualizes active world-space Radiance Cache probes as directional radiance spheres.") },
+	{ DebugViewMode::LUMEN_SHORT_RANGE_AO, TTRC("Short Range AO"), TTRC("Shows screen-space horizon-searched Short Range Ambient Occlusion.") },
+	{ DebugViewMode::LUMEN_REFLECTIONS, TTRC("Reflections"), TTRC("Shows tone-mapped Lumen Reflections specular radiance within the roughness fade range.") },
+};
 
 struct LumenCompositeParams {
 	YutrelSkyParams sky;
@@ -148,8 +164,20 @@ void run_l1_self_tests(const IndirectLightingInputs &p_inputs, bool &r_pending) 
 
 } // namespace
 
-LumenIndirectProvider::LumenIndirectProvider() :
-		mesh_cards_cache(std::make_unique<LumenMeshCardsCache>()) {}
+LumenIndirectProvider::LumenIndirectProvider() {
+	GLOBAL_DEF("rendering/yutrel/lumen/mesh_cards_disk_cache", true);
+	mesh_cards_cache = std::make_unique<LumenMeshCardsCache>();
+	YutrelViewportSettings::register_debug_view_section(TTRC("Lumen"), LUMEN_DEBUG_VIEWS);
+}
+
+bool LumenIndirectProvider::handles_debug_view(DebugViewMode p_mode) const {
+	for (const DebugViewDescriptor &view : LUMEN_DEBUG_VIEWS) {
+		if (view.mode == p_mode) {
+			return true;
+		}
+	}
+	return false;
+}
 
 LumenIndirectProvider::~LumenIndirectProvider() = default;
 
@@ -266,13 +294,27 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 	}
 };
 
+Ref<LumenIndirectProvider::SharedResources> LumenIndirectProvider::_acquire_scenario_world(RID p_scenario) {
+	for (auto it = scenario_worlds.begin(); it;) {
+		auto entry = it;
+		++it;
+		if (entry->key != p_scenario && (!entry->value.is_valid() || !ObjectDB::get_instance(entry->value))) {
+			scenario_worlds.remove(entry);
+		}
+	}
+	return acquire_indirect_resources<SharedResources>(scenario_worlds[p_scenario]);
+}
+
 struct LumenIndirectProvider::Resources : public RefCounted {
+	RID bound_scenario;
 	Ref<SharedResources> shared;
 	LumenRadianceCache radiance_cache;
 	LumenScreenProbeGather screen_probe_gather;
 	LumenShortRangeAO short_range_ao;
 	LumenReflections reflections;
 	LumenTranslucencyVolume translucency_volume;
+
+	TransparentIndirectExtension prepare(const IndirectLightingInputs &p_inputs, bool p_lighting, LumenMeshCardsCache &p_mesh_cards_cache);
 
 	~Resources() override {
 		if (shared.is_valid()) {
@@ -287,6 +329,12 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	}
 };
 
+std::unique_ptr<IndirectLightingProvider::History> LumenIndirectProvider::create_history() const {
+	return std::make_unique<History>();
+}
+
+LumenIndirectProvider::History::~History() = default;
+
 void LumenIndirectProvider::History::begin_frame(const IndirectLightingInputs &p_inputs) {
 	if (p_inputs.debug_view == DebugViewMode::PATH_TRACER) {
 		clear();
@@ -294,23 +342,21 @@ void LumenIndirectProvider::History::begin_frame(const IndirectLightingInputs &p
 }
 
 void LumenIndirectProvider::History::clear() {
-	if (resources.is_valid()) {
-		if (resources->shared.is_valid()) {
-			resources->shared->lumen_scene.unregister_view(uint64_t(resources->get_instance_id()));
-		}
-		resources->disable_gather();
-		resources->radiance_cache.disable();
-	}
 	resources.unref();
 }
 
-LumenIndirectProvider::Requirements LumenIndirectProvider::get_requirements(const IndirectLightingInputs &p_inputs) const {
-	Requirements requirements;
-	requirements.lighting = p_inputs.is_lighting_view() || is_lumen_debug_view(p_inputs.debug_view);
+IndirectLightingRequirements LumenIndirectProvider::get_requirements(const IndirectLightingInputs &p_inputs) const {
+	const bool lighting = p_inputs.is_lighting_view() || handles_debug_view(p_inputs.debug_view);
+	IndirectLightingRequirements requirements;
+	requirements.rt_scene = requirements.sky = requirements.hzb = requirements.frame_history = lighting;
+	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && p_inputs.environment.lumen.translucency_volume_enabled) {
+		requirements.transparent_rt_textures = LumenTranslucencyVolume::RT_SAMPLED_IMAGES;
+	}
 	return requirements;
 }
 
-IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_history, const IndirectLightingInputs &p_inputs, const Requirements &p_requirements) {
+IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLightingProvider::History &r_history, const IndirectLightingInputs &p_inputs,
+		const IndirectLightingRequirements &p_requirements, IndirectGeometryPreparer) {
 #ifdef DEV_ENABLED
 	static bool self_tests_pending = OS::get_singleton()->get_environment("YUTREL_LUMEN_L1_SELF_TEST") == "1";
 	if (unlikely(self_tests_pending)) {
@@ -321,50 +367,68 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 	// The generic viewport debug shader always binds these two screen-space textures.
 	outputs.ao_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	outputs.rt_reflection_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
-	if (p_requirements.lighting && r_history.resources.is_null()) {
-		r_history.resources.instantiate();
-		r_history.resources->shared = acquire_indirect_resources<SharedResources>(shared_resources);
-	}
-	if (r_history.resources.is_null()) {
+	History &history = static_cast<History &>(r_history);
+	const bool lighting = p_requirements.needs_rt_scene();
+	const RID scenario = YutrelRayTracingScene::get_scenario(p_inputs.render_data);
+	if (lighting) {
+		if (history.resources.is_null()) {
+			history.resources.instantiate();
+		}
+		Resources &view = *history.resources.ptr();
+		if (view.shared.is_null() || view.bound_scenario != scenario) {
+			if (view.shared.is_valid()) {
+				view.shared->lumen_scene.unregister_view(uint64_t(view.get_instance_id()));
+				view.disable_gather();
+				view.radiance_cache.disable();
+				view.translucency_volume.disable();
+				view.shared.unref();
+			}
+			view.shared = _acquire_scenario_world(scenario);
+			view.bound_scenario = scenario;
+		}
+	} else if (history.resources.is_null() || history.resources->bound_scenario != scenario) {
+		history.clear();
 		return outputs;
 	}
-	SharedResources &resources = *r_history.resources->shared.ptr();
-	LumenRadianceCache &radiance_cache = r_history.resources->radiance_cache;
-	LumenScreenProbeGather &gather = r_history.resources->screen_probe_gather;
-	LumenShortRangeAO &short_range_ao = r_history.resources->short_range_ao;
+
+	outputs.transparent_indirect = history.resources->prepare(p_inputs, lighting, *mesh_cards_cache);
+	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && !outputs.transparent_indirect.is_valid()) {
+		outputs.world_gi = history.resources->shared->get_inactive_bindings();
+	}
+	return outputs;
+}
+
+TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const IndirectLightingInputs &p_inputs, bool p_lighting, LumenMeshCardsCache &p_mesh_cards_cache) {
+	SharedResources &resources = *shared.ptr();
+	LumenScreenProbeGather &gather = screen_probe_gather;
 	const bool radiance_cache_enabled = p_inputs.environment.lumen.radiance_cache_enabled && YutrelRayTracingScene::is_supported(8);
-	if (!radiance_cache_enabled || (!p_requirements.lighting && p_inputs.reset)) {
+	if (!radiance_cache_enabled || (!p_lighting && p_inputs.reset)) {
 		radiance_cache.disable();
 	}
-	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view()) {
-		outputs.world_gi = resources.get_inactive_bindings();
-	}
-	LumenTranslucencyVolume &translucency_volume = r_history.resources->translucency_volume;
 	const bool want_translucency = p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && p_inputs.environment.lumen.translucency_volume_enabled;
 	if (!want_translucency) {
 		translucency_volume.disable();
 	}
 	const bool radiosity_enabled = p_inputs.environment.lumen.radiosity_enabled && YutrelRayTracingScene::is_supported(8);
 	if (!radiosity_enabled && !resources.radiosity.disable(resources.surface_cache)) {
-		r_history.resources->disable_gather();
+		disable_gather();
 		radiance_cache.disable();
 		resources.cache_ready = false;
 		resources.last_world_update = {};
 		translucency_volume.disable();
-		return outputs;
+		return {};
 	}
-	if (!p_requirements.lighting) {
+	if (!p_lighting) {
 		if (p_inputs.reset) {
-			r_history.resources->disable_gather();
+			disable_gather();
 		} else if (!p_inputs.environment.lumen.reflections_enabled || p_inputs.environment.lumen.reflection_max_roughness <= 0.0f) {
-			r_history.resources->reflections.disable();
+			reflections.disable();
 		}
-		return outputs;
+		return {};
 	}
-	const uint64_t view_id = uint64_t(r_history.resources->get_instance_id());
+	const uint64_t view_id = uint64_t(get_instance_id());
 	const uint64_t engine_frame = RendererCompositor::get_singleton()->get_frame_number();
-	const RID scenario = YutrelRayTracingScene::get_scenario(p_inputs.render_data);
-	const bool is_new_view = resources.lumen_scene.register_view(view_id, scenario, p_inputs, engine_frame);
+	const bool is_new_view = resources.lumen_scene.register_view(view_id, bound_scenario, p_inputs, engine_frame);
 	if (!p_inputs.rt_ready || !p_inputs.material_bridge) {
 		resources.cache_ready = false;
 		resources.last_world_update = {};
@@ -373,7 +437,7 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		sky_hash = rt_hash_bytes(sky_hash, &p_inputs.sky_params, sizeof(p_inputs.sky_params));
 		const SharedResources::WorldUpdateKey world_key = {
 			engine_frame,
-			scenario,
+			bound_scenario,
 			p_inputs.rt_scene.get_snapshot().delta.revision,
 			p_inputs.environment.lumen.surface_cache_atlas_size,
 			p_inputs.environment.lumen.surface_cache_compress,
@@ -384,10 +448,10 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 			p_inputs.environment.lumen.max_trace_distance,
 			p_inputs.environment.lumen.scene_lighting_update_speed,
 		};
-		const bool reuse_world_update = resources.cache_ready && !is_new_view && scenario.is_valid() && world_key == resources.last_world_update;
+		const bool reuse_world_update = resources.cache_ready && !is_new_view && bound_scenario.is_valid() && world_key == resources.last_world_update;
 		if (!reuse_world_update) {
 			resources.cache_ready = false;
-			resources.lumen_scene.update(p_inputs, *mesh_cards_cache, view_id);
+			resources.lumen_scene.update(p_inputs, p_mesh_cards_cache, view_id);
 			resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
 			if (resources.cache_ready) {
 				resources.cache_ready = (!radiosity_enabled || resources.radiosity.prepare(resources.surface_cache, resources.lumen_scene.get_atlas_size())) &&
@@ -427,9 +491,8 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 			gathered = gather.integrate_and_temporal(p_inputs, resources.surface_cache, raw_short_range_ao, false);
 		}
 		if (!gathered) {
-			r_history.resources->disable_gather();
+			disable_gather();
 		}
-		LumenReflections &reflections = r_history.resources->reflections;
 		const auto &settings = p_inputs.environment.lumen;
 		if ((tv_prepared && !p_inputs.has_opaque_draws) || !settings.reflections_enabled || settings.reflection_max_roughness <= 0.0f ||
 				!reflections.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiance_cache,
@@ -438,25 +501,26 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(History &r_histo
 		}
 		const bool rc_ready = radiance_cache_enabled && radiance_cache.is_history_valid();
 		if (tv_prepared && translucency_volume.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiance_cache, rc_ready)) {
-			outputs.lumen_translucency = translucency_volume.get_bindings(radiance_cache, rc_ready, resources.lumen_scene);
+			return translucency_volume.get_transparent_indirect(radiance_cache, rc_ready, resources.lumen_scene);
 		}
 	} else {
 		translucency_volume.disable();
-		r_history.resources->disable_gather();
+		disable_gather();
 		radiance_cache.disable();
 	}
-	return outputs;
+	return {};
 }
 
-void LumenIndirectProvider::composite_opaque(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &) {
-	if (p_history.resources.is_null() || !p_inputs.has_opaque_draws ||
-			(!p_inputs.is_lighting_view() && !is_lumen_debug_view(p_inputs.debug_view))) {
+void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &) {
+	const History &history = static_cast<const History &>(p_history);
+	if (history.resources.is_null() || !p_inputs.has_opaque_draws ||
+			(!p_inputs.is_lighting_view() && !handles_debug_view(p_inputs.debug_view))) {
 		return;
 	}
-	SharedResources &resources = *p_history.resources->shared.ptr();
-	LumenScreenProbeGather &gather = p_history.resources->screen_probe_gather;
+	SharedResources &resources = *history.resources->shared.ptr();
+	LumenScreenProbeGather &gather = history.resources->screen_probe_gather;
 	const bool use_spg = gather.has_indirect_lighting();
-	const LumenReflections &reflections = p_history.resources->reflections;
+	const LumenReflections &reflections = history.resources->reflections;
 	const bool use_refl = use_spg && reflections.is_ready();
 	const bool use_srao = use_spg && gather.should_apply_short_range_ao_in_composite();
 	if (!use_spg && !p_inputs.ibl_ready) {
@@ -502,29 +566,30 @@ void LumenIndirectProvider::composite_opaque(const History &p_history, const Ind
 	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.lighting_framebuffer, resources.composite_pipeline, set, &params, sizeof(params));
 }
 
-bool LumenIndirectProvider::render_debug_view(const History &p_history, const IndirectLightingInputs &p_inputs) {
-	if (!is_lumen_debug_view(p_inputs.debug_view) || p_history.resources.is_null()) {
+bool LumenIndirectProvider::render_debug_view(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs) {
+	const History &history = static_cast<const History &>(p_history);
+	if (!handles_debug_view(p_inputs.debug_view) || history.resources.is_null()) {
 		return false;
 	}
-	SharedResources &resources = *p_history.resources->shared.ptr();
+	SharedResources &resources = *history.resources->shared.ptr();
 	if (p_inputs.debug_view == DebugViewMode::LUMEN_REFLECTIONS) {
-		return p_history.resources->reflections.render_debug_view(p_inputs);
+		return history.resources->reflections.render_debug_view(p_inputs);
 	}
 	if (p_inputs.debug_view == DebugViewMode::LUMEN_SCREEN_PROBES) {
-		return resources.cache_ready && p_history.resources->screen_probe_gather.render_debug_view(p_inputs);
+		return resources.cache_ready && history.resources->screen_probe_gather.render_debug_view(p_inputs);
 	}
 	if (p_inputs.debug_view == DebugViewMode::LUMEN_SHORT_RANGE_AO) {
-		LumenScreenProbeGather &gather = p_history.resources->screen_probe_gather;
+		LumenScreenProbeGather &gather = history.resources->screen_probe_gather;
 		if (!resources.cache_ready || !gather.has_indirect_lighting()) {
 			return false;
 		}
 		const bool enabled = gather.has_short_range_ao();
 		const RID bent_normal = enabled ? gather.get_short_range_ao() : gather.get_inactive_short_range_ao();
 		ERR_FAIL_COND_V(bent_normal.is_null(), false);
-		return p_history.resources->short_range_ao.render_debug_view(p_inputs, bent_normal, enabled);
+		return history.resources->short_range_ao.render_debug_view(p_inputs, bent_normal, enabled);
 	}
 	if (p_inputs.debug_view == DebugViewMode::LUMEN_RADIANCE_CACHE) {
-		return resources.cache_ready && p_history.resources->radiance_cache.render_debug_view(p_inputs);
+		return resources.cache_ready && history.resources->radiance_cache.render_debug_view(p_inputs);
 	}
 	if (is_surface_cache_view(p_inputs.debug_view)) {
 		return resources.render_surface_cache_view(p_inputs);
@@ -532,7 +597,7 @@ bool LumenIndirectProvider::render_debug_view(const History &p_history, const In
 	return false;
 }
 
-void LumenIndirectProvider::draw_debug_overlay(const History &, const IndirectLightingInputs &, const IndirectLightingOutputs &) {
+void LumenIndirectProvider::draw_debug_overlay(const IndirectLightingProvider::History &, const IndirectLightingInputs &, const IndirectLightingOutputs &) {
 	// Card and probe overlays become available with their respective caches.
 }
 

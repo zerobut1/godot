@@ -100,30 +100,45 @@ class YutrelRayTracingScene {
 	struct InstanceUpdate;
 	HashMap<RID, MeshEntry *> meshes;
 	HashMap<RID, uint64_t> mesh_versions;
-	HashMap<const RenderGeometryInstanceBase *, uint32_t> geometry_to_slot;
-	LocalVector<uint32_t> free_slots;
-	YutrelSceneSnapshot snapshot;
-	RID last_scenario;
-	uint32_t last_layer_mask = 0;
-	uint64_t last_update_frame = UINT64_MAX;
-	uint32_t reset_generation = 0;
-	bool scene_invalidated = true;
-	Vector<RID> arena_blas;
-	Vector<RID> textures;
-	YutrelStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;
-	RID tlas;
-	uint32_t capacity = 0;
-	bool tables_valid = false;
 	struct ShaderSet {
 		RID shader;
 		uint32_t set_index;
 		RID set;
 	};
-	LocalVector<ShaderSet> shader_sets;
 
-	bool _update_arena(const Vector<RID> &p_meshes);
+	struct ScenarioState {
+		struct ArenaOffset {
+			uint32_t vertex = 0;
+			uint32_t index = 0;
+		};
+
+		HashMap<const RenderGeometryInstanceBase *, uint32_t> geometry_to_slot;
+		LocalVector<uint32_t> free_slots;
+		YutrelSceneSnapshot snapshot;
+		uint32_t last_layer_mask = 0;
+		uint64_t last_update_frame = UINT64_MAX;
+		uint32_t reset_generation = 0;
+		bool initialized = false;
+		bool scene_invalidated = true;
+		Vector<RID> arena_blas;
+		HashMap<RID, ArenaOffset> arena_offsets;
+		Vector<RID> textures;
+		YutrelStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;
+		RID tlas;
+		uint32_t capacity = 0;
+		bool tables_valid = false;
+		LocalVector<ShaderSet> shader_sets;
+
+		void free_sets();
+		~ScenarioState();
+	};
+	HashMap<RID, ScenarioState *> scenarios;
+	ScenarioState *active_scenario = nullptr;
+
+	ScenarioState &_get_or_create_scenario(RID p_scenario);
+	void _invalidate_all_scenarios();
+	bool _update_arena(ScenarioState &r_state, const Vector<RID> &p_meshes);
 	void _free_mesh(RID p_mesh);
-	void _free_sets();
 
 public:
 	struct MeshGeometryView {
@@ -155,10 +170,10 @@ public:
 	bool update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge);
 	void notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry);
 	RID get_uniform_set(RID p_shader, uint32_t p_set_index = 1);
-	const YutrelSceneSnapshot &get_snapshot() const { return snapshot; }
-	RID get_tlas() const { return tlas; }
-	uint64_t get_scene_hash() const { return snapshot.scene_hash; }
-	bool has_tlas() const { return snapshot.has_tlas(); }
+	const YutrelSceneSnapshot &get_snapshot() const;
+	RID get_tlas() const { return active_scenario ? active_scenario->tlas : RID(); }
+	uint64_t get_scene_hash() const { return active_scenario ? active_scenario->snapshot.scene_hash : 0; }
+	bool has_tlas() const { return active_scenario && active_scenario->snapshot.has_tlas(); }
 };
 
 } // namespace RendererSceneRenderImplementation

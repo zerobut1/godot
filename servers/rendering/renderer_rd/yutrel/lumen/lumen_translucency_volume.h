@@ -27,6 +27,8 @@ class LumenTranslucencyVolume {
 	bool ready = false;
 
 public:
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 4;
+
 	LumenTranslucencyVolume() = default;
 	LumenTranslucencyVolume(const LumenTranslucencyVolume &) = delete;
 	LumenTranslucencyVolume &operator=(const LumenTranslucencyVolume &) = delete;
@@ -36,7 +38,7 @@ public:
 	bool mark_radiance_probes(const IndirectLightingInputs &p_inputs, LumenRadianceCache &r_radiance_cache);
 	bool render(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
 			const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled);
-	LumenTranslucencyBindings get_bindings(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, const LumenScene &p_scene) const;
+	TransparentIndirectExtension get_transparent_indirect(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, const LumenScene &p_scene) const;
 	bool is_ready() const { return ready; }
 	void disable();
 };

@@ -38,45 +38,37 @@ namespace RendererSceneRenderImplementation {
 
 class LumenMeshCardsCache;
 
-class LumenIndirectProvider {
+class LumenIndirectProvider : public IndirectLightingProvider {
 	struct SharedResources;
 	struct Resources;
 	// Scene caches are shared. Screen probes and their history belong to the viewport.
-	ObjectID shared_resources;
+	HashMap<RID, ObjectID> scenario_worlds;
 	std::unique_ptr<LumenMeshCardsCache> mesh_cards_cache;
+
+	Ref<SharedResources> _acquire_scenario_world(RID p_scenario);
 
 public:
 	LumenIndirectProvider();
-	~LumenIndirectProvider();
+	~LumenIndirectProvider() override;
 
-	class History {
+	class History : public IndirectLightingProvider::History {
 		friend class LumenIndirectProvider;
 		Ref<Resources> resources;
 
 	public:
-		void begin_frame(const IndirectLightingInputs &p_inputs);
-		void clear();
-		~History() { clear(); }
+		void begin_frame(const IndirectLightingInputs &p_inputs) override;
+		void clear() override;
+		~History() override;
 	};
 
-	class Requirements {
-		friend class LumenIndirectProvider;
-		bool lighting = false;
-
-	public:
-		bool needs_rt_scene() const { return lighting; }
-		bool needs_sky() const { return lighting; }
-		bool needs_hzb() const { return lighting; }
-		bool needs_frame_history() const { return lighting; }
-		bool needs_half_geo() const { return false; }
-		bool needs_full_geo() const { return false; }
-	};
-
-	Requirements get_requirements(const IndirectLightingInputs &p_inputs) const;
-	IndirectLightingOutputs prepare_indirect(History &r_history, const IndirectLightingInputs &p_inputs, const Requirements &p_requirements);
-	void composite_opaque(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs);
-	bool render_debug_view(const History &p_history, const IndirectLightingInputs &p_inputs);
-	void draw_debug_overlay(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs);
+	std::unique_ptr<IndirectLightingProvider::History> create_history() const override;
+	bool handles_debug_view(DebugViewMode p_mode) const override;
+	IndirectLightingRequirements get_requirements(const IndirectLightingInputs &p_inputs) const override;
+	IndirectLightingOutputs prepare_indirect(IndirectLightingProvider::History &r_history, const IndirectLightingInputs &p_inputs,
+			const IndirectLightingRequirements &p_requirements, IndirectGeometryPreparer p_prepare_geometry) override;
+	void composite_opaque(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
+	bool render_debug_view(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs) override;
+	void draw_debug_overlay(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
 };
 
 } // namespace RendererSceneRenderImplementation

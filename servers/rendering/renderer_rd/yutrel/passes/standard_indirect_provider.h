@@ -37,13 +37,13 @@
 
 namespace RendererSceneRenderImplementation {
 
-class StandardIndirectProvider {
+class StandardIndirectProvider : public IndirectLightingProvider {
 	DDGIPass ddgi_pass;
 	RTAOPass rtao_pass;
 	RTReflectionPass rt_reflection_pass;
 
 public:
-	class History {
+	class History : public IndirectLightingProvider::History {
 		friend class StandardIndirectProvider;
 
 		DDGIPass::History ddgi_history;
@@ -51,48 +51,30 @@ public:
 		RTReflectionPass::History rt_reflection_history;
 
 	public:
-		void begin_frame(const IndirectLightingInputs &p_inputs);
-		void clear();
+		void begin_frame(const IndirectLightingInputs &p_inputs) override;
+		void clear() override;
 	};
 
-	class Requirements {
-		friend class StandardIndirectProvider;
+	std::unique_ptr<IndirectLightingProvider::History> create_history() const override { return std::make_unique<History>(); }
+	IndirectLightingRequirements get_requirements(const IndirectLightingInputs &p_inputs) const override;
+	IndirectLightingOutputs prepare_indirect(IndirectLightingProvider::History &r_history, const IndirectLightingInputs &p_inputs,
+			const IndirectLightingRequirements &p_requirements, IndirectGeometryPreparer p_prepare_geometry) override;
+	void composite_opaque(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
+	void draw_debug_overlay(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
 
+private:
+	struct Plan {
 		YutrelDDGISettings volume;
 		bool has_volume = false;
 		bool ddgi = false;
 		bool rtao = false;
 		bool reflection = false;
 		bool ao_half_resolution = false;
-
-	public:
-		bool needs_rt_scene() const { return ddgi || rtao || reflection; }
-		bool needs_sky() const { return ddgi || reflection; }
-		bool needs_half_geo() const { return rtao && ao_half_resolution; }
-		bool needs_full_geo() const { return rtao && !ao_half_resolution; }
-		bool needs_frame_history() const { return false; }
-		bool needs_hzb() const { return false; }
 	};
 
-	Requirements get_requirements(const IndirectLightingInputs &p_inputs) const;
-
-	// Let the host dispatch shared geometry once, between world GI and screen-space lighting.
-	template <typename PrepareGeometry>
-	IndirectLightingOutputs prepare_indirect(History &r_history, const IndirectLightingInputs &p_inputs, const Requirements &p_requirements, PrepareGeometry p_prepare_geometry) {
-		IndirectLightingOutputs outputs;
-		outputs.volume_config_version = p_requirements.volume.config_version;
-		outputs.world_gi = _prepare_world_gi(r_history, p_inputs, p_requirements);
-		const IndirectLightingGeometry geometry = p_prepare_geometry();
-		_prepare_screen_space(r_history, p_inputs, p_requirements, geometry, outputs);
-		return outputs;
-	}
-
-	void composite_opaque(const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs);
-	void draw_debug_overlay(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs);
-
-private:
-	WorldGIBindings _prepare_world_gi(History &r_history, const IndirectLightingInputs &p_inputs, const Requirements &p_requirements);
-	void _prepare_screen_space(History &r_history, const IndirectLightingInputs &p_inputs, const Requirements &p_requirements, const IndirectLightingGeometry &p_geometry, IndirectLightingOutputs &r_outputs);
+	Plan _plan(const IndirectLightingInputs &p_inputs) const;
+	WorldGIBindings _prepare_world_gi(History &r_history, const IndirectLightingInputs &p_inputs, const Plan &p_plan);
+	void _prepare_screen_space(History &r_history, const IndirectLightingInputs &p_inputs, const Plan &p_plan, const IndirectLightingGeometry &p_geometry, IndirectLightingOutputs &r_outputs);
 };
 
 } // namespace RendererSceneRenderImplementation

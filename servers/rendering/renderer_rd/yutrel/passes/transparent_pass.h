@@ -57,27 +57,29 @@ class TransparentPass : public YutrelGeometryBatch {
 
 	YutrelShader rt_shader;
 	PipelineTable rt_pipelines;
+	YutrelShader extension_shader;
+	PipelineTable extension_pipelines;
+	YutrelShader extension_rt_shader;
+	PipelineTable extension_rt_pipelines;
 	YutrelStorageBuffer light_buffer;
 	YutrelStorageBuffer shadow_buffer;
 	RID fallback_depth;
 	RID fallback_sh;
-	RID fallback_lumen_tv_ubo, fallback_lumen_tv_3d;
-	RID fallback_lumen_rc_ubo, fallback_lumen_rc_indirection, fallback_lumen_rc_offsets;
-
-	LumenTranslucencyBindings _get_inactive_lumen_bindings();
 
 	bool _upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene);
 	RID _get_csm_set(RID p_shader, RID p_shadow_array, RID p_comparison_sampler);
 
 public:
-	// Material maps, DFG, prefiltered sky, world GI, translucency volume, radiance cache and the CSM atlas.
-	static constexpr uint32_t RT_SAMPLED_IMAGES = YutrelMaterialBridge::TEXTURE_COUNT + 3 + WorldGIBindings::TEXTURE_COUNT + LumenTranslucencyBindings::TEXTURE_COUNT;
+	// Material maps, DFG, prefiltered sky, the CSM atlas and the active indirect textures.
+	static constexpr uint32_t get_rt_sampled_images(uint32_t p_indirect_textures = WorldGIBindings::TEXTURE_COUNT) {
+		return YutrelMaterialBridge::TEXTURE_COUNT + 3 + p_indirect_textures;
+	}
 
 	TransparentPass() : YutrelGeometryBatch(TRANSPARENT) {}
 	~TransparentPass();
 	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 			YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi,
-			const LumenTranslucencyBindings &p_lumen_translucency, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+			const TransparentIndirectExtension &p_indirect_extension, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 };
 
 } // namespace RendererSceneRenderImplementation
