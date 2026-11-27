@@ -91,7 +91,7 @@ struct LumenMeshCardsBuildSettings {
 class LumenMeshCardsBuilder {
 public:
 	// Bump on changes to the card algorithm or its constants, like UE's CARDREPRESENTATION_DERIVEDDATA_VER.
-	static constexpr uint64_t CACHE_ALGO_VERSION = UINT64_C(0x4c4d43315f303031);
+	static constexpr uint64_t CACHE_ALGO_VERSION = UINT64_C(0x4c4d43315f303032);
 	static Vector3 axis_aligned_direction(uint32_t p_direction);
 	static LumenMeshCardsBuildData build_from_triangles(Span<const LumenMeshTriangleInput> p_triangles, const LumenMeshCardsBuildSettings &p_settings = {});
 	static LumenMeshCardsBuildData build_from_mesh(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {});

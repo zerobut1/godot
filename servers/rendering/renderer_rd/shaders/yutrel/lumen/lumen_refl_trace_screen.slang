@@ -151,6 +151,7 @@ void trace_screen(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 				out_trace_radiance[px] = float4(clamp_ray_intensity(prev_color[prev_px].rgb * (frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6))), 0);
 		}
 	}
-	float3 uvz = hit ? result.uvz : result.last_visible_uvz;
-	out_trace_hit[px] = encode_ray_distance(min(length(world_from_uv(uvz.xy, uvz.z) - world), limit), hit);
+	float3 uvz = result.hit && !hit ? result.last_visible_uvz : result.uvz;
+	float distance = length(world_from_uv(uvz.xy, uvz.z) - world) + (hit ? 0.0 : 2.0 * UE_TO_METERS);
+	out_trace_hit[px] = encode_ray_distance(min(distance, limit), hit);
 }

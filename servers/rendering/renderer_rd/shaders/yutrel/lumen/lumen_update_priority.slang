@@ -38,5 +38,5 @@ public uint priority_bucket(PriorityParams params, LumenCardPageData page, Lumen
 			speed = 4;
 	}
 	uint age = last_frame == 0 ? 2048u : params.frame - last_frame;
-	return 15u - min(uint(log2(max(4.0 * age * speed, 1.0))), 15u);
+	return uint(15.0 - clamp(log2(max(4.0 * age * speed, 1.0)), 0.0, 15.0));
 }

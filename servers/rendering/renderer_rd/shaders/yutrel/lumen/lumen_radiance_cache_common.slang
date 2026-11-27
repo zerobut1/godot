@@ -58,13 +58,13 @@ struct ProbeDepth
 
 uint encode_probe_depth(ProbeDepth depth)
 {
-	uint encoded = f32tof16(clamp(depth.hit_distance, 0.0, 65503.0)) & 0x7ffeu;
+	uint encoded = f32tof16(clamp(depth.hit_distance * METERS_TO_UE, 0.0, 65503.0)) & 0x7ffeu;
 	return depth.hit ? encoded | (depth.frontface ? 0x8000u : 0u) | uint(depth.two_sided) : 0xffffu;
 }
 
 ProbeDepth decode_probe_depth(uint encoded)
 {
-	ProbeDepth depth = { encoded != 0xffffu ? f16tof32(encoded & 0x7ffeu) : 65503.0,
+	ProbeDepth depth = { (encoded != 0xffffu ? f16tof32(encoded & 0x7ffeu) : 65503.0) * UE_TO_METERS,
 		encoded != 0xffffu, (encoded & 0x8000u) != 0, (encoded & 1u) != 0 };
 	return depth;
 }
@@ -183,8 +183,7 @@ RadianceCacheSample sample_radiance_cache_probe(uint probe_index, float3 world_d
 				/ float(RC_FINAL_PROBE_RESOLUTION * RC_ATLAS_PROBES_X);
 		result.radiance = textures.final_radiance_atlas.SampleLevel(textures.linear_clamp, final_uv, 0);
 		ProbeDepth depth = decode_probe_depth(textures.depth_probe_atlas.Load(int3(base * RC_PROBE_RESOLUTION + depth_texel(uv), 0)));
-		// L6 stores physical hit distances in meters. Convert UE's MaxHalfFloat miss distance before interpolation.
-		result.trace_hit_distance = depth.hit ? depth.hit_distance : 655.04;
+		result.trace_hit_distance = depth.hit_distance;
 		result.backface = !depth.frontface && !depth.two_sided;
 	}
 	return result;

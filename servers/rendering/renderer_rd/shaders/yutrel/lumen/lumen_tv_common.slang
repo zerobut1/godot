@@ -16,7 +16,7 @@ struct LumenTranslucencyVolumeUniforms
 	uint history_valid;
 	float4 unjittered_inv_view_projection[4];
 	float4 depth_params;
-	float2 hzb_uv_factor;
+	float2 froxel_to_hzb_uv;
 	float hzb_mip_level, hzb_max_mip;
 	float3 prev_camera_forward;
 	uint hzb_enabled;
@@ -64,7 +64,7 @@ bool is_froxel_visible(uint3 cell)
 {
 	if (tv.hzb_enabled == 0)
 		return true;
-	float2 uv = ((float2(cell.xy) + 0.5) / float2(tv.grid_size.xy)) * tv.hzb_uv_factor;
+	float2 uv = (float2(cell.xy) + 0.5) * tv.froxel_to_hzb_uv;
 	float device_z = furthest_hzb.SampleLevel(point_clamp, uv, min(tv.hzb_mip_level + 1.0, tv.hzb_max_mip));
 	return compute_depth_from_z_slice(max(float(cell.z) - 1.0, 0.0)) < device_z_to_linear_depth(device_z);
 }

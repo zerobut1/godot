@@ -543,10 +543,11 @@ LumenMeshCardsBuildData LumenMeshCardsBuilder::build_from_triangles(Span<const L
 	data.content_hash = settings_hash(p_settings);
 	data.mostly_two_sided = p_settings.generate_as_if_two_sided;
 	TriangleScene scene;
-	double total_area = 0, two_sided_area = 0;
+	uint64_t two_sided_triangles = 0;
 	Vector3 lower, upper;
 	bool have_bounds = false;
 	for (const LumenMeshTriangleInput &t : p_triangles) {
+		two_sided_triangles += uint64_t(t.two_sided);
 		uint8_t bytes[9 * sizeof(real_t) + 1];
 		uint8_t *dst = bytes;
 		write_vector(dst, t.v0);
@@ -567,14 +568,10 @@ LumenMeshCardsBuildData LumenMeshCardsBuilder::build_from_triangles(Span<const L
 		const Vector3 normal = (t.v2 - t.v0).cross(t.v1 - t.v0);
 		const real_t double_area = normal.length();
 		if (double_area > 0 && Math::is_finite(double_area)) {
-			total_area += double_area;
-			if (t.two_sided) {
-				two_sided_area += double_area;
-			}
 			scene.add(t, normal / double_area, t.two_sided || p_settings.generate_as_if_two_sided);
 		}
 	}
-	data.mostly_two_sided |= two_sided_area > 0.5 * total_area;
+	data.mostly_two_sided |= !p_triangles.is_empty() && two_sided_triangles * 4 >= p_triangles.size();
 	if (!have_bounds) {
 		return data;
 	}

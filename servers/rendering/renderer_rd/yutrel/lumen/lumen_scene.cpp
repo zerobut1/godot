@@ -143,12 +143,12 @@ float LumenCard::distance_to(const Vector3 &p_camera) const {
 	return (world.rotate_local_to_card(p_camera - world.origin).abs() - world.extent).max(Vector3()).length();
 }
 
-int LumenCard::desired_locked_level(const Vector3 &p_camera, float p_max_distance, bool p_ortho) const {
+int LumenCard::desired_locked_level(const Vector3 &p_camera, float p_max_distance, uint32_t p_min_resolution) const {
 	const float distance = MAX(1.0f, distance_to(p_camera));
 	const float extent = float(MAX(world.extent.x, world.extent.y));
 	const float projected = MIN(100.0f * extent / distance, 20.0f * extent);
 	const uint32_t snapped = Math::next_power_of_2(uint32_t(MIN(projected, float(CARD_MAX_RESOLUTION))));
-	if (distance >= p_max_distance || snapped < (p_ortho ? 1u : 4u)) {
+	if (distance >= p_max_distance || snapped < p_min_resolution) {
 		return -1;
 	}
 	return CLAMP(Math::get_shift_from_power_of_2(MAX(snapped, MIN_CARD_RESOLUTION)), MIN_LEVEL, MAX_LEVEL);
@@ -449,7 +449,9 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 			mesh.cards_version != p_cache.get_version(p_instance.mesh_rid) ||
 			mesh.mirrored != mirrored || !mesh.scale.is_equal_approx(scale);
 	const LumenMeshCardsBuildData *build = nullptr;
+	bool emissive = mesh.emissive;
 	if (rebuild || mesh.material_hash != p_instance.material_hash) {
+		emissive = is_emissive(p_instance, p_bridge);
 		const auto status = p_cache.request_or_get(p_instance.mesh_rid, p_bridge, &p_rt_scene, build);
 		if (status != LumenMeshCardsCache::QueryStatus::READY || !build) {
 			release_instance(p_slot);
@@ -458,7 +460,7 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 			}
 			return;
 		}
-		rebuild |= mesh.cards_version != p_cache.get_version(p_instance.mesh_rid);
+		rebuild |= mesh.cards_version != p_cache.get_version(p_instance.mesh_rid) || mesh.emissive != emissive;
 	}
 	if (rebuild) {
 		release_instance(p_slot);
@@ -470,7 +472,8 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 		mesh.scale = scale;
 		mesh.mirrored = mirrored;
 		mesh.gpu.flags = uint32_t(build->mostly_two_sided);
-		const float min_area = is_emissive(p_instance, p_bridge) ? 0.002f : 0.01f;
+		mesh.emissive = emissive;
+		const float min_area = emissive ? 0.002f : 0.01f;
 		const Vector3 bounds = build->bounds.size * scale;
 		if (MAX(bounds.x * bounds.y, MAX(bounds.y * bounds.z, bounds.x * bounds.z)) <= min_area) {
 			return;
@@ -906,7 +909,8 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		int level = -1;
 		float min_distance = FLT_MAX;
 		for (const ActiveView &view : active_views) {
-			level = MAX(level, card.desired_locked_level(view.origin, view.max_trace_distance, view.ortho));
+			const uint32_t min_resolution = (view.ortho || meshes[card.instance_slot].emissive) ? 1u : 4u;
+			level = MAX(level, card.desired_locked_level(view.origin, view.max_trace_distance, min_resolution));
 			min_distance = MIN(min_distance, card.distance_to(view.origin));
 		}
 		if (level == card.last_requested_level) {

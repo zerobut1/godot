@@ -24,7 +24,7 @@ struct alignas(16) LumenTranslucencyVolumeUniformsGPU {
 	uint32_t history_valid;
 	float unjittered_inv_view_projection[4][4];
 	float depth_params[4];
-	float hzb_uv_factor[2], hzb_mip_level, hzb_max_mip;
+	float froxel_to_hzb_uv[2], hzb_mip_level, hzb_max_mip;
 	float prev_camera_forward[3];
 	uint32_t hzb_enabled;
 	float sky_params[3], sky_prefilter_max_mip;
@@ -37,7 +37,7 @@ static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, grid_z_params) == 16)
 static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, frame_jitter_offset) == 32);
 static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, unjittered_inv_view_projection) == 48);
 static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, depth_params) == 112);
-static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, hzb_uv_factor) == 128);
+static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, froxel_to_hzb_uv) == 128);
 static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, prev_camera_forward) == 144);
 static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, sky_params) == 160);
 static_assert(offsetof(LumenTranslucencyVolumeUniformsGPU, quantization_error) == 176);
@@ -219,8 +219,8 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 	pool->temporal_history_valid = false;
 	memcpy(data.prev_camera_forward, pool->prev_camera_forward, sizeof(data.prev_camera_forward));
 	data.hzb_enabled = p_inputs.hzb.is_valid();
-	data.hzb_uv_factor[0] = p_inputs.hzb.uv_factor.x;
-	data.hzb_uv_factor[1] = p_inputs.hzb.uv_factor.y;
+	data.froxel_to_hzb_uv[0] = p_inputs.hzb.uv_factor.x * TV_GRID_PIXEL_SIZE / size.x;
+	data.froxel_to_hzb_uv[1] = p_inputs.hzb.uv_factor.y * TV_GRID_PIXEL_SIZE / size.y;
 	data.hzb_mip_level = MAX(0.0f, float(TV_GRID_PIXEL_SIZE_SHIFT) - 1.0f);
 	data.hzb_max_mip = float(MAX(1u, p_inputs.hzb.mip_count) - 1);
 	memcpy(data.sky_params, &p_inputs.sky_params, sizeof(data.sky_params));

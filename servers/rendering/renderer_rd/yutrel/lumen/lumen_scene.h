@@ -76,7 +76,7 @@ struct LumenCard {
 	void set_transform(const Transform3D &p_transform, const Vector3 &p_scale);
 	LumenMipMapDesc get_mip_map_desc(int p_level) const;
 	float distance_to(const Vector3 &p_camera) const;
-	int desired_locked_level(const Vector3 &p_camera, float p_max_distance, bool p_ortho) const;
+	int desired_locked_level(const Vector3 &p_camera, float p_max_distance, uint32_t p_min_resolution) const;
 };
 
 struct LumenVirtualPage {
@@ -152,6 +152,7 @@ class LumenScene {
 		LumenMeshCardsDataGPU gpu = {};
 		Vector3 scale;
 		bool mirrored = false;
+		bool emissive = false;
 		uint32_t generation = 0;
 		RID mesh;
 		uint64_t mesh_version = 0;
