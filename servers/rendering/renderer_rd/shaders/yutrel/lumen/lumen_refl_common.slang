@@ -24,7 +24,9 @@ struct LumenReflectionUniforms
 	uint max_hwrt_groups_x;
 	uint write_feedback, screen_traces_enabled;
 	uint directional_light_count, local_light_count;
-	uint max_reflection_bounces, padding0, padding1, padding2;
+	uint max_reflection_bounces;
+	float sky_light_leaking;
+	uint has_sky_sh, padding;
 };
 [[vk::binding(0)]] ConstantBuffer<LumenReflectionUniforms> rf;
 [[vk::binding(1)]] ConstantBuffer<FrameData> frame;

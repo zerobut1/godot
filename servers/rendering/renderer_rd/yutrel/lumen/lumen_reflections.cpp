@@ -30,7 +30,9 @@ struct alignas(16) ReflectionUniformsGPU {
 	float prev_camera_forward[3];
 	uint32_t max_hwrt_groups_x;
 	uint32_t write_feedback, screen_traces_enabled, directional_light_count, local_light_count;
-	uint32_t max_reflection_bounces, padding[3];
+	uint32_t max_reflection_bounces;
+	float sky_light_leaking;
+	uint32_t has_sky_sh, padding;
 };
 static_assert(alignof(ReflectionUniformsGPU) == 16 && sizeof(ReflectionUniformsGPU) == 160);
 static_assert(offsetof(ReflectionUniformsGPU, tile_grid_size) == 16);
@@ -45,6 +47,9 @@ static_assert(offsetof(ReflectionUniformsGPU, write_feedback) == 128);
 static_assert(offsetof(ReflectionUniformsGPU, directional_light_count) == 136);
 static_assert(offsetof(ReflectionUniformsGPU, local_light_count) == 140);
 static_assert(offsetof(ReflectionUniformsGPU, max_reflection_bounces) == 144);
+static_assert(offsetof(ReflectionUniformsGPU, sky_light_leaking) == 148);
+static_assert(offsetof(ReflectionUniformsGPU, has_sky_sh) == 152);
+static_assert(offsetof(ReflectionUniformsGPU, padding) == 156);
 
 struct DebugParams {
 	Rect2i region, output_region;
@@ -281,6 +286,8 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	params.max_hwrt_groups_x = uint32_t(rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_X));
 	params.write_feedback = p_allow_feedback_submit;
 	params.screen_traces_enabled = continuous && settings.screen_traces_enabled && p_inputs.hzb.is_valid();
+	params.sky_light_leaking = MAX(settings.sky_light_leaking, 0.0f);
+	params.has_sky_sh = p_inputs.ibl_ready ? 1u : 0u;
 	ERR_FAIL_COND_V(rd->buffer_update(pool->uniform_buffer, 0, sizeof(params), &params) != OK, false);
 	ERR_FAIL_COND_V(rd->buffer_clear(pool->tile_indirect_args, 0, 3 * sizeof(LumenDispatchIndirectArgs)) != OK ||
 					rd->buffer_clear(pool->compact_count, 0, 8) != OK,
@@ -326,7 +333,8 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	LocalVector<RD::Uniform> hwrt_uniforms = {
 		rf, frame, z, b, counts, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit,
-		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear), rc,
+		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear),
+		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : r_scene.get_mesh_buffer()), rc,
 		texture(31, p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection),
 		buffer(32, p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : r_scene.get_mesh_buffer()),
 		texture(33, p_radiance_cache_enabled ? p_radiance_cache.get_final_radiance_atlas() : black),

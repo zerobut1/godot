@@ -112,6 +112,7 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		float3 indirect_diffuse = apply_diffuse_color_boost(diffuse_albedo, scene.diffuse_color_boost) * diffuse_weight;
 		float3 rough_spec = spec_response * (1.0 - next_alpha);
 		hit_radiance += (indirect_diffuse + rough_spec) * (1.0 / PI) * irradiance;
+		hit_radiance += skylight_leaking_for_reflections(hit.geom_normal);
 		total_radiance += throughput * hit_radiance;
 
 		if (next_alpha <= 0)

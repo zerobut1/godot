@@ -26,6 +26,7 @@ void trace_hardware(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		{
 			float radius = max(dist * sqrt(solid_angle / 3.14159265), 0.005);
 			lighting = sample_card_lighting(final_lighting, hit.instance, ray.Origin + ray.Direction * dist, hit.geom_normal, px, radius, true);
+			lighting += skylight_leaking_for_reflections(hit.geom_normal);
 		}
 	}
 	else

@@ -13,8 +13,8 @@ struct SraoUniforms
 	float foreground_reject_power;
 	float3 cam_into;
 	float slice_count;
-	uint steps_per_slice, state_frame_index;
-	uint2 padding;
+	uint steps_per_slice, state_frame_index, use_hzb, padding;
+	float2 hzb_uv_factor, padding2;
 };
 
 [[vk::binding(0)]] ConstantBuffer<SraoUniforms> srao;
@@ -23,6 +23,8 @@ struct SraoUniforms
 [[vk::binding(3)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(4)]] Texture2D<float> scene_depth;
 [[vk::binding(5)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_short_range_ao;
+[[vk::binding(6)]] Texture2D<float> furthest_hzb;
+[[vk::binding(7)]] SamplerState point_clamp;
 
 float3 to_view_basis(float3 direction)
 {
@@ -53,12 +55,25 @@ void update_horizon(float2 sample_uv, float3 view_pos, float3 view_vector, float
 {
 	if (any(sample_uv <= 0.0) || any(sample_uv >= 1.0))
 		return;
-	int2 sample_px = clamp(int2(floor(sample_uv * srao.viewport_size)), int2(0), int2(srao.viewport_size) - 1);
-	uint2 target_px = uint2(sample_px) + srao.viewport_origin;
-	float device_z = scene_depth.Load(int3(target_px, 0));
-	if (device_z <= 0.0)
-		return;
-	float3 delta = view_position(target_px, device_z) - view_pos;
+	float3 sample_view_pos;
+	if (srao.use_hzb != 0)
+	{
+		float device_z = furthest_hzb.SampleLevel(point_clamp, sample_uv * srao.hzb_uv_factor, 0.0);
+		if (device_z <= 0.0)
+			return;
+		float3 sample_world = reconstruct_world_position(float2(srao.viewport_origin) + sample_uv * float2(srao.viewport_size), device_z, frame);
+		sample_view_pos = to_view_basis(sample_world - frame.camera_position.xyz);
+	}
+	else
+	{
+		int2 sample_px = clamp(int2(floor(sample_uv * srao.viewport_size)), int2(0), int2(srao.viewport_size) - 1);
+		uint2 target_px = uint2(sample_px) + srao.viewport_origin;
+		float device_z = scene_depth.Load(int3(target_px, 0));
+		if (device_z <= 0.0)
+			return;
+		sample_view_pos = view_position(target_px, device_z);
+	}
+	float3 delta = sample_view_pos - view_pos;
 	float dist = length(delta);
 	if (dist > 1e-5)
 	{

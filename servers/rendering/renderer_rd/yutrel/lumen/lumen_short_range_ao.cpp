@@ -2,6 +2,7 @@
 
 #include "lumen_constants.h"
 
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
@@ -16,9 +17,10 @@ struct alignas(16) SraoUniformsGPU {
 	float cam_right[3], foreground_reject_dist_fraction;
 	float cam_screen_up[3], foreground_reject_power;
 	float cam_into[3], slice_count;
-	uint32_t steps_per_slice, state_frame_index, padding[2];
+	uint32_t steps_per_slice, state_frame_index, use_hzb, padding;
+	float hzb_uv_factor[2], padding2[2];
 };
-static_assert(alignof(SraoUniformsGPU) == 16 && sizeof(SraoUniformsGPU) == 96);
+static_assert(alignof(SraoUniformsGPU) == 16 && sizeof(SraoUniformsGPU) == 112);
 static_assert(offsetof(SraoUniformsGPU, viewport_size) == 8);
 static_assert(offsetof(SraoUniformsGPU, inv_viewport_size) == 16);
 static_assert(offsetof(SraoUniformsGPU, max_screen_fraction) == 24);
@@ -26,6 +28,8 @@ static_assert(offsetof(SraoUniformsGPU, cam_right) == 32 && offsetof(SraoUniform
 static_assert(offsetof(SraoUniformsGPU, cam_screen_up) == 48 && offsetof(SraoUniformsGPU, foreground_reject_power) == 60);
 static_assert(offsetof(SraoUniformsGPU, cam_into) == 64 && offsetof(SraoUniformsGPU, slice_count) == 76);
 static_assert(offsetof(SraoUniformsGPU, steps_per_slice) == 80 && offsetof(SraoUniformsGPU, state_frame_index) == 84);
+static_assert(offsetof(SraoUniformsGPU, use_hzb) == 88 && offsetof(SraoUniformsGPU, padding) == 92);
+static_assert(offsetof(SraoUniformsGPU, hzb_uv_factor) == 96 && offsetof(SraoUniformsGPU, padding2) == 104);
 
 struct DebugParams {
 	Rect2i viewport_region, output_region;
@@ -87,15 +91,21 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 	params.slice_count = float(LumenConstants::SRAO_NUM_SLICES);
 	params.steps_per_slice = LumenConstants::SRAO_STEPS_PER_SLICE;
 	params.state_frame_index = p_inputs.frame.frame_index;
+	params.use_hzb = p_inputs.hzb.is_valid() ? 1u : 0u;
+	params.hzb_uv_factor[0] = p_inputs.hzb.uv_factor.x;
+	params.hzb_uv_factor[1] = p_inputs.hzb.uv_factor.y;
 	ERR_FAIL_COND_V(rd->buffer_update(uniform_buffer, 0, sizeof(params), &params) != OK, false);
 
+	const RID point_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(horizon_search.shader.get_shader(), 0,
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, uniform_buffer),
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.frame_buffer),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_a),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_b),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, raw_bent_normal));
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, raw_bent_normal),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_inputs.hzb.is_valid() ? p_inputs.hzb.furthest_hzb : targets.scene_depth),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, point_clamp));
 	ERR_FAIL_COND_V(set.is_null(), false);
 	const YutrelScopedLabel label("Lumen Short Range AO Horizon Search");
 	const RD::ComputeListID list = rd->compute_list_begin();
