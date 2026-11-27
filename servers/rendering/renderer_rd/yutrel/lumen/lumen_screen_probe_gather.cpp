@@ -64,6 +64,7 @@ struct LumenScreenProbeGather::Pool {
 
 	RID raw_diffuse, raw_rough_specular, light_is_moving;
 	RID diffuse_history[2], rough_specular_history[2], num_frames_history[2];
+	RID normal_history[2];
 	RID short_range_ao_history[2], hzb_sampler;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	bool temporal_history_valid = false;
@@ -147,6 +148,7 @@ struct LumenScreenProbeGather::Pool {
 			diffuse_history[i] = make_image(lighting, r.viewport_size, "Lumen Diffuse Indirect History");
 			rough_specular_history[i] = make_image(lighting, r.viewport_size, "Lumen Rough Specular History");
 			num_frames_history[i] = make_image(scalar, r.viewport_size, "Lumen Fast Update and Frame Count History");
+			normal_history[i] = make_image(RD::DATA_FORMAT_R8G8B8A8_UNORM, r.viewport_size, "Lumen Temporal Normal History");
 			short_range_ao_history[i] = make_image(RD::DATA_FORMAT_R32_UINT, r.viewport_size, "Lumen Short Range AO History");
 		}
 		probe_radiance_history = make_image(lighting, gather_size, "Lumen Screen Probe Radiance History");
@@ -569,7 +571,7 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	}
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
 	const RID prev_z = p_inputs.frame_history.valid ? p_inputs.frame_history.prev_scene_depth : targets.scene_depth;
-	if (!dispatch(TEMPORAL, { sp, frame, z, a, b, texture(12, targets.velocity), texture(13, pool->raw_diffuse), texture(14, pool->raw_rough_specular), texture(15, pool->light_is_moving), texture(16, prev_z), texture(17, pool->diffuse_history[src]), texture(18, pool->rough_specular_history[src]), texture(19, pool->num_frames_history[src]), image(20, pool->diffuse_history[dst]), image(21, pool->rough_specular_history[dst]), image(22, pool->num_frames_history[dst]), texture(23, raw_srao), texture(24, pool->short_range_ao_history[src]), image(25, pool->short_range_ao_history[dst]) }, groups)) {
+	if (!dispatch(TEMPORAL, { sp, frame, z, a, b, texture(12, targets.velocity), texture(13, pool->raw_diffuse), texture(14, pool->raw_rough_specular), texture(15, pool->light_is_moving), texture(16, prev_z), texture(17, pool->diffuse_history[src]), texture(18, pool->rough_specular_history[src]), texture(19, pool->num_frames_history[src]), image(20, pool->diffuse_history[dst]), image(21, pool->rough_specular_history[dst]), image(22, pool->num_frames_history[dst]), texture(23, raw_srao), texture(24, pool->short_range_ao_history[src]), image(25, pool->short_range_ao_history[dst]), texture(26, pool->normal_history[src]), image(27, pool->normal_history[dst]) }, groups)) {
 		return false;
 	}
 	diffuse_indirect = pool->diffuse_history[dst];

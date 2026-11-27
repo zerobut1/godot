@@ -1,5 +1,6 @@
 #define SPG_WRITE_TRACE
 #include "lumen_spg_trace_common.slang"
+import lumen_lighting_common;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

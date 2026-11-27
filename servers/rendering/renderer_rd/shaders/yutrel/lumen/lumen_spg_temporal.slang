@@ -13,6 +13,8 @@
 [[vk::binding(23)]] Texture2D<uint> in_short_range_ao;
 [[vk::binding(24)]] Texture2D<uint> history_short_range_ao;
 [[vk::binding(25)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_short_range_ao;
+[[vk::binding(26)]] Texture2D<float4> history_normal;
+[[vk::binding(27)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> out_normal_history;
 
 // One-texel border around the 8x8 workgroup for the 3x3 variance clamp.
 groupshared float4 shared_srao[10][10];
@@ -62,15 +64,15 @@ void reproject_history(uint2 pixel, uint2 lane, ProbeMaterial m, float encoded_m
 {
 	float2 uv = (float2(pixel) + 0.5) / float2(sp.viewport_size);
 	float3 motion = velocity.Load(int3(pixel + sp.viewport_origin, 0)).xyz;
-	float2 history_uv = previous_uv(uv, motion);
-	float history_device_z = m.device_z + motion.z;
-	if (!(all(history_uv >= 0.0) && all(history_uv <= 1.0) && history_device_z > 0.0))
+	LumenHistoryReprojection reproj = lumen_reproject_history_uvz(uv, m.device_z, m.device_z, motion,
+			float2(sp.viewport_origin), float2(sp.viewport_size), frame);
+	if (!reproj.valid || any(reproj.uv < 0.0) || any(reproj.uv > 1.0) || reproj.device_z <= 0.0)
 		return;
-	float2 coord = history_uv * float2(sp.viewport_size) - 0.5;
+	float2 coord = reproj.uv * float2(sp.viewport_size) - 0.5;
 	int2 base = int2(floor(coord));
 	float2 f = coord - float2(base);
 	float4 weights = float4(1.0 - f.x, f.x, 1.0 - f.x, f.x) * float4(1.0 - f.y, 1.0 - f.y, f.y, f.y);
-	float depth = previous_view_depth(history_uv, history_device_z);
+	float depth = previous_view_depth(reproj.uv, reproj.device_z);
 	float3 v = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - m.position, m.normal);
 	float threshold = SPG_TEMPORAL_DISTANCE_THRESHOLD * lerp(0.5, 1.5, random_scalar);
 	threshold *= max(abs(depth), 0.01) / lerp(0.1, 1.0, saturate(dot(m.normal, v)));
@@ -87,6 +89,12 @@ void reproject_history(uint2 pixel, uint2 lane, ProbeMaterial m, float encoded_m
 			continue;
 		if (abs(previous_view_depth((float2(tap) + 0.5) / float2(sp.viewport_size), tap_z) - depth) < threshold)
 		{
+			float4 encoded_normal = history_normal.Load(int3(tap, 0));
+			if (encoded_normal.a <= 0.5)
+				continue;
+			float3 hist_normal = normalize_or(encoded_normal.xyz * 2.0 - 1.0, float3(0.0));
+			if (dot(hist_normal, m.normal) < SPG_TEMPORAL_NORMAL_COS_THRESHOLD)
+				continue;
 			float w = weights[t];
 			hist_diffuse += history_diffuse.Load(int3(tap, 0)).rgb * w;
 			hist_specular += history_rough_specular.Load(int3(tap, 0)).rgb * w;
@@ -145,10 +153,12 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint3 gr
 		out_diffuse[pixel] = 0;
 		out_rough_specular[pixel] = 0;
 		out_fast_update_num_frames[pixel] = 0;
+		out_normal_history[pixel] = 0;
 		if (sp.srao_enabled != 0)
 			out_short_range_ao[pixel] = pack_shared_short_range_ao(float4(0, 1, 0, 1));
 		return;
 	}
+	out_normal_history[pixel] = float4(saturate(m.normal * 0.5 + 0.5), 1.0);
 	float3 diffuse = in_diffuse.Load(int3(pixel, 0)).rgb;
 	float3 specular = in_rough_specular.Load(int3(pixel, 0)).rgb;
 	float moving = in_light_is_moving.Load(int3(pixel, 0));

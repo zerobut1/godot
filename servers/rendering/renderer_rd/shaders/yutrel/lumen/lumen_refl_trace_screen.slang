@@ -136,17 +136,18 @@ void trace_screen(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	if (hit)
 	{
 		uint2 hit_px = rf.viewport_origin + pixel_from_uv(result.uvz.xy);
+		float surface_z = scene_depth[hit_px];
 		float3 motion = velocity[hit_px].xyz;
-		float2 prev_uv = previous_uv(result.uvz.xy, motion);
-		float prev_z = scene_depth[hit_px] + motion.z;
+		LumenHistoryReprojection reproj = lumen_reproject_history_uvz(result.uvz.xy, surface_z, surface_z, motion,
+				float2(rf.viewport_origin), float2(rf.viewport_size), frame);
 		float noise = interleaved_gradient_noise(float2(px) + 0.5, rf.frame_index_mod8);
-		float vignette = min(compute_hit_vignette_from_screen_pos(result.uvz.xy * 2 - 1), compute_hit_vignette_from_screen_pos(prev_uv * 2 - 1));
-		hit = vignette >= noise && all(prev_uv >= 0) && all(prev_uv < 1) && prev_z > 0;
+		float vignette = min(compute_hit_vignette_from_screen_pos(result.uvz.xy * 2 - 1), compute_hit_vignette_from_screen_pos(reproj.uv * 2 - 1));
+		hit = reproj.valid && reproj.device_z > 0.0 && vignette >= noise && all(reproj.uv >= 0.0) && all(reproj.uv < 1.0);
 		if (hit)
 		{
-			uint2 prev_px = pixel_from_uv(prev_uv);
+			uint2 prev_px = pixel_from_uv(reproj.uv);
 			float history_z = prev_depth[prev_px];
-			hit = history_z > 0 && abs(history_z - prev_z) < SPG_HISTORY_DEPTH_THICKNESS * rf.depth_thickness_scale * lerp(0.5, 2.0, noise);
+			hit = history_z > 0 && abs(history_z - reproj.device_z) < SPG_HISTORY_DEPTH_THICKNESS * rf.depth_thickness_scale * lerp(0.5, 2.0, noise);
 			if (hit)
 				out_trace_radiance[px] = float4(clamp_ray_intensity(prev_color[prev_px].rgb * (frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6))), 0);
 		}

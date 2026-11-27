@@ -30,12 +30,15 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 	if (hit)
 	{
 		int3 hit_px = int3(sp.viewport_origin + pixel_from_uv(result.uvz.xy), 0);
+		float surface_z = scene_depth.Load(hit_px);
 		float3 motion = velocity.Load(hit_px).xyz;
-		float2 prev_uv = previous_uv(result.uvz.xy, motion);
-		float prev_z = scene_depth.Load(hit_px) + motion.z;
+		LumenHistoryReprojection reproj = lumen_reproject_history_uvz(result.uvz.xy, surface_z, result.uvz.z, motion,
+				float2(sp.viewport_origin), float2(sp.viewport_size), frame);
+		float2 prev_uv = reproj.uv;
+		float prev_z = reproj.device_z;
 		float noise = interleaved_gradient_noise(tid.xy + 0.5, sp.frame_index_mod8);
 		float vignette = min(compute_hit_vignette_from_screen_pos(result.uvz.xy * 2-1), compute_hit_vignette_from_screen_pos(prev_uv * 2-1));
-		hit = vignette >= noise && all(prev_uv >= 0) && all(prev_uv <= 1);
+		hit = reproj.valid && prev_z > 0.0 && vignette >= noise && all(prev_uv >= 0.0) && all(prev_uv <= 1.0);
 		if (hit)
 			hit = abs(prev_depth.Load(int3(pixel_from_uv(prev_uv), 0)) - prev_z) <
 					SPG_HISTORY_DEPTH_THICKNESS * sp.depth_thickness_scale * lerp(0.5, 2.0, noise);

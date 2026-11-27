@@ -2,6 +2,7 @@
 #include "lumen_spg_trace_common.slang"
 #define YUTREL_RT_SCENE_SET 1
 #include "rt_scene.slang"
+import lumen_lighting_common;
 import lumen_surface_cache;
 
 [[vk::binding(22)]] StructuredBuffer<float> resume_distances;

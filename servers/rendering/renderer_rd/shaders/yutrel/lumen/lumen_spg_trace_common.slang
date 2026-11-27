@@ -2,7 +2,6 @@
 #define LUMEN_RC_UNIFORM_BINDING 30
 #include "lumen_radiance_cache_common.slang"
 import ibl_common;
-import lumen_lighting_common;
 
 [[vk::binding(26)]] TextureCube<float4> sky_cube;
 [[vk::binding(27)]] SamplerState sky_sampler;

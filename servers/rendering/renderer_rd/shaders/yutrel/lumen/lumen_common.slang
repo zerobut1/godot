@@ -123,6 +123,8 @@ public static const float SPG_FULL_RES_JITTER_WIDTH = 1.0f;
 public static const float SPG_FULL_RES_JITTER_FADE_DIST_M = 5.0f;
 public static const float SPG_MAX_AO_MULTIBOUNCE_ALBEDO = 0.5f;
 public static const float SPG_TEMPORAL_DISTANCE_THRESHOLD = 0.01f;
+public static const float SPG_TEMPORAL_NORMAL_THRESHOLD_DEG = 45.0f;
+public static const float SPG_TEMPORAL_NORMAL_COS_THRESHOLD = 0.70710678f;
 public static const float SPG_TEMPORAL_FRACTION_MOVING = 0.1f;
 public static const float SPG_TEMPORAL_MAX_FAST_UPDATE = 0.9f;
 public static const float SPG_ROUGH_SPECULAR_MIN_ROUGHNESS = 0.2f;
@@ -154,6 +156,100 @@ public static const float REFLECTION_SPATIAL_KERNEL_RADIUS = 8.0f;
 public static const float REFLECTION_SPATIAL_DEPTH_WEIGHT_SCALE = 10000.0f;
 public static const float REFLECTION_SPATIAL_MAX_DISOCCLUSION_FRAMES = 2.0f;
 public static const float REFLECTION_RC_ROUGHNESS_FADE_LENGTH = 0.05f;
+
+// History UV is viewport-local and includes the previous frame's raster jitter.
+public struct LumenHistoryReprojection
+{
+	public float2 uv;
+	public float device_z;
+	public bool valid;
+	public bool is_dynamic;
+};
+
+// surface_world is reconstructed at the center of the GBuffer texel that supplied velocity.
+// Yutrel stores previous minus current motion for every surface, quantized to FP16.
+public bool lumen_is_dynamic_surface(float3 surface_world, float3 velocity_3d, FrameData frame,
+		out float3 surface_cam_motion, out bool surface_cam_valid)
+{
+	float4 curr_surf_clip = mul_4x4(frame.unjittered_view_projection, float4(surface_world, 1.0));
+	float4 prev_surf_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(surface_world, 1.0));
+	surface_cam_valid = curr_surf_clip.w > 1e-6 && prev_surf_clip.w > 1e-6;
+	surface_cam_motion = surface_cam_valid ? motion_vector_3d(curr_surf_clip, prev_surf_clip) : float3(0.0);
+	float2 tol_xy = max(max(float2(1e-4), 0.002 * abs(surface_cam_motion.xy)), 0.25 * frame.inv_viewport_size);
+	float tol_z = max(1e-4, 0.002 * abs(surface_cam_motion.z));
+	return surface_cam_valid && (any(abs(velocity_3d.xy - surface_cam_motion.xy) > tol_xy) || abs(velocity_3d.z - surface_cam_motion.z) > tol_z);
+}
+
+// LumenPosition.ush, three-argument GetHistoryScreenPosition. Surface depth identifies
+// moving objects. The caller's continuous UV and reprojection depth locate the history point.
+public LumenHistoryReprojection lumen_reproject_history_uvz(float2 uv, float surface_device_z, float reproject_device_z,
+		float3 velocity_3d, float2 viewport_origin, float2 viewport_size, FrameData frame)
+{
+	LumenHistoryReprojection result = {};
+	bool surface_cam_valid = false;
+	if (surface_device_z > 0.0)
+	{
+		float2 surface_pixel = viewport_origin + float2(uint2(clamp(uv * viewport_size, 0.0, viewport_size - 1.0))) + 0.5;
+		float3 surface_world = reconstruct_world_position(surface_pixel, surface_device_z, frame);
+		float3 surface_cam_motion;
+		result.is_dynamic = lumen_is_dynamic_surface(surface_world, velocity_3d, frame, surface_cam_motion, surface_cam_valid);
+	}
+
+	if (!result.is_dynamic)
+	{
+		float3 reproj_world = reconstruct_world_position(viewport_origin + uv * viewport_size, reproject_device_z, frame);
+		float4 prev_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(reproj_world, 1.0));
+		if (prev_clip.w > 1e-6)
+		{
+			result.uv = prev_clip.xy / prev_clip.w * 0.5 + 0.5 + frame.prev_jitter_uv;
+			result.device_z = prev_clip.z / prev_clip.w;
+			result.valid = all(isfinite(result.uv)) && isfinite(result.device_z);
+			return result;
+		}
+		if (surface_cam_valid)
+			return result;
+	}
+
+	// Object velocity also supplies a fallback when both camera projections failed.
+	result.uv = uv + velocity_3d.xy + (frame.prev_jitter_uv - frame.jitter_uv);
+	result.device_z = reproject_device_z + velocity_3d.z;
+	result.valid = all(isfinite(result.uv)) && isfinite(result.device_z);
+	return result;
+}
+
+// LumenPosition.ush, four-argument GetHistoryScreenPosition. The reflection pass supplies
+// surface_world at the pixel center. Extend its view depth by the hit distance along the camera ray.
+public LumenHistoryReprojection lumen_reproject_virtual_hit_uv(float2 uv, float surface_device_z, float3 surface_world,
+		float reflection_hit_distance, float3 velocity_3d, float2 viewport_origin, float2 viewport_size, FrameData frame)
+{
+	LumenHistoryReprojection result = {};
+	float3 virtual_world;
+	if (frame.camera_forward.w == 0.0)
+	{
+		float scene_z = dot(frame.camera_position.xyz - surface_world, frame.camera_forward.xyz);
+		virtual_world = surface_world + (surface_world - frame.camera_position.xyz) * (reflection_hit_distance / max(scene_z, 1e-6));
+	}
+	else
+	{
+		virtual_world = surface_world - frame.camera_forward.xyz * reflection_hit_distance;
+	}
+	float4 prev_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(virtual_world, 1.0));
+	if (prev_clip.w <= 1e-6)
+		return result;
+	result.uv = prev_clip.xy / prev_clip.w * 0.5 + 0.5 + frame.prev_jitter_uv;
+	if (surface_device_z > 0.0)
+	{
+		float3 surface_cam_motion;
+		bool surface_cam_valid;
+		result.is_dynamic = lumen_is_dynamic_surface(surface_world, velocity_3d, frame, surface_cam_motion, surface_cam_valid);
+		// The virtual point already includes camera parallax. Apply the surface's object motion.
+		if (result.is_dynamic)
+			result.uv += velocity_3d.xy - surface_cam_motion.xy;
+	}
+	result.device_z = prev_clip.z / prev_clip.w;
+	result.valid = all(isfinite(result.uv));
+	return result;
+}
 
 public uint3 rand3d_pcg16(uint3 seed)
 {

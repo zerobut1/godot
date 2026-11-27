@@ -100,22 +100,24 @@ void temporal(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint inde
 		float2 uv = pixel_uv(px);
 		float3 world = world_from_uv(uv, z), v = view_dir(world);
 		float3 motion = velocity[pos].xyz;
-		float2 hist_uv = previous_uv(uv, motion);
 		float roughness = gbuffer_c[pos].r;
 		HistorySample surface = {}, hit = {};
-		if (z + motion.z > 0)
+		LumenHistoryReprojection surf_reproj = lumen_reproject_history_uvz(uv, z, z, motion,
+				float2(rf.viewport_origin), float2(rf.viewport_size), frame);
+		if (surf_reproj.valid && surf_reproj.device_z > 0.0)
 		{
-			float depth = previous_view_depth(hist_uv, z + motion.z);
+			float depth = previous_view_depth(surf_reproj.uv, surf_reproj.device_z);
 			float noise = rand3d_pcg16(uint3(px, rf.frame_index_mod8)).x / 65536.0;
 			float tolerance = depth * REFLECTION_HISTORY_DISTANCE_THRESHOLD * lerp(0.5, 1.5, noise) / clamp(dot(normal_at(px), v), 0.1, 1.0);
-			surface = gather_history(hist_uv, true, depth, tolerance);
+			surface = gather_history(surf_reproj.uv, true, depth, tolerance);
 		}
 		float hit_dist = resolved_hit_distance[px];
 		if (get_specular_dominant_dir_factor(roughness) > 0.5 && hit_dist > 0)
 		{
-			float4 clip = mul_4x4(frame.prev_unjittered_view_projection, float4(world - v * hit_dist, 1));
-			if (clip.w > 0)
-				hit = gather_history(clip.xy / clip.w * 0.5 + 0.5 + frame.prev_jitter_uv, false, 0, 0);
+			LumenHistoryReprojection hit_reproj = lumen_reproject_virtual_hit_uv(uv, z, world, hit_dist, motion,
+					float2(rf.viewport_origin), float2(rf.viewport_size), frame);
+			if (hit_reproj.valid)
+				hit = gather_history(hit_reproj.uv, false, 0, 0);
 		}
 		if (hit.valid || surface.valid)
 		{
