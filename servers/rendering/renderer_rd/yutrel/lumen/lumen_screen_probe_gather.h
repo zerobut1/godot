@@ -133,7 +133,7 @@ private:
 	bool has_external_history = false;
 	bool ready = false, filter_ready = false, updated_radiance_cache = false;
 	YutrelComputeShader shaders[PASS_COUNT];
-	YutrelShader debug_shader;
+	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 
 	bool prepare(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache);

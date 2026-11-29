@@ -167,7 +167,7 @@ bool LumenSurfaceCache::resample_cards(const LocalVector<ResampleRect> &p_rects,
 }
 
 bool LumenSurfaceCache::copy_material(uint32_t p_count) {
-	YutrelShader &copy = compressed ? depth_copy_shader : copy_shader;
+	YutrelShaderProgram &copy = compressed ? depth_copy_shader : copy_shader;
 	PipelineCacheRD &cache = compressed ? depth_copy_pipeline : copy_pipeline;
 	if (refresh_shader(copy, compressed ? "lumen/lumen_card_copy_depth.slang" : "lumen/lumen_card_copy.slang")) {
 		cache.setup(copy.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled(compressed ? 1 : LAYER_COUNT));

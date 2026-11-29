@@ -69,7 +69,7 @@ class IBLPass {
 		RID face(uint32_t p_mip, uint32_t p_face) const { return faces[p_mip * 6 + p_face]; }
 	};
 
-	YutrelShader lighting_shader;
+	YutrelShaderProgram lighting_shader;
 	YutrelComputeShader equirect;
 	YutrelComputeShader downsample;
 	YutrelComputeShader prefilter;

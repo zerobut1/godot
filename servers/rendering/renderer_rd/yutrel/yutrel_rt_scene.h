@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "yutrel_material.h"
+#include "yutrel_material_bridge.h"
 #include "yutrel_render_data.h"
 #include "yutrel_scene_snapshot.h"
 

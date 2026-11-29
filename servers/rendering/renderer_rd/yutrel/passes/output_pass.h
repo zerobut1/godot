@@ -36,7 +36,7 @@
 namespace RendererSceneRenderImplementation {
 
 class OutputPass {
-	YutrelShader output_shader;
+	YutrelShaderProgram output_shader;
 	PipelineCacheRD output_pipeline;
 	YutrelComputeShader bake;
 	RID uniform_buffer, black_fallback;

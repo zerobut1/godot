@@ -103,7 +103,7 @@ protected:
 		}
 	};
 
-	YutrelShader shader;
+	YutrelShaderProgram shader;
 	using CullPipelines = PipelineCacheRD[2][2]; // [mirrored][double_sided]
 	using PipelineTable = CullPipelines[YutrelMaterialBridge::BLEND_MODE_COUNT];
 	PipelineTable pipelines;
@@ -126,7 +126,7 @@ protected:
 
 	explicit YutrelGeometryBatch(Pass p_pass) : pass(p_pass) {}
 	bool upload_geometry();
-	bool prepare_shader(YutrelShader &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path = false);
+	bool prepare_shader(YutrelShaderProgram &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path = false);
 	static void setup_cull_pipelines(CullPipelines &r_pipelines, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
 	static void resolve_draw(DrawItem &r_item, RD::FramebufferFormatID p_format, PipelineCacheRD &p_pipeline, bool p_specialize);
 	BatchMaterial resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, YutrelGeometryBatch *p_transparent);

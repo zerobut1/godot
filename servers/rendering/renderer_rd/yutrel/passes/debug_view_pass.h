@@ -31,7 +31,7 @@
 #pragma once
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_shader.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_shader_program.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
 
 namespace RendererSceneRenderImplementation {
@@ -40,9 +40,9 @@ struct YutrelPipelineTargets;
 class YutrelRayTracingScene;
 
 class DebugViewPass {
-	YutrelShader debug_shader;
+	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
-	YutrelShader rt_debug_shader;
+	YutrelShaderProgram rt_debug_shader;
 	PipelineCacheRD rt_debug_pipeline;
 
 public:

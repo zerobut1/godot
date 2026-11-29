@@ -39,7 +39,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_material.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_material_bridge.h"
 
 namespace RendererSceneRenderImplementation {
 

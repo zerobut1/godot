@@ -210,9 +210,9 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 	LumenRadiosity radiosity;
 	bool cache_ready = false;
 	WorldUpdateKey last_world_update;
-	YutrelShader cache_view_shader;
+	YutrelShaderProgram cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
-	YutrelShader composite_shader;
+	YutrelShaderProgram composite_shader;
 	PipelineCacheRD composite_pipeline;
 	WorldGIBindings inactive;
 

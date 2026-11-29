@@ -32,14 +32,14 @@
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_shader.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_shader_program.h"
 
 namespace RendererSceneRenderImplementation {
 
 struct YutrelPipelineTargets;
 
 class SkyboxPass {
-	YutrelShader shader;
+	YutrelShaderProgram shader;
 	PipelineCacheRD pipeline;
 	PipelineCacheRD velocity_only;
 

@@ -48,7 +48,7 @@ class BasePass : public YutrelGeometryBatch {
 	};
 
 
-	YutrelShader depth_shader;
+	YutrelShaderProgram depth_shader;
 	PipelineTable depth_pipelines;
 
 	RID _get_frame_set(RID p_shader, RID p_frame_buffer) const;

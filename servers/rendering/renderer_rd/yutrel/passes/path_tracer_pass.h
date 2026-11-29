@@ -38,7 +38,7 @@
 namespace RendererSceneRenderImplementation {
 
 class PathTracerPass {
-	YutrelShader shader;
+	YutrelShaderProgram shader;
 	RID pipeline;
 
 public:

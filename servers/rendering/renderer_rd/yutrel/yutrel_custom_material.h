@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "yutrel_material.h"
+#include "yutrel_material_bridge.h"
 
 #include "core/os/mutex.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"

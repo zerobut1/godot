@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  yutrel_material.cpp                                                   */
+/*  yutrel_material_bridge.cpp                                            */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "yutrel_material.h"
+#include "yutrel_material_bridge.h"
 
 #include "yutrel_material_settings.h"
 

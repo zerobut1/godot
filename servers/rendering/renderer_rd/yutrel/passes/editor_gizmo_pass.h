@@ -34,7 +34,7 @@
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_shader.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_shader_program.h"
 
 class RenderGeometryInstanceBase;
 class RenderSceneDataRD;
@@ -105,7 +105,7 @@ class EditorGizmoPass {
 		}
 	};
 
-	YutrelShader shader;
+	YutrelShaderProgram shader;
 	PipelineCacheRD pipelines[PRIMITIVE_COUNT][2];
 	RID frame_buffer;
 	RID white_texture;

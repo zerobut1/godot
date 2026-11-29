@@ -97,7 +97,7 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi,
 		const TransparentIndirectExtension &p_indirect_extension, RenderingServerTypes::RenderInfo *p_render_info) {
 	const bool use_extension = p_indirect_extension.is_valid();
-	YutrelShader *active_shader = &shader;
+	YutrelShaderProgram *active_shader = &shader;
 	PipelineTable *active_pipelines = &pipelines;
 	if (use_extension) {
 		active_shader = p_rt_scene ? &extension_rt_shader : &extension_shader;

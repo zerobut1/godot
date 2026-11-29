@@ -44,7 +44,7 @@ bool YutrelGeometryBatch::prepare() {
 	return prepare_shader(shader, pipelines, shaders[pass]);
 }
 
-bool YutrelGeometryBatch::prepare_shader(YutrelShader &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path) {
+bool YutrelGeometryBatch::prepare_shader(YutrelShaderProgram &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path) {
 	ERR_FAIL_COND_V(pass == OFFSCREEN, false);
 	if (!refresh_shader(r_shader, p_path, p_variable_path)) {
 		return r_shader.get_shader().is_valid();

@@ -55,11 +55,11 @@ class TransparentPass : public YutrelGeometryBatch {
 		}
 	};
 
-	YutrelShader rt_shader;
+	YutrelShaderProgram rt_shader;
 	PipelineTable rt_pipelines;
-	YutrelShader extension_shader;
+	YutrelShaderProgram extension_shader;
 	PipelineTable extension_pipelines;
-	YutrelShader extension_rt_shader;
+	YutrelShaderProgram extension_rt_shader;
 	PipelineTable extension_rt_pipelines;
 	YutrelStorageBuffer light_buffer;
 	YutrelStorageBuffer shadow_buffer;

@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "yutrel_shader.h"
+#include "yutrel_shader_program.h"
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -196,7 +196,7 @@ public:
 	}
 };
 
-inline bool refresh_shader(YutrelShader &p_shader, const char *p_path, bool p_variable_path = false) {
+inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bool p_variable_path = false) {
 	const uint64_t version = p_shader.get_version();
 	if (p_variable_path || !p_shader.is_loaded()) {
 		p_shader.load(p_path);
@@ -206,7 +206,7 @@ inline bool refresh_shader(YutrelShader &p_shader, const char *p_path, bool p_va
 }
 
 struct YutrelComputeShader {
-	YutrelShader shader;
+	YutrelShaderProgram shader;
 	RID pipeline;
 
 	~YutrelComputeShader();
@@ -221,7 +221,7 @@ inline YutrelComputeShader::~YutrelComputeShader() {
 
 inline bool YutrelComputeShader::prepare(const char *p_path) {
 	if (refresh_shader(shader, p_path)) {
-		// YutrelShader frees the old shader and its dependent compute pipeline.
+		// YutrelShaderProgram frees the old shader and its dependent compute pipeline.
 		pipeline = RID();
 	}
 	if (pipeline.is_null() && shader.get_shader().is_valid()) {

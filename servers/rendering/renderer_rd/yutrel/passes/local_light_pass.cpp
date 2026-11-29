@@ -94,7 +94,7 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<YutrelLocalLigh
 	r_items.push_back(item);
 }
 
-bool prepare_lighting(YutrelShader &r_shader, PipelineCacheRD &r_pipeline, const char *p_path) {
+bool prepare_lighting(YutrelShaderProgram &r_shader, PipelineCacheRD &r_pipeline, const char *p_path) {
 	if (refresh_shader(r_shader, p_path)) {
 		auto blend = RD::PipelineColorBlendState::create_disabled();
 		auto &attachment = blend.attachments.write[0];

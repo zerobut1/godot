@@ -36,7 +36,7 @@
 namespace RendererSceneRenderImplementation {
 
 class ShadowMaskPass {
-	YutrelShader shader;
+	YutrelShaderProgram shader;
 	PipelineCacheRD pipeline;
 	RID comparison_sampler;
 	RID shadow_buffer;

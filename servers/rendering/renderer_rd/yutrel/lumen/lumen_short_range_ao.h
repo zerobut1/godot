@@ -11,7 +11,7 @@ class LumenShortRangeAO {
 	RID uniform_buffer, raw_bent_normal;
 	bool ready = false;
 	YutrelComputeShader horizon_search;
-	YutrelShader debug_shader;
+	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 
 public:

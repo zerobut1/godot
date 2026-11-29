@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  yutrel_shader.h                                                       */
+/*  yutrel_shader_program.h                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -36,7 +36,7 @@
 
 namespace RendererSceneRenderImplementation {
 
-class YutrelShader {
+class YutrelShaderProgram {
 	String module_path;
 	String disk_path;
 	HashMap<String, uint64_t> observed_mtimes;
@@ -47,10 +47,10 @@ class YutrelShader {
 	bool _compile(bool p_from_disk);
 
 public:
-	YutrelShader() = default;
-	YutrelShader(const YutrelShader &) = delete;
-	YutrelShader &operator=(const YutrelShader &) = delete;
-	~YutrelShader();
+	YutrelShaderProgram() = default;
+	YutrelShaderProgram(const YutrelShaderProgram &) = delete;
+	YutrelShaderProgram &operator=(const YutrelShaderProgram &) = delete;
+	~YutrelShaderProgram();
 
 	void load(const String &p_module_path);
 	void poll_hot_reload();

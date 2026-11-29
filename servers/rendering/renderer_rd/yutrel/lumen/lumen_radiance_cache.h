@@ -44,7 +44,7 @@ class LumenRadianceCache {
 	struct Pool;
 	Pool *pool = nullptr;
 	YutrelComputeShader shaders[PASS_COUNT];
-	YutrelShader visualize_shader;
+	YutrelShaderProgram visualize_shader;
 	PipelineCacheRD visualize_pipeline;
 	bool history_valid = false;
 	bool mark_open = false;

@@ -84,7 +84,7 @@ private:
 	bool compressed = false;
 	RID temp_compressed;
 	YutrelOffscreenCaptureBatch batch;
-	YutrelShader copy_shader, depth_copy_shader, resample_shader;
+	YutrelShaderProgram copy_shader, depth_copy_shader, resample_shader;
 	PipelineCacheRD copy_pipeline, depth_copy_pipeline, resample_pipeline;
 	YutrelComputeShader compress_shader;
 	YutrelStorageBuffer rect_buffer, resample_buffer, lighting_resample_buffer, resample_tile_buffer;

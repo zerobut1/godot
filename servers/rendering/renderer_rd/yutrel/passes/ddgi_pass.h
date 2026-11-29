@@ -46,7 +46,7 @@ class DDGIPass {
 	YutrelComputeShader blend_distance;
 	YutrelComputeShader relocate;
 	YutrelComputeShader classify;
-	YutrelShader debug_shader;
+	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 	DDGIBindings inactive_ddgi;
 

@@ -39,8 +39,8 @@ namespace RendererSceneRenderImplementation {
 
 class DirectionalLightPass {
 	YutrelStorageBuffer directional_light_buffer;
-	YutrelShader lighting_shader;
-	YutrelShader dfg_shader;
+	YutrelShaderProgram lighting_shader;
+	YutrelShaderProgram dfg_shader;
 	PipelineCacheRD lighting_pipeline;
 	RID dfg_lut;
 	uint64_t dfg_baked_version = 0;

@@ -50,7 +50,7 @@
 #include "passes/standard_indirect_provider.h"
 #include "passes/transparent_pass.h"
 #include "passes/upscaler_pass.h"
-#include "yutrel_material.h"
+#include "yutrel_material_bridge.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
@@ -108,7 +108,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	BloomPass bloom_pass;
 	OutputPass output_pass;
 	UpscalerPass upscaler_pass;
-	YutrelShader depth_copy_shader;
+	YutrelShaderProgram depth_copy_shader;
 	PipelineCacheRD depth_copy_pipeline;
 	DebugViewPass debug_view_pass;
 	YutrelRayTracingScene rt_scene;

@@ -94,7 +94,7 @@ bool YutrelOffscreenCaptureBatch::prepare(const Config &p_config) {
 	clear_programs();
 	capture_pass = p_config.shader_path && String(p_config.shader_path) == "lumen/lumen_card_capture.slang" ? CustomPass::CARD : CustomPass::CAPTURE;
 	pipeline_config = p_config;
-	pipeline_config.shader_path = nullptr; // YutrelShader owns the module path.
+	pipeline_config.shader_path = nullptr; // YutrelShaderProgram owns the module path.
 	return true;
 }
 

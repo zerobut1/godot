@@ -13,7 +13,7 @@ class LumenReflections {
 	struct Pool;
 	Pool *pool = nullptr;
 	bool ready = false;
-	YutrelShader debug_shader;
+	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 
 public:

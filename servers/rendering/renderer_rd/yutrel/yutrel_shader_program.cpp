@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  yutrel_shader.cpp                                                     */
+/*  yutrel_shader_program.cpp                                             */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "yutrel_shader.h"
+#include "yutrel_shader_program.h"
 
 #include "core/config/engine.h"
 #include "core/io/file_access.h"
@@ -94,7 +94,7 @@ static RD::ShaderStage to_rd_stage(SlangCompilerService::ShaderStage p_stage) {
 }
 #endif
 
-bool YutrelShader::_compile(bool p_from_disk) {
+bool YutrelShaderProgram::_compile(bool p_from_disk) {
 #ifdef MODULE_SLANG_ENABLED
 	const bool debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	const String cache_key = vformat("%d:%d:%s", int(p_from_disk), int(debug_info), p_from_disk ? disk_path : module_path);
@@ -205,7 +205,7 @@ bool YutrelShader::_compile(bool p_from_disk) {
 #endif
 }
 
-void YutrelShader::load(const String &p_module_path) {
+void YutrelShaderProgram::load(const String &p_module_path) {
 	ERR_FAIL_COND(p_module_path.is_empty());
 	if (module_path == p_module_path) {
 		return;
@@ -228,7 +228,7 @@ void YutrelShader::load(const String &p_module_path) {
 	}
 }
 
-void YutrelShader::poll_hot_reload() {
+void YutrelShaderProgram::poll_hot_reload() {
 	if (observed_mtimes.is_empty()) {
 		return;
 	}
@@ -251,7 +251,7 @@ void YutrelShader::poll_hot_reload() {
 	}
 }
 
-YutrelShader::~YutrelShader() {
+YutrelShaderProgram::~YutrelShaderProgram() {
 	if (shader.is_valid()) {
 		RD::get_singleton()->free_rid(shader);
 	}
