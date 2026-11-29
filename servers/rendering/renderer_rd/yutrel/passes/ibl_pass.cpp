@@ -289,7 +289,7 @@ void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer,
 		return;
 	}
 	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
-	const RID shader = lighting[split].prepare(split ? "ibl_sss.slang" : "ibl.slang", split);
+	const RID shader = lighting[split].prepare("ibl.slang", split);
 	ERR_FAIL_COND(shader.is_null());
 
 	const RID linear_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

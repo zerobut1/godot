@@ -1,11 +1,14 @@
-struct CaptureTargets
+import capture_surface;
+import common;
+
+public struct CaptureTargets
 {
-	float4 albedo : SV_Target0;
-	float4 normal : SV_Target1;
-	float4 emissive : SV_Target2;
+	public float4 albedo : SV_Target0;
+	public float4 normal : SV_Target1;
+	public float4 emissive : SV_Target2;
 };
 
-CaptureTargets encode_card(SurfaceData surface, CaptureView view)
+public CaptureTargets encode_card(SurfaceData surface, CaptureView view)
 {
 	float3 diffuse = surface.base_color * (1.0 - surface.metallic);
 	float3 specular = lerp(0.08 * surface.specular.xxx, surface.base_color, surface.metallic);

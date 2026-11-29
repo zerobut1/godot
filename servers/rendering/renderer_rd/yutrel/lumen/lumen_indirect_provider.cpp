@@ -527,7 +527,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 	}
 	const YutrelPipelineTargets &targets = p_inputs.targets;
 	const bool split = targets.sss_lighting_framebuffer.is_valid();
-	const RID shader = resources.composite[split].prepare(split ? "lumen/lumen_composite_sss.slang" : "lumen/lumen_composite.slang", split);
+	const RID shader = resources.composite[split].prepare("lumen/lumen_composite.slang", split);
 	ERR_FAIL_COND(shader.is_null());
 	TextureStorage *textures = TextureStorage::get_singleton();
 	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);

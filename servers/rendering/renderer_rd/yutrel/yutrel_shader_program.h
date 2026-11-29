@@ -38,6 +38,7 @@ namespace RendererSceneRenderImplementation {
 
 class YutrelShaderProgram {
 	String module_path;
+	Vector<String> entry_points;
 	String disk_path;
 	HashMap<String, uint64_t> observed_mtimes;
 	uint64_t last_poll_msec = 0;
@@ -52,7 +53,7 @@ public:
 	YutrelShaderProgram &operator=(const YutrelShaderProgram &) = delete;
 	~YutrelShaderProgram();
 
-	void load(const String &p_module_path);
+	void load(const String &p_module_path, const Vector<String> &p_entry_points = {});
 	void poll_hot_reload();
 	bool is_loaded() const { return !module_path.is_empty(); }
 	RID get_shader() const { return shader; }

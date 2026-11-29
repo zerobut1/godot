@@ -1,4 +1,5 @@
-#include "opaque_lighting.slang"
+import opaque_lighting;
+import pbr;
 import common;
 import gbuffer;
 import ibl_common;
@@ -32,8 +33,7 @@ float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 	return fullscreen_position(vertex_id);
 }
 
-[shader("fragment")]
-LightingTargets fragment_main(float4 position : SV_Position)
+Output::Targets evaluate_ibl_pass<Output : IOpaqueLightingOutput>(float4 position)
 {
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
@@ -44,10 +44,22 @@ LightingTargets fragment_main(float4 position : SV_Position)
 	}
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
-	ShadingData p = prepare_opaque_shading(surface, frame, world, dfg_lut, linear_clamp);
+	ShadingData p = Output::prepare(surface, frame, world, dfg_lut, linear_clamp);
 	WorldGIResources gi_res = world_gi_resources(probe_irradiance, probe_distance, probe_data, linear_clamp);
 	float ao = surface.material_ao * load_viewport_ao(ao_texture, pixel.xy - int2(frame.viewport_origin));
 	LightingContribution lighting = evaluate_ibl(p, ao, params, prefilter_cubemap, cube_sampler, sh,
 			world, gi_data, gi_res, load_viewport_reflection(rt_reflection_texture, pixel.xy - int2(frame.viewport_origin)), p.is_subsurface);
-	return lighting_targets(lighting, 0.0);
+	return Output::pack(lighting, 0.0);
+}
+
+[shader("fragment")]
+SingleLightingTargets fragment_main(float4 position : SV_Position)
+{
+	return evaluate_ibl_pass<SingleLightingOutput>(position);
+}
+
+[shader("fragment")]
+SplitLightingTargets fragment_main_sss(float4 position : SV_Position)
+{
+	return evaluate_ibl_pass<SplitSSSLightingOutput>(position);
 }

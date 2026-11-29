@@ -63,6 +63,7 @@ public:
 	struct SlangCompileRequest {
 		String module_path;
 		Vector<String> search_paths;
+		Vector<String> entry_points;
 		// Virtual-only by default. Overlay requests can also import files through FileAccess.
 		const HashMap<String, String> *virtual_files = nullptr;
 #if defined(DEV_ENABLED) || defined(DEBUG_ENABLED)

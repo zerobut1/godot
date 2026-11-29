@@ -1,5 +1,34 @@
-#define LOCAL_LIGHT_RT
-#define YUTREL_RT_SCENE_SET 1
-#include "local_light_ray.slang"
+import common;
+import local_light;
+import local_light_ray;
+import opaque_lighting;
 import rtao_common;
-#include "local_light.slang"
+
+struct RTLocalLightShadowFactory : ILocalLightShadowFactory
+{
+	typealias Shadows = LocalLightRay;
+
+	static Shadows make(Texture2D<float> scene_depth, FrameData frame, int2 pixel, float depth, float3 world, float3 N)
+	{
+		float3 Ng = geometric_normal(scene_depth, frame, pixel, int2(round(1 / frame.inv_viewport_size)), depth, world, N);
+		return { offset_ray_origin(world, Ng), Ng, 0.002 };
+	}
+};
+
+[shader("vertex")]
+float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
+{
+	return fullscreen_position(vertex_id);
+}
+
+[shader("fragment")]
+SingleLightingTargets fragment_main(float4 position : SV_Position)
+{
+	return evaluate_local_light_pass<SingleLightingOutput, RTLocalLightShadowFactory>(position);
+}
+
+[shader("fragment")]
+SplitLightingTargets fragment_main_sss(float4 position : SV_Position)
+{
+	return evaluate_local_light_pass<SplitSSSLightingOutput, RTLocalLightShadowFactory>(position);
+}

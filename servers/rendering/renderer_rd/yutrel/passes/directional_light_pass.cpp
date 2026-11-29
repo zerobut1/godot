@@ -45,7 +45,7 @@ DirectionalLightPass::~DirectionalLightPass() {
 }
 
 bool DirectionalLightPass::prepare(bool p_split) {
-	return lighting[p_split].prepare(p_split ? "directional_light_sss.slang" : "directional_light.slang", p_split).is_valid();
+	return lighting[p_split].prepare("directional_light.slang", p_split).is_valid();
 }
 
 void DirectionalLightPass::initialize_dfg_lut() {

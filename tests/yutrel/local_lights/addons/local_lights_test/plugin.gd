@@ -60,6 +60,10 @@ func run() -> void:
 	var popup := menu.get_popup()
 	var direct := await capture(view)
 	check(direct.get_pixelv(center).r > 0.2 and direct.get_pixelv(center).b < 0.01, "Editor renders the colored local light")
+	omni.shadow_enabled = false
+	var raster := (await capture(view)).get_pixelv(center)
+	check(absf(raster.r - direct.get_pixelv(center).r) < 0.005, "Raster and RT lighting agree at the unoccluded receiver")
+	omni.shadow_enabled = true
 	popup.id_pressed.emit(10)
 	var reference := (await capture(view)).get_pixelv(center)
 	check(absf(reference.r - direct.get_pixelv(center).r) < 0.025, "Path tracer and deferred diffuse agree at the receiver center")

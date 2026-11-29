@@ -68,6 +68,36 @@ public interface ILocalLightShadows
 	float local_visibility(LocalLightData light, float3 L, float dist);
 }
 
+public interface IShadowRayTracer
+{
+	static bool trace_shadow(float3 origin, float3 dir, float t_min, float t_max);
+}
+
+public struct LocalLightShadowRay<T : IShadowRayTracer> : ILocalLightShadows
+{
+	public float3 origin, normal;
+	public float t_min;
+
+	public float local_visibility(LocalLightData light, float3 L, float dist)
+	{
+		if ((light.flags & HAS_SHADOW) == 0 || light.shadow_opacity <= 0)
+			return 1;
+		if (dot(normal, L) <= 0 || T::trace_shadow(origin, L, t_min, max(t_min, dist - 0.01)))
+			return 1 - light.shadow_opacity;
+		return 1;
+	}
+	// Radiance times cosine at a secondary hit, independent of the camera grid.
+	public float3 incident_light(LocalLightData light, float3 world, float3 N, out float3 L, out float NoL)
+	{
+		float dist;
+		float atten = evaluate_local_light_attenuation(light, world, L, dist);
+		NoL = saturate(dot(N, L));
+		if (atten <= 0 || NoL <= 0)
+			return 0;
+		return light.radiance * (NoL * atten * local_visibility(light, L, dist));
+	}
+};
+
 public struct UnshadowedLocalLights : ILocalLightShadows
 {
 	public float local_visibility(LocalLightData light, float3 L, float dist) { return 1; }

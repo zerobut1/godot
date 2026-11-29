@@ -1,10 +1,8 @@
+import common;
 import surface;
-import local_lights;
-import transparent_csm;
 import transparent_lighting;
 import lumen_transparent_lighting;
-
-#include "transparent_rt_shadows.slang"
+import transparent_rt_shadows;
 
 [shader("vertex")]
 VertexOutput vertex_main(VertexInput input)

@@ -410,7 +410,7 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 		}
 	}
 
-	const SlangInt32 entry_point_count = module->getDefinedEntryPointCount();
+	const SlangInt32 entry_point_count = p_request.entry_points.is_empty() ? module->getDefinedEntryPointCount() : p_request.entry_points.size();
 	if (entry_point_count == 0) {
 		r_result.diagnostics += "The Slang module has no entry points marked with [shader(...)].";
 		return ERR_COMPILATION_FAILED;
@@ -421,15 +421,25 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 	LocalVector<slang::IComponentType *> components;
 	components.push_back(module.get());
 	for (SlangInt32 i = 0; i < entry_point_count; ++i) {
-		result = module->getDefinedEntryPoint(i, entry_points[i].writeRef());
-		if (SLANG_FAILED(result) || !entry_points[i]) {
-			r_result.diagnostics += vformat("Failed to retrieve Slang entry point %d (result %d).", i, result);
-			return ERR_COMPILATION_FAILED;
+		auto &ep = entry_points[i];
+		if (p_request.entry_points.is_empty()) {
+			result = module->getDefinedEntryPoint(i, ep.writeRef());
+			if (SLANG_FAILED(result) || !ep) {
+				r_result.diagnostics += vformat("Failed to retrieve Slang entry point %d (result %d).", i, result);
+				return ERR_COMPILATION_FAILED;
+			}
+		} else {
+			const String &name = p_request.entry_points[i];
+			result = module->findEntryPointByName(name.utf8().get_data(), ep.writeRef());
+			if (SLANG_FAILED(result) || !ep) {
+				r_result.diagnostics += vformat("Slang entry point '%s' was not found in %s.", name, p_request.module_path);
+				return ERR_COMPILATION_FAILED;
+			}
 		}
-		components.push_back(entry_points[i].get());
+		components.push_back(ep.get());
 	}
 
-	// Link every entry point in the same program so they share a binding layout.
+	// Link the selected entry points in the same program so they share a binding layout.
 	Slang::ComPtr<slang::IComponentType> composite_program;
 	result = session->createCompositeComponentType(components.ptr(), components.size(), composite_program.writeRef(), diagnostics.writeRef());
 	append_diagnostics(diagnostics, r_result.diagnostics);
@@ -455,7 +465,7 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 		return ERR_INVALID_DATA;
 	}
 	Vector<SlangEntryPoint> compiled_entry_points;
-	for (SlangInt32 i = 0; i < entry_point_count; ++i) {
+	for (uint32_t i = 0; i < entry_points.size(); ++i) {
 		slang::EntryPointReflection *reflection = layout->getEntryPointByIndex(i);
 		SlangEntryPoint entry_point;
 		if (!reflection || !from_slang_stage(reflection->getStage(), entry_point.stage)) {

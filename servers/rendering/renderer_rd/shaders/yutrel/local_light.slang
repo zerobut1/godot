@@ -1,7 +1,8 @@
 import common;
 import gbuffer;
-#include "opaque_lighting.slang"
 import local_lights;
+import opaque_lighting;
+import pbr;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<float4> gbuffer_a;
@@ -12,14 +13,29 @@ import local_lights;
 [[vk::binding(6, 0)]] SamplerState dfg_sampler;
 [[vk::binding(7, 0)]] Texture2D<float4> gbuffer_d;
 
+public interface ILocalLightShadowFactory
+{
+	associatedtype Shadows : ILocalLightShadows;
+	static Shadows make(Texture2D<float> scene_depth, FrameData frame, int2 pixel, float depth, float3 world, float3 N);
+}
+
+public struct UnshadowedLocalLightFactory : ILocalLightShadowFactory
+{
+	public typealias Shadows = UnshadowedLocalLights;
+
+	public static Shadows make(Texture2D<float> scene_depth, FrameData frame, int2 pixel, float depth, float3 world, float3 N)
+	{
+		return UnshadowedLocalLights();
+	}
+};
+
 [shader("vertex")]
 float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 {
 	return fullscreen_position(vertex_id);
 }
 
-[shader("fragment")]
-LightingTargets fragment_main(float4 position : SV_Position)
+public Output::Targets evaluate_local_light_pass<Output : IOpaqueLightingOutput, F : ILocalLightShadowFactory>(float4 position)
 {
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
@@ -30,14 +46,21 @@ LightingTargets fragment_main(float4 position : SV_Position)
 	}
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
-	ShadingData p = prepare_opaque_shading(surface, frame, world, dfg_lut, dfg_sampler);
+	ShadingData p = Output::prepare(surface, frame, world, dfg_lut, dfg_sampler);
 
-#ifdef LOCAL_LIGHT_RT
-	float3 Ng = geometric_normal(scene_depth, frame, pixel.xy, int2(round(1 / frame.inv_viewport_size)), depth, world, p.N);
-	LocalLightRay shadows = { offset_ray_origin(world, Ng), Ng, 0.002 };
-#else
-	UnshadowedLocalLights shadows;
-#endif
+	F::Shadows shadows = F::make(scene_depth, frame, pixel.xy, depth, world, p.N);
 	LightingContribution lighting = shade_cluster(position.xy, world, p, shadows, p.is_subsurface);
-	return lighting_targets(lighting, -65504.0);
+	return Output::pack(lighting, -65504.0);
+}
+
+[shader("fragment")]
+SingleLightingTargets fragment_main(float4 position : SV_Position)
+{
+	return evaluate_local_light_pass<SingleLightingOutput, UnshadowedLocalLightFactory>(position);
+}
+
+[shader("fragment")]
+SplitLightingTargets fragment_main_sss(float4 position : SV_Position)
+{
+	return evaluate_local_light_pass<SplitSSSLightingOutput, UnshadowedLocalLightFactory>(position);
 }

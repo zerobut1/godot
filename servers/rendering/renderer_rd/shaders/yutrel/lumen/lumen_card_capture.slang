@@ -1,5 +1,6 @@
 import capture_surface;
 import common;
+import lumen_card_encoding;
 
 [[vk::constant_id(0)]] const bool scissor = false;
 
@@ -14,8 +15,6 @@ CaptureVertexOutput vertex_main(CaptureVertexInput input)
 {
 	return transform_capture_vertex(input, draw.draw_id, draw.view_id, scissor);
 }
-
-#include "lumen_card_encoding.slang"
 
 [shader("fragment")]
 CaptureTargets fragment_main(CaptureVertexOutput input, bool is_front_face : SV_IsFrontFace)

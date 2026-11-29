@@ -97,7 +97,8 @@ static RD::ShaderStage to_rd_stage(SlangCompilerService::ShaderStage p_stage) {
 bool YutrelShaderProgram::_compile(bool p_from_disk) {
 #ifdef MODULE_SLANG_ENABLED
 	const bool debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
-	const String cache_key = vformat("%d:%d:%s", int(p_from_disk), int(debug_info), p_from_disk ? disk_path : module_path);
+	const String entry_names = String(",").join(entry_points);
+	const String cache_key = vformat("%d:%d:%s:%s", int(p_from_disk), int(debug_info), p_from_disk ? disk_path : module_path, entry_names);
 
 	Vector<RD::ShaderStageSPIRVData> stages;
 	HashMap<String, uint64_t> next_mtimes;
@@ -130,6 +131,7 @@ bool YutrelShaderProgram::_compile(bool p_from_disk) {
 		SlangCompilerService::SlangCompileRequest request;
 		// The Vulkan shader container preserves SPIR-V debug info when this engine option is enabled.
 		request.debug_info = debug_info;
+		request.entry_points = entry_points;
 		HashMap<String, String> embedded_files;
 		if (p_from_disk) {
 			request.module_path = disk_path;
@@ -186,9 +188,10 @@ bool YutrelShaderProgram::_compile(bool p_from_disk) {
 	}
 
 	RD *rd = RD::get_singleton();
-	const RID new_shader = rd->shader_create_from_spirv(stages, module_path);
+	const String label = entry_points.is_empty() ? module_path : vformat("%s [%s]", module_path, entry_names);
+	const RID new_shader = rd->shader_create_from_spirv(stages, label);
 	ERR_FAIL_COND_V_MSG(new_shader.is_null(), false, vformat("Yutrel: failed to create the shader for %s.", p_from_disk ? disk_path : module_path));
-	rd->set_resource_name(new_shader, module_path);
+	rd->set_resource_name(new_shader, label);
 
 	if (p_from_disk) {
 		observed_mtimes = std::move(next_mtimes);
@@ -205,9 +208,9 @@ bool YutrelShaderProgram::_compile(bool p_from_disk) {
 #endif
 }
 
-void YutrelShaderProgram::load(const String &p_module_path) {
+void YutrelShaderProgram::load(const String &p_module_path, const Vector<String> &p_entry_points) {
 	ERR_FAIL_COND(p_module_path.is_empty());
-	if (module_path == p_module_path) {
+	if (module_path == p_module_path && entry_points == p_entry_points) {
 		return;
 	}
 	if (shader.is_valid()) {
@@ -217,6 +220,7 @@ void YutrelShaderProgram::load(const String &p_module_path) {
 	observed_mtimes.clear();
 	last_poll_msec = 0;
 	module_path = p_module_path;
+	entry_points = p_entry_points;
 	bool from_disk = false;
 #ifdef YUTREL_SHADER_SOURCE_DIR
 	disk_path = String::utf8(YUTREL_SHADER_SOURCE_DIR).path_join(module_path).simplify_path();

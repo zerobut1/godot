@@ -9,7 +9,8 @@ RELOAD_DEPENDENCIES = {
     "rt_geometry_prepare.slang": ["rt_geometry_prepare.slang"],
     "rt_shadow_common.slang": SHADERS,
     **{shader: [shader] for shader in SHADERS},
-    "rt_scene.slang": ["rt_shadow_trace.slang", "transparent_rt.slang"],
+    "rt_scene_core.slang": ["rt_shadow_trace.slang", "transparent_rt.slang"],
+    "rt_scene.slang": ["rt_shadow_trace.slang"],
     "transparent_lighting.slang": ["transparent.slang", "transparent_rt.slang"],
     "transparent_rt.slang": ["transparent_rt.slang"],
 }

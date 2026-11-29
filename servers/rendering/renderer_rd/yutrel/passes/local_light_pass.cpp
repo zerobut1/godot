@@ -204,13 +204,13 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
 	RID active;
 	if (p_scene) {
-		active = rt_lighting[split].prepare(split ? "local_light_rt_sss.slang" : "local_light_rt.slang", split);
+		active = rt_lighting[split].prepare("local_light_rt.slang", split);
 		if (active.is_null()) {
 			p_scene = nullptr;
 		}
 	}
 	if (!p_scene) {
-		active = lighting[split].prepare(split ? "local_light_sss.slang" : "local_light.slang", split);
+		active = lighting[split].prepare("local_light.slang", split);
 		ERR_FAIL_COND(active.is_null());
 	}
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

@@ -245,9 +245,15 @@ func run() -> void:
 	digest.start(HashingContext.HASH_SHA256)
 	await snapshot()
 	if OS.has_environment("YUTREL_LOCAL_LIGHTS_RELOAD_MARKER"):
+		# Each variant polls its dependencies when rendered. Load both before the first edit.
+		var shadows := omni.shadow_enabled
+		omni.shadow_enabled = false
+		await snapshot()
 		print("LOCAL_LIGHTS READY FOR RELOAD")
 		while not FileAccess.file_exists(OS.get_environment("YUTREL_LOCAL_LIGHTS_RELOAD_MARKER")):
+			omni.shadow_enabled = not omni.shadow_enabled
 			await create_timer(0.1).timeout
+		omni.shadow_enabled = shadows
 	await direct()
 	await cone_and_shadow()
 	await scaling(false)

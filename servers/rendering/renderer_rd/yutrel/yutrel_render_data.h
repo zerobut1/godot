@@ -200,10 +200,10 @@ public:
 	}
 };
 
-inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bool p_variable_path = false) {
+inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bool p_variable_path = false, const Vector<String> &p_entry_points = {}) {
 	const uint64_t version = p_shader.get_version();
 	if (p_variable_path || !p_shader.is_loaded()) {
-		p_shader.load(p_path);
+		p_shader.load(p_path, p_entry_points);
 	}
 	p_shader.poll_hot_reload();
 	return p_shader.get_version() != version;
@@ -215,7 +215,9 @@ struct YutrelLightingPipeline {
 	PipelineCacheRD pipeline;
 
 	RID prepare(const char *p_path, bool p_split) {
-		if (refresh_shader(shader, p_path)) {
+		static const Vector<String> single = { "vertex_main", "fragment_main" };
+		static const Vector<String> split = { "vertex_main", "fragment_main_sss" };
+		if (refresh_shader(shader, p_path, true, p_split ? split : single)) {
 			RD::PipelineColorBlendState blend;
 			RD::PipelineColorBlendState::Attachment attachment;
 			attachment.enable_blend = true;
