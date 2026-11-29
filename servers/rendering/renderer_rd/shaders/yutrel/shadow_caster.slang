@@ -10,6 +10,7 @@ struct ShadowDraw
 {
 	float4 vp[4];
 	uint draw_id;
+	uint frame_index;
 };
 [[vk::push_constant]] ConstantBuffer<ShadowDraw> draw;
 

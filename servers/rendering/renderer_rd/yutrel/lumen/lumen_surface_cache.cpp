@@ -429,7 +429,7 @@ bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, Lu
 					{ float(uv.x), float(uv.y), float(uv.z), float(uv.w) }, uint32_t(capture.copy_card_index), uint32_t(capture.copy_axis_x_flipped), {} });
 		} else {
 			const LumenCard &card = r_scene.get_card(page.card_index);
-			const uint32_t view = batch.add_view(page_projection(card.world, page.card_uv_rect), src, false, capture.page_index);
+			const uint32_t view = batch.add_view(page_projection(card.world, page.card_uv_rect), src, false, capture.page_index, p_inputs.frame.frame_index);
 			batch.add_instance(view, instances[card.instance_slot], *p_inputs.material_bridge);
 		}
 		if (capture.resample_last_lighting) {

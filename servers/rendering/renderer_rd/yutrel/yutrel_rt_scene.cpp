@@ -129,6 +129,10 @@ struct RTMaterials {
 			id = material_records.size();
 			material_records.push_back(mat.data);
 			uint64_t hash = rt_hash_bytes(5381, &mat.data, sizeof(mat.data));
+			if (mat.custom_shader_rid.is_valid()) {
+				hash = hash_djb2_one_64(p_material.get_id(), hash);
+				hash = hash_djb2_one_64(mat.revision, hash);
+			}
 			YutrelRTMaterialTextures slots = {};
 			for (int slot = 0; slot < YutrelMaterialBridge::TEXTURE_COUNT; slot++) {
 				const RID texture = mat.textures[slot];

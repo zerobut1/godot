@@ -80,6 +80,21 @@ static_assert(offsetof(YutrelMaterialData, flags) == 116);
 static_assert(offsetof(YutrelMaterialData, ao_strength) == 120);
 static_assert(offsetof(YutrelMaterialData, blend_mode) == 124);
 
+struct CustomTextureBinding {
+	String name;
+	RID texture_rid;
+	bool srgb = false;
+	bool is_normal_hint = false;
+};
+
+struct YutrelCustomMaterialData {
+	RID custom_shader_rid;
+	uint64_t custom_shader_version = 0;
+	uint64_t revision = 0;
+	PackedByteArray custom_ubo_bytes;
+	Vector<CustomTextureBinding> custom_textures;
+};
+
 class YutrelMaterialBridge {
 public:
 	enum BlendMode {
@@ -100,7 +115,7 @@ public:
 		TEXTURE_COUNT,
 	};
 
-	struct Material {
+	struct Material : YutrelCustomMaterialData {
 		bool transparent = false;
 		BlendMode blend_mode = BLEND_MIX;
 		int32_t render_priority = 0;
@@ -141,6 +156,7 @@ public:
 
 	static RID get_surface_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh, int p_surface_index);
 	RID get_white_texture();
+	RID get_flat_normal_texture() const { return flat_normal_texture; }
 	void set_sampler_state(float p_mip_lod_bias, float p_anisotropy_max);
 	RID get_material_sampler() const;
 	bool get_material(RID p_material, Material &r_material);

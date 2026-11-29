@@ -67,7 +67,7 @@ class TransparentPass : public YutrelGeometryBatch {
 	RID fallback_sh;
 
 	bool _upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene);
-	RID _get_csm_set(RID p_shader, RID p_shadow_array, RID p_comparison_sampler);
+	RID _get_csm_set(RID p_shader, RID p_shadow_array, RID p_comparison_sampler, LocalVector<RD::Uniform> &r_bindings);
 
 public:
 	// Material maps, DFG, prefiltered sky, the CSM atlas and the active indirect textures.

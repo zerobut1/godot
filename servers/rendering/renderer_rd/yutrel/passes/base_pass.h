@@ -47,20 +47,9 @@ class BasePass : public YutrelGeometryBatch {
 		}
 	};
 
-	struct ByPipelineAndMaterial {
-		bool operator()(const DrawItem &a, const DrawItem &b) const {
-			if (a.pipeline != b.pipeline) {
-				return a.pipeline.get_id() < b.pipeline.get_id();
-			}
-			if (a.material.id != b.material.id) {
-				return a.material.id < b.material.id;
-			}
-			return a.instance_id < b.instance_id;
-		}
-	};
 
 	YutrelShader depth_shader;
-	CullPipelines depth_pipelines;
+	PipelineTable depth_pipelines;
 
 	RID _get_frame_set(RID p_shader, RID p_frame_buffer) const;
 	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_material_sampler);

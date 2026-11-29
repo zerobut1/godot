@@ -63,13 +63,15 @@ public:
 	struct SlangCompileRequest {
 		String module_path;
 		Vector<String> search_paths;
-		// When provided, the compiler loads sources exclusively from this map of relative paths.
+		// Virtual-only by default. Overlay requests can also import files through FileAccess.
 		const HashMap<String, String> *virtual_files = nullptr;
 #if defined(DEV_ENABLED) || defined(DEBUG_ENABLED)
 		bool debug_info = true;
 #else
 		bool debug_info = false;
 #endif
+		bool virtual_files_overlay = false;
+		String reflect_parameter_block;
 	};
 
 	struct SlangEntryPoint {
@@ -78,7 +80,42 @@ public:
 		PackedByteArray spirv;
 	};
 
+	struct SlangMaterialReflection {
+		enum FieldKind { FLOAT,
+			VEC2,
+			VEC3,
+			VEC4,
+			INT,
+			UINT,
+			BOOL };
+		struct ReflectedField {
+			String name;
+			FieldKind kind;
+			uint32_t offset;
+			uint32_t size;
+		};
+		struct ReflectedTexture {
+			String name;
+			uint32_t set;
+			uint32_t binding;
+		};
+		using ReflectedSampler = ReflectedTexture;
+		bool has_ubo = false;
+		uint32_t ubo_set = 1;
+		uint32_t ubo_binding = 0;
+		uint32_t ubo_size = 0;
+		Vector<ReflectedField> fields;
+		Vector<ReflectedTexture> textures;
+		Vector<ReflectedSampler> samplers;
+		HashMap<uint32_t, Vector<uint32_t>> active_bindings;
+		bool uses(uint32_t p_set, uint32_t p_binding) const {
+			const Vector<uint32_t> *bindings = active_bindings.getptr(p_set);
+			return bindings && bindings->has(p_binding);
+		}
+	};
+
 	struct SlangCompileResult {
+		SlangMaterialReflection reflection;
 		Vector<SlangEntryPoint> entry_points;
 		Vector<String> dependency_paths;
 		String diagnostics;

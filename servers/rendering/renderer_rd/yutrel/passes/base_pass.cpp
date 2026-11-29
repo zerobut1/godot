@@ -42,7 +42,7 @@ bool BasePass::prepare() {
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = true;
 		depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
-		setup_cull_pipelines(depth_pipelines, depth_shader.get_shader(), depth, RD::PipelineColorBlendState::create_disabled(0));
+		setup_cull_pipelines(depth_pipelines[0], depth_shader.get_shader(), depth, RD::PipelineColorBlendState::create_disabled(0));
 	}
 	return base_ready && depth_shader.get_shader().is_valid();
 }
@@ -74,13 +74,10 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 
 	draws.sort_custom<FrontToBack>();
 	const RD::FramebufferFormatID format = rd->framebuffer_get_format(p_targets.depth_framebuffer);
-	for (DrawItem &item : draws) {
-		resolve_draw(item, format, depth_pipelines[item.mirrored][item.double_sided], item.material.alpha_scissor);
-	}
+	resolve_pass(format, CustomPass::DEPTH, depth_pipelines, geometry_bindings(depth_shader.get_shader(), depth_set, p_frame_buffer), depth_material_sets);
 	const RD::DrawListID list = rd->draw_list_begin(p_targets.depth_framebuffer, RD::DRAW_CLEAR_DEPTH, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
-	rd->draw_list_bind_uniform_set(list, depth_set, 0);
 	BasePassDraw draw;
-	draw_range(list, 0, draws.size(), depth_material_sets, draw);
+	draw_range(list, 0, draws.size(), draw);
 	rd->draw_list_end();
 	return true;
 }
@@ -98,7 +95,7 @@ bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer
 	const YutrelScopedLabel pass_label("Yutrel BasePass", Color(0.2, 0.7, 1.0));
 	BitField<RD::DrawFlags> clear = RD::DRAW_CLEAR_COLOR_ALL;
 	if (has_draws()) {
-		resolve_draws(rd->framebuffer_get_format(p_targets.base_framebuffer), pipelines);
+		resolve_pass(rd->framebuffer_get_format(p_targets.base_framebuffer), CustomPass::BASE, pipelines, geometry_bindings(shader.get_shader(), base_set, p_frame_buffer), material_sets);
 		draws.sort_custom<ByPipelineAndMaterial>();
 	} else {
 		clear.set_flag(RD::DRAW_CLEAR_DEPTH);
@@ -106,9 +103,8 @@ bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer
 	const Color zero(0, 0, 0, 0);
 	const RD::DrawListID list = rd->draw_list_begin(p_targets.base_framebuffer, clear, Vector<Color>{ p_clear_color, zero, zero, zero, zero, zero }, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
 	if (has_draws()) {
-		rd->draw_list_bind_uniform_set(list, base_set, 0);
 		BasePassDraw draw;
-		draw_range(list, 0, draws.size(), material_sets, draw, p_render_info);
+		draw_range(list, 0, draws.size(), draw, p_render_info);
 	}
 	rd->draw_list_end();
 	return true;

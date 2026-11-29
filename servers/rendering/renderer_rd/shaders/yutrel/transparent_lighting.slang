@@ -54,10 +54,9 @@ public struct TransparentTargets
 	public float reactive : SV_Target1;
 };
 
-public TransparentTargets shade_transparent<S : ITransparentShadows, I : ITransparentIndirect>(
-		VertexOutput input, bool is_front_face, float3 world, S shadows, I indirect)
+public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I : ITransparentIndirect>(
+		VertexOutput input, SurfaceData surface, float3 world, S shadows, I indirect)
 {
-	SurfaceData surface = sample_surface(input, is_front_face, true);
 	float3 color = surface.self_illumination();
 	if (is_lit_shading_model(surface.shading_model_id))
 	{
@@ -83,4 +82,10 @@ public TransparentTargets shade_transparent<S : ITransparentShadows, I : ITransp
 	result.reactive = material_blend_mode(input.material_id) == 0 ? saturate(surface.alpha * 0.9)
 			: clamp(max(surface.alpha, max(color.r, max(color.g, color.b))) * 0.9, 0.25, 0.9);
 	return result;
+}
+
+public TransparentTargets shade_transparent<S : ITransparentShadows, I : ITransparentIndirect>(
+		VertexOutput input, bool is_front_face, float3 world, S shadows, I indirect)
+{
+	return shade_transparent_surface(input, sample_surface(input, is_front_face, true), world, shadows, indirect);
 }

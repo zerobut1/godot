@@ -33,6 +33,10 @@
 #include "yutrel_ddgi_volume.h"
 #include "yutrel_environment.h"
 #include "yutrel_material.h"
+#include "yutrel_shader_material.h"
+
+#include "scene/main/scene_tree.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 
 #ifdef TOOLS_ENABLED
 #include "yutrel_ddgi_gizmo.h"
@@ -48,9 +52,19 @@
 #include "modules/gltf/gltf_document.h"
 #endif
 
+static Ref<ResourceFormatLoaderYutrelShader> shader_loader;
+static Ref<ResourceFormatSaverYutrelShader> shader_saver;
+
 void initialize_yutrel_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(YutrelMaterial);
+		GDREGISTER_CLASS(YutrelShader);
+		GDREGISTER_CLASS(YutrelShaderMaterial);
+		shader_loader.instantiate();
+		shader_saver.instantiate();
+		ResourceLoader::add_resource_format_loader(shader_loader);
+		ResourceSaver::add_resource_format_saver(shader_saver);
+		SceneTree::add_idle_callback(RendererSceneRenderImplementation::YutrelShaderRegistry::poll);
 		GDREGISTER_CLASS(YutrelEnvironment);
 		GDREGISTER_CLASS(YutrelDDGIVolume);
 #ifdef MODULE_GLTF_ENABLED
@@ -68,4 +82,10 @@ void initialize_yutrel_module(ModuleInitializationLevel p_level) {
 }
 
 void uninitialize_yutrel_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		ResourceLoader::remove_resource_format_loader(shader_loader);
+		ResourceSaver::remove_resource_format_saver(shader_saver);
+		shader_loader.unref();
+		shader_saver.unref();
+	}
 }

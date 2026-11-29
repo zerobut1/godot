@@ -42,14 +42,15 @@ struct YutrelCaptureView {
 	float view_projection[4][4] = {}; // Rows, as consumed by mul_4x4.
 	float viewport_rect[4] = {}; // x, y, width, height in atlas pixels.
 	uint32_t user_data = 0;
-	uint32_t padding[3] = {};
+	uint32_t frame_index = 0;
+	uint32_t padding[2] = {};
 };
 
 static_assert(sizeof(YutrelCaptureView) == 96);
 static_assert(offsetof(YutrelCaptureView, view_projection) == 0);
 static_assert(offsetof(YutrelCaptureView, viewport_rect) == 64);
 static_assert(offsetof(YutrelCaptureView, user_data) == 80);
-static_assert(offsetof(YutrelCaptureView, padding) == 84);
+static_assert(offsetof(YutrelCaptureView, frame_index) == 84);
 
 class YutrelOffscreenCaptureBatch : private YutrelGeometryBatch {
 public:
@@ -71,7 +72,7 @@ public:
 
 	static Projection build_ortho_view_projection(const Transform3D &p_camera_transform, Vector2 p_half_extents, float p_z_near, float p_z_far, bool p_reverse_z = true);
 	// View IDs remain valid until clear(). Invalid atlas rectangles return UINT32_MAX.
-	uint32_t add_view(const Projection &p_view_projection, const Rect2i &p_viewport, bool p_camera_mirrored = false, uint32_t p_user_data = 0);
+	uint32_t add_view(const Projection &p_view_projection, const Rect2i &p_viewport, bool p_camera_mirrored = false, uint32_t p_user_data = 0, uint32_t p_frame_index = 0);
 	// Returns true if at least one surface was queued. Mesh surfaces and material resources must live through render().
 	bool add_instance(uint32_t p_view_id, const RenderGeometryInstanceBase &p_instance, YutrelMaterialBridge &p_bridge, bool p_include_transparent = false);
 	bool add_instance(uint32_t p_view_id, const YutrelSceneInstanceSnapshot &p_snapshot, YutrelMaterialBridge &p_bridge, bool p_include_transparent = false);
@@ -91,16 +92,11 @@ private:
 			if (a.view_id != b.view_id) {
 				return a.view_id < b.view_id;
 			}
-			if (a.pipeline != b.pipeline) {
-				return a.pipeline.get_id() < b.pipeline.get_id();
-			}
-			if (a.material.id != b.material.id) {
-				return a.material.id < b.material.id;
-			}
-			return a.instance_id < b.instance_id;
+			return ByPipelineAndMaterial()(a, b);
 		}
 	};
 
+	CustomPass capture_pass = CustomPass::CAPTURE;
 	Config pipeline_config;
 	LocalVector<YutrelCaptureView> views;
 	LocalVector<ViewRegion> view_regions;

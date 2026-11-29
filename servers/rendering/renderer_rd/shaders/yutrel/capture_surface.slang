@@ -6,7 +6,8 @@ public struct CaptureView
 	public float4 view_projection[4];
 	public float4 viewport_rect;
 	public uint user_data;
-	public uint padding[3];
+	public uint frame_index;
+	public uint padding[2];
 };
 
 [[vk::binding(0, 0)]] public StructuredBuffer<CaptureView> capture_views;

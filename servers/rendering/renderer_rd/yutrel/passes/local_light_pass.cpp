@@ -201,11 +201,15 @@ bool LocalLightPass::build_clusters(const RenderDataRD &p_data, const Rect2i &p_
 }
 
 RID LocalLightPass::get_clustered_set(RID p_shader, LocalVector<RD::Uniform> p_uniforms) const {
+	append_clustered_uniforms(p_uniforms);
+	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, 0, p_uniforms);
+}
+
+void LocalLightPass::append_clustered_uniforms(LocalVector<RD::Uniform> &p_uniforms) const {
 	p_uniforms.push_back(light_uniform());
 	p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 17, grid));
 	p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, indices));
 	p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 19, params_buffer));
-	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, 0, p_uniforms);
 }
 
 void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear) {

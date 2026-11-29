@@ -30,8 +30,12 @@
 
 #include "slang_compiler.h"
 
+#include "thirdparty/spirv-reflect/spirv_reflect.h"
+
 #include "core/error/error_macros.h"
+#include "core/io/file_access.h"
 #include "core/os/memory.h"
+#include "core/os/mutex.h"
 #include "core/string/print_string.h"
 #include "core/string/ustring.h"
 #include "core/templates/local_vector.h"
@@ -45,8 +49,39 @@
 
 namespace {
 
-class EmbeddedSlangFileSystem final : public ISlangFileSystemExt {
-	const HashMap<String, String> &files;
+class OverlaySlangFileSystem final : public ISlangFileSystemExt {
+	HashMap<String, String> files;
+	const Vector<String> &search_paths;
+	Vector<String> &dependencies;
+	bool overlay;
+
+	String resolve(const char *p_path) const {
+		const String path = String::utf8(p_path).simplify_path();
+		if (files.has(path) || !overlay) {
+			return path;
+		}
+		// Slang can ask for either the import spelling or the path combined with a search root.
+		for (const String &root : search_paths) {
+			const String candidate = path.is_absolute_path() ? path.trim_prefix(root.path_join("")) : root.path_join(path).simplify_path();
+			if (files.has(candidate)) {
+				return candidate;
+			}
+		}
+		if (!path.is_absolute_path()) {
+			for (const String &root : search_paths) {
+				const String candidate = root.path_join(path).simplify_path();
+				if (FileAccess::exists(candidate)) {
+					return candidate;
+				}
+			}
+		}
+		return path;
+	}
+
+	bool contains(const String &p_path) const {
+		return files.has(p_path) || (overlay && FileAccess::exists(p_path));
+	}
+
 	SafeNumeric<uint32_t> ref_count{ 1 };
 
 	static SlangResult get_path_blob(const String &p_path, ISlangBlob **r_blob) {
@@ -56,8 +91,12 @@ class EmbeddedSlangFileSystem final : public ISlangFileSystemExt {
 	}
 
 public:
-	explicit EmbeddedSlangFileSystem(const HashMap<String, String> &p_files) :
-			files(p_files) {}
+	OverlaySlangFileSystem(const SlangCompilerService::SlangCompileRequest &p_request, Vector<String> &r_dependencies) :
+			search_paths(p_request.search_paths), dependencies(r_dependencies), overlay(p_request.virtual_files_overlay) {
+		for (const auto &file : *p_request.virtual_files) {
+			files.insert(file.key.simplify_path(), file.value);
+		}
+	}
 
 	void *SLANG_MCALL castAs(const SlangUUID &p_uuid) override {
 		static constexpr SlangUUID interfaces[] = {
@@ -95,7 +134,19 @@ public:
 
 	SlangResult SLANG_MCALL loadFile(const char *p_path, ISlangBlob **r_blob) override {
 		*r_blob = nullptr;
-		const String *source = files.getptr(String::utf8(p_path).simplify_path());
+		const String path = resolve(p_path);
+		const String *source = files.getptr(path);
+		String disk_source;
+		if (!source && overlay && FileAccess::exists(path)) {
+			Error error;
+			disk_source = FileAccess::get_file_as_string(path, &error);
+			if (error == OK) {
+				source = &disk_source;
+				if (!dependencies.has(path)) {
+					dependencies.push_back(path);
+				}
+			}
+		}
 		if (!source) {
 			return SLANG_E_NOT_FOUND;
 		}
@@ -106,18 +157,19 @@ public:
 	}
 
 	SlangResult SLANG_MCALL getFileUniqueIdentity(const char *p_path, ISlangBlob **r_blob) override {
-		const String path = String::utf8(p_path).simplify_path();
-		return files.has(path) ? get_path_blob(path, r_blob) : SLANG_E_NOT_FOUND;
+		const String path = resolve(p_path);
+		return contains(path) ? get_path_blob(path, r_blob) : SLANG_E_NOT_FOUND;
 	}
 
 	SlangResult SLANG_MCALL calcCombinedPath(SlangPathType p_from_type, const char *p_from, const char *p_path, ISlangBlob **r_blob) override {
 		const String from = String::utf8(p_from);
 		const String directory = p_from_type == SLANG_PATH_TYPE_FILE ? from.get_base_dir() : from;
-		return get_path_blob(directory.path_join(String::utf8(p_path)).simplify_path(), r_blob);
+		const String path = String::utf8(p_path);
+		return get_path_blob((path.is_absolute_path() ? path : directory.path_join(path)).simplify_path(), r_blob);
 	}
 
 	SlangResult SLANG_MCALL getPathType(const char *p_path, SlangPathType *r_type) override {
-		if (!files.has(String::utf8(p_path).simplify_path())) {
+		if (!contains(resolve(p_path))) {
 			return SLANG_E_NOT_FOUND;
 		}
 		*r_type = SLANG_PATH_TYPE_FILE;
@@ -128,7 +180,7 @@ public:
 		if (p_kind == PathKind::OperatingSystem) {
 			return SLANG_E_NOT_IMPLEMENTED;
 		}
-		return get_path_blob(String::utf8(p_path).simplify_path(), r_blob);
+		return get_path_blob(resolve(p_path), r_blob);
 	}
 
 	void SLANG_MCALL clearCache() override {}
@@ -207,6 +259,61 @@ void append_diagnostics(slang::IBlob *p_diagnostics, String &r_diagnostics) {
 	r_diagnostics += String::utf8(text, length);
 }
 
+bool reflect_material(slang::ProgramLayout *p_layout, const String &p_name, SlangCompilerService::SlangCompileResult &r_result) {
+	using Reflection = SlangCompilerService::SlangMaterialReflection;
+	using Category = slang::ParameterCategory;
+	using Type = slang::TypeReflection;
+	auto &out = r_result.reflection;
+	for (unsigned i = 0; i < p_layout->getParameterCount(); i++) {
+		auto *param = p_layout->getParameterByIndex(i);
+		if (String::utf8(param->getName()) != p_name || param->getTypeLayout()->getKind() != Type::Kind::ParameterBlock) {
+			continue;
+		}
+		auto *block = param->getTypeLayout();
+		auto *element = block->getElementTypeLayout(); // Includes the container's descriptor offset.
+		if (element->getFieldCount() == 0) {
+			return true; // Empty structs have neither storage nor a descriptor set.
+		}
+		out.ubo_set = param->getOffset(Category::SubElementRegisterSpace);
+		out.ubo_binding = block->getContainerVarLayout()->getOffset(Category::DescriptorTableSlot);
+		out.ubo_size = element->getSize(SLANG_PARAMETER_CATEGORY_UNIFORM);
+		out.has_ubo = out.ubo_size > 0;
+		for (unsigned j = 0; j < element->getFieldCount(); j++) {
+			auto *field = element->getFieldByIndex(j);
+			auto *type = field->getTypeLayout();
+			const String name = String::utf8(field->getName());
+			const uint32_t binding = field->getOffset(Category::DescriptorTableSlot);
+			if (type->getKind() == Type::Kind::Resource && type->getResourceShape() == SLANG_TEXTURE_2D && type->getResourceAccess() == SLANG_RESOURCE_ACCESS_READ) {
+				out.textures.push_back({ name, out.ubo_set, binding });
+				continue;
+			}
+			if (type->getKind() == Type::Kind::SamplerState) {
+				out.samplers.push_back({ name, out.ubo_set, binding });
+				continue;
+			}
+			Reflection::FieldKind kind;
+			if (type->getKind() == Type::Kind::Vector && type->getScalarType() == Type::Float32 && type->getElementCount() >= 2 && type->getElementCount() <= 4) {
+				kind = Reflection::FieldKind(Reflection::VEC2 + type->getElementCount() - 2);
+			} else if (type->getKind() == Type::Kind::Scalar && type->getScalarType() == Type::Float32) {
+				kind = Reflection::FLOAT;
+			} else if (type->getKind() == Type::Kind::Scalar && type->getScalarType() == Type::Int32) {
+				kind = Reflection::INT;
+			} else if (type->getKind() == Type::Kind::Scalar && type->getScalarType() == Type::UInt32) {
+				kind = Reflection::UINT;
+			} else if (type->getKind() == Type::Kind::Scalar && type->getScalarType() == Type::Bool) {
+				kind = Reflection::BOOL;
+			} else {
+				r_result.diagnostics += "Unsupported material field: " + name;
+				return false;
+			}
+			out.fields.push_back({ name, kind, uint32_t(field->getOffset(Category::Uniform)), uint32_t(type->getSize(SLANG_PARAMETER_CATEGORY_UNIFORM)) });
+		}
+		return true;
+	}
+	r_result.diagnostics += "Missing ParameterBlock: " + p_name;
+	return false;
+}
+
 } // namespace
 
 slang::IGlobalSession *SlangCompilerService::global_session = nullptr;
@@ -229,6 +336,8 @@ Error SlangCompilerService::initialize() {
 }
 
 Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_request, SlangCompileResult &r_result) {
+	static Mutex compile_mutex;
+	MutexLock lock(compile_mutex);
 	r_result = {};
 	if (!global_session) {
 		r_result.diagnostics = "The Slang global session is not initialized.";
@@ -258,12 +367,12 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 
 	Slang::ComPtr<ISlangFileSystem> file_system;
 	if (p_request.virtual_files) {
-		file_system.attach(memnew(EmbeddedSlangFileSystem(*p_request.virtual_files)));
+		file_system.attach(memnew(OverlaySlangFileSystem(p_request, r_result.dependency_paths)));
 	}
 
 	const slang::CompilerOptionEntry debug_option = {
 		slang::CompilerOptionName::DebugInformation,
-		{ slang::CompilerOptionValueKind::Int, p_request.debug_info ? SLANG_DEBUG_INFO_LEVEL_STANDARD : SLANG_DEBUG_INFO_LEVEL_NONE },
+		{ slang::CompilerOptionValueKind::Int, int32_t(p_request.debug_info ? SLANG_DEBUG_INFO_LEVEL_STANDARD : SLANG_DEBUG_INFO_LEVEL_NONE) },
 	};
 	slang::SessionDesc session_desc = {};
 	session_desc.targets = &target_desc;
@@ -289,9 +398,15 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 		return ERR_COMPILATION_FAILED;
 	}
 
-	for (SlangInt32 i = 0; i < module->getDependencyFileCount(); ++i) {
-		if (const char *path = module->getDependencyFilePath(i)) {
-			r_result.dependency_paths.push_back(String::utf8(path).simplify_path());
+	for (SlangInt m = 0; m < session->getLoadedModuleCount(); ++m) {
+		auto *dependency = session->getLoadedModule(m);
+		for (SlangInt32 i = 0; i < dependency->getDependencyFileCount(); ++i) {
+			if (const char *path = dependency->getDependencyFilePath(i)) {
+				String simplified = String::utf8(path).simplify_path();
+				if (!r_result.dependency_paths.has(simplified)) {
+					r_result.dependency_paths.push_back(simplified);
+				}
+			}
 		}
 	}
 
@@ -335,6 +450,10 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 		return ERR_COMPILATION_FAILED;
 	}
 
+	const bool reflect = !p_request.reflect_parameter_block.is_empty();
+	if (reflect && !reflect_material(layout, p_request.reflect_parameter_block, r_result)) {
+		return ERR_INVALID_DATA;
+	}
 	Vector<SlangEntryPoint> compiled_entry_points;
 	for (SlangInt32 i = 0; i < entry_point_count; ++i) {
 		slang::EntryPointReflection *reflection = layout->getEntryPointByIndex(i);
@@ -358,6 +477,21 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 			return resize_error;
 		}
 		memcpy(entry_point.spirv.ptrw(), code->getBufferPointer(), code->getBufferSize());
+		if (reflect) {
+			SpvReflectShaderModule module_info;
+			if (spvReflectCreateShaderModule(code->getBufferSize(), code->getBufferPointer(), &module_info) != SPV_REFLECT_RESULT_SUCCESS) {
+				r_result.diagnostics += "Could not reflect the linked SPIR-V.";
+				return ERR_INVALID_DATA;
+			}
+			for (uint32_t j = 0; j < module_info.descriptor_binding_count; j++) {
+				const auto &binding = module_info.descriptor_bindings[j];
+				auto &bindings = r_result.reflection.active_bindings[binding.set];
+				if (!bindings.has(binding.binding)) {
+					bindings.push_back(binding.binding);
+				}
+			}
+			spvReflectDestroyShaderModule(&module_info);
+		}
 		compiled_entry_points.push_back(entry_point);
 	}
 

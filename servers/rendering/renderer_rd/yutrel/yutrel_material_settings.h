@@ -37,10 +37,11 @@
 
 namespace RendererSceneRenderImplementation {
 
-struct YutrelMaterialSettings {
+struct YutrelMaterialSettings : YutrelCustomMaterialData {
 	YutrelMaterialData data;
 	RID textures[YutrelMaterialBridge::TEXTURE_COUNT]; // RenderingServer texture RIDs.
 	int32_t render_priority = 0;
+	bool albedo_srgb = true;
 
 	static bool get(RID p_rid, YutrelMaterialSettings &r_settings) {
 		MutexLock lock(mutex);

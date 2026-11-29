@@ -91,6 +91,8 @@ bool YutrelOffscreenCaptureBatch::prepare(const Config &p_config) {
 	depth.depth_compare_operator = p_config.depth_compare;
 	setup_cull_pipelines(pipelines[YutrelMaterialBridge::BLEND_MIX], shader.get_shader(), depth,
 			blend.attachments.is_empty() ? RD::PipelineColorBlendState::create_disabled(int(p_config.color_attachment_count)) : blend);
+	clear_programs();
+	capture_pass = p_config.shader_path && String(p_config.shader_path) == "lumen/lumen_card_capture.slang" ? CustomPass::CARD : CustomPass::CAPTURE;
 	pipeline_config = p_config;
 	pipeline_config.shader_path = nullptr; // YutrelShader owns the module path.
 	return true;
@@ -109,7 +111,7 @@ Projection YutrelOffscreenCaptureBatch::build_ortho_view_projection(const Transf
 	return correction * ortho * Projection(p_camera_transform.affine_inverse());
 }
 
-uint32_t YutrelOffscreenCaptureBatch::add_view(const Projection &p_view_projection, const Rect2i &p_viewport, bool p_camera_mirrored, uint32_t p_user_data) {
+uint32_t YutrelOffscreenCaptureBatch::add_view(const Projection &p_view_projection, const Rect2i &p_viewport, bool p_camera_mirrored, uint32_t p_user_data, uint32_t p_frame_index) {
 	ERR_FAIL_COND_V(!p_viewport.has_area() || p_viewport.position.x < 0 || p_viewport.position.y < 0, UINT32_MAX);
 	YutrelCaptureView view;
 	for (int row = 0; row < 4; row++) {
@@ -121,6 +123,7 @@ uint32_t YutrelOffscreenCaptureBatch::add_view(const Projection &p_view_projecti
 	view.viewport_rect[1] = float(p_viewport.position.y);
 	view.viewport_rect[2] = float(p_viewport.size.x);
 	view.viewport_rect[3] = float(p_viewport.size.y);
+	view.frame_index = p_frame_index;
 	view.user_data = p_user_data;
 	const uint32_t view_id = views.size();
 	views.push_back(view);
@@ -144,17 +147,11 @@ bool YutrelOffscreenCaptureBatch::add_instance(uint32_t p_view_id, const YutrelS
 
 bool YutrelOffscreenCaptureBatch::_resolve_capture_draws(RID p_framebuffer) {
 	RD *rd = RD::get_singleton();
-	const RD::FramebufferFormatID format = rd->framebuffer_get_format(p_framebuffer);
 	const Size2i size = rd->framebuffer_get_size(p_framebuffer);
-	CullPipelines &cull = pipelines[YutrelMaterialBridge::BLEND_MIX];
-	for (DrawItem &item : draws) {
+	for (const DrawItem &item : draws) {
 		const Rect2i &tile = view_regions[item.view_id].viewport;
 		ERR_FAIL_COND_V(tile.position.x > size.x - tile.size.x || tile.position.y > size.y - tile.size.y, false);
-		resolve_draw(item, format, cull[item.mirrored][item.double_sided], pipeline_config.specialize_alpha_scissor && item.material.alpha_scissor);
-		ERR_FAIL_COND_V(item.pipeline.is_null() || item.vertex_array.is_null(), false);
 	}
-	draws.sort_custom<ByViewPipelineMaterial>();
-
 	while (material_sets.size() < material_bindings.size()) {
 		const RID set = YutrelMaterialBridge::get_uniform_set(shader.get_shader(), material_bindings[material_sets.size()]);
 		ERR_FAIL_COND_V(set.is_null(), false);
@@ -178,16 +175,20 @@ bool YutrelOffscreenCaptureBatch::render(RID p_framebuffer, BitField<RD::DrawFla
 				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
 				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()));
 		ERR_FAIL_COND_V(capture_set.is_null(), false);
+		resolve_pass(rd->framebuffer_get_format(p_framebuffer), capture_pass, pipelines, geometry_bindings(shader.get_shader(), capture_set, view_buffer.get_buffer()), material_sets, pipeline_config.specialize_alpha_scissor);
+		for (const DrawItem &item : draws) {
+			ERR_FAIL_COND_V(item.pipeline.is_null() || item.vertex_array.is_null(), false);
+		}
+		draws.sort_custom<ByViewPipelineMaterial>();
 	}
 
 	const YutrelScopedLabel label(p_label, p_label_color);
 	const RD::DrawListID list = rd->draw_list_begin(p_framebuffer, p_clear_flags, p_clear_colors, p_clear_depth);
 	ERR_FAIL_COND_V(list == RD::INVALID_ID, false);
 	if (has_draws()) {
-		rd->draw_list_bind_uniform_set(list, capture_set, 0);
 		uint32_t active_view = UINT32_MAX;
 		RID bound_pipeline;
-		RID bound_material;
+		DrawSets bound;
 		for (const DrawItem &item : draws) {
 			if (active_view != item.view_id) {
 				active_view = item.view_id;
@@ -196,7 +197,7 @@ bool YutrelOffscreenCaptureBatch::render(RID p_framebuffer, BitField<RD::DrawFla
 				// RD adds the active viewport origin to the scissor rectangle.
 				rd->draw_list_enable_scissor(list, Rect2(Vector2(), tile.size));
 			}
-			if (bind_draw(list, item, material_sets[item.material.id], bound_pipeline, bound_material)) {
+			if (bind_draw(list, item, bound_pipeline, bound)) {
 				const CaptureDrawData draw = { item.instance_id, item.view_id };
 				rd->draw_list_set_push_constant(list, &draw, sizeof(draw));
 				rd->draw_list_draw(list, item.index_array.is_valid());

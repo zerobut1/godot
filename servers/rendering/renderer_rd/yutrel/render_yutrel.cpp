@@ -584,7 +584,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 	if (!want_rt_shadow && !rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel CSM Shadows");
-		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, material_bridge));
+		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, frame.frame_index, material_bridge));
 	}
 	ERR_FAIL_COND(!upload_directional_lights());
 	if (!base_pass.render(targets, frame_buffer, material_bridge.get_material_sampler(), p_default_color.srgb_to_linear(), p_render_data->render_info)) {

@@ -268,13 +268,14 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 	YutrelMaterialSettings native;
 	if (YutrelMaterialSettings::get(p_material, native)) {
 		auto *textures = TextureStorage::get_singleton();
+		static_cast<YutrelCustomMaterialData &>(r_material) = native;
 		r_material.data = native.data;
 		r_material.transparent = (native.data.flags & YutrelMaterialData::TRANSPARENT) != 0;
 		r_material.blend_mode = BlendMode(native.data.blend_mode);
 		r_material.render_priority = native.render_priority;
 		for (int i = 0; i < TEXTURE_COUNT; i++) {
 			if (native.textures[i].is_valid()) {
-				const RID texture = textures->texture_get_rd_texture(native.textures[i], i == ALBEDO || i == EMISSION);
+				const RID texture = textures->texture_get_rd_texture(native.textures[i], (i == ALBEDO && native.albedo_srgb) || i == EMISSION);
 				if (texture.is_valid()) {
 					r_material.textures[i] = texture;
 				}
