@@ -560,7 +560,8 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, use_spg ? gather.get_diffuse_indirect() : black),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, use_spg ? gather.get_rough_specular_indirect() : black),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, short_range_ao),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, use_refl ? reflections.get_specular_indirect() : black));
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, use_refl ? reflections.get_specular_indirect() : black),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, targets.gbuffer_d));
 	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
 	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length, use_spg, use_srao, use_refl };
 	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.lighting_framebuffer, resources.composite_pipeline, set, &params, sizeof(params));

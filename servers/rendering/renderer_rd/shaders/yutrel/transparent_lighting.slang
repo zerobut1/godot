@@ -59,7 +59,7 @@ public TransparentTargets shade_transparent<S : ITransparentShadows, I : ITransp
 {
 	SurfaceData surface = sample_surface(input, is_front_face, true);
 	float3 color = surface.self_illumination();
-	if (surface.shading_model_id == SHADING_STANDARD)
+	if (is_lit_shading_model(surface.shading_model_id))
 	{
 		ShadingData p = prepare_shading(surface, frame, world, dfg_lut, linear_clamp);
 		for (uint i = 0; i < draw.light_count; i++)

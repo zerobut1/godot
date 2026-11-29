@@ -48,7 +48,7 @@ struct LumenScreenProbeUniforms
 [[vk::binding(7)]] StructuredBuffer<uint> adaptive_data;
 [[vk::binding(8)]] [[vk::image_format("r16ui")]] Texture2D<uint> ray_infos;
 [[vk::binding(9)]] Texture2D<float> scene_depth;
-[[vk::binding(10)]] Texture2D<float4> gbuffer_a;
+[[vk::binding(10)]] Texture2D<float4> gbuffer_c;
 [[vk::binding(11)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(12)]] Texture2D<float4> velocity;
 
@@ -187,13 +187,13 @@ ProbeMaterial make_probe_material(float2 uv, float device_z, SurfaceData surface
 	m.normal = surface.normal_ws;
 	m.position = m.device_z > 0 ? world_from_uv(uv, m.device_z) : frame.camera_position.xyz;
 	m.scene_z = view_depth(m.position);
-	m.valid = m.device_z > 0 && surface.shading_model_id != SHADING_UNLIT;
+	m.valid = m.device_z > 0 && is_lit_shading_model(surface.shading_model_id);
 	return m;
 }
 ProbeMaterial read_probe_material(uint2 pixel, float2 uv)
 {
 	int3 p = int3(pixel + sp.viewport_origin, 0);
-	return make_probe_material(uv, scene_depth.Load(p), decode_gbuffer(gbuffer_a.Load(p), gbuffer_b.Load(p), 0));
+	return make_probe_material(uv, scene_depth.Load(p), decode_gbuffer(float4(0), gbuffer_b.Load(p), gbuffer_c.Load(p)));
 }
 ProbeMaterial read_probe_material(uint2 pixel) { return read_probe_material(pixel, (pixel + 0.5) / float2(sp.viewport_size)); }
 

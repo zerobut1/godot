@@ -31,7 +31,6 @@ struct LumenReflectionUniforms
 [[vk::binding(0)]] ConstantBuffer<LumenReflectionUniforms> rf;
 [[vk::binding(1)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(2)]] Texture2D<float> scene_depth;
-[[vk::binding(3)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(4)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(5)]] StructuredBuffer<uint> tile_list;
 // Word 0 counts compacted rays. Word 1 retains the unpadded active tile count.
@@ -85,11 +84,13 @@ float3 view_dir(float3 world)
 	return frame.camera_forward.w != 0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - world, frame.camera_forward.xyz);
 }
 float2 previous_uv(float2 uv, float3 motion) { return uv + motion.xy + frame.prev_jitter_uv - frame.jitter_uv; }
-bool reflective(uint2 px)
+bool reflective(uint2 px, out float roughness)
 {
 	uint2 pos = rf.viewport_origin + px;
-	return scene_depth[pos] > 0 && gbuffer_a[pos].a != 0 &&
-			lumen_combine_reflections_alpha(gbuffer_c[pos].r, rf.max_roughness_to_trace, rcp(rf.inv_roughness_fade_length)) > 0;
+	float4 c = gbuffer_c[pos];
+	roughness = c.r;
+	return scene_depth[pos] > 0 && c.a != 0 &&
+			lumen_combine_reflections_alpha(roughness, rf.max_roughness_to_trace, rcp(rf.inv_roughness_fade_length)) > 0;
 }
 static const float3 INVALID_LIGHTING = float3(65024.0, 65024.0, 64512.0);
 bool is_lighting_valid(float3 color) { return all(color < 64000.0); }

@@ -100,7 +100,7 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(horizon_search.shader.get_shader(), 0,
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, uniform_buffer),
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.frame_buffer),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_a),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_c),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_b),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, raw_bent_normal),

@@ -10,7 +10,6 @@ import rt_reflection_common;
 [[vk::binding(5)]] Texture2D<float4> raw;
 [[vk::binding(6)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> reflection;
 [[vk::binding(7)]] Texture2D<float4> gbuffer_c;
-[[vk::binding(8)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(9)]] ConstantBuffer<FrameData> prev_frame;
 [[vk::binding(10)]] Texture2D<float4> prev_reflection;
 [[vk::binding(11)]] Texture2D<float4> prev_mirror_guide;
@@ -118,8 +117,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	int2 pixel = local + int2(frame.viewport_origin);
 	int3 coord = int3(pixel, 0);
 	float depth = full_depth.Load(coord);
-	float r = gbuffer_c.Load(coord).r;
-	if (depth <= 0 || r >= params.max_roughness || gbuffer_a.Load(coord).a == 0)
+	float4 c = gbuffer_c.Load(coord);
+	float r = c.r;
+	if (depth <= 0 || r >= params.max_roughness || c.a == 0)
 	{
 		reflection[local] = 0;
 		if (curr_has_mirror)

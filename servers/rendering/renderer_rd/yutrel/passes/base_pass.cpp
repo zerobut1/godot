@@ -104,7 +104,7 @@ bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer
 		clear.set_flag(RD::DRAW_CLEAR_DEPTH);
 	}
 	const Color zero(0, 0, 0, 0);
-	const RD::DrawListID list = rd->draw_list_begin(p_targets.base_framebuffer, clear, Vector<Color>{ p_clear_color, zero, zero, zero, zero }, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
+	const RD::DrawListID list = rd->draw_list_begin(p_targets.base_framebuffer, clear, Vector<Color>{ p_clear_color, zero, zero, zero, zero, zero }, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
 	if (has_draws()) {
 		rd->draw_list_bind_uniform_set(list, base_set, 0);
 		BasePassDraw draw;

@@ -4,7 +4,6 @@ import rt_reflection_common;
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(2, 0)]] Texture2D<float> scene_depth;
 [[vk::binding(3, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> raw_reflection;
-[[vk::binding(4, 0)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(5, 0)]] Texture2D<float4> gbuffer_c;
 [[vk::binding(6, 0)]] RWStructuredBuffer<uint> ray_list;
 [[vk::binding(7, 0)]] RWStructuredBuffer<uint> indirect_args;
@@ -35,9 +34,10 @@ bool classify_texel(int2 texel, out uint chosen, out bool mirror)
 	if (params.pixel_scale == 1)
 	{
 		int3 coord = int3(texel + origin, 0);
-		if (scene_depth.Load(coord) <= 0 || gbuffer_a.Load(coord).a == 0)
+		float4 c = gbuffer_c.Load(coord);
+		if (scene_depth.Load(coord) <= 0 || c.a == 0)
 			return false;
-		float r = gbuffer_c.Load(coord).r;
+		float r = c.r;
 		mirror = r < MIRROR_ROUGHNESS;
 		return r < params.max_roughness;
 	}
@@ -52,9 +52,10 @@ bool classify_texel(int2 texel, out uint chosen, out bool mirror)
 		if (any(p >= params.full_size))
 			continue;
 		int3 coord = int3(p + origin, 0);
-		if (scene_depth.Load(coord) <= 0 || gbuffer_a.Load(coord).a == 0)
+		float4 c = gbuffer_c.Load(coord);
+		if (scene_depth.Load(coord) <= 0 || c.a == 0)
 			continue;
-		float r = gbuffer_c.Load(coord).r;
+		float r = c.r;
 		mirror = mirror || r < MIRROR_ROUGHNESS;
 		if (r < params.max_roughness)
 			active_mask |= 1u << i;

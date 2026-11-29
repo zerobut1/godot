@@ -183,8 +183,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	const Uniform depth(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth);
 	const Uniform raw(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_reflection);
 	const Uniform roughness(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.gbuffer_c);
-	const RID classify_set = sets->get_cache(classify.shader.get_shader(), 0, frame, depth, raw,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_a), roughness,
+	const RID classify_set = sets->get_cache(classify.shader.get_shader(), 0, frame, depth, raw, roughness,
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, h.ray_list), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, h.indirect_buffer),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, h.quad_offset), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, h.mirror_flags));
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
@@ -224,7 +223,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 		upsample_set = sets->get_cache(upsample.shader.get_shader(), 0, frame, normal, depth,
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.history[curr]), Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.guide[curr]),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.raw_reflection), Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.full_reflection[curr]),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_c), Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.gbuffer_a),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_c),
 				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, h.prev_frame_buffer), Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, h.full_reflection[prev]),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, h.mirror_guide[prev]), Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.mirror_guide[curr]),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_targets.velocity), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, h.mirror_flags));

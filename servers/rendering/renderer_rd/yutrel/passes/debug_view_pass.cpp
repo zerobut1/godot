@@ -69,7 +69,8 @@ void DebugViewPass::render(const YutrelPipelineTargets &p_targets, DebugViewMode
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.shadow_mask),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_targets.ao_texture),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.rt_reflection_texture),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.velocity));
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.velocity),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, p_targets.gbuffer_d));
 	const DebugViewPushConstant debug = { p_targets.region.position, p_targets.region.size, p_targets.output_region.position, p_targets.output_region.size, p_targets.output_linear, uint32_t(p_mode), p_has_primary_shadow };
 	draw_fullscreen("Yutrel DebugViewPass", Color(0.6, 0.5, 0.9), p_targets.output_region, p_targets.output_framebuffer, debug_pipeline, debug_set, &debug, sizeof(debug));
 }

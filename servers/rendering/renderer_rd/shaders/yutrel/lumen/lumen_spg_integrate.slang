@@ -2,7 +2,7 @@
 #include "lumen_spg_irradiance_common.slang"
 import brdf;
 
-[[vk::binding(15)]] Texture2D<float4> gbuffer_c;
+[[vk::binding(15)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(16)]] Texture2D<float> probe_moving;
 [[vk::binding(19)]] Texture2D<float4> radiance_with_border;
 [[vk::binding(20)]] SamplerState linear_clamp;

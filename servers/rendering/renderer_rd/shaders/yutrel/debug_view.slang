@@ -13,6 +13,7 @@ import gbuffer;
 [[vk::binding(7, 0)]] Texture2D<float4> rt_reflection_texture;
 
 [[vk::binding(8, 0)]] Texture2D<float4> velocity;
+[[vk::binding(9, 0)]] Texture2D<float4> gbuffer_d;
 
 struct DebugData
 {
@@ -41,7 +42,7 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	}
 	float4 a = gbuffer_a.Load(pixel);
 	float4 b = gbuffer_b.Load(pixel);
-	SurfaceData surface = decode_gbuffer(a, b, gbuffer_c.Load(pixel));
+	SurfaceData surface = decode_gbuffer(a, b, gbuffer_c.Load(pixel), gbuffer_d.Load(pixel));
 	float3 color = float3(0.0);
 	bool display_encoded = false;
 	// DDGI Indirect (11) and DDGI Probes (12) use the HDR output pass.
@@ -79,6 +80,15 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 			float hue = atan2(v.y, v.x) / 6.28318530718;
 			float3 rgb = saturate(abs(frac(hue + float3(0, 2.0 / 3, 1.0 / 3)) * 6 - 3) - 1);
 			color = any(v != 0) ? rgb * saturate(length(v) / 16.0) : 0;
+			display_encoded = true;
+			break;
+		}
+		case 35: color = surface.custom_data.rgb; display_encoded = true; break;
+		case 36:
+		{
+			// Display the low three ID bits as RGB so adjacent models are distinct.
+			uint id = surface.shading_model_id;
+			color = 0.2 + 0.8 * float3(id & 1u, (id >> 1) & 1u, (id >> 2) & 1u);
 			display_encoded = true;
 			break;
 		}

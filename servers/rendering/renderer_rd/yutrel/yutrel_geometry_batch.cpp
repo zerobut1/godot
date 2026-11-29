@@ -51,7 +51,7 @@ bool YutrelGeometryBatch::prepare_shader(YutrelShader &r_shader, PipelineTable &
 	if (!refresh_shader(r_shader, p_path, p_variable_path)) {
 		return r_shader.get_shader().is_valid();
 	}
-	static constexpr int attachment_count[] = { 5, 0, 2 };
+	static constexpr int attachment_count[] = { 6, 0, 2 };
 	RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled(attachment_count[pass]);
 	RD::PipelineDepthStencilState depth;
 	depth.enable_depth_test = true;
@@ -182,12 +182,17 @@ void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_insta
 			const Vector4 uv_scale = meshes->mesh_surface_get_uv_scale(surface);
 			surface_instance.uv_scale[0] = uv_scale.x;
 			surface_instance.uv_scale[1] = uv_scale.y;
+			surface_instance.uv_scale[2] = uv_scale.z;
+			surface_instance.uv_scale[3] = uv_scale.w;
 		}
 		if (format & RSE::ARRAY_FORMAT_TANGENT) {
 			surface_instance.flags |= YutrelInstanceData::HAS_TANGENT;
 		}
 		if (format & RSE::ARRAY_FORMAT_COLOR) {
 			surface_instance.flags |= YutrelInstanceData::HAS_COLOR;
+		}
+		if (format & RSE::ARRAY_FORMAT_TEX_UV2) {
+			surface_instance.flags |= YutrelInstanceData::HAS_UV2;
 		}
 
 		DrawItem item;

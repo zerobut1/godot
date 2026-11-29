@@ -166,7 +166,8 @@ void DirectionalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, dfg_lut),
 			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_mask));
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_mask),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.gbuffer_d));
 	draw_fullscreen("Yutrel DirectionalLightPass", Color(0.9, 0.8, 0.3), p_targets.region, p_targets.lighting_framebuffer, lighting_pipeline, light_set, &p_light, sizeof(p_light), p_clear);
 }
 

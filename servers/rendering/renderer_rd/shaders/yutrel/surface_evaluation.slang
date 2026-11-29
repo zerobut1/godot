@@ -55,6 +55,7 @@ public SurfaceData evaluate_surface<M : ISurfaceMaps>(MaterialData material, M m
 		surface.emissive = (material.flags & EMISSION_OP_MULTIPLY) != 0 ? surface.emissive * texel : surface.emissive + texel;
 	}
 	surface.emissive *= material.emission_energy;
+	surface.custom_data = float4(0.0);
 	surface.shading_model_id = (material.flags & UNLIT) != 0 ? SHADING_UNLIT : SHADING_STANDARD;
 	return surface;
 }

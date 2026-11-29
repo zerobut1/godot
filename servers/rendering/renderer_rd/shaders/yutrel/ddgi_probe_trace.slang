@@ -77,7 +77,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	else
 	{
 		radiance = hit.surface.self_illumination();
-		if (hit.surface.shading_model_id == SHADING_STANDARD)
+		if (is_lit_shading_model(hit.surface.shading_model_id))
 		{
 			float3 albedo = hit.surface.base_color * (1 - hit.surface.metallic);
 			float3 origin = offset_ray_origin(hit.world_pos, hit.geometric_normal);

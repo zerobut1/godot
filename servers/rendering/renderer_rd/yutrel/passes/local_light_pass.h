@@ -50,7 +50,7 @@ class LocalLightPass {
 	bool shadowed = false;
 
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 5; // Three G-buffers, depth and DFG.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 6; // Four G-buffers, depth and DFG.
 
 	~LocalLightPass();
 	bool collect(const RenderDataRD &p_data);

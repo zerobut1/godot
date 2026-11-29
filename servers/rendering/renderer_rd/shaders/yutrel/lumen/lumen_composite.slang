@@ -48,6 +48,7 @@ import lumen_common;
 [[vk::binding(11, 0)]] Texture2D<float4> rough_specular_indirect;
 [[vk::binding(12, 0)]] Texture2D<uint> short_range_ao;
 [[vk::binding(13, 0)]] Texture2D<float4> lumen_reflections;
+[[vk::binding(14, 0)]] Texture2D<float4> gbuffer_d;
 
 struct LumenCompositeParams
 {
@@ -73,11 +74,11 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 {
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
-	float4 a = gbuffer_a.Load(pixel);
-	if (depth <= 0.0 || a.a == 0.0)
+	float4 c = gbuffer_c.Load(pixel);
+	if (depth <= 0.0 || c.a == 0.0)
 		discard;
 
-	SurfaceData surface = decode_gbuffer(a, gbuffer_b.Load(pixel), gbuffer_c.Load(pixel));
+	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
 	ShadingData p = prepare_shading(surface, frame, world, dfg_lut, linear_clamp);
 	float3 response = lerp(p.dfg.xxx, p.dfg.yyy, p.f0) * p.compensation;

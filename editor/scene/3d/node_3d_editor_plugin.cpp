@@ -6827,6 +6827,8 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 		popup->add_radio_check_item(TTRC("Roughness"), int(DebugViewMode::ROUGHNESS));
 		popup->add_radio_check_item(TTRC("Metallic"), int(DebugViewMode::METALLIC));
 		popup->add_radio_check_item(TTRC("Material AO"), int(DebugViewMode::MATERIAL_AO));
+		popup->add_radio_check_item(TTRC("G-Buffer Custom Data (RGB)"), int(DebugViewMode::GBUFFER_CUSTOM_DATA));
+		popup->add_radio_check_item(TTRC("Shading Model"), int(DebugViewMode::SHADING_MODEL));
 		popup->add_radio_check_item(TTRC("Depth"), int(DebugViewMode::DEPTH));
 		popup->add_radio_check_item(TTRC("Motion Vectors"), int(DebugViewMode::MOTION_VECTORS));
 

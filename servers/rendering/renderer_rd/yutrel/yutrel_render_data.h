@@ -82,11 +82,12 @@ static_assert(offsetof(YutrelFrameData, prev_pre_exposure) == 420);
 static_assert(offsetof(YutrelFrameData, exposure) == 424);
 static_assert(offsetof(YutrelFrameData, prev_exposure) == 428);
 
-struct YutrelInstanceData {
+struct alignas(16) YutrelInstanceData {
 	enum Flags : uint32_t {
 		COMPRESSED = 1,
 		HAS_TANGENT = 2,
 		HAS_COLOR = 4,
+		HAS_UV2 = 8,
 	};
 
 	float model[3][4] = {};
@@ -94,10 +95,8 @@ struct YutrelInstanceData {
 	float aabb_position[3] = {};
 	uint32_t flags = 0;
 	float aabb_size[3] = {};
-	uint32_t padding0 = 0;
-	float uv_scale[2] = {};
 	uint32_t material_id = 0;
-	uint32_t padding1 = 0;
+	float uv_scale[4] = {};
 	float prev_model[3][4] = {};
 
 	void set_transform(const Transform3D &p_transform, const Basis &p_normal) {
@@ -119,13 +118,15 @@ struct YutrelInstanceData {
 };
 
 static_assert(sizeof(YutrelInstanceData) == 192);
-static_assert(offsetof(YutrelInstanceData, prev_model) == 144);
+static_assert(alignof(YutrelInstanceData) == 16);
+static_assert(offsetof(YutrelInstanceData, model) == 0);
 static_assert(offsetof(YutrelInstanceData, normal) == 48);
 static_assert(offsetof(YutrelInstanceData, aabb_position) == 96);
 static_assert(offsetof(YutrelInstanceData, flags) == 108);
 static_assert(offsetof(YutrelInstanceData, aabb_size) == 112);
+static_assert(offsetof(YutrelInstanceData, material_id) == 124);
 static_assert(offsetof(YutrelInstanceData, uv_scale) == 128);
-static_assert(offsetof(YutrelInstanceData, material_id) == 136);
+static_assert(offsetof(YutrelInstanceData, prev_model) == 144);
 
 struct YutrelPipelineTargets {
 	RID render_target;
@@ -135,6 +136,7 @@ struct YutrelPipelineTargets {
 	RID gbuffer_a;
 	RID gbuffer_b;
 	RID gbuffer_c;
+	RID gbuffer_d;
 	RID shadow_mask;
 	RID ao_texture;
 	RID rt_reflection_texture;

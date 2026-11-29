@@ -294,16 +294,16 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 			false);
 
 	const RD::Uniform rf = ubo(0, pool->uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
-	const RD::Uniform z = texture(2, targets.scene_depth), a = texture(3, targets.gbuffer_a), b = texture(4, targets.gbuffer_b), c = texture(7, targets.gbuffer_c);
+	const RD::Uniform z = texture(2, targets.scene_depth), b = texture(4, targets.gbuffer_b), c = texture(7, targets.gbuffer_c);
 	const RD::Uniform tiles = buffer(5, pool->active_tiles), counts = buffer(6, pool->compact_count), args = buffer(8, pool->tile_indirect_args);
 	const RD::Uniform rc = ubo(30, p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : pool->inactive_uniforms);
 	const RD::Uniform out_radiance = image(11, pool->trace_radiance), out_hit = image(12, pool->trace_hit);
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
 	const uint32_t setup_tiles = 1, setup_rays = 0;
-	if (!pool->dispatch(CLASSIFY, { rf, z, a, c, args, buffer(9, pool->active_tiles), buffer(10, pool->clear_tiles) }, DIRECT) ||
+	if (!pool->dispatch(CLASSIFY, { rf, z, c, args, buffer(9, pool->active_tiles), buffer(10, pool->clear_tiles) }, DIRECT) ||
 			!pool->dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_tiles, sizeof(setup_tiles)) ||
 			!pool->dispatch(CLEAR_TILES, { rf, buffer(5, pool->clear_tiles), counts, image(8, pool->ray_depth), image(9, pool->specular_and_second_moment[dst]), image(10, pool->num_frames_history[dst]), image(11, pool->final_specular), image(12, pool->resolved_radiance) }, CLEAR_LIST) ||
-			!pool->dispatch(GENERATE_RAYS, { rf, frame, z, a, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc }, ACTIVE_TILES)) {
+			!pool->dispatch(GENERATE_RAYS, { rf, frame, z, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc }, ACTIVE_TILES)) {
 		return false;
 	}
 	const RID point = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -381,7 +381,7 @@ bool LumenReflections::render_debug_view(const IndirectLightingInputs &p_inputs)
 	const auto &settings = p_inputs.environment.lumen;
 	const RID specular = ready ? pool->final_specular : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(debug_shader.get_shader(), 0, texture(0, targets.scene_depth),
-			texture(1, targets.gbuffer_a), texture(2, targets.gbuffer_b), texture(3, targets.gbuffer_c), texture(4, specular));
+			texture(2, targets.gbuffer_b), texture(3, targets.gbuffer_c), texture(4, specular));
 	ERR_FAIL_COND_V(set.is_null(), false);
 	const DebugParams params = { targets.region, targets.output_region, targets.output_linear, ready, settings.reflection_max_roughness, settings.reflection_fade_length };
 	draw_fullscreen("Lumen Reflections", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, debug_pipeline, set, &params, sizeof(params));

@@ -12,7 +12,8 @@ void classify_tiles(uint3 group : SV_GroupID, uint3 tid : SV_DispatchThreadID, u
 	if (lane == 0)
 		tile_used = 0;
 	GroupMemoryBarrierWithGroupSync();
-	if (all(tid.xy < rf.viewport_size) && reflective(tid.xy))
+	float roughness;
+	if (all(tid.xy < rf.viewport_size) && reflective(tid.xy, roughness))
 		InterlockedOr(tile_used, 1u);
 	GroupMemoryBarrierWithGroupSync();
 	if (lane == 0)

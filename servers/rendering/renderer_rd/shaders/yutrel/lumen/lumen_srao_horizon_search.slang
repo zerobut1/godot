@@ -19,7 +19,7 @@ struct SraoUniforms
 
 [[vk::binding(0)]] ConstantBuffer<SraoUniforms> srao;
 [[vk::binding(1)]] ConstantBuffer<FrameData> frame;
-[[vk::binding(2)]] Texture2D<float4> gbuffer_a;
+[[vk::binding(2)]] Texture2D<float4> gbuffer_c;
 [[vk::binding(3)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(4)]] Texture2D<float> scene_depth;
 [[vk::binding(5)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_short_range_ao;
@@ -92,13 +92,13 @@ void ScreenSpaceShortRangeAOCS(uint3 tid : SV_DispatchThreadID)
 		return;
 	uint2 target_px = pixel + srao.viewport_origin;
 	float device_z = scene_depth.Load(int3(target_px, 0));
-	float4 a = gbuffer_a.Load(int3(target_px, 0));
-	if (device_z <= 0.0 || a.a == 0.0)
+	float4 c = gbuffer_c.Load(int3(target_px, 0));
+	if (device_z <= 0.0 || c.a == 0.0)
 	{
 		out_short_range_ao[pixel] = pack_screen_bent_normal(float3(0, 1, 0));
 		return;
 	}
-	float3 world_normal = decode_gbuffer(a, gbuffer_b.Load(int3(target_px, 0)), float4(0)).normal_ws;
+	float3 world_normal = decode_gbuffer(float4(0), gbuffer_b.Load(int3(target_px, 0)), c).normal_ws;
 	float3 view_pos = view_position(target_px, device_z);
 	float scene_depth_m = max(view_pos.z, 1e-4);
 	float inv_foreground_distance = 1.0 / max(scene_depth_m * srao.foreground_reject_dist_fraction, 1e-4);

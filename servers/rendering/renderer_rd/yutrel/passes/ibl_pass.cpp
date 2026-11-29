@@ -315,6 +315,7 @@ void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer,
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, sh_buffer),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_targets.ao_texture),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, p_targets.rt_reflection_texture),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, p_targets.gbuffer_d),
 	};
 	p_world_gi.append_uniforms(uniforms, 10);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(lighting_shader.get_shader(), 0, uniforms);

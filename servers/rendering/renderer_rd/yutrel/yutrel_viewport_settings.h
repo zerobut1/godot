@@ -77,6 +77,8 @@ enum class DebugViewMode : uint32_t {
 	LUMEN_RADIANCE_CACHE = 32,
 	LUMEN_SHORT_RANGE_AO = 33,
 	LUMEN_REFLECTIONS = 34,
+	GBUFFER_CUSTOM_DATA = 35,
+	SHADING_MODEL = 36,
 };
 
 inline bool is_rt_surface_debug_view(DebugViewMode p_mode) {

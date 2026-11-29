@@ -17,13 +17,13 @@ void generate_rays(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 		return;
 	out_trace_radiance[px] = 0;
 	out_trace_hit[px] = encode_ray_distance(0, false);
-	if (!reflective(px))
+	float roughness;
+	if (!reflective(px, roughness))
 	{
 		out_ray_depth[px] = -1;
 		return;
 	}
 	float3 world = world_at(px), n = normal_at(px), v = view_dir(world);
-	float roughness = gbuffer_c[rf.viewport_origin + px].r;
 	uint3 seed = rand3d_pcg16(uint3(px, rf.state_frame_index));
 	float cone;
 	float3 direction = sample_reflection_direction(n, v, roughness, seed.xy, cone);

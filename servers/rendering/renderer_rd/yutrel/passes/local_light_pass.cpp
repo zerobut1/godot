@@ -223,6 +223,7 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth),
 													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_dfg_lut),
 													  RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
+													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_d),
 											  });
 	const RID scene_set = p_scene ? p_scene->get_uniform_set(active) : RID();
 	ERR_FAIL_COND(set.is_null() || (p_scene && scene_set.is_null()));

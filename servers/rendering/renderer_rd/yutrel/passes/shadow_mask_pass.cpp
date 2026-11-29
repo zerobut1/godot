@@ -68,7 +68,8 @@ void ShadowMaskPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth),
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, shadow_buffer),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_depth_array),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, comparison_sampler));
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, comparison_sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.gbuffer_d));
 	const uint32_t debug = p_show_cascades;
 	const RID framebuffer = p_show_cascades ? p_targets.lighting_framebuffer : FramebufferCacheRD::get_singleton()->get_cache(p_targets.shadow_mask);
 	draw_fullscreen({}, Color(0.4, 0.5, 0.8), p_targets.region, framebuffer, pipeline, set, &debug, sizeof(debug));

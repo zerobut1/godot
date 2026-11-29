@@ -30,10 +30,8 @@ public struct InstanceData
 	public float3 aabb_position;
 	public uint flags;
 	public float3 aabb_size;
-	public uint padding0;
-	public float2 uv_scale;
 	public uint material_id;
-	public uint padding1;
+	public float4 uv_scale;
 	public float4 prev_model[3];
 };
 
@@ -59,6 +57,7 @@ public struct MaterialData
 public static const uint INSTANCE_COMPRESSED = 1;
 public static const uint INSTANCE_HAS_TANGENT = 2;
 public static const uint INSTANCE_HAS_COLOR = 4;
+public static const uint INSTANCE_HAS_UV2 = 8;
 
 public static const uint HAS_NORMAL_MAP = 1;
 public static const uint ALPHA_SCISSOR = 2;
@@ -74,6 +73,21 @@ public static const uint TRANSPARENT = 512;
 
 public static const uint SHADING_UNLIT = 0;
 public static const uint SHADING_STANDARD = 1;
+public static const uint SHADING_SUBSURFACE_PROFILE = 2;
+public static const uint SHADING_EYE = 3;
+public static const uint SHADING_HAIR = 4;
+public static const uint SHADING_CLOTH = 5;
+public static const uint SHADING_CLEAR_COAT = 6;
+
+public uint decode_shading_model_id(float encoded)
+{
+	return uint(round(encoded * 255.0));
+}
+
+public bool is_lit_shading_model(uint id)
+{
+	return id != SHADING_UNLIT;
+}
 
 public struct SurfaceData
 {
@@ -86,6 +100,7 @@ public struct SurfaceData
 	public float3 emissive;
 	public float alpha;
 	public uint shading_model_id;
+	public float4 custom_data;
 
 	public float3 self_illumination()
 	{
@@ -153,7 +168,12 @@ public float3 unpack_position(float4 position, InstanceData instance)
 
 public float2 unpack_uv(float2 uv, InstanceData instance)
 {
-	return (instance.flags & INSTANCE_COMPRESSED) != 0 && any(instance.uv_scale != 0.0) ? (uv - 0.5) * instance.uv_scale : uv;
+	return (instance.flags & INSTANCE_COMPRESSED) != 0 && any(instance.uv_scale != 0.0) ? (uv - 0.5) * instance.uv_scale.xy : uv;
+}
+
+public float2 unpack_uv2(float2 uv2, InstanceData instance)
+{
+	return (instance.flags & INSTANCE_COMPRESSED) != 0 && any(instance.uv_scale != 0.0) ? (uv2 - 0.5) * instance.uv_scale.zw : uv2;
 }
 
 public float3 unpack_octahedral_normal(float2 encoded)

@@ -287,6 +287,7 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 	r_targets.gbuffer_a = texture(SNAME("GBuffer_A"), RD::DATA_FORMAT_R8G8B8A8_SRGB, usage);
 	r_targets.gbuffer_b = texture(SNAME("GBuffer_B"), RD::DATA_FORMAT_R16G16B16A16_UNORM, usage);
 	r_targets.gbuffer_c = texture(SNAME("GBuffer_C"), RD::DATA_FORMAT_R8G8B8A8_UNORM, usage);
+	r_targets.gbuffer_d = texture(SNAME("GBuffer_D"), RD::DATA_FORMAT_R8G8B8A8_UNORM, usage);
 	r_targets.velocity = texture(SNAME("Velocity"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
 	r_targets.reactive_mask = texture(SNAME("ReactiveMask"), RD::DATA_FORMAT_R8_UNORM, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
 	r_targets.shadow_mask = texture(SNAME("ShadowMask"), RD::DATA_FORMAT_R16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT);
@@ -306,12 +307,13 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 	}
 	r_targets.output_color = textures->render_target_get_rd_texture(r_targets.render_target);
 	ERR_FAIL_COND_V(r_targets.scene_color.is_null() || r_targets.scene_depth.is_null() || r_targets.output_color.is_null() ||
-					r_targets.gbuffer_a.is_null() || r_targets.velocity.is_null() || r_targets.reactive_mask.is_null() || r_targets.gbuffer_b.is_null() || r_targets.gbuffer_c.is_null() || r_targets.shadow_mask.is_null(),
+					r_targets.gbuffer_a.is_null() || r_targets.gbuffer_b.is_null() || r_targets.gbuffer_c.is_null() || r_targets.gbuffer_d.is_null() ||
+					r_targets.velocity.is_null() || r_targets.reactive_mask.is_null() || r_targets.shadow_mask.is_null(),
 			false);
 	ERR_FAIL_COND_V(RD::get_singleton()->texture_get_format(r_targets.scene_color).format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT, false);
 	auto *framebuffers = FramebufferCacheRD::get_singleton();
 	r_targets.depth_framebuffer = framebuffers->get_cache(r_targets.scene_depth);
-	r_targets.base_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.gbuffer_a, r_targets.gbuffer_b, r_targets.gbuffer_c, r_targets.velocity, r_targets.scene_depth);
+	r_targets.base_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.gbuffer_a, r_targets.gbuffer_b, r_targets.gbuffer_c, r_targets.gbuffer_d, r_targets.velocity, r_targets.scene_depth);
 	r_targets.lighting_framebuffer = framebuffers->get_cache(r_targets.scene_color);
 	r_targets.output_framebuffer = framebuffers->get_cache(r_targets.output_color);
 	r_targets.output_linear = textures->render_target_is_using_hdr(r_targets.render_target);
