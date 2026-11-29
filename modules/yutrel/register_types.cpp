@@ -34,6 +34,7 @@
 #include "yutrel_environment.h"
 #include "yutrel_material.h"
 #include "yutrel_shader_material.h"
+#include "yutrel_subsurface_profile.h"
 
 #include "scene/main/scene_tree.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
@@ -59,6 +60,7 @@ void initialize_yutrel_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(YutrelMaterial);
 		GDREGISTER_CLASS(YutrelShader);
+		GDREGISTER_CLASS(YutrelSubsurfaceProfile);
 		GDREGISTER_CLASS(YutrelShaderMaterial);
 		shader_loader.instantiate();
 		shader_saver.instantiate();

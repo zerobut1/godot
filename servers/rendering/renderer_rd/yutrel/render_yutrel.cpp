@@ -40,6 +40,8 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #ifdef TOOLS_ENABLED
+#include "yutrel_subsurface_profile_settings.h"
+
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_server_default.h"
 #endif
@@ -81,6 +83,7 @@ public:
 	bool has_prev_camera = false;
 	bool prev_orthogonal = false;
 	bool prev_upscaler_active = false;
+	bool has_sss_targets = false;
 	Projection prev_unjittered_vp;
 	Projection prev_inv_vp;
 	RID owner_viewport;
@@ -105,6 +108,13 @@ public:
 
 	void configure(RenderSceneBuffersRD *p_buffers) override {}
 
+	void release_sss_targets(RenderSceneBuffersRD *p_buffers) {
+		if (has_sss_targets) {
+			p_buffers->clear_context(SNAME("YutrelSSS"));
+			has_sss_targets = false;
+		}
+	}
+
 	const RendererViewport::Viewport *get_viewport(const RenderSceneBuffersRD *p_buffers) {
 		const RendererViewport::Viewport *owner = RSG::viewport->viewport_owner.get_or_null(owner_viewport);
 		if (owner && owner->render_buffers.ptr() == p_buffers) {
@@ -122,6 +132,7 @@ public:
 	void free_data() override {
 		// RenderSceneBuffersRD releases all named render- and display-size textures.
 		has_prev_camera = false;
+		has_sss_targets = false;
 		prev_render_size = Size2i();
 		jitter_index = 0;
 		frame_index = 0;
@@ -145,6 +156,13 @@ public:
 		rt_shadow_history.clear();
 	}
 };
+
+bool prepare_opaque_framebuffers(YutrelPipelineTargets &r_targets) {
+	auto *framebuffers = FramebufferCacheRD::get_singleton();
+	r_targets.base_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.gbuffer_a, r_targets.gbuffer_b, r_targets.gbuffer_c, r_targets.gbuffer_d, r_targets.velocity, r_targets.scene_depth);
+	r_targets.lighting_framebuffer = framebuffers->get_cache(r_targets.scene_color);
+	return r_targets.base_framebuffer.is_valid() && r_targets.lighting_framebuffer.is_valid();
+}
 
 } // namespace
 
@@ -277,6 +295,7 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 	const StringName &scope = SNAME("Yutrel");
 	if (custom->prev_render_size != render_size) {
 		buffers->clear_context(scope);
+		custom->release_sss_targets(buffers.ptr());
 		custom->path_tracer_accum = RID();
 		custom->pt_sample_count = 0;
 	}
@@ -313,11 +332,9 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 	ERR_FAIL_COND_V(RD::get_singleton()->texture_get_format(r_targets.scene_color).format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT, false);
 	auto *framebuffers = FramebufferCacheRD::get_singleton();
 	r_targets.depth_framebuffer = framebuffers->get_cache(r_targets.scene_depth);
-	r_targets.base_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.gbuffer_a, r_targets.gbuffer_b, r_targets.gbuffer_c, r_targets.gbuffer_d, r_targets.velocity, r_targets.scene_depth);
-	r_targets.lighting_framebuffer = framebuffers->get_cache(r_targets.scene_color);
 	r_targets.output_framebuffer = framebuffers->get_cache(r_targets.output_color);
 	r_targets.output_linear = textures->render_target_is_using_hdr(r_targets.render_target);
-	return r_targets.depth_framebuffer.is_valid() && r_targets.base_framebuffer.is_valid() && r_targets.lighting_framebuffer.is_valid() && r_targets.output_framebuffer.is_valid();
+	return r_targets.depth_framebuffer.is_valid() && r_targets.output_framebuffer.is_valid();
 }
 
 RID RenderYutrel::_render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD> p_buffers) {
@@ -341,17 +358,15 @@ void RenderYutrel::_copy_output_depth(const YutrelPipelineTargets &p_targets, Ve
 }
 
 bool RenderYutrel::_prepare_passes() {
-	// Poll every shader even when another pass is unavailable.
+	// Poll the shared passes even when another pass is unavailable.
 	const bool mask_ready = shadow_mask_pass.prepare();
 	const bool base_ready = base_pass.prepare();
-	const bool lighting_ready = directional_light_pass.prepare();
-	ibl_pass.prepare();
 	skybox_pass.prepare();
 	const bool transparent_ready = transparent_pass.prepare();
 	const bool output_ready = output_pass.prepare();
 	const bool debug_ready = debug_view_pass.prepare();
 	const bool dfg_ready = directional_light_pass.prepare_dfg_lut();
-	return mask_ready && base_ready && lighting_ready && transparent_ready && output_ready && debug_ready && dfg_ready;
+	return mask_ready && base_ready && transparent_ready && output_ready && debug_ready && dfg_ready;
 }
 
 IndirectLightingProvider *RenderYutrel::_select_indirect_provider(YutrelEnvironmentSettings &r_environment) {
@@ -513,6 +528,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 	custom->indirect_history->begin_frame(indirect_inputs);
 	if (settings.debug_view == DebugViewMode::PATH_TRACER) {
+		custom->release_sss_targets(p_render_data->render_buffers.ptr());
 		custom->frame_history.clear();
 		custom->hzb_history.clear();
 		custom->indirect_frame_passes.unref();
@@ -523,6 +539,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		ERR_FAIL_COND(!output_pass.prepare() || !ibl_pass.prepare_environment(environment));
 #ifdef TOOLS_ENABLED
 		if (Engine::get_singleton()->is_editor_hint()) {
+			ERR_FAIL_COND(!prepare_opaque_framebuffers(targets));
 			ERR_FAIL_COND(!base_pass.prepare() || !transparent_pass.prepare());
 			_collect_geometry(*p_render_data);
 			ERR_FAIL_COND(!base_pass.render(targets, frame_buffer, material_bridge.get_material_sampler(), p_default_color.srgb_to_linear(), p_render_data->render_info));
@@ -560,7 +577,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool final = settings.debug_view == DebugViewMode::FINAL || probes;
 	const bool lighting_only = settings.debug_view == DebugViewMode::LIGHTING;
 	indirect_inputs.has_opaque_draws = base_pass.has_draws();
-	indirect_inputs.has_transparent_draws = transparent_pass.has_draws();
+	indirect_inputs.has_transparent_draws = transparent_pass.has_draws() && settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
 	indirect_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
 	const bool provider_debug = active_provider->handles_debug_view(settings.debug_view);
 	const bool any_provider_debug = provider_debug || _is_provider_debug_view(settings.debug_view);
@@ -569,6 +586,27 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->rt_geometry_history.clear();
 	}
 	const bool draw_lighting = (indirect_inputs.is_lighting_view() || provider_debug) && indirect_inputs.has_opaque_draws;
+	const bool sss_active = draw_lighting && !indirect_only && base_pass.has_sss_candidates();
+	if (sss_active) {
+		const RD::TextureFormat color_format = rd->texture_get_format(targets.scene_color);
+		const Size2i extent(color_format.width, color_format.height);
+		constexpr uint32_t usage = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+		// At native resolution the shared scene color can be attachment-only. Draw
+		// straight into a storage-capable target so diffusion can recombine in place.
+		custom->has_sss_targets = true;
+		if (!(color_format.usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT)) {
+			targets.scene_color = p_render_data->render_buffers->create_texture(SNAME("YutrelSSS"), SNAME("SceneColor"), color_format.format, usage, RD::TEXTURE_SAMPLES_1, extent);
+			ERR_FAIL_COND(targets.scene_color.is_null());
+		}
+		targets.sss_diffuse = p_render_data->render_buffers->create_texture(SNAME("YutrelSSS"), SNAME("SSSDiffuse"), color_format.format, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, extent);
+		ERR_FAIL_COND(targets.sss_diffuse.is_null());
+		targets.sss_lighting_framebuffer = FramebufferCacheRD::get_singleton()->get_cache(targets.scene_color, targets.sss_diffuse);
+		ERR_FAIL_COND(targets.sss_lighting_framebuffer.is_null());
+		ERR_FAIL_COND(rd->texture_clear(targets.sss_diffuse, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK);
+	} else {
+		custom->release_sss_targets(p_render_data->render_buffers.ptr());
+	}
+	ERR_FAIL_COND(!prepare_opaque_framebuffers(targets));
 	const bool draw_transparent = indirect_inputs.is_lighting_view() && indirect_inputs.has_transparent_draws;
 	const bool debug_mask = settings.debug_view == DebugViewMode::SHADOW_MASK;
 	const bool debug_cascades = settings.debug_view == DebugViewMode::CSM_CASCADES;
@@ -657,6 +695,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	bool primary_shadow = false;
 	bool ran_rt_shadow = false;
 	const bool draw_local = draw_lighting && light_snapshot.get_local_count() > 0;
+	if (draw_lighting && !lights.is_empty()) {
+		ERR_FAIL_COND(!directional_light_pass.prepare(sss_active));
+	}
 	if (indirect_only || (lighting_only && (!draw_lighting || (lights.is_empty() && !draw_local)))) {
 		const YutrelScopedLabel clear_label("Yutrel Clear Lighting", Color(0.3, 0.3, 0.4));
 		rd->draw_list_begin(targets.lighting_framebuffer, RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, indirect_only ? 1 : 0) }, 0.0f, 0, targets.region);
@@ -703,6 +744,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(), opaque_local_rt && rt_ready ? &rt_scene : nullptr, lighting_only && lights.is_empty());
 	}
 	active_provider->composite_opaque(*custom->indirect_history, indirect_inputs, indirect_outputs);
+	if (sss_active) {
+		subsurface_pass.render(targets, frame_buffer, active);
+	}
 	if (!rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel Skybox");
 		skybox_pass.render(targets, frame_buffer, draw_sky && ibl_ready ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), sky_params);
@@ -734,6 +778,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			hash = hash_djb2_one_64(rt_scene.get_scene_hash(), hash);
 		}
 		hash = base_pass.get_render_hash(hash);
+		if (sss_active) {
+			hash = hash_djb2_one_64(YutrelSubsurfaceProfileRegistry::get_revision(), hash);
+		}
 		hash = transparent_pass.get_render_hash(hash);
 		for (const auto &light : lights) {
 			hash = rt_hash_bytes(hash, &light.params, sizeof(light.params));

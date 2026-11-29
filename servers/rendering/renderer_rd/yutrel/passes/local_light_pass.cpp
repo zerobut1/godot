@@ -94,18 +94,6 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<YutrelLocalLigh
 	r_items.push_back(item);
 }
 
-bool prepare_lighting(YutrelShaderProgram &r_shader, PipelineCacheRD &r_pipeline, const char *p_path) {
-	if (refresh_shader(r_shader, p_path)) {
-		auto blend = RD::PipelineColorBlendState::create_disabled();
-		auto &attachment = blend.attachments.write[0];
-		attachment.enable_blend = true;
-		attachment.src_color_blend_factor = attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
-		attachment.write_a = false;
-		r_pipeline.setup(r_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, blend);
-	}
-	return r_shader.get_shader().is_valid();
-}
-
 } // namespace
 
 bool LocalLightPass::collect(const RenderDataRD &p_data) {
@@ -213,11 +201,18 @@ void LocalLightPass::append_clustered_uniforms(LocalVector<RD::Uniform> &p_unifo
 }
 
 void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear) {
-	ERR_FAIL_COND(!prepare_lighting(shader, pipeline, "local_light.slang"));
-	if (p_scene && !prepare_lighting(rt_shader, rt_pipeline, "local_light_rt.slang")) {
-		p_scene = nullptr;
+	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
+	RID active;
+	if (p_scene) {
+		active = rt_lighting[split].prepare(split ? "local_light_rt_sss.slang" : "local_light_rt.slang", split);
+		if (active.is_null()) {
+			p_scene = nullptr;
+		}
 	}
-	const RID active = p_scene ? rt_shader.get_shader() : shader.get_shader();
+	if (!p_scene) {
+		active = lighting[split].prepare(split ? "local_light_sss.slang" : "local_light.slang", split);
+		ERR_FAIL_COND(active.is_null());
+	}
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID set = get_clustered_set(active, {
 													  RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
@@ -232,7 +227,7 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	const RID scene_set = p_scene ? p_scene->get_uniform_set(active) : RID();
 	ERR_FAIL_COND(set.is_null() || (p_scene && scene_set.is_null()));
 	RENDER_TIMESTAMP("Yutrel Local Lights");
-	draw_fullscreen("Yutrel Local Lights", Color(1, 0.7, 0.3), p_targets.region, p_targets.lighting_framebuffer, p_scene ? rt_pipeline : pipeline, set, nullptr, 0, p_clear, scene_set);
+	draw_fullscreen("Yutrel Local Lights", Color(1, 0.7, 0.3), p_targets.region, p_targets.get_lighting_framebuffer(), p_scene ? rt_lighting[split].pipeline : lighting[split].pipeline, set, nullptr, 0, p_clear, scene_set);
 }
 
 LocalLightPass::~LocalLightPass() {

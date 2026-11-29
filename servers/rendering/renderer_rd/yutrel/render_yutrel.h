@@ -48,6 +48,7 @@
 #include "passes/shadow_mask_pass.h"
 #include "passes/skybox_pass.h"
 #include "passes/standard_indirect_provider.h"
+#include "passes/subsurface_pass.h"
 #include "passes/transparent_pass.h"
 #include "passes/upscaler_pass.h"
 #include "yutrel_material_bridge.h"
@@ -102,6 +103,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	DirectionalLightPass directional_light_pass;
 	LocalLightPass local_light_pass;
 	IBLPass ibl_pass;
+	SubsurfacePass subsurface_pass;
 	SkyboxPass skybox_pass;
 	TransparentPass transparent_pass;
 	AutoExposurePass auto_exposure_pass;

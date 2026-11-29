@@ -44,17 +44,8 @@ DirectionalLightPass::~DirectionalLightPass() {
 	}
 }
 
-bool DirectionalLightPass::prepare() {
-	if (refresh_shader(lighting_shader, "directional_light.slang")) {
-		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled();
-		auto &attachment = blend.attachments.write[0];
-		attachment.enable_blend = true;
-		attachment.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
-		attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
-		attachment.write_a = false;
-		lighting_pipeline.setup(lighting_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, blend);
-	}
-	return lighting_shader.get_shader().is_valid();
+bool DirectionalLightPass::prepare(bool p_split) {
+	return lighting[p_split].prepare(p_split ? "directional_light_sss.slang" : "directional_light.slang", p_split).is_valid();
 }
 
 void DirectionalLightPass::initialize_dfg_lut() {
@@ -157,8 +148,10 @@ bool DirectionalLightPass::upload_lights(const LocalVector<DirectionalLightItem>
 }
 
 void DirectionalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightParams &p_light, RID p_mask, bool p_clear) {
+	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
+	const RID shader = lighting[split].shader.get_shader();
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID light_set = UniformSetCacheRD::get_singleton()->get_cache(lighting_shader.get_shader(), 0,
+	const RID light_set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
@@ -168,7 +161,7 @@ void DirectionalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_
 			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_mask),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.gbuffer_d));
-	draw_fullscreen("Yutrel DirectionalLightPass", Color(0.9, 0.8, 0.3), p_targets.region, p_targets.lighting_framebuffer, lighting_pipeline, light_set, &p_light, sizeof(p_light), p_clear);
+	draw_fullscreen("Yutrel DirectionalLightPass", Color(0.9, 0.8, 0.3), p_targets.region, p_targets.get_lighting_framebuffer(), lighting[split].pipeline, light_set, &p_light, sizeof(p_light), p_clear);
 }
 
 } // namespace RendererSceneRenderImplementation

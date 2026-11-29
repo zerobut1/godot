@@ -6835,6 +6835,8 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 		popup->add_separator(TTRC("Lighting & Shadows"));
 		popup->add_radio_check_item(TTRC("Lighting"), int(DebugViewMode::LIGHTING));
 		popup->set_item_tooltip(-1, TTR("Shows directional, local, and indirect light contributions."));
+		popup->add_radio_check_item(TTRC("Subsurface Diffuse"), int(DebugViewMode::SUBSURFACE_DIFFUSE));
+		popup->set_item_tooltip(-1, TTR("Shows the pre-scattering split diffuse buffer for Subsurface Profile surfaces."));
 		popup->add_radio_check_item(TTRC("Shadow Mask"), int(DebugViewMode::SHADOW_MASK));
 		popup->add_radio_check_item(TTRC("CSM Cascades"), int(DebugViewMode::CSM_CASCADES));
 

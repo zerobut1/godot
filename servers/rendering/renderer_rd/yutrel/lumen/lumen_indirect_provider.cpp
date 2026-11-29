@@ -212,8 +212,7 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 	WorldUpdateKey last_world_update;
 	YutrelShaderProgram cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
-	YutrelShaderProgram composite_shader;
-	PipelineCacheRD composite_pipeline;
+	YutrelLightingPipeline composite[2];
 	WorldGIBindings inactive;
 
 	bool render_surface_cache_view(const IndirectLightingInputs &p_inputs) {
@@ -526,18 +525,10 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 	if (!use_spg && !p_inputs.ibl_ready) {
 		return;
 	}
-	if (refresh_shader(resources.composite_shader, "lumen/lumen_composite.slang")) {
-		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled();
-		auto &attachment = blend.attachments.write[0];
-		attachment.enable_blend = true;
-		attachment.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
-		attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
-		attachment.write_a = false;
-		resources.composite_pipeline.setup(resources.composite_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, blend);
-	}
-	const RID shader = resources.composite_shader.get_shader();
-	ERR_FAIL_COND(shader.is_null());
 	const YutrelPipelineTargets &targets = p_inputs.targets;
+	const bool split = targets.sss_lighting_framebuffer.is_valid();
+	const RID shader = resources.composite[split].prepare(split ? "lumen/lumen_composite_sss.slang" : "lumen/lumen_composite.slang", split);
+	ERR_FAIL_COND(shader.is_null());
 	TextureStorage *textures = TextureStorage::get_singleton();
 	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -564,7 +555,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, targets.gbuffer_d));
 	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
 	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length, use_spg, use_srao, use_refl };
-	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.lighting_framebuffer, resources.composite_pipeline, set, &params, sizeof(params));
+	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.get_lighting_framebuffer(), resources.composite[split].pipeline, set, &params, sizeof(params));
 }
 
 bool LumenIndirectProvider::render_debug_view(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs) {

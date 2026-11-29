@@ -12,6 +12,7 @@ public struct SurfaceInput
 	public float4 vertex_color;
 	public float2 screen_pos;
 	public uint frame_index;
+	public uint subsurface_profile_id;
 	public bool is_front_face;
 	public SamplerState sampler;
 };
@@ -135,7 +136,9 @@ public struct SubsurfaceProfileSurface : ISurfaceOutput
 
 public SubsurfaceProfileSurface default_subsurface_profile(SurfaceInput input)
 {
-	return SubsurfaceProfileSurface(input.normal_ws);
+	SubsurfaceProfileSurface s = SubsurfaceProfileSurface(input.normal_ws);
+	s.subsurface_profile_id = input.subsurface_profile_id;
+	return s;
 }
 
 public struct EyeSurface : ISurfaceOutput

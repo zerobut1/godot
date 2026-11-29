@@ -56,6 +56,7 @@ class BasePass : public YutrelGeometryBatch {
 
 public:
 	BasePass() : YutrelGeometryBatch(BASE) {}
+	bool has_sss_candidates() const { return has_custom_materials(); }
 	bool prepare();
 	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
 			YutrelGeometryBatch &p_transparent, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform) {

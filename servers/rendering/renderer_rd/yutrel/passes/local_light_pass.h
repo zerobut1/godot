@@ -43,8 +43,7 @@ class LocalLightPass {
 	YutrelStorageBuffer local_light_buffer;
 	LocalVector<YutrelLocalLightData> collected_lights;
 	YutrelComputeShader cluster_build;
-	YutrelShaderProgram shader, rt_shader;
-	PipelineCacheRD pipeline, rt_pipeline;
+	YutrelLightingPipeline lighting[2], rt_lighting[2];
 	RID grid, indices, params_buffer;
 	uint64_t light_hash = 0;
 	bool shadowed = false;

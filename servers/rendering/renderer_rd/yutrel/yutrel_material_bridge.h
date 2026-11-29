@@ -49,6 +49,8 @@ struct YutrelMaterialData {
 		CULL_FRONT = 1 << 8,
 		TRANSPARENT = 1 << 9,
 	};
+	static constexpr uint32_t SUBSURFACE_PROFILE_SHIFT = 16;
+	static constexpr uint32_t SUBSURFACE_PROFILE_MASK = 0xFFu << SUBSURFACE_PROFILE_SHIFT;
 
 	float albedo[4] = { 1, 1, 1, 1 };
 	float emission[3] = {};

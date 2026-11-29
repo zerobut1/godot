@@ -70,6 +70,8 @@ public static const uint UNLIT = 128;
 
 public static const uint CULL_FRONT = 256;
 public static const uint TRANSPARENT = 512;
+public static const uint SUBSURFACE_PROFILE_SHIFT = 16;
+public static const uint SUBSURFACE_PROFILE_MASK = 0xFFu << SUBSURFACE_PROFILE_SHIFT;
 
 public static const uint SHADING_UNLIT = 0;
 public static const uint SHADING_STANDARD = 1;

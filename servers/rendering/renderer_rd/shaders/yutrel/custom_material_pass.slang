@@ -88,6 +88,7 @@ FragmentOutput fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
 	MaterialData material = materials[v.material_id];
 	SurfaceInput input;
+	input.subsurface_profile_id = (material.flags & SUBSURFACE_PROFILE_MASK) >> SUBSURFACE_PROFILE_SHIFT;
 	input.world_pos = v.world_pos;
 #if defined(YUTREL_CAPTURE)
 	CaptureView view = capture_views[draw.view_id];

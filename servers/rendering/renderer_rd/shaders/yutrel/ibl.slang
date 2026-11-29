@@ -1,4 +1,4 @@
-import pbr;
+#include "opaque_lighting.slang"
 import common;
 import gbuffer;
 import ibl_common;
@@ -33,7 +33,7 @@ float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 }
 
 [shader("fragment")]
-float4 fragment_main(float4 position : SV_Position) : SV_Target0
+LightingTargets fragment_main(float4 position : SV_Position)
 {
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
@@ -44,10 +44,10 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	}
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
-	ShadingData p = prepare_shading(surface, frame, world, dfg_lut, linear_clamp);
+	ShadingData p = prepare_opaque_shading(surface, frame, world, dfg_lut, linear_clamp);
 	WorldGIResources gi_res = world_gi_resources(probe_irradiance, probe_distance, probe_data, linear_clamp);
 	float ao = surface.material_ao * load_viewport_ao(ao_texture, pixel.xy - int2(frame.viewport_origin));
-	float3 color = evaluate_ibl(p, ao, params, prefilter_cubemap, cube_sampler, sh,
-			world, gi_data, gi_res, load_viewport_reflection(rt_reflection_texture, pixel.xy - int2(frame.viewport_origin)));
-	return float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
+	LightingContribution lighting = evaluate_ibl(p, ao, params, prefilter_cubemap, cube_sampler, sh,
+			world, gi_data, gi_res, load_viewport_reflection(rt_reflection_texture, pixel.xy - int2(frame.viewport_origin)), p.is_subsurface);
+	return lighting_targets(lighting, 0.0);
 }

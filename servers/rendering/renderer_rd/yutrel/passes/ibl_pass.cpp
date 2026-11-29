@@ -131,18 +131,6 @@ IBLPass::~IBLPass() {
 	}
 }
 
-void IBLPass::prepare() {
-	if (refresh_shader(lighting_shader, "ibl.slang")) {
-		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled();
-		auto &attachment = blend.attachments.write[0];
-		attachment.enable_blend = true;
-		attachment.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
-		attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
-		attachment.write_a = false;
-		lighting_pipeline.setup(lighting_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, blend);
-	}
-}
-
 bool IBLPass::_initialize_resources() {
 	RD *rd = RD::get_singleton();
 	if (!source.initialize(SOURCE_SIZE, SOURCE_MIPS, "Yutrel IBL source cubemap") ||
@@ -297,9 +285,12 @@ bool IBLPass::_bake(const BakeKey &p_key) {
 }
 
 void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only) {
-	if (!baked || lighting_shader.get_shader().is_null()) {
+	if (!baked) {
 		return;
 	}
+	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
+	const RID shader = lighting[split].prepare(split ? "ibl_sss.slang" : "ibl.slang", split);
+	ERR_FAIL_COND(shader.is_null());
 
 	const RID linear_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	LocalVector<Uniform> uniforms = {
@@ -318,9 +309,9 @@ void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer,
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, p_targets.gbuffer_d),
 	};
 	p_world_gi.append_uniforms(uniforms, 10);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(lighting_shader.get_shader(), 0, uniforms);
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms);
 	const IBLParams params = { p_sky, get_prefilter_max_mip(), p_indirect_only, 0.75f * p_max_roughness, p_max_roughness };
-	draw_fullscreen("Yutrel IBLPass", Color(0.25, 0.7, 0.85), p_targets.region, p_targets.lighting_framebuffer, lighting_pipeline, set, &params, sizeof(params));
+	draw_fullscreen("Yutrel IBLPass", Color(0.25, 0.7, 0.85), p_targets.region, p_targets.get_lighting_framebuffer(), lighting[split].pipeline, set, &params, sizeof(params));
 }
 
 } // namespace RendererSceneRenderImplementation

@@ -3,27 +3,36 @@ import ibl_common;
 import pbr;
 import world_gi;
 
-public float3 evaluate_ibl(ShadingData p, float material_ao, IBLParams sky, TextureCube<float4> prefilter_cubemap,
-		SamplerState cube_sampler, StructuredBuffer<float4> sh, float3 world, WorldGIUniformData gi_data, WorldGIResources gi_res, float4 rt_sample)
+public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLParams sky, TextureCube<float4> prefilter_cubemap,
+		SamplerState cube_sampler, StructuredBuffer<float4> sh, float3 world, WorldGIUniformData gi_data, WorldGIResources gi_res, float4 rt_sample, bool split_diffuse = false)
 {
 	float rt_blend = rt_sample.a * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.perceptual_roughness));
 	bool need_fallback = sky.indirect_only == 0 && rt_blend < 1.0 && sky.intensity > 0.0;
 	float visibility;
 	float3 gi_diffuse;
-	float3 indirect = sample_world_indirect(world, p.N, p.N, -p.V, 1e20, sky, sh, gi_data, gi_res, visibility, gi_diffuse, need_fallback);
+	float3 indirect = sample_world_indirect(world, p.N, p.N, -p.V, 1e20, sky, sh, gi_data, gi_res, visibility, gi_diffuse, need_fallback || p.dual_lobe_weight > 0.0);
 	if (sky.indirect_only != 0)
-		return gi_diffuse * p.diffuse * material_ao;
-	float3 specular_dfg = lerp(p.dfg.xxx, p.dfg.yyy, p.f0);
-	float3 specular_response = specular_dfg * p.compensation;
-	float3 diffuse = indirect * p.diffuse * saturate(1 - specular_response) * material_ao;
+		return { gi_diffuse * p.diffuse * material_ao, 0 };
+	float3 primary_response = specular_response(p.dfg, p.f0, p.compensation);
+	float3 response = primary_response;
 	float3 fallback = float3(0);
 	if (need_fallback)
 	{
-		float3 R_dom = normalize_or(lerp(reflect(-p.V, p.N), p.N, p.roughness * p.roughness), p.N);
-		float3 R_rot = inverse_sky_rotation(R_dom, sky.sin_rot, sky.cos_rot);
 		float specular_ao = saturate(pow(p.NoV + material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + material_ao);
-		float mip = sky.max_mip * p.perceptual_roughness * (2.0 - p.perceptual_roughness);
-		fallback = prefilter_cubemap.SampleLevel(cube_sampler, R_rot, mip).rgb * sky.intensity * specular_ao * visibility;
+		fallback = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.perceptual_roughness,
+				sky.sin_rot, sky.cos_rot, sky.max_mip) * sky.intensity * specular_ao * visibility;
 	}
-	return diffuse + lerp(fallback, rt_sample.rgb, rt_blend) * specular_response;
+	float3 specular = lerp(fallback, rt_sample.rgb, rt_blend) * primary_response;
+	if (p.dual_lobe_weight > 0.0)
+	{
+		float3 secondary_response = specular_response(p.secondary_dfg, p.f0, p.secondary_compensation);
+		float specular_ao = saturate(pow(p.NoV + material_ao, exp2(-16.0 * p.secondary_roughness - 1.0)) - 1.0 + material_ao);
+		float3 secondary = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.secondary_perceptual_roughness,
+				sky.sin_rot, sky.cos_rot, sky.max_mip) * sky.intensity * specular_ao * visibility;
+		specular = lerp(specular, secondary * secondary_response, p.dual_lobe_weight);
+		response = lerp(primary_response, secondary_response, p.dual_lobe_weight);
+	}
+	float3 diffuse = indirect * p.diffuse * saturate(1 - response) * material_ao;
+	DirectLighting lighting = { diffuse, specular };
+	return route_lighting(lighting, split_diffuse);
 }

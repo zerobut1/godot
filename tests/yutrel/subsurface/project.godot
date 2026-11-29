@@ -1,0 +1,11 @@
+config_version=5
+
+[application]
+config/name="Yutrel subsurface verification"
+
+[display]
+window/size/viewport_width=160
+window/size/viewport_height=104
+
+[rendering]
+renderer/rendering_method="yutrel"

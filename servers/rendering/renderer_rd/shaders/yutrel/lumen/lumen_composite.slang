@@ -31,7 +31,7 @@
 import common;
 import gbuffer;
 import ibl_common;
-import pbr;
+#include "opaque_lighting.slang"
 import lumen_common;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
@@ -63,6 +63,14 @@ struct LumenCompositeParams
 };
 [[vk::push_constant]] ConstantBuffer<LumenCompositeParams> params;
 
+LightingTargets lumen_lighting_targets(DirectLighting lighting, bool split_diffuse, float intensity)
+{
+	LightingContribution value = route_lighting(lighting, split_diffuse);
+	value.scene_color *= intensity;
+	value.sss_diffuse *= intensity;
+	return lighting_targets(value, 0.0);
+}
+
 [shader("vertex")]
 float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 {
@@ -70,7 +78,7 @@ float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 }
 
 [shader("fragment")]
-float4 fragment_main(float4 position : SV_Position) : SV_Target0
+LightingTargets fragment_main(float4 position : SV_Position)
 {
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
@@ -80,8 +88,10 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
-	ShadingData p = prepare_shading(surface, frame, world, dfg_lut, linear_clamp);
-	float3 response = lerp(p.dfg.xxx, p.dfg.yyy, p.f0) * p.compensation;
+	ShadingData p = prepare_opaque_shading(surface, frame, world, dfg_lut, linear_clamp);
+	float3 primary_response = specular_response(p.dfg, p.f0, p.compensation);
+	float3 secondary_response = specular_response(p.secondary_dfg, p.f0, p.secondary_compensation);
+	float3 response = lerp(primary_response, secondary_response, p.dual_lobe_weight);
 	float material_specular_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + surface.material_ao);
 	if (params.use_screen_probe_gather != 0)
 	{
@@ -106,17 +116,23 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 			if (fade_alpha > 0.0)
 				specular_lighting += lumen_reflections.Load(local_px).rgb * fade_alpha;
 		}
-		float3 specular = specular_lighting * response * material_specular_ao;
-		float3 color = (diffuse + specular) * params.indirect_intensity;
-		return float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
+		float3 specular = specular_lighting * primary_response;
+		if (p.dual_lobe_weight > 0.0)
+			specular = lerp(specular, rough_specular * secondary_response, p.dual_lobe_weight);
+		DirectLighting lighting = { diffuse, specular * material_specular_ao };
+		return lumen_lighting_targets(lighting, p.is_subsurface, params.indirect_intensity);
 	}
 	float3 n = inverse_sky_rotation(p.N, params.sky.sin_rot, params.sky.cos_rot);
 	float3 diffuse = evaluate_sh3(sky_sh, n) * p.diffuse * saturate(1.0 - response) * surface.material_ao;
 
-	float3 r = normalize_or(lerp(reflect(-p.V, p.N), p.N, p.roughness * p.roughness), p.N);
-	r = inverse_sky_rotation(r, params.sky.sin_rot, params.sky.cos_rot);
-	float mip = params.prefilter_max_mip * p.perceptual_roughness * (2.0 - p.perceptual_roughness);
-	float3 specular = prefilter_cubemap.SampleLevel(cube_sampler, r, mip).rgb * response * material_specular_ao;
-	float3 color = (diffuse + specular) * (params.sky.intensity * params.indirect_intensity);
-	return float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
+	float3 specular = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.perceptual_roughness,
+			params.sky.sin_rot, params.sky.cos_rot, params.prefilter_max_mip) * primary_response;
+	if (p.dual_lobe_weight > 0.0)
+	{
+		float3 secondary = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.secondary_perceptual_roughness,
+				params.sky.sin_rot, params.sky.cos_rot, params.prefilter_max_mip) * secondary_response;
+		specular = lerp(specular, secondary, p.dual_lobe_weight);
+	}
+	DirectLighting lighting = { diffuse, specular * material_specular_ao };
+	return lumen_lighting_targets(lighting, p.is_subsurface, params.sky.intensity * params.indirect_intensity);
 }

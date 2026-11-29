@@ -1,6 +1,6 @@
 import common;
 import gbuffer;
-import pbr;
+#include "opaque_lighting.slang"
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<float4> gbuffer_a;
@@ -28,7 +28,7 @@ float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 }
 
 [shader("fragment")]
-float4 fragment_main(float4 position : SV_Position) : SV_Target0
+LightingTargets fragment_main(float4 position : SV_Position)
 {
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
@@ -39,15 +39,15 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	}
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
-	ShadingData p = prepare_shading(surface, frame, world, dfg_lut, dfg_sampler);
+	ShadingData p = prepare_opaque_shading(surface, frame, world, dfg_lut, dfg_sampler);
 
-	float3 lighting = float3(0.0);
+	LightingContribution lighting = {};
 	float3 L = light.direction.xyz;
 	float NoL = saturate(dot(p.N, L));
 	if (NoL > 0.0)
 	{
 		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
-		lighting = direct_brdf(p, L, NoL) * light.radiance * (NoL * visibility);
+		lighting = direct_light_contribution(p, L, NoL, light.radiance, NoL * visibility, p.is_subsurface);
 	}
-	return float4(clamp(sanitize_finite(lighting), -65504.0, 65504.0), 0.0);
+	return lighting_targets(lighting, -65504.0);
 }

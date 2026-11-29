@@ -5,7 +5,7 @@ import gbuffer;
 [[vk::binding(1, 0)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(2, 0)]] Texture2D<float4> gbuffer_c;
 [[vk::binding(3, 0)]] Texture2D<float> scene_depth;
-[[vk::binding(4, 0)]] Texture2D<float4> scene_color;
+[[vk::binding(4, 0)]] Texture2D<float4> lighting_texture;
 
 [[vk::binding(5, 0)]] Texture2D<float> shadow_mask;
 [[vk::binding(6, 0)]] Texture2D<float> ao_texture;
@@ -54,15 +54,21 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 		case 4: color = surface.metallic; display_encoded = true; break;
 		case 5: color = surface.material_ao; display_encoded = true; break;
 		case 6:
-			color = max(sanitize_finite(scene_color.Load(pixel).rgb), 0.0);
+		case 37:
+		{
+			// The inactive subsurface view binds the default black texture.
+			uint width, height;
+			lighting_texture.GetDimensions(width, height);
+			color = max(sanitize_finite(lighting_texture.Load(int3(min(pixel.xy, int2(width, height) - 1), 0)).rgb), 0.0);
 			color /= 1.0 + color;
 			break;
+		}
 		case 8:
 			color = debug_data.has_primary_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
 			display_encoded = true;
 			break;
 		case 9:
-			color = debug_data.has_primary_shadow != 0 ? scene_color.Load(pixel).rgb : float3(0.0);
+			color = debug_data.has_primary_shadow != 0 ? lighting_texture.Load(pixel).rgb : float3(0.0);
 			break;
 		case 13:
 			color = load_viewport_ao(ao_texture, pixel.xy - debug_data.viewport_origin);

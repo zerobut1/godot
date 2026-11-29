@@ -72,7 +72,7 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 				color += direct_brdf(p, L, NoL) * light.radiance * (NoL * visibility);
 			}
 		}
-		color += shade_cluster(input.position.xy, world, p, shadows);
+		color += shade_cluster(input.position.xy, world, p, shadows).scene_color;
 		color += indirect.evaluate(p, surface.material_ao, world, input.position.xy);
 	}
 	color = clamp(sanitize_finite(color), 0.0, 65504.0);

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "yutrel_shader.h"
+#include "yutrel_subsurface_profile.h"
 
 #include "scene/resources/material.h"
 #include "scene/resources/texture.h"
@@ -60,6 +61,7 @@ public:
 
 private:
 	Ref<YutrelShader> shader;
+	Ref<YutrelSubsurfaceProfile> subsurface_profile;
 	HashMap<StringName, Variant> overrides;
 	uint64_t revision = 0;
 	Color rt_base_color = Color(1, 1, 1);
@@ -72,6 +74,7 @@ private:
 
 	const YutrelShader::ParamDef *_find(const StringName &p_name) const;
 	void _shader_changed();
+	void _subsurface_profile_changed();
 	void _publish();
 
 protected:
@@ -100,6 +103,8 @@ public:
 
 	void set_shader(const Ref<YutrelShader> &p_shader);
 	Ref<YutrelShader> get_shader() const { return shader; }
+	void set_subsurface_profile(const Ref<YutrelSubsurfaceProfile> &p_profile);
+	Ref<YutrelSubsurfaceProfile> get_subsurface_profile() const { return subsurface_profile; }
 	void set_shader_parameter(const StringName &p_name, const Variant &p_value);
 	Variant get_shader_parameter(const StringName &p_name) const;
 	void set_rt_base_color(Color p_color);

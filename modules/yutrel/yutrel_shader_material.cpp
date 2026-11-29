@@ -62,9 +62,12 @@ void YutrelShaderMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_cull_mode"), &YutrelShaderMaterial::get_cull_mode);
 	ClassDB::bind_method(D_METHOD("set_shader", "shader"), &YutrelShaderMaterial::set_shader);
 	ClassDB::bind_method(D_METHOD("get_shader"), &YutrelShaderMaterial::get_shader);
+	ClassDB::bind_method(D_METHOD("set_subsurface_profile", "profile"), &YutrelShaderMaterial::set_subsurface_profile);
+	ClassDB::bind_method(D_METHOD("get_subsurface_profile"), &YutrelShaderMaterial::get_subsurface_profile);
 	ClassDB::bind_method(D_METHOD("set_shader_parameter", "name", "value"), &YutrelShaderMaterial::set_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_shader_parameter", "name"), &YutrelShaderMaterial::get_shader_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "shader", PROPERTY_HINT_RESOURCE_TYPE, "YutrelShader"), "set_shader", "get_shader");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "subsurface_profile", PROPERTY_HINT_RESOURCE_TYPE, "YutrelSubsurfaceProfile"), "set_subsurface_profile", "get_subsurface_profile");
 	ADD_GROUP("Rendering", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "alpha_mode", PROPERTY_HINT_ENUM, "Opaque,Mask,Blend"), "set_alpha_mode", "get_alpha_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "alpha_cutoff", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_alpha_cutoff", "get_alpha_cutoff");
@@ -142,6 +145,27 @@ void YutrelShaderMaterial::set_shader(const Ref<YutrelShader> &p_shader) {
 		shader->connect_changed(changed);
 	}
 	_shader_changed();
+}
+
+void YutrelShaderMaterial::set_subsurface_profile(const Ref<YutrelSubsurfaceProfile> &p_profile) {
+	if (subsurface_profile == p_profile) {
+		return;
+	}
+	const Callable changed = callable_mp(this, &YutrelShaderMaterial::_subsurface_profile_changed);
+	if (subsurface_profile.is_valid()) {
+		subsurface_profile->disconnect_changed(changed);
+	}
+	subsurface_profile = p_profile;
+	if (subsurface_profile.is_valid()) {
+		subsurface_profile->connect_changed(changed);
+	}
+	_publish();
+}
+
+void YutrelShaderMaterial::_subsurface_profile_changed() {
+	// Profile parameters live in the shared registry. The material keeps the same ID.
+	emit_changed();
+	RenderingServerDefault::redraw_request();
 }
 
 const YutrelShader::ParamDef *YutrelShaderMaterial::_find(const StringName &p_name) const {
@@ -304,6 +328,9 @@ void YutrelShaderMaterial::_publish() {
 	data.metallic = rt_metallic;
 	data.alpha_scissor_threshold = alpha_cutoff;
 	data.blend_mode = blend_mode;
+	if (subsurface_profile.is_valid()) {
+		data.flags |= (uint32_t(subsurface_profile->get_profile_id()) << YutrelMaterialData::SUBSURFACE_PROFILE_SHIFT) & YutrelMaterialData::SUBSURFACE_PROFILE_MASK;
+	}
 	if (alpha_mode == ALPHA_MODE_BLEND || blend_mode != BLEND_MODE_MIX) {
 		data.flags |= YutrelMaterialData::TRANSPARENT;
 	}

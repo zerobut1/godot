@@ -30,6 +30,7 @@
 
 #include "debug_view_pass.h"
 
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -60,12 +61,16 @@ bool DebugViewPass::prepare() {
 }
 
 void DebugViewPass::render(const YutrelPipelineTargets &p_targets, DebugViewMode p_mode, bool p_has_primary_shadow) {
+	RID lighting = p_targets.scene_color;
+	if (p_mode == DebugViewMode::SUBSURFACE_DIFFUSE) {
+		lighting = p_targets.sss_diffuse.is_valid() ? p_targets.sss_diffuse : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
 	const RID debug_set = UniformSetCacheRD::get_singleton()->get_cache(debug_shader.get_shader(), 0,
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.gbuffer_a),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_c),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.scene_depth),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_color),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, lighting),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.shadow_mask),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_targets.ao_texture),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.rt_reflection_texture),

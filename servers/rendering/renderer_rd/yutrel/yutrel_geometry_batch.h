@@ -163,6 +163,7 @@ public:
 	uint64_t get_render_hash(uint64_t p_hash) const;
 #endif
 	bool has_draws() const { return !draws.is_empty(); }
+	bool has_custom_materials() const { return !custom_materials.is_empty(); }
 };
 
 } // namespace RendererSceneRenderImplementation

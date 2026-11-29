@@ -69,12 +69,11 @@ class IBLPass {
 		RID face(uint32_t p_mip, uint32_t p_face) const { return faces[p_mip * 6 + p_face]; }
 	};
 
-	YutrelShaderProgram lighting_shader;
+	YutrelLightingPipeline lighting[2];
 	YutrelComputeShader equirect;
 	YutrelComputeShader downsample;
 	YutrelComputeShader prefilter;
 	YutrelComputeShader convolve_sh;
-	PipelineCacheRD lighting_pipeline;
 	Cube source;
 	Cube filtered;
 	RID panorama_sampler;
@@ -92,7 +91,6 @@ class IBLPass {
 public:
 	~IBLPass();
 
-	void prepare();
 	bool prepare_environment(const YutrelEnvironmentSettings &p_environment);
 	RID get_source_cubemap() const { return baked ? source.texture : RID(); }
 	uint64_t get_bake_version() const { return bake_version; }

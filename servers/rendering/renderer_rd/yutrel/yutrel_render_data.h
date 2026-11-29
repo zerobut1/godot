@@ -131,6 +131,7 @@ static_assert(offsetof(YutrelInstanceData, prev_model) == 144);
 struct YutrelPipelineTargets {
 	RID render_target;
 	RID scene_color;
+	RID sss_diffuse;
 	RID scene_depth;
 	RID path_tracer_accum;
 	RID gbuffer_a;
@@ -148,10 +149,13 @@ struct YutrelPipelineTargets {
 	RID depth_framebuffer;
 	RID base_framebuffer;
 	RID lighting_framebuffer;
+	RID sss_lighting_framebuffer;
 	RID output_framebuffer;
 	Rect2i region;
 	Rect2i output_region;
 	bool output_linear = false;
+
+	RID get_lighting_framebuffer() const { return sss_lighting_framebuffer.is_valid() ? sss_lighting_framebuffer : lighting_framebuffer; }
 };
 
 class YutrelStorageBuffer {
@@ -204,6 +208,29 @@ inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bo
 	p_shader.poll_hot_reload();
 	return p_shader.get_version() != version;
 }
+
+// Each opaque lighting pass lazily prepares the variant matching its active framebuffer.
+struct YutrelLightingPipeline {
+	YutrelShaderProgram shader;
+	PipelineCacheRD pipeline;
+
+	RID prepare(const char *p_path, bool p_split) {
+		if (refresh_shader(shader, p_path)) {
+			RD::PipelineColorBlendState blend;
+			RD::PipelineColorBlendState::Attachment attachment;
+			attachment.enable_blend = true;
+			attachment.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			attachment.write_a = false;
+			blend.attachments.push_back(attachment);
+			if (p_split) {
+				blend.attachments.push_back(attachment);
+			}
+			pipeline.setup(shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, blend);
+		}
+		return shader.get_shader();
+	}
+};
 
 struct YutrelComputeShader {
 	YutrelShaderProgram shader;
