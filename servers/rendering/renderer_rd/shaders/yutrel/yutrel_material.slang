@@ -1,4 +1,4 @@
-__exported import common;
+__exported import shading_models;
 
 public struct SurfaceInput
 {
@@ -16,6 +16,22 @@ public struct SurfaceInput
 	public SamplerState sampler;
 };
 
+public interface ISurfaceOutput
+{
+	public SurfaceData to_surface_data();
+}
+
+public extension SurfaceData : ISurfaceOutput
+{
+	public SurfaceData to_surface_data() { return this; }
+}
+
+public SurfaceData resolve_surface<T : ISurfaceOutput>(T surface)
+{
+	return surface.to_surface_data();
+}
+
+// Low-level output for materials that select a shading model per pixel.
 public SurfaceData default_surface(SurfaceInput input)
 {
 	SurfaceData s = {};
@@ -27,6 +43,210 @@ public SurfaceData default_surface(SurfaceInput input)
 	s.alpha = 1;
 	s.shading_model_id = SHADING_STANDARD;
 	return s;
+}
+
+SurfaceData make_lit_surface(uint shading_model_id, float3 base_color, float3 normal_ws,
+		float roughness, float metallic, float specular, float material_ao, float3 emissive, float alpha)
+{
+	SurfaceData s = {};
+	s.shading_model_id = shading_model_id;
+	s.base_color = base_color;
+	s.normal_ws = normalize_or(normal_ws, float3(0, 0, 1));
+	s.roughness = saturate(roughness);
+	s.metallic = saturate(metallic);
+	s.specular = saturate(specular);
+	s.material_ao = saturate(material_ao);
+	s.emissive = emissive;
+	s.alpha = saturate(alpha);
+	return s;
+}
+
+public struct UnlitSurface : ISurfaceOutput
+{
+	public float3 color = float3(1);
+	public float3 emissive = float3(0);
+	public float alpha = 1.0;
+
+	public SurfaceData to_surface_data()
+	{
+		SurfaceData s = {};
+		s.shading_model_id = SHADING_UNLIT;
+		s.base_color = color;
+		s.normal_ws = float3(0, 0, 1);
+		s.material_ao = 1.0;
+		s.emissive = emissive;
+		s.alpha = saturate(alpha);
+		return s;
+	}
+};
+
+public UnlitSurface default_unlit(SurfaceInput input)
+{
+	return UnlitSurface();
+}
+
+public struct StandardSurface : ISurfaceOutput
+{
+	public float3 normal_ws;
+	public float3 base_color = float3(1);
+	public float roughness = 0.5;
+	public float metallic = 0.0;
+	public float specular = 0.5;
+	public float material_ao = 1.0;
+	public float3 emissive = float3(0);
+	public float alpha = 1.0;
+
+	public SurfaceData to_surface_data()
+	{
+		return make_lit_surface(SHADING_STANDARD, base_color, normal_ws, roughness,
+				metallic, specular, material_ao, emissive, alpha);
+	}
+};
+
+public StandardSurface default_standard(SurfaceInput input)
+{
+	return StandardSurface(input.normal_ws);
+}
+
+public struct SubsurfaceProfileSurface : ISurfaceOutput
+{
+	public float3 normal_ws;
+	public float3 base_color = float3(1);
+	public float roughness = 0.5;
+	public float metallic = 0.0;
+	public float specular = 0.5;
+	public float material_ao = 1.0;
+	public float3 emissive = float3(0);
+	public float alpha = 1.0;
+	public uint subsurface_profile_id = 0;
+	public float subsurface_opacity = 1.0;
+	public float secondary_roughness = 0.5;
+	public float dual_lobe_weight = 0.0;
+
+	public SurfaceData to_surface_data()
+	{
+		SurfaceData s = make_lit_surface(SHADING_SUBSURFACE_PROFILE, base_color, normal_ws, roughness,
+				metallic, specular, material_ao, emissive, alpha);
+		s.custom_data = pack_subsurface_profile(SubsurfaceProfileData(subsurface_profile_id,
+				secondary_roughness, dual_lobe_weight, subsurface_opacity));
+		return s;
+	}
+};
+
+public SubsurfaceProfileSurface default_subsurface_profile(SurfaceInput input)
+{
+	return SubsurfaceProfileSurface(input.normal_ws);
+}
+
+public struct EyeSurface : ISurfaceOutput
+{
+	public float3 normal_ws;
+	public float3 base_color = float3(1);
+	public float roughness = 0.06;
+	public float specular = 0.5;
+	public float material_ao = 1.0;
+	public float3 emissive = float3(0);
+	public float alpha = 1.0;
+	public float3 iris_normal_ws = float3(0);
+	public float iris_mask = 0.0;
+	public float iris_distance = 0.0;
+
+	public SurfaceData to_surface_data()
+	{
+		SurfaceData s = make_lit_surface(SHADING_EYE, base_color, normal_ws, roughness,
+				0.0, specular, material_ao, emissive, alpha);
+		float3 iris = dot(iris_normal_ws, iris_normal_ws) > 1e-12 ? iris_normal_ws : s.normal_ws;
+		s.custom_data = pack_eye(EyeData(iris, iris_mask, iris_distance));
+		return s;
+	}
+};
+
+public EyeSurface default_eye(SurfaceInput input)
+{
+	return EyeSurface(input.normal_ws);
+}
+
+public struct HairSurface : ISurfaceOutput
+{
+	public float3 normal_ws;
+	public float3 tangent_ws;
+	public float3 base_color = float3(1);
+	public float roughness = 0.35;
+	public float specular = 0.5;
+	public float material_ao = 1.0;
+	public float3 emissive = float3(0);
+	public float alpha = 1.0;
+	public float scatter = 0.5;
+	public float backlit = 0.25;
+
+	public SurfaceData to_surface_data()
+	{
+		SurfaceData s = make_lit_surface(SHADING_HAIR, base_color, normal_ws, roughness,
+				0.0, specular, material_ao, emissive, alpha);
+		s.custom_data = pack_hair(HairData(tangent_ws, scatter, backlit));
+		return s;
+	}
+};
+
+public HairSurface default_hair(SurfaceInput input)
+{
+	return HairSurface(input.normal_ws, input.tangent_ws);
+}
+
+public struct ClothSurface : ISurfaceOutput
+{
+	public float3 normal_ws;
+	public float3 base_color = float3(1);
+	public float roughness = 0.5;
+	public float metallic = 0.0;
+	public float specular = 0.5;
+	public float material_ao = 1.0;
+	public float3 emissive = float3(0);
+	public float alpha = 1.0;
+	public float3 fuzz_color = float3(1);
+	public float cloth_weight = 1.0;
+
+	public SurfaceData to_surface_data()
+	{
+		SurfaceData s = make_lit_surface(SHADING_CLOTH, base_color, normal_ws, roughness,
+				metallic, specular, material_ao, emissive, alpha);
+		s.custom_data = pack_cloth(ClothData(fuzz_color, cloth_weight));
+		return s;
+	}
+};
+
+public ClothSurface default_cloth(SurfaceInput input)
+{
+	return ClothSurface(input.normal_ws);
+}
+
+public struct ClearCoatSurface : ISurfaceOutput
+{
+	public float3 normal_ws;
+	public float3 base_color = float3(1);
+	public float roughness = 0.5;
+	public float metallic = 0.0;
+	public float specular = 0.5;
+	public float material_ao = 1.0;
+	public float3 emissive = float3(0);
+	public float alpha = 1.0;
+	public float clear_coat = 1.0;
+	public float clear_coat_roughness = 0.1;
+	public float3 clear_coat_normal_ws = float3(0);
+
+	public SurfaceData to_surface_data()
+	{
+		SurfaceData s = make_lit_surface(SHADING_CLEAR_COAT, base_color, normal_ws, roughness,
+				metallic, specular, material_ao, emissive, alpha);
+		float3 coat = dot(clear_coat_normal_ws, clear_coat_normal_ws) > 1e-12 ? clear_coat_normal_ws : s.normal_ws;
+		s.custom_data = pack_clear_coat(ClearCoatData(clear_coat, clear_coat_roughness, coat));
+		return s;
+	}
+};
+
+public ClearCoatSurface default_clear_coat(SurfaceInput input)
+{
+	return ClearCoatSurface(input.normal_ws);
 }
 
 public float3 apply_normal_map(SurfaceInput input, float2 normal_rg, float scale = 1.0)

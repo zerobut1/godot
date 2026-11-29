@@ -118,7 +118,7 @@ FragmentOutput fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	CascadeShadows shadows = { dot(frame.camera_position.xyz - v.world_pos, frame.camera_forward.xyz), floor(v.position.xy) };
 #endif
 #endif
-	SurfaceData s = evaluate_material(input, g_material);
+	SurfaceData s = resolve_surface(evaluate_material(input, g_material));
 #if defined(YUTREL_TRANSPARENT)
 	if (s.alpha <= 0) discard;
 #if defined(YUTREL_LUMEN)
