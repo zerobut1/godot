@@ -1,12 +1,11 @@
-#include "lumen_refl_common.slang"
-
-#define LUMEN_RC_UNIFORM_BINDING 30
-#include "lumen_radiance_cache_common.slang"
+import lumen_refl_common;
+import lumen_radiance_cache_common;
 [[vk::binding(8)]] [[vk::image_format("r32f")]] RWTexture2D<float> out_ray_depth;
 [[vk::binding(9)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> out_ray_buffer;
 [[vk::binding(10)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> out_ray_trace_distance;
 [[vk::binding(11)]] RWTexture2D<float4> out_trace_radiance;
 [[vk::binding(12)]] [[vk::image_format("r32f")]] RWTexture2D<float> out_trace_hit;
+[[vk::binding(30)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -32,7 +31,7 @@ void generate_rays(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	float rc_roughness = roughness + seed.z / 65536.0 * REFLECTION_RC_ROUGHNESS_FADE_LENGTH;
 	if (rf.rc_enabled != 0 && rc_roughness > REFLECTION_RC_MIN_ROUGHNESS)
 	{
-		RadianceCacheCoverage coverage = get_radiance_cache_coverage(world, seed.z / 65536.0);
+		RadianceCacheCoverage coverage = get_radiance_cache_coverage(rc, world, seed.z / 65536.0);
 		use_rc = coverage.valid;
 		if (use_rc)
 		{

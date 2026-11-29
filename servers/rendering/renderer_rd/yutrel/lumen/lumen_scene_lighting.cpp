@@ -204,13 +204,14 @@ bool LumenSceneLighting::prepare_shaders() {
 		"lumen/lumen_clear_update_context.slang", "lumen/lumen_update_histogram.slang", "lumen/lumen_select_update_bucket.slang",
 		"lumen/lumen_build_update_list.slang", "lumen/lumen_page_args.slang", "lumen/lumen_splice_tiles.slang",
 		"lumen/lumen_tile_args.slang", "lumen/lumen_tile_depth_ranges.slang",
-		wave_max ? "lumen/lumen_build_light_tiles.slang" : "lumen/lumen_build_light_tiles_shared.slang",
+		"lumen/lumen_build_light_tiles.slang",
 		"lumen/lumen_light_tile_offsets.slang", "lumen/lumen_light_tile_args.slang", "lumen/lumen_compact_light_tiles.slang",
 		"lumen/lumen_shadow_mask.slang", "lumen/lumen_shadow_trace_args.slang", "lumen/lumen_shadow_hwrt.slang",
 		"lumen/lumen_batch_direct.slang", "lumen/lumen_combine_lighting.slang"
 	};
 	for (int i = 0; i < PASS_COUNT; ++i) {
-		if (!shaders[i].prepare(paths[i])) {
+		const char *entry = i == BUILD_LIGHT_TILES ? (wave_max ? "BuildLightTilesCS" : "BuildLightTilesSharedCS") : nullptr;
+		if (!shaders[i].prepare(paths[i], entry)) {
 			return false;
 		}
 	}

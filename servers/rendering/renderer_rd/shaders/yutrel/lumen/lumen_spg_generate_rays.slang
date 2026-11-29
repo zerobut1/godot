@@ -1,22 +1,54 @@
-#ifndef SPG_IS_GROUP_SIZE
-#define SPG_IS_GROUP_SIZE 8
-#endif
-#include "lumen_screen_probe_common.slang"
+import lumen_screen_probe_common;
 [[vk::binding(13)]] StructuredBuffer<float> brdf_pdf_sh;
 [[vk::binding(14)]] Texture2D<float> lighting_pdf;
 [[vk::binding(15)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> out_infos;
-groupshared float pdf_keys[SPG_IS_GROUP_SIZE * SPG_IS_GROUP_SIZE];
-groupshared uint sorted_indices[SPG_IS_GROUP_SIZE * SPG_IS_GROUP_SIZE];
+
+interface ISPGGenerateScratch
+{
+	static void set_pdf(uint index, float value);
+	static float get_pdf(uint index);
+	static void set_sorted(uint index, uint value);
+	static uint get_sorted(uint index);
+}
+
+groupshared float pdf_keys_4[16];
+groupshared uint sorted_indices_4[16];
+groupshared float pdf_keys_8[64];
+groupshared uint sorted_indices_8[64];
+groupshared float pdf_keys_16[256];
+groupshared uint sorted_indices_16[256];
 groupshared uint num_subdivide;
 
-[shader("compute")]
-[numthreads(SPG_IS_GROUP_SIZE, SPG_IS_GROUP_SIZE, 1)]
-void ScreenProbeGenerateRaysCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+struct Scratch4 : ISPGGenerateScratch
+{
+	static void set_pdf(uint index, float value) { pdf_keys_4[index] = value; }
+	static float get_pdf(uint index) { return pdf_keys_4[index]; }
+	static void set_sorted(uint index, uint value) { sorted_indices_4[index] = value; }
+	static uint get_sorted(uint index) { return sorted_indices_4[index]; }
+};
+
+struct Scratch8 : ISPGGenerateScratch
+{
+	static void set_pdf(uint index, float value) { pdf_keys_8[index] = value; }
+	static float get_pdf(uint index) { return pdf_keys_8[index]; }
+	static void set_sorted(uint index, uint value) { sorted_indices_8[index] = value; }
+	static uint get_sorted(uint index) { return sorted_indices_8[index]; }
+};
+
+struct Scratch16 : ISPGGenerateScratch
+{
+	static void set_pdf(uint index, float value) { pdf_keys_16[index] = value; }
+	static float get_pdf(uint index) { return pdf_keys_16[index]; }
+	static void set_sorted(uint index, uint value) { sorted_indices_16[index] = value; }
+	static uint get_sorted(uint index) { return sorted_indices_16[index]; }
+};
+
+void generate_rays<let N : int, S : ISPGGenerateScratch>(uint3 group, uint3 lane)
 {
 	uint2 atlas = group.xy;
 	if (!active_probe(atlas) || get_screen_probe_depth(atlas, probe_depth) <= 0)
 		return;
-	const uint res = SPG_IS_GROUP_SIZE;
+	const uint res = uint(N);
 	uint count = res * res;
 	uint index = lane.y * res + lane.x;
 
@@ -36,7 +68,7 @@ void ScreenProbeGenerateRaysCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupTh
 		pdf = brdf_pdf * (lighting_pdf.Load(int3(atlas * res + lane.xy, 0)) * count);
 		if (brdf_pdf >= min_pdf)
 			pdf = max(pdf, min_pdf);
-		pdf_keys[index] = pdf;
+		S::set_pdf(index, pdf);
 	}
 	if (all(lane == 0))
 		num_subdivide = 0;
@@ -44,22 +76,25 @@ void ScreenProbeGenerateRaysCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupTh
 	{
 		uint rank = 0;
 		for (uint j = 0; j < count; ++j)
-			rank += uint(pdf_keys[j] < pdf || (pdf_keys[j] == pdf && j > index));
-		sorted_indices[rank] = index;
+		{
+			float other = S::get_pdf(j);
+			rank += uint(other < pdf || (other == pdf && j > index));
+		}
+		S::set_sorted(rank, index);
 	}
 	GroupMemoryBarrierWithGroupSync();
 
 	uint2 source = 0;
 	uint level = 1;
 	{
-		uint original = sorted_indices[index];
+		uint original = S::get_sorted(index);
 		uint merge = index / 3u;
 		uint highest = count - 1u - merge;
 		uint third = merge * 3u + 2u;
 		source = uint2(original % res, original / res);
-		if (third < highest && pdf_keys[sorted_indices[min(third, count - 1u)]] < min_pdf)
+		if (third < highest && S::get_pdf(S::get_sorted(min(third, count - 1u))) < min_pdf)
 		{
-			uint parent = sorted_indices[highest];
+			uint parent = S::get_sorted(highest);
 			uint child = index % 3u + 1u;
 			source = uint2(parent % res, parent / res) * 2u + uint2(child & 1u, child >> 1);
 			level = 0;
@@ -74,4 +109,25 @@ void ScreenProbeGenerateRaysCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupTh
 		level = 0;
 	}
 	out_infos[atlas * res + lane.xy] = pack_ray_info(source, level);
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void ScreenProbeGenerateRays4CS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+	generate_rays<4, Scratch4>(group, lane);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void ScreenProbeGenerateRays8CS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+	generate_rays<8, Scratch8>(group, lane);
+}
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void ScreenProbeGenerateRays16CS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+	generate_rays<16, Scratch16>(group, lane);
 }

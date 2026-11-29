@@ -1,4 +1,4 @@
-#include "lumen_screen_probe_common.slang"
+import lumen_screen_probe_common;
 
 [[vk::binding(13)]] Texture2D<float4> in_diffuse;
 [[vk::binding(14)]] Texture2D<float4> in_rough_specular;

@@ -1,8 +1,10 @@
-#define SPG_WRITE_TRACE
-#include "lumen_spg_trace_common.slang"
+import lumen_spg_trace_common;
 import rt_scene;
 import lumen_lighting_common;
 import lumen_surface_cache;
+
+[[vk::binding(13)]] RWTexture2D<float4> out_radiance;
+[[vk::binding(14)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_hit;
 
 [[vk::binding(22)]] StructuredBuffer<float> resume_distances;
 struct PreviousTransform { float4 rows[3]; };

@@ -40,15 +40,6 @@ Size2i divide_up(Size2i p_size, int p_divisor) {
 	return (p_size + Size2i(p_divisor - 1, p_divisor - 1)) / p_divisor;
 }
 
-bool prepare_variant(YutrelComputeShader &r_shader, const char *p_path) {
-	const RID previous = r_shader.shader.get_shader();
-	r_shader.shader.load(p_path);
-	if (previous != r_shader.shader.get_shader()) {
-		r_shader.pipeline = RID();
-	}
-	return r_shader.prepare(p_path);
-}
-
 } // namespace
 
 struct LumenScreenProbeGather::Pool {
@@ -283,15 +274,13 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 	};
 	static_assert(sizeof(paths) / sizeof(paths[0]) == CLEAR_TRACES);
 	for (int i = 0; i < CLEAR_TRACES; ++i) {
-		const char *path = paths[i];
-		if (i == LIGHTING_PDF || i == GENERATE_RAYS) {
-			if (resolution == 4) {
-				path = i == LIGHTING_PDF ? "lumen/lumen_spg_lighting_pdf_4.slang" : "lumen/lumen_spg_generate_rays_4.slang";
-			} else if (resolution == 16) {
-				path = i == LIGHTING_PDF ? "lumen/lumen_spg_lighting_pdf_16.slang" : "lumen/lumen_spg_generate_rays_16.slang";
-			}
+		const char *entry = nullptr;
+		if (i == LIGHTING_PDF) {
+			entry = resolution == 4 ? "ScreenProbeComputeLightingPDF4CS" : (resolution == 16 ? "ScreenProbeComputeLightingPDF16CS" : "ScreenProbeComputeLightingPDF8CS");
+		} else if (i == GENERATE_RAYS) {
+			entry = resolution == 4 ? "ScreenProbeGenerateRays4CS" : (resolution == 16 ? "ScreenProbeGenerateRays16CS" : "ScreenProbeGenerateRays8CS");
 		}
-		if (!prepare_variant(shaders[i], path)) {
+		if (!shaders[i].prepare(paths[i], entry)) {
 			return false;
 		}
 	}

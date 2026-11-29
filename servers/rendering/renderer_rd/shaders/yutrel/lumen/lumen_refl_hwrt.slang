@@ -1,5 +1,5 @@
 import rt_scene;
-#include "lumen_refl_hwrt_common.slang"
+import lumen_refl_hwrt_common;
 
 [[vk::binding(47)]] Texture2D<float3> final_lighting;
 

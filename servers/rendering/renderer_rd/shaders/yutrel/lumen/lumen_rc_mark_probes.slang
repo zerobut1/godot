@@ -1,6 +1,7 @@
-#define LUMEN_RC_MARK_BINDING 1
-#include "lumen_radiance_cache_common.slang"
+import lumen_radiance_cache_common;
 import common;
+[[vk::binding(0)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
+[[vk::binding(1)]] [[vk::image_format("r32ui")]] RWTexture3D<uint> mark_indirection;
 [[vk::binding(2)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(3)]] Texture2D<float> scene_depth;
 struct MarkParams { int2 origin, size; };
@@ -11,7 +12,7 @@ struct MarkParams { int2 origin, size; };
 void MarkUsedRadianceCacheProbesCS(uint3 tile : SV_DispatchThreadID)
 {
 	if (all(tile == 0))
-		mark_position_used_in_indirection(rc.camera_position, get_radiance_probe_clipmap(rc.camera_position, 0.5));
+		mark_position_used_in_indirection(rc, mark_indirection, rc.camera_position, get_radiance_probe_clipmap(rc, rc.camera_position, 0.5));
 
 	int2 base = int2(tile.xy) * int(SPG_DOWNSAMPLE_FACTOR);
 	if (any(base >= viewport.size))
@@ -21,12 +22,12 @@ void MarkUsedRadianceCacheProbesCS(uint3 tile : SV_DispatchThreadID)
 	if (depth > 0)
 	{
 		float3 position = reconstruct_world_position(float2(pixel) + 0.5, depth, frame);
-		uint clipmap = get_radiance_probe_clipmap(position, 0.0);
+		uint clipmap = get_radiance_probe_clipmap(rc, position, 0.0);
 		if (clipmap < RC_NUM_CLIPMAPS)
 		{
-			mark_position_used_in_indirection(position, clipmap);
-			if (clipmap + 1 < RC_NUM_CLIPMAPS && clipmap_edge_fade(probe_coord_float(position - rc.camera_position, clipmap)) < 1)
-				mark_position_used_in_indirection(position, clipmap + 1);
+			mark_position_used_in_indirection(rc, mark_indirection, position, clipmap);
+			if (clipmap + 1 < RC_NUM_CLIPMAPS && clipmap_edge_fade(rc, probe_coord_float(rc, position - rc.camera_position, clipmap)) < 1)
+				mark_position_used_in_indirection(rc, mark_indirection, position, clipmap + 1);
 		}
 	}
 }

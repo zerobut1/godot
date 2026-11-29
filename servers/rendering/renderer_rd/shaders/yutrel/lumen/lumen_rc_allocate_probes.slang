@@ -1,4 +1,4 @@
-#include "lumen_rc_update_common.slang"
+import lumen_rc_update_common;
 [[vk::binding(1)]] [[vk::image_format("r32ui")]] RWTexture3D<uint> indirection;
 [[vk::binding(2)]] RWStructuredBuffer<uint> probe_allocator;
 [[vk::binding(3)]] RWStructuredBuffer<int> free_list_allocator;
@@ -37,7 +37,7 @@ void AllocateUsedProbesCS(uint3 id : SV_DispatchThreadID)
 		indirection[id] = encode_probe_indirection(probe);
 	}
 	uint clipmap = id.x / RC_CLIPMAP_GRID_RES;
-	float3 center = probe_center(int3(id.x % RC_CLIPMAP_GRID_RES, id.yz), clipmap);
+	float3 center = probe_center(rc, int3(id.x % RC_CLIPMAP_GRID_RES, id.yz), clipmap);
 	uint bucket = priority_bucket(last_traced[probe.probe_index], last_used[probe.probe_index], clipmap);
 	InterlockedAdd(priority_histogram[bucket], probe_trace_cost(center));
 	if (bucket == 0)

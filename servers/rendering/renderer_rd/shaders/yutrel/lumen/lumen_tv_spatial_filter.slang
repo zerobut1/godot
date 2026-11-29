@@ -1,4 +1,4 @@
-#include "lumen_tv_common.slang"
+import lumen_tv_common;
 
 struct FilterParams { int3 direction; uint pass_index; };
 [[vk::push_constant]] ConstantBuffer<FilterParams> filter;

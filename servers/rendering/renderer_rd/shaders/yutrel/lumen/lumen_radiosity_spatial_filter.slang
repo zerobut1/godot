@@ -1,4 +1,4 @@
-#include "lumen_radiosity_common.slang"
+import lumen_radiosity_common;
 
 [[vk::binding(8)]] Texture2D<float3> trace_radiance_atlas;
 [[vk::binding(9)]] RWTexture2D<float4> filtered_trace_radiance_atlas;

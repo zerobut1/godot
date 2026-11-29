@@ -1,55 +1,55 @@
-import common;
-import lumen_common;
-import lumen_tv_sh;
+__exported import common;
+__exported import lumen_common;
+__exported import lumen_tv_sh;
 
 
-struct LumenTranslucencyVolumeUniforms
+public struct LumenTranslucencyVolumeUniforms
 {
-	uint3 grid_size;
-	uint rc_clipmap_bias;
-	float3 grid_z_params;
-	float history_weight;
-	float3 frame_jitter_offset;
-	uint history_valid;
-	float4 unjittered_inv_view_projection[4];
-	float4 depth_params;
-	float2 froxel_to_hzb_uv;
-	float hzb_mip_level, hzb_max_mip;
-	float3 prev_camera_forward;
-	uint hzb_enabled;
-	float3 sky_params;
-	float sky_prefilter_max_mip;
-	float3 quantization_error;
-	float sky_light_leaking;
-	float max_trace_distance;
-	uint direction_frame, frame_index_mod8, padding;
+	public uint3 grid_size;
+	public uint rc_clipmap_bias;
+	public float3 grid_z_params;
+	public float history_weight;
+	public float3 frame_jitter_offset;
+	public uint history_valid;
+	public float4 unjittered_inv_view_projection[4];
+	public float4 depth_params;
+	public float2 froxel_to_hzb_uv;
+	public float hzb_mip_level, hzb_max_mip;
+	public float3 prev_camera_forward;
+	public uint hzb_enabled;
+	public float3 sky_params;
+	public float sky_prefilter_max_mip;
+	public float3 quantization_error;
+	public float sky_light_leaking;
+	public float max_trace_distance;
+	public uint direction_frame, frame_index_mod8, padding;
 };
-[[vk::binding(0)]] ConstantBuffer<LumenTranslucencyVolumeUniforms> tv;
-[[vk::binding(1)]] ConstantBuffer<FrameData> frame;
-[[vk::binding(2)]] Texture2D<float> furthest_hzb;
-[[vk::binding(3)]] SamplerState point_clamp;
+[[vk::binding(0)]] public ConstantBuffer<LumenTranslucencyVolumeUniforms> tv;
+[[vk::binding(1)]] public ConstantBuffer<FrameData> frame;
+[[vk::binding(2)]] public Texture2D<float> furthest_hzb;
+[[vk::binding(3)]] public SamplerState point_clamp;
 
-float compute_depth_from_z_slice(float z_slice)
+public float compute_depth_from_z_slice(float z_slice)
 {
 	return (exp2(z_slice / tv.grid_z_params.z) - tv.grid_z_params.y) / tv.grid_z_params.x;
 }
 
-float compute_z_slice_from_depth(float depth)
+public float compute_z_slice_from_depth(float depth)
 {
 	return log2(max(depth * tv.grid_z_params.x + tv.grid_z_params.y, 1.0)) * tv.grid_z_params.z;
 }
 
-float linear_depth_to_device_z(float d)
+public float linear_depth_to_device_z(float d)
 {
 	return (-tv.depth_params.x * d + tv.depth_params.y) / max(-tv.depth_params.z * d + tv.depth_params.w, 1e-20);
 }
 
-float device_z_to_linear_depth(float z)
+public float device_z_to_linear_depth(float z)
 {
 	return (tv.depth_params.y - z * tv.depth_params.w) / max(tv.depth_params.x - z * tv.depth_params.z, 1e-20);
 }
 
-float3 compute_froxel_world_position(uint3 cell, float3 offset, out float scene_depth)
+public float3 compute_froxel_world_position(uint3 cell, float3 offset, out float scene_depth)
 {
 	float2 uv = (float2(cell.xy) + offset.xy) / float2(tv.grid_size.xy);
 	scene_depth = max(compute_depth_from_z_slice(float(cell.z) + offset.z), 0.005);
@@ -57,7 +57,7 @@ float3 compute_froxel_world_position(uint3 cell, float3 offset, out float scene_
 	return world.xyz / world.w;
 }
 
-bool is_froxel_visible(uint3 cell)
+public bool is_froxel_visible(uint3 cell)
 {
 	if (tv.hzb_enabled == 0)
 		return true;
@@ -66,7 +66,7 @@ bool is_froxel_visible(uint3 cell)
 	return compute_depth_from_z_slice(max(float(cell.z) - 1.0, 0.0)) < device_z_to_linear_depth(device_z);
 }
 
-void apply_depth_constraints_to_offset(uint3 cell, inout float3 offset, Texture2D<float> scene_depth)
+public void apply_depth_constraints_to_offset(uint3 cell, inout float3 offset, Texture2D<float> scene_depth)
 {
 	float d;
 	float3 world = compute_froxel_world_position(cell, offset, d);
@@ -80,7 +80,7 @@ void apply_depth_constraints_to_offset(uint3 cell, inout float3 offset, Texture2
 		offset.z += delta;
 }
 
-uint3 volume_noise_seed(uint3 tid, uint slice)
+public uint3 volume_noise_seed(uint3 tid, uint slice)
 {
 	return uint3(tid.xy, slice * 8 + tv.frame_index_mod8);
 }

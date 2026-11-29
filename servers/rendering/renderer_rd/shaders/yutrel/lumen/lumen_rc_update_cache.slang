@@ -1,4 +1,5 @@
-#include "lumen_radiance_cache_common.slang"
+import lumen_radiance_cache_common;
+[[vk::binding(0)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
 [[vk::binding(1)]] Texture3D<uint> last_indirection;
 [[vk::binding(2)]] [[vk::image_format("r32ui")]] RWTexture3D<uint> curr_indirection;
 [[vk::binding(3)]] StructuredBuffer<uint> probe_allocator;
@@ -16,7 +17,7 @@ void UpdateCacheForUsedProbesCS(uint3 id : SV_DispatchThreadID)
 	uint clipmap = id.x / RC_CLIPMAP_GRID_RES;
 	float4 last_level = rc.last_frame_clipmap_corner_and_cell_size[clipmap];
 	float3 position = last_level.xyz + (uint3(id.x % RC_CLIPMAP_GRID_RES, id.yz) + 0.5) * last_level.w;
-	int3 coord = int3(floor(probe_coord_float(position, clipmap)));
+	int3 coord = int3(floor(probe_coord_float(rc, position, clipmap)));
 	if (in_clipmap(coord))
 	{
 		uint3 target = indirection_coord(coord, clipmap);

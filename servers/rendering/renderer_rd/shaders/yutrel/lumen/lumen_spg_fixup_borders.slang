@@ -1,4 +1,4 @@
-#include "lumen_screen_probe_common.slang"
+import lumen_screen_probe_common;
 
 [[vk::binding(13)]] Texture2D<float4> probe_radiance;
 [[vk::binding(14)]] RWTexture2D<float4> out_radiance_with_border;

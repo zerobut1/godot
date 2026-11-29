@@ -1,9 +1,9 @@
-#include "lumen_screen_probe_common.slang"
+__exported import lumen_screen_probe_common;
 
-[[vk::binding(13)]] Texture2D<float4> sh_ambient;
-[[vk::binding(14)]] Texture2D<float4> sh_directional;
+[[vk::binding(13)]] public Texture2D<float4> sh_ambient;
+[[vk::binding(14)]] public Texture2D<float4> sh_directional;
 
-bool normalize_probe_weights(inout ProbeSample probes)
+public bool normalize_probe_weights(inout ProbeSample probes)
 {
 	if (dot(probes.weights, float4(1)) < 0.01)
 		probes.weights = probes.fallback;
@@ -12,9 +12,9 @@ bool normalize_probe_weights(inout ProbeSample probes)
 	return sum >= 0.01;
 }
 
-struct ProbeLightingSH { SH3 channel[3]; };
+public struct ProbeLightingSH { public SH3 channel[3]; };
 
-ProbeLightingSH get_screen_probe_sh(uint2 atlas, float weight)
+public ProbeLightingSH get_screen_probe_sh(uint2 atlas, float weight)
 {
 	float3 ambient = sh_ambient.Load(int3(atlas, 0)).rgb;
 	ProbeLightingSH sh;
@@ -30,7 +30,7 @@ ProbeLightingSH get_screen_probe_sh(uint2 atlas, float weight)
 	return sh;
 }
 
-ProbeLightingSH interpolate_probe_sh(ProbeSample probes)
+public ProbeLightingSH interpolate_probe_sh(ProbeSample probes)
 {
 	ProbeLightingSH sh = get_screen_probe_sh(probes.coords[0], probes.weights[0]);
 	[unroll] for (uint i = 1; i < 4; ++i)
@@ -42,7 +42,7 @@ ProbeLightingSH interpolate_probe_sh(ProbeSample probes)
 	return sh;
 }
 
-float3 evaluate_sh_irradiance(float3 dir, float ao, ProbeLightingSH sh)
+public float3 evaluate_sh_irradiance(float3 dir, float ao, ProbeLightingSH sh)
 {
 	SH3 transfer = calc_diffuse_transfer_sh3(dir);
 	float cos_a = sqrt(saturate(1.0 - ao));

@@ -1,13 +1,37 @@
-#ifndef SPG_IS_GROUP_SIZE
-#define SPG_IS_GROUP_SIZE 8
-#endif
-#include "lumen_spg_trace_common.slang"
+import lumen_spg_trace_common;
 
 [[vk::binding(13)]] [[vk::image_format("r16f")]] RWTexture2D<float> lighting_pdf;
 [[vk::binding(14)]] Texture2D<uint> history_depth;
 [[vk::binding(15)]] Texture2D<float4> history_position;
 [[vk::binding(16)]] Texture2D<float3> history_radiance;
-groupshared float reductions[2 * SPG_IS_GROUP_SIZE * SPG_IS_GROUP_SIZE];
+
+interface ISPGReductionScratch
+{
+	static void store(uint index, float value);
+	static float load(uint index);
+}
+
+groupshared float reductions_4[2 * 16];
+groupshared float reductions_8[2 * 64];
+groupshared float reductions_16[2 * 256];
+
+struct Reduction4 : ISPGReductionScratch
+{
+	static void store(uint index, float value) { reductions_4[index] = value; }
+	static float load(uint index) { return reductions_4[index]; }
+};
+
+struct Reduction8 : ISPGReductionScratch
+{
+	static void store(uint index, float value) { reductions_8[index] = value; }
+	static float load(uint index) { return reductions_8[index]; }
+};
+
+struct Reduction16 : ISPGReductionScratch
+{
+	static void store(uint index, float value) { reductions_16[index] = value; }
+	static float load(uint index) { return reductions_16[index]; }
+};
 
 float3 lighting_from_history(uint2 atlas, uint2 texel, float depth, out float transparency)
 {
@@ -44,15 +68,13 @@ float3 lighting_from_history(uint2 atlas, uint2 texel, float depth, out float tr
 	return lighting * (frame.pre_exposure / frame.prev_pre_exposure) / max(weight, 1.0);
 }
 
-[shader("compute")]
-[numthreads(SPG_IS_GROUP_SIZE, SPG_IS_GROUP_SIZE, 1)]
-void ScreenProbeComputeLightingProbabilityDensityFunctionCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, uint3 lane)
 {
 	uint2 atlas = group.xy;
 	float depth = get_screen_probe_depth(atlas, probe_depth);
 	if (!active_probe(atlas) || depth <= 0)
 		return;
-	const uint res = SPG_IS_GROUP_SIZE;
+	const uint res = uint(N);
 	uint index = lane.y * res + lane.x;
 
 	float pdf = 0;
@@ -73,7 +95,7 @@ void ScreenProbeComputeLightingProbabilityDensityFunctionCS(uint3 group : SV_Gro
 				lighting = 1;
 		}
 		pdf = dot(lighting, float3(0.2126390059, 0.7151686788, 0.0721923154));
-		reductions[index] = pdf;
+		S::store(index, pdf);
 	}
 	GroupMemoryBarrierWithGroupSync();
 	uint offset = 0;
@@ -82,10 +104,31 @@ void ScreenProbeComputeLightingProbabilityDensityFunctionCS(uint3 group : SV_Gro
 		if (index < count / 4)
 		{
 			uint src = offset + index * 4;
-			reductions[offset + count + index] = reductions[src] + reductions[src+1] + reductions[src+2] + reductions[src+3];
+			S::store(offset + count + index, S::load(src) + S::load(src + 1) + S::load(src + 2) + S::load(src + 3));
 		}
 		offset += count;
 		GroupMemoryBarrierWithGroupSync();
 	}
-	lighting_pdf[atlas * res + lane.xy] = pdf / max(reductions[offset], 0.0001);
+	lighting_pdf[atlas * res + lane.xy] = pdf / max(S::load(offset), 0.0001);
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void ScreenProbeComputeLightingPDF4CS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+	compute_lighting_pdf<4, Reduction4>(group, lane);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void ScreenProbeComputeLightingPDF8CS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+	compute_lighting_pdf<8, Reduction8>(group, lane);
+}
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void ScreenProbeComputeLightingPDF16CS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+	compute_lighting_pdf<16, Reduction16>(group, lane);
 }

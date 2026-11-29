@@ -1,7 +1,7 @@
 import brdf;
 import local_lights;
 import local_light_ray;
-#include "lumen_refl_hwrt_common.slang"
+import lumen_refl_hwrt_common;
 
 struct DirectionalLight
 {

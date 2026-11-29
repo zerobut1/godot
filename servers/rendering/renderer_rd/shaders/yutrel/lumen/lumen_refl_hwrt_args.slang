@@ -1,4 +1,4 @@
-#include "lumen_refl_common.slang"
+import lumen_refl_common;
 
 [[vk::binding(8)]] RWStructuredBuffer<uint> args;
 struct SetupParams { uint for_tiles; };

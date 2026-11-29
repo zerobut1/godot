@@ -1,6 +1,8 @@
-#define SPG_WRITE_TRACE
-#include "lumen_spg_trace_common.slang"
-#include "lumen_screen_tracing.slang"
+import lumen_spg_trace_common;
+import lumen_screen_tracing;
+
+[[vk::binding(13)]] RWTexture2D<float4> out_radiance;
+[[vk::binding(14)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_hit;
 
 [[vk::binding(16)]] Texture2D<float4> prev_color;
 [[vk::binding(17)]] Texture2D<float> prev_depth;

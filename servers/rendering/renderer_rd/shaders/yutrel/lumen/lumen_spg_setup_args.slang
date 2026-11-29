@@ -1,4 +1,4 @@
-#include "lumen_screen_probe_common.slang"
+import lumen_screen_probe_common;
 [[vk::binding(13)]] RWStructuredBuffer<LumenDispatchIndirectArgs> args;
 
 void write_args(uint index, uint2 size, uint group_size)

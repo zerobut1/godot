@@ -1,4 +1,4 @@
-#include "lumen_rc_update_common.slang"
+import lumen_rc_update_common;
 import lumen_lighting_common;
 [[vk::binding(1)]] Texture3D<uint> indirection;
 [[vk::binding(2)]] StructuredBuffer<float4> trace_data;
@@ -34,7 +34,7 @@ void FilterProbeRadianceWithGatherCS(uint3 id : SV_DispatchThreadID)
 	float weight_sum = 1.0;
 	float3 direction = equi_area_spherical_mapping((id.xy + 0.5) / float(RC_PROBE_RESOLUTION));
 	float3 offset = direction * (2.0 * rc.probe_tmin[probe.clipmap]);
-	int3 coord = int3(floor(probe_coord_float(probe.center, probe.clipmap)));
+	int3 coord = int3(floor(probe_coord_float(rc, probe.center, probe.clipmap)));
 	float3 position = probe.center + world_offset[probe.probe_index].xyz;
 	static const int3 offsets[6] = { int3(-1,0,0), int3(1,0,0), int3(0,-1,0), int3(0,1,0), int3(0,0,-1), int3(0,0,1) };
 	for (uint i = 0; i < 6; ++i)
@@ -47,7 +47,7 @@ void FilterProbeRadianceWithGatherCS(uint3 id : SV_DispatchThreadID)
 			continue;
 		uint2 neighbor_base = probe_atlas_coord(index) * RC_PROBE_RESOLUTION;
 		ProbeDepth depth = decode_probe_depth(depth_probe_atlas.Load(int3(neighbor_base + id.xy, 0)));
-		float3 neighbor_position = probe_center(neighbor, probe.clipmap) + world_offset[index].xyz;
+		float3 neighbor_position = probe_center(rc, neighbor, probe.clipmap) + world_offset[index].xyz;
 		if ((!depth.frontface && !depth.two_sided) || !can_see_ray_origin(base, neighbor_position + offset - position)
 				|| !can_see_ray_origin(neighbor_base, position + offset - neighbor_position))
 			continue;
@@ -59,6 +59,6 @@ void FilterProbeRadianceWithGatherCS(uint3 id : SV_DispatchThreadID)
 		lighting += radiance_probe_atlas.Load(int3(neighbor_base + id.xy, 0)) * weight;
 		weight_sum += weight;
 	}
-	uint2 temp_pixel = temp_probe_coord(trace_index) * RC_PROBE_RESOLUTION + id.xy;
+	uint2 temp_pixel = temp_probe_coord(rc, trace_index) * RC_PROBE_RESOLUTION + id.xy;
 	temp_radiance_atlas[temp_pixel] = float4(quantize_for_float_render_target(lighting / weight_sum, uint3(pixel, rc.frame_index_mod8), rc.quantization_error), 0);
 }

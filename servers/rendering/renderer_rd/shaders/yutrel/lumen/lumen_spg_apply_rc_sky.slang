@@ -1,6 +1,8 @@
-#define SPG_WRITE_TRACE
-#include "lumen_spg_trace_common.slang"
+import lumen_spg_trace_common;
 import lumen_lighting_common;
+
+[[vk::binding(13)]] RWTexture2D<float4> out_radiance;
+[[vk::binding(14)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_hit;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

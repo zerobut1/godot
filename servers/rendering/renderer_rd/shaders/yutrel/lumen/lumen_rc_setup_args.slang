@@ -1,4 +1,5 @@
-#include "lumen_radiance_cache_common.slang"
+import lumen_radiance_cache_common;
+[[vk::binding(0)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
 [[vk::binding(1)]] RWStructuredBuffer<uint> probe_allocator;
 [[vk::binding(2)]] RWStructuredBuffer<int> free_list_allocator;
 [[vk::binding(3)]] StructuredBuffer<uint> trace_allocator;

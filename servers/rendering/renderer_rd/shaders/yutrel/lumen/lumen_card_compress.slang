@@ -1,5 +1,5 @@
-#include "lumen_card_copy_common.slang"
-#include "lumen_card_bc.slang"
+import lumen_card_copy_common;
+import lumen_card_bc;
 
 [[vk::binding(5, 0)]] [[vk::image_format("rgba32ui")]] RWTexture2D<uint4> blocks;
 struct CompressParams { uint layer, clear_atlas; };

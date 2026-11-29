@@ -1,4 +1,4 @@
-#include "lumen_radiance_cache_common.slang"
+import lumen_radiance_cache_common;
 [[vk::binding(1)]] [[vk::image_format("r32ui")]] RWTexture3D<uint> indirection;
 
 [shader("compute")]

@@ -1,4 +1,4 @@
-#include "lumen_rc_update_common.slang"
+import lumen_rc_update_common;
 import common;
 import rt_scene;
 import ibl_common;

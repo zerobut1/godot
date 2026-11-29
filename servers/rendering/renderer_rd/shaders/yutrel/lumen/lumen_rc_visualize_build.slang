@@ -1,4 +1,4 @@
-#include "lumen_radiance_cache_common.slang"
+import lumen_radiance_cache_common;
 [[vk::binding(1)]] Texture3D<uint> indirection;
 [[vk::binding(2)]] RWStructuredBuffer<uint4> visualize_probes;
 [[vk::binding(3)]] RWStructuredBuffer<uint> draw_args;

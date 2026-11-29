@@ -1,4 +1,4 @@
-#include "lumen_lighting_surface.slang"
+import lumen_lighting_surface;
 
 [[vk::binding(8)]] StructuredBuffer<uint> counts;
 [[vk::binding(9)]] StructuredBuffer<uint> offsets;

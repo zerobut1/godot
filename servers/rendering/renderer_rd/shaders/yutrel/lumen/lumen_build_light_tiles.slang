@@ -34,15 +34,29 @@ bool sphere_intersect_cone(float3 center, float radius, LumenPackedLight spot)
 	return false;
 }
 
-groupshared uint shared_scratch[64];
-uint get_group_max(uint lane, uint value)
+interface IGroupMaxPolicy
 {
-#ifdef LUMEN_SHARED_GROUP_MAX
-	uint wave_size = 1;
-#else
-	uint wave_size = WaveGetLaneCount();
-	value = WaveActiveMax(value);
-#endif
+	static uint wave_size();
+	static uint wave_max(uint value);
+}
+
+struct WaveGroupMax : IGroupMaxPolicy
+{
+	static uint wave_size() { return WaveGetLaneCount(); }
+	static uint wave_max(uint value) { return WaveActiveMax(value); }
+};
+
+struct SharedGroupMax : IGroupMaxPolicy
+{
+	static uint wave_size() { return 1; }
+	static uint wave_max(uint value) { return value; }
+};
+
+groupshared uint shared_scratch[64];
+uint get_group_max<P : IGroupMaxPolicy>(uint lane, uint value)
+{
+	uint wave_size = P::wave_size();
+	value = P::wave_max(value);
 	if (wave_size < 64)
 	{
 		// Every wave must finish reading the previous iteration before reuse.
@@ -69,9 +83,7 @@ uint pack_light_sample(float weight, uint light_index, uint type, bool has_mask)
 groupshared uint2 merged[8];
 groupshared uint light_offset;
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void BuildLightTilesCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+void build_light_tiles<P : IGroupMaxPolicy>(uint3 group, uint lane)
 {
 	uint tile_index_in_list = linear_group(group);
 	if (tile_index_in_list >= tile_count[0])
@@ -126,7 +138,7 @@ void BuildLightTilesCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 	for (; count < 8; ++count)
 	{
 		uint2 candidate = samples[cursor]; // At most seven earlier selections in this lane.
-		uint winner = get_group_max(lane, candidate.x);
+		uint winner = get_group_max<P>(lane, candidate.x);
 		if (winner == 0)
 			break;
 		if (candidate.x == winner)
@@ -158,4 +170,18 @@ void BuildLightTilesCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		uint slot = type == 0 ? 3 + sample.y : type - 1;
 		InterlockedAdd(counts_per_slot[slot], 1);
 	}
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void BuildLightTilesCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+	build_light_tiles<WaveGroupMax>(group, lane);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void BuildLightTilesSharedCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+	build_light_tiles<SharedGroupMax>(group, lane);
 }

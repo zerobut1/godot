@@ -1,4 +1,4 @@
-#include "lumen_radiosity_common.slang"
+import lumen_radiosity_common;
 import common;
 import rt_scene;
 import ibl_common;

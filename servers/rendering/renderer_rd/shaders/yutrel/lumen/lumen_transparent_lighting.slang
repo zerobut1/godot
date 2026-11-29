@@ -5,8 +5,7 @@ import pbr;
 import surface;
 import transparent_lighting;
 import lumen_tv_sh;
-#define LUMEN_RC_UNIFORM_BINDING 23
-#include "lumen_radiance_cache_common.slang"
+import lumen_radiance_cache_common;
 
 struct LumenTranslucencySampleUniforms
 {
@@ -20,6 +19,7 @@ struct LumenTranslucencySampleUniforms
 [[vk::binding(20, 0)]] ConstantBuffer<LumenTranslucencySampleUniforms> lumen_tv;
 [[vk::binding(21, 0)]] Texture3D<float3> lumen_tv_sh0;
 [[vk::binding(22, 0)]] Texture3D<float3> lumen_tv_sh1;
+[[vk::binding(23, 0)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
 [[vk::binding(24, 0)]] Texture3D<uint> rc_indirection;
 [[vk::binding(25, 0)]] StructuredBuffer<float4> rc_offsets;
 [[vk::binding(26, 0)]] Texture2D<float3> rc_radiance;
@@ -65,7 +65,7 @@ float3 evaluate_translucency_volume(ShadingData p, float material_ao, float3 wor
 	{
 		bool valid;
 		float dither = interleaved_gradient_noise(pixel, frame.frame_index & 7);
-		float3 rc_spec = sample_radiance_cache_for_translucency(world, dir, dither, lumen_tv.rc_clipmap_bias,
+		float3 rc_spec = sample_radiance_cache_for_translucency(rc, world, dir, dither, lumen_tv.rc_clipmap_bias,
 				rc_indirection, rc_offsets, rc_radiance, linear_clamp, valid);
 		if (valid)
 			spec_lighting = lerp(rc_spec, irradiance, lumen_rough_reflections_diffuse_lerp(p.perceptual_roughness));

@@ -1,4 +1,4 @@
-#include "lumen_refl_common.slang"
+import lumen_refl_common;
 
 [[vk::binding(8)]] Texture2D<float4> specular_and_second_moment;
 [[vk::binding(9)]] Texture2D<float> num_frames;

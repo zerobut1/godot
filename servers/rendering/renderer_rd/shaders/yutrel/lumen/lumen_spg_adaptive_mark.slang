@@ -1,4 +1,4 @@
-#include "lumen_screen_probe_common.slang"
+import lumen_screen_probe_common;
 
 [[vk::binding(17)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> placement_mask;
 groupshared uint masks[2][4];

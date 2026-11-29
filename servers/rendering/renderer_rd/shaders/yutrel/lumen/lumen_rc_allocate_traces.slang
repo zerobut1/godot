@@ -1,4 +1,4 @@
-#include "lumen_rc_update_common.slang"
+import lumen_rc_update_common;
 [[vk::binding(1)]] Texture3D<uint> indirection;
 [[vk::binding(2)]] StructuredBuffer<uint> last_used;
 [[vk::binding(3)]] RWStructuredBuffer<uint> last_traced;
@@ -20,7 +20,7 @@ void AllocateProbeTracesCS(uint3 id : SV_DispatchThreadID)
 	uint bucket = priority_bucket(last_traced[index], last_used[index], clipmap);
 	if (bucket > max_bucket[0])
 		return;
-	float3 center = probe_center(int3(id.x % RC_CLIPMAP_GRID_RES, id.yz), clipmap);
+	float3 center = probe_center(rc, int3(id.x % RC_CLIPMAP_GRID_RES, id.yz), clipmap);
 	uint cost = probe_trace_cost(center);
 	bool downsample = false;
 	if (bucket == max_bucket[0] && bucket > 0)

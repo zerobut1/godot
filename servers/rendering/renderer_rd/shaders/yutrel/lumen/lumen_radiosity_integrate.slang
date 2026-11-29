@@ -1,4 +1,4 @@
-#include "lumen_radiosity_common.slang"
+import lumen_radiosity_common;
 
 [[vk::binding(8)]] Texture2D<float4> probe_sh_red_atlas;
 [[vk::binding(9)]] Texture2D<float4> probe_sh_green_atlas;

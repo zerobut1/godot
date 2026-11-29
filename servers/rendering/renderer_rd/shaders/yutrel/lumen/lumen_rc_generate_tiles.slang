@@ -1,4 +1,4 @@
-#include "lumen_rc_update_common.slang"
+import lumen_rc_update_common;
 [[vk::binding(1)]] StructuredBuffer<uint> trace_allocator;
 [[vk::binding(2)]] StructuredBuffer<float4> trace_data;
 [[vk::binding(3)]] RWStructuredBuffer<uint> tile_allocator;

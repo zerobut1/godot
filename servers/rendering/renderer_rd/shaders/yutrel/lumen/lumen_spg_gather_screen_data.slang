@@ -1,4 +1,4 @@
-#include "lumen_screen_probe_common.slang"
+import lumen_screen_probe_common;
 [[vk::binding(13)]] RWStructuredBuffer<float> brdf_pdf_sh;
 groupshared SH3 samples[64];
 groupshared uint sample_count;

@@ -1,39 +1,39 @@
-#include "lumen_refl_common.slang"
-
-#define LUMEN_RC_UNIFORM_BINDING 30
-#include "lumen_radiance_cache_common.slang"
-import lumen_surface_cache;
+__exported import lumen_refl_common;
+__exported import lumen_radiance_cache_common;
+__exported import lumen_surface_cache;
+__exported import rt_scene;
 import ibl_common;
 
-[[vk::binding(8)]] StructuredBuffer<uint> compact_data;
-[[vk::binding(9)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> ray_buffer;
-[[vk::binding(10)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> ray_trace_distance;
-[[vk::binding(11)]] RWTexture2D<float4> out_trace_radiance;
-[[vk::binding(12)]] [[vk::image_format("r32f")]] RWTexture2D<float> out_trace_hit;
-[[vk::binding(26)]] TextureCube<float4> prefilter_cubemap;
-[[vk::binding(27)]] SamplerState sky_sampler;
-[[vk::binding(28)]] StructuredBuffer<float4> sky_sh;
-[[vk::binding(31)]] Texture3D<uint> rc_indirection;
-[[vk::binding(32)]] StructuredBuffer<float4> rc_offsets;
-[[vk::binding(33)]] Texture2D<float3> rc_radiance;
-[[vk::binding(34)]] [[vk::image_format("r16ui")]] Texture2D<uint> rc_depth;
-[[vk::binding(35)]] SamplerState linear_clamp;
+[[vk::binding(8)]] public StructuredBuffer<uint> compact_data;
+[[vk::binding(9)]] [[vk::image_format("rgba16f")]] public RWTexture2D<float4> ray_buffer;
+[[vk::binding(10)]] [[vk::image_format("r16ui")]] public RWTexture2D<uint> ray_trace_distance;
+[[vk::binding(11)]] public RWTexture2D<float4> out_trace_radiance;
+[[vk::binding(12)]] [[vk::image_format("r32f")]] public RWTexture2D<float> out_trace_hit;
+[[vk::binding(26)]] public TextureCube<float4> prefilter_cubemap;
+[[vk::binding(27)]] public SamplerState sky_sampler;
+[[vk::binding(28)]] public StructuredBuffer<float4> sky_sh;
+[[vk::binding(30)]] public ConstantBuffer<LumenRadianceCacheUniforms> rc;
+[[vk::binding(31)]] public Texture3D<uint> rc_indirection;
+[[vk::binding(32)]] public StructuredBuffer<float4> rc_offsets;
+[[vk::binding(33)]] public Texture2D<float3> rc_radiance;
+[[vk::binding(34)]] [[vk::image_format("r16ui")]] public Texture2D<uint> rc_depth;
+[[vk::binding(35)]] public SamplerState linear_clamp;
 
-[[vk::binding(40)]] ConstantBuffer<LumenSceneUniforms> scene;
-[[vk::binding(41)]] StructuredBuffer<LumenMeshCardsData> meshes;
-[[vk::binding(42)]] StructuredBuffer<LumenCardData> cards;
-[[vk::binding(43)]] StructuredBuffer<LumenCardPageData> pages;
-[[vk::binding(44)]] StructuredBuffer<uint2> page_table;
-[[vk::binding(45)]] StructuredBuffer<uint> instance_mapping;
-[[vk::binding(46)]] Texture2D<float> cache_depth;
-[[vk::binding(48)]] SamplerState cache_sampler;
-[[vk::binding(49)]] RWStructuredBuffer<uint> feedback_allocator;
-[[vk::binding(50)]] RWStructuredBuffer<uint2> feedback_data;
-[[vk::binding(51)]] RWStructuredBuffer<uint> last_used;
-[[vk::binding(52)]] RWStructuredBuffer<uint> last_used_hi_res;
-[[vk::push_constant]] ConstantBuffer<LumenFeedbackParams> feedback_params;
+[[vk::binding(40)]] public ConstantBuffer<LumenSceneUniforms> scene;
+[[vk::binding(41)]] public StructuredBuffer<LumenMeshCardsData> meshes;
+[[vk::binding(42)]] public StructuredBuffer<LumenCardData> cards;
+[[vk::binding(43)]] public StructuredBuffer<LumenCardPageData> pages;
+[[vk::binding(44)]] public StructuredBuffer<uint2> page_table;
+[[vk::binding(45)]] public StructuredBuffer<uint> instance_mapping;
+[[vk::binding(46)]] public Texture2D<float> cache_depth;
+[[vk::binding(48)]] public SamplerState cache_sampler;
+[[vk::binding(49)]] public RWStructuredBuffer<uint> feedback_allocator;
+[[vk::binding(50)]] public RWStructuredBuffer<uint2> feedback_data;
+[[vk::binding(51)]] public RWStructuredBuffer<uint> last_used;
+[[vk::binding(52)]] public RWStructuredBuffer<uint> last_used_hi_res;
+[[vk::push_constant]] public ConstantBuffer<LumenFeedbackParams> feedback_params;
 
-float3 sample_card_lighting(Texture2D<float3> atlas, uint instance, float3 world, float3 normal, uint2 tile, float radius, bool hi_res)
+public float3 sample_card_lighting(Texture2D<float3> atlas, uint instance, float3 world, float3 normal, uint2 tile, float radius, bool hi_res)
 {
 	if (instance >= scene.num_scene_instances || instance_mapping[instance] >= scene.num_mesh_cards)
 		return 0;
@@ -66,7 +66,7 @@ float3 sample_card_lighting(Texture2D<float3> atlas, uint instance, float3 world
 	return lighting / hit.weight_sum;
 }
 
-bool accept_refl_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 direction, float t, float min_two_sided_t)
+public bool accept_refl_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 direction, float t, float min_two_sided_t)
 {
 	if (!accept_candidate(instance, geometry, primitive, bary, direction, false, true))
 		return false;
@@ -83,7 +83,7 @@ bool accept_refl_candidate(uint instance, uint geometry, uint primitive, float2 
 	return front != ((flags & CULL_FRONT) != 0);
 }
 
-RayDesc primary_reflection_ray(uint2 px, out float3 world, out float solid_angle, out float dist, out bool use_rc)
+public RayDesc primary_reflection_ray(uint2 px, out float3 world, out float solid_angle, out float dist, out bool use_rc)
 {
 	world = world_at(px);
 	float3 normal = normal_at(px);
@@ -98,16 +98,16 @@ RayDesc primary_reflection_ray(uint2 px, out float3 world, out float solid_angle
 	return ray;
 }
 
-struct ReflectionHit
+public struct ReflectionHit
 {
-	uint instance;
-	float t;
-	float3 geom_normal;
-	bool visible;
-	SurfaceData surface;
+	public uint instance;
+	public float t;
+	public float3 geom_normal;
+	public bool visible;
+	public SurfaceData surface;
 };
 
-bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_material, float2 ray_cone, out ReflectionHit hit)
+public bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_material, float2 ray_cone, out ReflectionHit hit)
 {
 	hit = {};
 	if (ray.TMin >= ray.TMax)
@@ -139,7 +139,7 @@ bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_materia
 	return true;
 }
 
-float3 skylight_leaking_for_reflections(float3 hit_normal)
+public float3 skylight_leaking_for_reflections(float3 hit_normal)
 {
 	if (rf.has_sky_sh == 0 || rf.sky_light_leaking <= 0.0 || rf.sky_params.x <= 0.0)
 		return 0;
@@ -147,17 +147,17 @@ float3 skylight_leaking_for_reflections(float3 hit_normal)
 	return evaluate_sh3(sky_sh, rotated) * (rf.sky_params.x * rf.sky_light_leaking * REFLECTION_SKYLIGHT_LEAKING_AVERAGE_ALBEDO);
 }
 
-float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, inout float dist)
+public float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, inout float dist)
 {
 	if (use_rc && rf.rc_enabled != 0)
 	{
 		float dither = rand3d_pcg16(uint3(px, rf.state_frame_index)).z / 65536.0;
-		RadianceCacheCoverage coverage = get_radiance_cache_coverage(world, dither);
+		RadianceCacheCoverage coverage = get_radiance_cache_coverage(rc, world, dither);
 		if (coverage.valid)
 		{
 			RadianceCacheTextures textures = { rc_radiance, rc_depth, linear_clamp };
 			RadianceCacheInterpolation cache = { rc_indirection, rc_offsets, textures };
-			RadianceCacheSample sample = sample_radiance_cache_interpolated(coverage, world, dir, cache);
+			RadianceCacheSample sample = sample_radiance_cache_interpolated(rc, coverage, world, dir, cache);
 			dist = min(sample.trace_hit_distance, rf.max_trace_distance);
 			// Radiance Cache probes omit skylight leaking, and a cache hit has no geometry normal.
 			return sample.radiance + skylight_leaking_for_reflections(float3(0.0));

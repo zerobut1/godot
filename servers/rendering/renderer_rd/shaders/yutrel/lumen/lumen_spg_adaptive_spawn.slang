@@ -1,6 +1,9 @@
-#define SPG_WRITE_MATERIAL
-#include "lumen_screen_probe_common.slang"
+import lumen_screen_probe_common;
 
+[[vk::binding(13)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_depth;
+[[vk::binding(14)]] [[vk::image_format("rg8")]] RWTexture2D<float2> out_normal;
+[[vk::binding(15)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> out_speed;
+[[vk::binding(16)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> out_position;
 [[vk::binding(17)]] [[vk::image_format("r16ui")]] Texture2D<uint> placement_mask;
 [[vk::binding(18)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_header;
 [[vk::binding(19)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> out_indices;
@@ -64,6 +67,6 @@ void ScreenProbeAdaptivePlacementSpawnCS(uint3 group : SV_GroupID, uint3 lane : 
 		uint slot;
 		InterlockedAdd(out_header[tile], 1, slot);
 		out_indices[adaptive_list_coord(tile, slot)] = adaptive;
-		write_probe_material(atlas_coord(sp.num_uniform + adaptive), pixel, m);
+		write_probe_material(out_depth, out_normal, out_speed, out_position, atlas_coord(sp.num_uniform + adaptive), pixel, m);
 	}
 }

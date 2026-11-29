@@ -1,5 +1,6 @@
-#include "lumen_radiance_cache_common.slang"
+import lumen_radiance_cache_common;
 import common;
+[[vk::binding(0)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
 [[vk::binding(1)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(2)]] Texture3D<uint> indirection;
 [[vk::binding(3)]] StructuredBuffer<uint4> visualize_probes;
@@ -34,7 +35,7 @@ Vertex vertex_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIns
 		output.position = float4(0, 0, -1, 1);
 		return output;
 	}
-	output.sphere = float4(probe_center(int3(probe.xyz), probe.w) + world_offset[output.probe_index].xyz,
+	output.sphere = float4(probe_center(rc, int3(probe.xyz), probe.w) + world_offset[output.probe_index].xyz,
 			0.08 * rc.clipmap_corner_and_cell_size[probe.w].w);
 	output.translated_position = output.sphere.xyz + local * output.sphere.w;
 	output.position = mul_4x4(frame.view_projection, float4(output.translated_position + rc.camera_position, 1));

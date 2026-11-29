@@ -241,7 +241,7 @@ struct YutrelComputeShader {
 	RID pipeline;
 
 	~YutrelComputeShader();
-	bool prepare(const char *p_path);
+	bool prepare(const char *p_path, const char *p_entry_point = nullptr);
 };
 
 inline YutrelComputeShader::~YutrelComputeShader() {
@@ -250,8 +250,12 @@ inline YutrelComputeShader::~YutrelComputeShader() {
 	}
 }
 
-inline bool YutrelComputeShader::prepare(const char *p_path) {
-	if (refresh_shader(shader, p_path)) {
+inline bool YutrelComputeShader::prepare(const char *p_path, const char *p_entry_point) {
+	Vector<String> entries;
+	if (p_entry_point && p_entry_point[0] != '\0') {
+		entries.push_back(p_entry_point);
+	}
+	if (refresh_shader(shader, p_path, p_entry_point != nullptr, entries)) {
 		// YutrelShaderProgram frees the old shader and its dependent compute pipeline.
 		pipeline = RID();
 	}

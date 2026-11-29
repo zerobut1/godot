@@ -1,4 +1,4 @@
-#include "lumen_rc_update_common.slang"
+import lumen_rc_update_common;
 [[vk::binding(1)]] StructuredBuffer<uint> priority_histogram;
 [[vk::binding(2)]] RWStructuredBuffer<uint> max_bucket;
 [[vk::binding(3)]] RWStructuredBuffer<uint> max_traces_from_bucket;

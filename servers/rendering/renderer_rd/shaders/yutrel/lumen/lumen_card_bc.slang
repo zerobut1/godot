@@ -63,7 +63,7 @@ uint2 GetPackedAlphaBlockIndices( in float Block[16], in float MinAlpha, in floa
 	return PackedIndices;
 }
 
-uint4 CompressBC5Block( in float BlockU[16], in float BlockV[16] )
+public uint4 CompressBC5Block( in float BlockU[16], in float BlockV[16] )
 {
 	float MinU, MaxU, MinV, MaxV;
 	GetMinMax( BlockU, BlockV, MinU, MaxU, MinV, MaxV );
@@ -102,7 +102,7 @@ uint ComputeIndexBC6HIndex(float3 Color, float3 BlockVector, float EndPoint0Pos,
 }
 
 // Compress a BC6H block. Evaluates only mode 11 for performance
-uint4 CompressBC6HBlock(in float3 BlockRGB[16])
+public uint4 CompressBC6HBlock(in float3 BlockRGB[16])
 {
 	// Compute initial endpoints
 	float3 BlockMin = BlockRGB[0];
@@ -239,7 +239,7 @@ void OptimizeEndpointsBC7(float3 Texels[16], inout float3 BlockMin, inout float3
 }
 
 // Compress a BC7 color only block. Evaluates only mode 6 for performance
-uint4 CompressBC7Block(in float3 BlockRGB[16])
+public uint4 CompressBC7Block(in float3 BlockRGB[16])
 {
 	// Compute initial endpoints
 	float3 BlockMin = BlockRGB[0];

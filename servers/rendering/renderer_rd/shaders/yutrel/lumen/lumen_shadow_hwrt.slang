@@ -1,4 +1,4 @@
-#include "lumen_lighting_surface.slang"
+import lumen_lighting_surface;
 import rt_scene;
 [[vk::binding(8)]] StructuredBuffer<uint> trace_count;
 [[vk::binding(9)]] StructuredBuffer<uint> traces;

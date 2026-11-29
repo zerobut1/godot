@@ -1,4 +1,4 @@
-#include "lumen_rc_update_common.slang"
+import lumen_rc_update_common;
 import lumen_lighting_common;
 [[vk::binding(1)]] StructuredBuffer<float4> trace_data;
 [[vk::binding(2)]] Texture2D<float3> temp_radiance_atlas;
@@ -12,7 +12,7 @@ void FixupBordersAndGenerateMipsCS(uint3 id : SV_DispatchThreadID)
 		return;
 	uint index = unpack_probe_trace(trace_data[id.z]).probe_index;
 	uint2 wrapped = octahedral_map_wrap_border(id.xy, RC_FINAL_PROBE_RESOLUTION, RC_FINAL_PROBE_BORDER);
-	uint2 input_pixel = temp_probe_coord(id.z) * RC_PROBE_RESOLUTION + wrapped;
+	uint2 input_pixel = temp_probe_coord(rc, id.z) * RC_PROBE_RESOLUTION + wrapped;
 	float3 lighting = temp_radiance_atlas.Load(int3(input_pixel, 0));
 	uint2 final_pixel = probe_atlas_coord(index) * RC_FINAL_PROBE_RESOLUTION + id.xy;
 	final_radiance_atlas[final_pixel] = float4(quantize_for_float_render_target(lighting, uint3(input_pixel, rc.frame_index_mod8), rc.quantization_error), 0);

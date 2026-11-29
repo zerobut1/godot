@@ -1,6 +1,5 @@
-#include "lumen_tv_common.slang"
-#define LUMEN_RC_UNIFORM_BINDING 30
-#include "lumen_radiance_cache_common.slang"
+import lumen_tv_common;
+import lumen_radiance_cache_common;
 import rt_scene;
 import ibl_common;
 import lumen_surface_cache;
@@ -9,6 +8,7 @@ import lumen_surface_cache;
 [[vk::binding(5)]] RWTexture3D<float4> out_trace_radiance;
 [[vk::binding(26)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(27)]] SamplerState sky_sampler;
+[[vk::binding(30)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
 [[vk::binding(31)]] Texture3D<uint> rc_indirection;
 [[vk::binding(32)]] StructuredBuffer<float4> rc_offsets;
 [[vk::binding(33)]] Texture2D<float3> rc_radiance;
@@ -54,7 +54,7 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 	RadianceCacheCoverage coverage = {};
 	if (trace_params.rc_enabled != 0)
 	{
-		uint finest = get_radiance_probe_clipmap(world, 0.5);
+		uint finest = get_radiance_probe_clipmap(rc, world, 0.5);
 		if (finest < RC_NUM_CLIPMAPS)
 		{
 			uint c = min(finest + tv.rc_clipmap_bias, RC_NUM_CLIPMAPS - 1);
@@ -96,7 +96,7 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 	{
 		RadianceCacheTextures textures = { rc_radiance, rc_depth, linear_clamp };
 		RadianceCacheInterpolation cache = { rc_indirection, rc_offsets, textures };
-		RadianceCacheSample sample = sample_radiance_cache_interpolated(coverage, world, dir, cache);
+		RadianceCacheSample sample = sample_radiance_cache_interpolated(rc, coverage, world, dir, cache);
 		hit_dist = sample.trace_hit_distance;
 		radiance = sample.radiance;
 	}

@@ -1,4 +1,4 @@
-#include "lumen_tv_common.slang"
+import lumen_tv_common;
 import brdf;
 
 [[vk::binding(4)]] Texture3D<float3> volume_trace_radiance;

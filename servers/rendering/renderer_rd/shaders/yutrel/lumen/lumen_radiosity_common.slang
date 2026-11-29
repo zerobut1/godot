@@ -1,47 +1,47 @@
-import brdf;
-import lumen_common;
-import lumen_lighting_common;
-import lumen_surface_cache;
+__exported import brdf;
+__exported import lumen_common;
+__exported import lumen_lighting_common;
+__exported import lumen_surface_cache;
 
 // The full-resolution radiosity atlas shares the surface cache's texel coordinates.
-static const uint PROBE_SHIFT = 2;
-static const uint TILE_SIZE_IN_PROBES = CARD_TILE_SIZE / RADIOSITY_PROBE_SPACING;
-static const uint TRACES_PER_PROBE = RADIOSITY_HEMISPHERE_RESOLUTION * RADIOSITY_HEMISPHERE_RESOLUTION;
+public static const uint PROBE_SHIFT = 2;
+public static const uint TILE_SIZE_IN_PROBES = CARD_TILE_SIZE / RADIOSITY_PROBE_SPACING;
+public static const uint TRACES_PER_PROBE = RADIOSITY_HEMISPHERE_RESOLUTION * RADIOSITY_HEMISPHERE_RESOLUTION;
 
-[[vk::binding(0)]] StructuredBuffer<LumenCardPageData> pages;
-[[vk::binding(1)]] StructuredBuffer<LumenCardData> cards;
-[[vk::binding(2)]] ConstantBuffer<LumenSceneUniforms> scene;
-[[vk::binding(3)]] Texture2D<float> depths;
-[[vk::binding(4)]] Texture2D<float2> normals;
-[[vk::binding(5)]] StructuredBuffer<LumenPageLightingState> page_state;
-[[vk::binding(6)]] StructuredBuffer<uint> work_count;
-[[vk::binding(7)]] StructuredBuffer<uint> work_items;
+[[vk::binding(0)]] public StructuredBuffer<LumenCardPageData> pages;
+[[vk::binding(1)]] public StructuredBuffer<LumenCardData> cards;
+[[vk::binding(2)]] public ConstantBuffer<LumenSceneUniforms> scene;
+[[vk::binding(3)]] public Texture2D<float> depths;
+[[vk::binding(4)]] public Texture2D<float2> normals;
+[[vk::binding(5)]] public StructuredBuffer<LumenPageLightingState> page_state;
+[[vk::binding(6)]] public StructuredBuffer<uint> work_count;
+[[vk::binding(7)]] public StructuredBuffer<uint> work_items;
 
-float2 hammersley16(uint index, uint count, uint2 seed)
+public float2 hammersley16(uint index, uint count, uint2 seed)
 {
 	return float2(frac(float(index) / count + float(seed.x) / 65536.0),
 			float((reversebits(index) >> 16) ^ seed.y) / 65536.0);
 }
 
-float2 temporal_sample(uint temporal, uint2 seed)
+public float2 temporal_sample(uint temporal, uint2 seed)
 {
 	return hammersley16(temporal % RADIOSITY_MAX_FRAMES_ACCUMULATED, RADIOSITY_MAX_FRAMES_ACCUMULATED, seed);
 }
 
-uint2 probe_jitter(uint temporal)
+public uint2 probe_jitter(uint temporal)
 {
 	return uint2(temporal_sample(temporal, uint2(0x4ae4, 0x9bdb)) * RADIOSITY_PROBE_SPACING);
 }
 
-struct RadiosityTexel
+public struct RadiosityTexel
 {
-	bool valid;
-	uint temporal;
-	uint2 pixel, card_coord;
-	float3 position, normal;
+	public bool valid;
+	public uint temporal;
+	public uint2 pixel, card_coord;
+	public float3 position, normal;
 };
 
-RadiosityTexel load_radiosity_texel(uint page_index, LumenCardPageData page, uint2 in_page)
+public RadiosityTexel load_radiosity_texel(uint page_index, LumenCardPageData page, uint2 in_page)
 {
 	RadiosityTexel texel = {};
 	texel.pixel = atlas_origin(page, scene.physical_atlas_size) + in_page;
@@ -59,12 +59,12 @@ RadiosityTexel load_radiosity_texel(uint page_index, LumenCardPageData page, uin
 	return texel;
 }
 
-uint pack_radiosity_tile(uint page_index, uint2 coord)
+public uint pack_radiosity_tile(uint page_index, uint2 coord)
 {
 	return page_index | (coord.x << 22) | (coord.y << 27);
 }
 
-RadiosityTexel load_probe(uint packed_tile, out LumenCardPageData page)
+public RadiosityTexel load_probe(uint packed_tile, out LumenCardPageData page)
 {
 	uint page_index = packed_tile & 0x003fffffu;
 	page = pages[page_index];
@@ -73,13 +73,13 @@ RadiosityTexel load_probe(uint packed_tile, out LumenCardPageData page)
 	return load_radiosity_texel(page_index, page, coord * RADIOSITY_PROBE_SPACING + jitter);
 }
 
-uint2 trace_texel_coord(uint trace_index)
+public uint2 trace_texel_coord(uint trace_index)
 {
 	uint index = trace_index % TRACES_PER_PROBE;
 	return uint2(index % RADIOSITY_HEMISPHERE_RESOLUTION, index / RADIOSITY_HEMISPHERE_RESOLUTION);
 }
 
-float4 radiosity_ray(RadiosityTexel texel, uint2 trace_coord)
+public float4 radiosity_ray(RadiosityTexel texel, uint2 trace_coord)
 {
 	uint2 seed = rand3d_pcg16(uint3(texel.card_coord >> PROBE_SHIFT, 0)).xy;
 	float2 uv = (trace_coord + temporal_sample(texel.temporal, seed)) / RADIOSITY_HEMISPHERE_RESOLUTION;
@@ -98,12 +98,12 @@ float4 radiosity_ray(RadiosityTexel texel, uint2 trace_coord)
 	return float4(local.x * x + local.y * y + local.z * n, 1.0 / (2.0 * PI));
 }
 
-float4 two_band_sh_basis(float3 d)
+public float4 two_band_sh_basis(float3 d)
 {
 	return float4(0.282095, -0.488603 * d.y, 0.488603 * d.z, -0.488603 * d.x);
 }
 
-float plane_weight(RadiosityTexel receiver, float3 probe_position)
+public float plane_weight(RadiosityTexel receiver, float3 probe_position)
 {
 	float distance = abs(dot(receiver.position, receiver.normal) - dot(probe_position, receiver.normal));
 	float relative = max(distance / (length(probe_position - receiver.position) + 0.0001), 0.1);
@@ -112,7 +112,7 @@ float plane_weight(RadiosityTexel receiver, float3 probe_position)
 
 // Both filters resolve neighbors in the virtual card mip, including across physical page seams.
 // Each page's probes use the jitter from its own most recent indirect update.
-float neighbor_weight(LumenCardPageData origin, RadiosityTexel receiver, int2 probe_coord, float weight, out uint2 probe_pixel)
+public float neighbor_weight(LumenCardPageData origin, RadiosityTexel receiver, int2 probe_coord, float weight, out uint2 probe_pixel)
 {
 	probe_pixel = 0;
 	uint2 size_in_probes = origin.res_level_size_in_tiles * TILE_SIZE_IN_PROBES;

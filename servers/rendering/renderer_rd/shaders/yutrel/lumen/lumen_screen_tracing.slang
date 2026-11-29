@@ -1,19 +1,19 @@
-#include "lumen_screen_probe_common.slang"
+__exported import lumen_screen_probe_common;
 
-[[vk::binding(15)]] Texture2D<float> closest_hzb;
-[[vk::binding(19)]] SamplerState point_clamp;
+[[vk::binding(15)]] public Texture2D<float> closest_hzb;
+[[vk::binding(19)]] public SamplerState point_clamp;
 
-float interleaved_gradient_noise(float2 pixel, uint temporal_index)
+public float interleaved_gradient_noise(float2 pixel, uint temporal_index)
 {
 	pixel += temporal_index * (float2(47, 17) * 0.695);
 	return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 }
-float compute_hit_vignette_from_screen_pos(float2 ndc)
+public float compute_hit_vignette_from_screen_pos(float2 ndc)
 {
 	float2 v = saturate(abs(ndc) * 5.0 - 4.0);
 	return all(isfinite(ndc)) ? saturate(1.0 - dot(v, v)) : 0.0;
 }
-float2 line_box_intersect(float3 start, float3 end, float3 box_max)
+public float2 line_box_intersect(float3 start, float3 end, float3 box_max)
 {
 	float3 dir = end - start;
 	float3 inv = 1.0 / select(dir != 0, dir, float3(1));
@@ -22,35 +22,35 @@ float2 line_box_intersect(float3 start, float3 end, float3 box_max)
 	float3 far_t = select(dir != 0, max(a, b), float3(1));
 	return saturate(float2(max(near_t.x, max(near_t.y, near_t.z)), min(far_t.x, min(far_t.y, far_t.z))));
 }
-float3 apply_screen_space_ray_bias(float3 world, float3 normal, float2 uv, float z)
+public float3 apply_screen_space_ray_bias(float3 world, float3 normal, float2 uv, float z)
 {
 	float3 corner = world_from_uv(uv + 0.5 / sp.viewport_size, z);
 	return world + normal * (2.0 * abs(dot(corner - world, normal)));
 }
-float3 hzb_uvz(float4 clip)
+public float3 hzb_uvz(float4 clip)
 {
 	float3 ndc = clip.xyz / clip.w;
 	return float3((ndc.xy * 0.5 + 0.5) * sp.hzb_uv_factor, ndc.z);
 }
-uint2 pixel_from_uv(float2 uv)
+public uint2 pixel_from_uv(float2 uv)
 {
 	return uint2(clamp(uv * sp.viewport_size, 0.0, float2(sp.viewport_size - 1u)));
 }
-float full_res_z(float2 hzb_uv)
+public float full_res_z(float2 hzb_uv)
 {
 	return scene_depth.Load(int3(sp.viewport_origin + pixel_from_uv(hzb_uv * sp.hzb_inv_uv_factor), 0));
 }
-float linear_depth(float2 uv, float device_z)
+public float linear_depth(float2 uv, float device_z)
 {
 	float4 clip = float4(uv * 2.0 - 1.0, device_z, 1);
 	return dot(depth_plane_coeffs(frame), clip) / max(dot(frame.inv_view_projection[3], clip), 1e-20);
 }
-struct ScreenTraceHit
+public struct ScreenTraceHit
 {
-	bool hit, uncertain;
-	float3 uvz, last_visible_uvz;
+	public bool hit, uncertain;
+	public float3 uvz, last_visible_uvz;
 };
-ScreenTraceHit trace_hzb(float3 origin, float3 direction, float max_distance, uint certainty_steps)
+public ScreenTraceHit trace_hzb(float3 origin, float3 direction, float max_distance, uint certainty_steps)
 {
 	float3 start = hzb_uvz(mul_4x4(frame.view_projection, float4(origin, 1)));
 	float view_ray_z = -dot(direction, frame.camera_forward.xyz);

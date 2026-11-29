@@ -1,4 +1,4 @@
-#include "lumen_refl_common.slang"
+import lumen_refl_common;
 
 [[vk::binding(15)]] Texture2D<float> closest_hzb;
 [[vk::binding(19)]] SamplerState point_clamp;

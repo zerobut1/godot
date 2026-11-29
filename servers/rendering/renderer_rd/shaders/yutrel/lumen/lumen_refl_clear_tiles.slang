@@ -1,4 +1,4 @@
-#include "lumen_refl_common.slang"
+import lumen_refl_common;
 
 [[vk::binding(8)]] [[vk::image_format("r32f")]] RWTexture2D<float> out_ray_depth;
 [[vk::binding(9)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> out_specular_and_second_moment;

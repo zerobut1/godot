@@ -1,9 +1,10 @@
-#define SPG_ADAPTIVE_INTERPOLATION
-#include "lumen_spg_irradiance_common.slang"
+import lumen_spg_irradiance_common;
 import brdf;
 
 [[vk::binding(15)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(16)]] Texture2D<float> probe_moving;
+[[vk::binding(17)]] Texture2D<uint> adaptive_header;
+[[vk::binding(18)]] [[vk::image_format("r16ui")]] Texture2D<uint> adaptive_indices;
 [[vk::binding(19)]] Texture2D<float4> radiance_with_border;
 [[vk::binding(20)]] SamplerState linear_clamp;
 [[vk::binding(21)]] RWTexture2D<float4> out_diffuse;
@@ -105,7 +106,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		return;
 	}
 
-	ProbeSample probes = calculate_upsample_interpolation_weights(pixel, full_res_jitter(pixel, m), m);
+	ProbeSample probes = calculate_upsample_interpolation_weights(adaptive_header, adaptive_indices, pixel, full_res_jitter(pixel, m), m);
 	bool valid = normalize_probe_weights(probes);
 	float3 albedo = surface.base_color * (1.0 - surface.metallic);
 	float ao = 1.0;

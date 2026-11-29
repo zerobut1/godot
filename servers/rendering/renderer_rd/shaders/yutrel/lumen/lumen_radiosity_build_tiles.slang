@@ -1,4 +1,4 @@
-#include "lumen_radiosity_common.slang"
+import lumen_radiosity_common;
 
 [[vk::binding(8)]] RWStructuredBuffer<uint> card_tile_allocator;
 [[vk::binding(9)]] RWStructuredBuffer<uint> card_tile_data;

@@ -1,4 +1,4 @@
-#include "lumen_screen_probe_common.slang"
+import lumen_screen_probe_common;
 
 [[vk::binding(13)]] Texture2D<float> trace_moving;
 [[vk::binding(14)]] RWTexture2D<float> out_probe_moving;
