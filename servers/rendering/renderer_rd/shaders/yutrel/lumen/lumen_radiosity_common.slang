@@ -8,13 +8,6 @@ static const uint PROBE_SHIFT = 2;
 static const uint TILE_SIZE_IN_PROBES = CARD_TILE_SIZE / RADIOSITY_PROBE_SPACING;
 static const uint TRACES_PER_PROBE = RADIOSITY_HEMISPHERE_RESOLUTION * RADIOSITY_HEMISPHERE_RESOLUTION;
 
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-static const float3 lighting_quantization_error = float3(1.0 / 64, 1.0 / 64, 1.0 / 32);
-#else
-static const float3 lighting_quantization_error = float3(1.0 / 1024);
-#endif
-
 [[vk::binding(0)]] StructuredBuffer<LumenCardPageData> pages;
 [[vk::binding(1)]] StructuredBuffer<LumenCardData> cards;
 [[vk::binding(2)]] ConstantBuffer<LumenSceneUniforms> scene;

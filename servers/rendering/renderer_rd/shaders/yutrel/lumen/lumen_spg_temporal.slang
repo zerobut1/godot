@@ -7,9 +7,9 @@
 [[vk::binding(17)]] Texture2D<float4> history_diffuse;
 [[vk::binding(18)]] Texture2D<float4> history_rough_specular;
 [[vk::binding(19)]] Texture2D<float> history_fast_update_num_frames;
-[[vk::binding(20)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_diffuse;
-[[vk::binding(21)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_rough_specular;
-[[vk::binding(22)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_fast_update_num_frames;
+[[vk::binding(20)]] RWTexture2D<float4> out_diffuse;
+[[vk::binding(21)]] RWTexture2D<float4> out_rough_specular;
+[[vk::binding(22)]] RWTexture2D<float> out_fast_update_num_frames;
 [[vk::binding(23)]] Texture2D<uint> in_short_range_ao;
 [[vk::binding(24)]] Texture2D<uint> history_short_range_ao;
 [[vk::binding(25)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_short_range_ao;

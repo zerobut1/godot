@@ -3,7 +3,7 @@
 struct FilterParams { int3 direction; uint pass_index; };
 [[vk::push_constant]] ConstantBuffer<FilterParams> filter;
 [[vk::binding(4)]] Texture3D<float3> volume_trace_radiance;
-[[vk::binding(5)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture3D<float4> out_trace_radiance;
+[[vk::binding(5)]] RWTexture3D<float4> out_trace_radiance;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

@@ -1,7 +1,14 @@
 #include "lumen_radiosity_common.slang"
 
 [[vk::binding(8)]] Texture2D<float3> trace_radiance_atlas;
-[[vk::binding(9)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> filtered_trace_radiance_atlas;
+[[vk::binding(9)]] RWTexture2D<float4> filtered_trace_radiance_atlas;
+
+struct RadiosityQuantizationParams
+{
+	float3 quantization_error;
+	uint padding;
+};
+[[vk::push_constant]] ConstantBuffer<RadiosityQuantizationParams> params;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -32,7 +39,7 @@ void LumenRadiositySpatialFilterProbeRadiance(uint3 group : SV_GroupID, uint lan
 				total_weight += weight;
 			}
 		}
-		radiance = quantize_for_float_render_target(radiance / total_weight, uint3(pixel, center.temporal + 1), lighting_quantization_error);
+		radiance = quantize_for_float_render_target(radiance / total_weight, uint3(pixel, center.temporal + 1), params.quantization_error);
 	}
 	filtered_trace_radiance_atlas[pixel] = float4(radiance, 0);
 }

@@ -1,8 +1,5 @@
 #include "lumen_lighting_surface.slang"
 
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
 [[vk::binding(8)]] StructuredBuffer<uint> tile_count;
 [[vk::binding(9)]] StructuredBuffer<uint> card_tiles;
 [[vk::binding(10)]] StructuredBuffer<uint> offset_num_per_tile;
@@ -10,7 +7,7 @@
 [[vk::binding(12)]] StructuredBuffer<uint> shadow_masks;
 [[vk::binding(13)]] StructuredBuffer<LumenPageLightingState> page_state;
 [[vk::binding(14)]] RWStructuredBuffer<uint4> tile_history;
-[[vk::binding(15)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> direct_lighting;
+[[vk::binding(15)]] RWTexture2D<float4> direct_lighting;
 struct Params { float3 quantization_error; };
 [[vk::push_constant]] ConstantBuffer<Params> params;
 groupshared uint all_visible, all_shadowed;

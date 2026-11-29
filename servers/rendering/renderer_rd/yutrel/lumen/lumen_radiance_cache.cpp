@@ -145,17 +145,16 @@ bool LumenRadianceCache::prepare(const LumenSurfaceCache &p_cache) {
 		"lumen/lumen_rc_clear_free_list.slang", "lumen/lumen_rc_clear_indirection.slang", "lumen/lumen_rc_mark_probes.slang",
 		"lumen/lumen_rc_update_cache.slang", "lumen/lumen_rc_clear_update.slang", "lumen/lumen_rc_allocate_probes.slang",
 		"lumen/lumen_rc_select_bucket.slang", "lumen/lumen_rc_allocate_traces.slang", "lumen/lumen_rc_setup_args.slang",
-		"lumen/lumen_rc_generate_tiles.slang", "lumen/lumen_rc_trace_args.slang"
+		"lumen/lumen_rc_generate_tiles.slang", "lumen/lumen_rc_trace_args.slang", "lumen/lumen_rc_hwrt.slang",
+		"lumen/lumen_rc_filter.slang", "lumen/lumen_rc_fixup_borders.slang"
 	};
-	static_assert(sizeof(paths) / sizeof(paths[0]) == HWRT);
-	for (int i = 0; i < HWRT; ++i) {
+	static_assert(sizeof(paths) / sizeof(paths[0]) == VISUALIZE_BUILD);
+	for (int i = 0; i < VISUALIZE_BUILD; ++i) {
 		if (!shaders[i].prepare(paths[i])) {
 			return false;
 		}
 	}
-	return p_cache.prepare_lighting_shader(shaders[HWRT], "rc_hwrt") &&
-			p_cache.prepare_lighting_shader(shaders[FILTER], "rc_filter") &&
-			p_cache.prepare_lighting_shader(shaders[FIXUP_BORDERS], "rc_fixup_borders");
+	return true;
 }
 
 bool LumenRadianceCache::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x, uint32_t p_y, uint32_t p_z,

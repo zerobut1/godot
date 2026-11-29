@@ -1,7 +1,7 @@
 #include "lumen_screen_probe_common.slang"
 
 [[vk::binding(13)]] Texture2D<float> trace_moving;
-[[vk::binding(14)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_probe_moving;
+[[vk::binding(14)]] RWTexture2D<float> out_probe_moving;
 groupshared float moving_sum[64];
 
 [shader("compute")]

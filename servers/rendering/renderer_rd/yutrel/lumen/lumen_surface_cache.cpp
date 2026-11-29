@@ -303,25 +303,6 @@ bool LumenSurfaceCache::create_lighting() {
 	return true;
 }
 
-bool LumenSurfaceCache::prepare_lighting_shader(YutrelComputeShader &r_shader, const char *p_base, bool p_uses_frames) const {
-	String path = String("lumen/lumen_") + p_base;
-	if (!packed_lighting) {
-		path += "_fp16";
-	}
-	if (p_uses_frames && !r8_frames) {
-		path += "_r16f";
-	}
-	path += ".slang";
-	// load() also handles a format permutation change. Its old pipeline is
-	// destroyed by RD along with the old shader.
-	const RID previous = r_shader.shader.get_shader();
-	r_shader.shader.load(path);
-	if (previous != r_shader.shader.get_shader()) {
-		r_shader.pipeline = RID();
-	}
-	return r_shader.prepare(path.utf8().get_data());
-}
-
 bool LumenSurfaceCache::clear_indirect_history() const {
 	RD *rd = RD::get_singleton();
 	for (RID atlas : { indirect_lighting, radiosity_num_frames }) {
@@ -347,7 +328,7 @@ bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rec
 	}
 	ERR_FAIL_COND_V(!lighting_resample_buffer.upload(p_rects, "Lumen Lighting Resample Rects") ||
 			!resample_tile_buffer.upload(tiles, "Lumen Lighting Resample Tiles") ||
-			!prepare_lighting_shader(history_resample, "resample_lighting", true), false);
+			!history_resample.prepare("lumen/lumen_resample_lighting.slang"), false);
 	RD *rd = RD::get_singleton();
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(history_resample.shader.get_shader(), 0,
@@ -375,7 +356,7 @@ bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rec
 }
 
 bool LumenSurfaceCache::copy_lighting(const LocalVector<CardCopyRect> &p_rects, float p_boost) {
-	ERR_FAIL_COND_V(!prepare_lighting_shader(lighting_copy, "copy_lighting", true), false);
+	ERR_FAIL_COND_V(!lighting_copy.prepare("lumen/lumen_copy_lighting.slang"), false);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(lighting_copy.shader.get_shader(), 0,
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),

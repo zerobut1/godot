@@ -1,8 +1,5 @@
 import lumen_common;
 import lumen_lighting_common;
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
 [[vk::binding(0)]] StructuredBuffer<uint> tile_count;
 [[vk::binding(1)]] StructuredBuffer<uint> tiles;
 [[vk::binding(2)]] StructuredBuffer<LumenCardPageData> pages;
@@ -12,7 +9,7 @@ import lumen_lighting_common;
 [[vk::binding(6)]] Texture2D<float3> direct_lighting;
 [[vk::binding(7)]] Texture2D<float3> indirect_lighting;
 [[vk::binding(8)]] SamplerState bilinear_sampler;
-[[vk::binding(9)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> final_lighting;
+[[vk::binding(9)]] RWTexture2D<float4> final_lighting;
 struct Params { float3 quantization_error; uint frame_index; };
 [[vk::push_constant]] ConstantBuffer<Params> params;
 

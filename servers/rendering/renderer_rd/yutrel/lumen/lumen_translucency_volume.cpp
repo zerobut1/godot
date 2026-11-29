@@ -187,8 +187,8 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 			return false;
 		}
 	}
-	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang") || !p_cache.prepare_lighting_shader(pool->hwrt, "tv_hwrt") ||
-			!p_cache.prepare_lighting_shader(pool->filter, "tv_spatial_filter") || !p_cache.prepare_lighting_shader(pool->integrate, "tv_integrate")) {
+	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang") || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang") ||
+			!pool->filter.prepare("lumen/lumen_tv_spatial_filter.slang") || !pool->integrate.prepare("lumen/lumen_tv_integrate.slang")) {
 		return false;
 	}
 

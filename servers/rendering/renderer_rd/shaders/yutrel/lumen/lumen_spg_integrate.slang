@@ -6,9 +6,9 @@ import brdf;
 [[vk::binding(16)]] Texture2D<float> probe_moving;
 [[vk::binding(19)]] Texture2D<float4> radiance_with_border;
 [[vk::binding(20)]] SamplerState linear_clamp;
-[[vk::binding(21)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_diffuse;
-[[vk::binding(22)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_rough_specular;
-[[vk::binding(23)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_light_is_moving;
+[[vk::binding(21)]] RWTexture2D<float4> out_diffuse;
+[[vk::binding(22)]] RWTexture2D<float4> out_rough_specular;
+[[vk::binding(23)]] RWTexture2D<float> out_light_is_moving;
 [[vk::binding(24)]] Texture2D<uint> raw_short_range_ao;
 
 float2 full_res_jitter(uint2 pixel, ProbeMaterial m)

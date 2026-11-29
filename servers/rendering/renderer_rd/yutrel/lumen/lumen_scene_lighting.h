@@ -76,7 +76,7 @@ class LumenSceneLighting {
 	RID priority_uniform_buffer;
 
 	bool prepare_buffers(uint32_t p_tiles, uint32_t p_lights, uint32_t p_shadowed);
-	bool prepare_shaders(const LumenSurfaceCache &p_cache);
+	bool prepare_shaders();
 	bool gather_lights(const IndirectLightingInputs &p_inputs, LocalVector<uint32_t> &r_shadow_slots, uint32_t &r_shadowed);
 
 public:

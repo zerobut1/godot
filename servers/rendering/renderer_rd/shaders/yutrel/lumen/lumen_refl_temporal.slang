@@ -7,7 +7,7 @@
 [[vk::binding(12)]] Texture2D<float4> history_specular;
 [[vk::binding(13)]] Texture2D<float> history_frames;
 [[vk::binding(14)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> out_specular_and_second_moment;
-[[vk::binding(15)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_num_frames;
+[[vk::binding(15)]] RWTexture2D<float> out_num_frames;
 
 groupshared float4 shared_ycocg[12][12];
 struct HistorySample

@@ -5,7 +5,7 @@
 [[vk::binding(8)]] [[vk::image_format("r32f")]] RWTexture2D<float> out_ray_depth;
 [[vk::binding(9)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> out_ray_buffer;
 [[vk::binding(10)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> out_ray_trace_distance;
-[[vk::binding(11)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_trace_radiance;
+[[vk::binding(11)]] RWTexture2D<float4> out_trace_radiance;
 [[vk::binding(12)]] [[vk::image_format("r32f")]] RWTexture2D<float> out_trace_hit;
 
 [shader("compute")]

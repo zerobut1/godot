@@ -4,9 +4,6 @@
 import ibl_common;
 import lumen_lighting_common;
 import lumen_surface_cache;
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
 
 [[vk::binding(1)]] StructuredBuffer<uint> tile_allocator;
 [[vk::binding(2)]] StructuredBuffer<uint2> tile_data;
@@ -28,7 +25,7 @@ import lumen_surface_cache;
 [[vk::binding(18)]] TextureCube<float4> sky_cube;
 [[vk::binding(19)]] SamplerState point_sampler;
 [[vk::binding(20)]] SamplerState sky_sampler;
-[[vk::binding(21)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> radiance_probe_atlas;
+[[vk::binding(21)]] RWTexture2D<float4> radiance_probe_atlas;
 [[vk::binding(22)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> depth_probe_atlas;
 
 float3 trace_probe_ray(RayDesc ray, out ProbeDepth depth)

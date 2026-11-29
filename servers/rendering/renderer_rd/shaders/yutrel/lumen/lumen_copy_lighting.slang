@@ -1,9 +1,6 @@
 import lumen_common;
 import lumen_lighting_common;
 
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
 struct CaptureRect
 {
 	int2 src, dst, size;
@@ -14,16 +11,13 @@ struct CaptureRect
 [[vk::binding(2)]] Texture2D<float3> capture_emissive;
 [[vk::binding(3)]] Texture2D<float4> capture_direct;
 [[vk::binding(4)]] StructuredBuffer<uint4> capture_history;
-[[vk::binding(5)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> direct_atlas;
-[[vk::binding(6)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> final_atlas;
+[[vk::binding(5)]] RWTexture2D<float4> direct_atlas;
+[[vk::binding(6)]] RWTexture2D<float4> final_atlas;
 [[vk::binding(7)]] RWStructuredBuffer<uint4> tile_history;
 [[vk::binding(8)]] Texture2D<float3> capture_indirect;
 [[vk::binding(9)]] Texture2D<float> capture_radiosity_frames;
-[[vk::binding(10)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> indirect_atlas;
-#ifndef FRAMES_FORMAT
-#define FRAMES_FORMAT "r8"
-#endif
-[[vk::binding(11)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> radiosity_frames;
+[[vk::binding(10)]] RWTexture2D<float4> indirect_atlas;
+[[vk::binding(11)]] RWTexture2D<float> radiosity_frames;
 struct Params { uint atlas_width; float boost; };
 [[vk::push_constant]] ConstantBuffer<Params> params;
 

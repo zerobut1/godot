@@ -2,9 +2,9 @@
 
 [[vk::binding(13)]] Texture2D<float4> trace_radiance;
 [[vk::binding(14)]] Texture2D<uint> trace_hit;
-[[vk::binding(15)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_radiance;
-[[vk::binding(16)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_hit_distance;
-[[vk::binding(17)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_trace_moving;
+[[vk::binding(15)]] RWTexture2D<float4> out_radiance;
+[[vk::binding(16)]] RWTexture2D<float> out_hit_distance;
+[[vk::binding(17)]] RWTexture2D<float> out_trace_moving;
 
 groupshared uint shared_acc[16 * 16][6];
 

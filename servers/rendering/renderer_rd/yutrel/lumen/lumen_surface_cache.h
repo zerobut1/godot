@@ -96,7 +96,6 @@ private:
 
 public:
 	~LumenSurfaceCache();
-	bool prepare_lighting_shader(YutrelComputeShader &r_shader, const char *p_base, bool p_uses_frames = false) const;
 	uint64_t get_lighting_generation() const { return lighting_generation; }
 	bool clear_indirect_history() const;
 	RID get_radiosity_num_frames() const { return radiosity_num_frames; }

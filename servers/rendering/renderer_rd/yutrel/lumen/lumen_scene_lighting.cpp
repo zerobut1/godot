@@ -196,24 +196,25 @@ bool LumenSceneLighting::prepare_buffers(uint32_t p_tiles, uint32_t p_lights, ui
 			masks.ensure(light_tile_capacity * 64) && trace_count.ensure(4) && traces.ensure(trace_capacity * 4) && trace_args.ensure(12, true);
 }
 
-bool LumenSceneLighting::prepare_shaders(const LumenSurfaceCache &p_cache) {
+bool LumenSceneLighting::prepare_shaders() {
 	RD *rd = RD::get_singleton();
 	const bool wave_max = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) &&
 			(rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & RD::SUBGROUP_ARITHMETIC_BIT);
-	const char *paths[BATCH_DIRECT] = {
+	const char *paths[PASS_COUNT] = {
 		"lumen/lumen_clear_update_context.slang", "lumen/lumen_update_histogram.slang", "lumen/lumen_select_update_bucket.slang",
 		"lumen/lumen_build_update_list.slang", "lumen/lumen_page_args.slang", "lumen/lumen_splice_tiles.slang",
 		"lumen/lumen_tile_args.slang", "lumen/lumen_tile_depth_ranges.slang",
 		wave_max ? "lumen/lumen_build_light_tiles.slang" : "lumen/lumen_build_light_tiles_shared.slang",
 		"lumen/lumen_light_tile_offsets.slang", "lumen/lumen_light_tile_args.slang", "lumen/lumen_compact_light_tiles.slang",
-		"lumen/lumen_shadow_mask.slang", "lumen/lumen_shadow_trace_args.slang", "lumen/lumen_shadow_hwrt.slang"
+		"lumen/lumen_shadow_mask.slang", "lumen/lumen_shadow_trace_args.slang", "lumen/lumen_shadow_hwrt.slang",
+		"lumen/lumen_batch_direct.slang", "lumen/lumen_combine_lighting.slang"
 	};
-	for (int i = 0; i < BATCH_DIRECT; ++i) {
+	for (int i = 0; i < PASS_COUNT; ++i) {
 		if (!shaders[i].prepare(paths[i])) {
 			return false;
 		}
 	}
-	return p_cache.prepare_lighting_shader(shaders[BATCH_DIRECT], "batch_direct") && p_cache.prepare_lighting_shader(shaders[COMBINE], "combine_lighting");
+	return true;
 }
 
 bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, LocalVector<uint32_t> &r_shadow_slots, uint32_t &r_shadowed) {
@@ -277,7 +278,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	if (!direct.prepare(atlas_size, uint32_t(Math::round(LumenConstants::DIRECT_LIGHTING_UPDATE_FACTOR / speed)), pages) ||
 			!indirect.prepare(atlas_size, uint32_t(Math::round(LumenConstants::RADIOSITY_UPDATE_FACTOR / speed)), pages) ||
 			!gather_lights(p_inputs, shadow_slots, shadowed) || !prepare_buffers(MIN(direct.max_update_tiles, p_scene.get_mapped_tile_count()), num_lights, shadowed) ||
-			!prepare_shaders(p_cache)) {
+			!prepare_shaders()) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();

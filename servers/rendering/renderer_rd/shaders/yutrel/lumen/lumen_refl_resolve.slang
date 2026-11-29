@@ -4,7 +4,7 @@
 [[vk::binding(9)]] Texture2D<float4> ray_buffer;
 [[vk::binding(10)]] Texture2D<float> trace_hit;
 [[vk::binding(11)]] Texture2D<float4> trace_radiance;
-[[vk::binding(12)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_resolved_radiance;
+[[vk::binding(12)]] RWTexture2D<float4> out_resolved_radiance;
 [[vk::binding(13)]] [[vk::image_format("r16f")]] RWTexture2D<float> out_resolved_hit_distance;
 
 float sample_weight(float3 v, float3 n, float3 direction, float inv_pdf, float a2)

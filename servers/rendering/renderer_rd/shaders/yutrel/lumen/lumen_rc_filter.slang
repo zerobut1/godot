@@ -1,14 +1,11 @@
 #include "lumen_rc_update_common.slang"
 import lumen_lighting_common;
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
 [[vk::binding(1)]] Texture3D<uint> indirection;
 [[vk::binding(2)]] StructuredBuffer<float4> trace_data;
 [[vk::binding(3)]] StructuredBuffer<float4> world_offset;
 [[vk::binding(4)]] Texture2D<float3> radiance_probe_atlas;
 [[vk::binding(5)]] [[vk::image_format("r16ui")]] Texture2D<uint> depth_probe_atlas;
-[[vk::binding(6)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> temp_radiance_atlas;
+[[vk::binding(6)]] RWTexture2D<float4> temp_radiance_atlas;
 
 bool can_see_ray_origin(uint2 base, float3 delta)
 {

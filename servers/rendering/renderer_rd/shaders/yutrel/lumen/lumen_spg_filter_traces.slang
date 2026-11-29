@@ -3,7 +3,7 @@
 [[vk::binding(13)]] Texture2D<float4> in_radiance;
 [[vk::binding(14)]] Texture2D<float> hit_distance;
 [[vk::binding(15)]] Texture2D<float> probe_moving;
-[[vk::binding(16)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_radiance;
+[[vk::binding(16)]] RWTexture2D<float4> out_radiance;
 struct FilterParams { uint pass_index; };
 [[vk::push_constant]] ConstantBuffer<FilterParams> params;
 

@@ -168,18 +168,18 @@ struct LumenReflections::Pool {
 		return !allocation_failed;
 	}
 
-	bool prepare(const LumenSurfaceCache &p_cache, bool p_hit_lighting) {
+	bool prepare(bool p_hit_lighting) {
 		return shaders[CLASSIFY].prepare("lumen/lumen_refl_classify_tiles.slang") &&
 				shaders[SETUP_ARGS].prepare("lumen/lumen_refl_hwrt_args.slang") &&
 				shaders[COMPACT].prepare("lumen/lumen_refl_compact.slang") &&
-				p_cache.prepare_lighting_shader(shaders[CLEAR_TILES], "refl_clear_tiles", true) &&
-				p_cache.prepare_lighting_shader(shaders[GENERATE_RAYS], "refl_generate_rays") &&
-				p_cache.prepare_lighting_shader(shaders[TRACE_SCREEN], "refl_trace_screen") &&
-				p_cache.prepare_lighting_shader(shaders[HWRT], "refl_hwrt") &&
-				(!p_hit_lighting || p_cache.prepare_lighting_shader(shaders[HWRT_HIT_LIGHTING], "refl_hwrt_hit_lighting")) &&
-				p_cache.prepare_lighting_shader(shaders[RESOLVE], "refl_resolve") &&
-				shaders[TEMPORAL].prepare(r8_frames ? "lumen/lumen_refl_temporal.slang" : "lumen/lumen_refl_temporal_r16f.slang") &&
-				p_cache.prepare_lighting_shader(shaders[SPATIAL], "refl_spatial");
+				shaders[CLEAR_TILES].prepare("lumen/lumen_refl_clear_tiles.slang") &&
+				shaders[GENERATE_RAYS].prepare("lumen/lumen_refl_generate_rays.slang") &&
+				shaders[TRACE_SCREEN].prepare("lumen/lumen_refl_trace_screen.slang") &&
+				shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang") &&
+				(!p_hit_lighting || shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang")) &&
+				shaders[RESOLVE].prepare("lumen/lumen_refl_resolve.slang") &&
+				shaders[TEMPORAL].prepare("lumen/lumen_refl_temporal.slang") &&
+				shaders[SPATIAL].prepare("lumen/lumen_refl_spatial.slang");
 	}
 
 	bool dispatch(ReflectionPass p_pass, const LocalVector<RD::Uniform> &p_uniforms, DispatchSlot p_slot,
@@ -242,7 +242,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	const auto &settings = p_inputs.environment.lumen;
 	// Hit lighting also samples GBuffer C and the DFG LUT alongside the bindless material table.
 	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && YutrelRayTracingScene::is_supported(10);
-	if (!pool->prepare(p_cache, hit_lighting)) {
+	if (!pool->prepare(hit_lighting)) {
 		return false;
 	}
 

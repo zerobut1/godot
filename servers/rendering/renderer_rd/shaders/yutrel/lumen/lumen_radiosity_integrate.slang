@@ -3,11 +3,15 @@
 [[vk::binding(8)]] Texture2D<float4> probe_sh_red_atlas;
 [[vk::binding(9)]] Texture2D<float4> probe_sh_green_atlas;
 [[vk::binding(10)]] Texture2D<float4> probe_sh_blue_atlas;
-[[vk::binding(11)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> indirect_lighting;
-#ifndef FRAMES_FORMAT
-#define FRAMES_FORMAT "r8"
-#endif
-[[vk::binding(12)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> radiosity_num_frames;
+[[vk::binding(11)]] RWTexture2D<float4> indirect_lighting;
+[[vk::binding(12)]] RWTexture2D<float> radiosity_num_frames;
+
+struct RadiosityQuantizationParams
+{
+	float3 quantization_error;
+	uint padding;
+};
+[[vk::push_constant]] ConstantBuffer<RadiosityQuantizationParams> params;
 
 groupshared float num_frames_accumulated;
 [shader("compute")]
@@ -60,7 +64,7 @@ void LumenRadiosityIntegrateCS(uint3 group : SV_GroupID, uint2 lane : SV_GroupTh
 		}
 		float alpha = 1.0 / (1.0 + num_frames_accumulated);
 		irradiance = lerp(indirect_lighting[texel.pixel].rgb, irradiance, alpha);
-		irradiance = quantize_for_float_render_target(irradiance, uint3(texel.pixel, texel.temporal + 2), lighting_quantization_error);
+		irradiance = quantize_for_float_render_target(irradiance, uint3(texel.pixel, texel.temporal + 2), params.quantization_error);
 	}
 	indirect_lighting[texel.pixel] = float4(irradiance, 0);
 }

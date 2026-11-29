@@ -56,6 +56,12 @@ struct TraceParams {
 };
 static_assert(sizeof(TraceParams) == 16);
 
+struct RadiosityQuantizationParams {
+	float quantization_error[3];
+	uint32_t padding;
+};
+static_assert(sizeof(RadiosityQuantizationParams) == 16);
+
 RD::Uniform buffer(uint32_t p_binding, RID p_buffer) {
 	return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer);
 }
@@ -130,16 +136,16 @@ bool LumenRadiosity::prepare(const LumenSurfaceCache &p_cache, uint32_t p_atlas_
 	return true;
 }
 
-bool LumenRadiosity::prepare_dispatch(const LumenSurfaceCache &p_cache, uint32_t p_max_tiles) {
+bool LumenRadiosity::prepare_dispatch(uint32_t p_max_tiles) {
 	const uint32_t max_probes = p_max_tiles * PROBES_PER_TILE_SIDE * PROBES_PER_TILE_SIDE;
 	return card_count.ensure(4) && card_tiles.ensure(p_max_tiles * 4) && card_args.ensure(2 * ARG_STRIDE, true) &&
 			probe_count.ensure(4) && probe_tiles.ensure(max_probes * 4) && probe_args.ensure(3 * ARG_STRIDE, true) &&
 			shaders[BUILD_TILES].prepare("lumen/lumen_radiosity_build_tiles.slang") &&
 			shaders[INDIRECT_ARGS].prepare("lumen/lumen_radiosity_indirect_args.slang") &&
-			p_cache.prepare_lighting_shader(shaders[HWRT], "radiosity_hwrt") &&
-			p_cache.prepare_lighting_shader(shaders[SPATIAL_FILTER], "radiosity_spatial_filter") &&
+			shaders[HWRT].prepare("lumen/lumen_radiosity_hwrt.slang") &&
+			shaders[SPATIAL_FILTER].prepare("lumen/lumen_radiosity_spatial_filter.slang") &&
 			shaders[CONVERT_SH].prepare("lumen/lumen_radiosity_convert_sh.slang") &&
-			p_cache.prepare_lighting_shader(shaders[INTEGRATE], "radiosity_integrate", true);
+			shaders[INTEGRATE].prepare("lumen/lumen_radiosity_integrate.slang");
 }
 
 bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache, LumenSceneLighting &p_lighting) {
@@ -149,7 +155,7 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 		return true;
 	}
 	history_valid = false;
-	if (!prepare_dispatch(p_cache, max_tiles)) {
+	if (!prepare_dispatch(max_tiles)) {
 		return false;
 	}
 
@@ -195,6 +201,11 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(rd->buffer_clear(card_count.rid, 0, 4) != OK || rd->buffer_clear(probe_count.rid, 0, 4) != OK, false);
 	const TraceParams trace_params = { p_inputs.sky_params, p_inputs.environment.lumen.max_trace_distance };
+	const bool packed = p_cache.uses_packed_lighting();
+	const RadiosityQuantizationParams quant_params = {
+		{ packed ? 1.0f / 64 : 1.0f / 1024, packed ? 1.0f / 64 : 1.0f / 1024, packed ? 1.0f / 32 : 1.0f / 1024 },
+		0
+	};
 	auto dispatch = [&](Pass p_pass, RID p_args = RID(), uint32_t p_index = 0) {
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
@@ -202,6 +213,8 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 		if (p_pass == HWRT) {
 			rd->compute_list_bind_uniform_set(list, rt_set, 1);
 			rd->compute_list_set_push_constant(list, &trace_params, sizeof(trace_params));
+		} else if (p_pass == SPATIAL_FILTER || p_pass == INTEGRATE) {
+			rd->compute_list_set_push_constant(list, &quant_params, sizeof(quant_params));
 		}
 		if (p_args.is_valid()) {
 			rd->compute_list_dispatch_indirect(list, p_args, p_index * ARG_STRIDE);

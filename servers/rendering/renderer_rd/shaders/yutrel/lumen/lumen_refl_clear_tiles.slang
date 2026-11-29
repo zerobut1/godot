@@ -2,9 +2,9 @@
 
 [[vk::binding(8)]] [[vk::image_format("r32f")]] RWTexture2D<float> out_ray_depth;
 [[vk::binding(9)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> out_specular_and_second_moment;
-[[vk::binding(10)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> out_num_frames;
-[[vk::binding(11)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_final_specular;
-[[vk::binding(12)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_resolved_radiance;
+[[vk::binding(10)]] RWTexture2D<float> out_num_frames;
+[[vk::binding(11)]] RWTexture2D<float4> out_final_specular;
+[[vk::binding(12)]] RWTexture2D<float4> out_resolved_radiance;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

@@ -2,7 +2,7 @@
 
 [[vk::binding(8)]] Texture2D<float4> specular_and_second_moment;
 [[vk::binding(9)]] Texture2D<float> num_frames;
-[[vk::binding(10)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_final_specular;
+[[vk::binding(10)]] RWTexture2D<float4> out_final_specular;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

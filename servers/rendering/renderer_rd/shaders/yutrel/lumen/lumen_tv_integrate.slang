@@ -5,7 +5,7 @@ import brdf;
 [[vk::binding(5)]] Texture3D<float3> history_sh0;
 [[vk::binding(6)]] Texture3D<float3> history_sh1;
 [[vk::binding(7)]] SamplerState linear_clamp;
-[[vk::binding(8)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture3D<float4> out_sh0;
+[[vk::binding(8)]] RWTexture3D<float4> out_sh0;
 [[vk::binding(9)]] [[vk::image_format("rgba16f")]] RWTexture3D<float4> out_sh1;
 
 [shader("compute")]

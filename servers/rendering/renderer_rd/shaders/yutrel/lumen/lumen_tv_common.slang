@@ -2,9 +2,6 @@ import common;
 import lumen_common;
 import lumen_tv_sh;
 
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
 
 struct LumenTranslucencyVolumeUniforms
 {

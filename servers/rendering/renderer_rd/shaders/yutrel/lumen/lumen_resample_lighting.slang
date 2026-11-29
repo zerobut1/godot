@@ -16,20 +16,14 @@ struct ResampleRect
 [[vk::binding(4)]] Texture2D<float3> direct_atlas;
 [[vk::binding(5)]] StructuredBuffer<uint4> tile_history;
 [[vk::binding(6)]] SamplerState bilinear_sampler;
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
-[[vk::binding(7)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> capture_direct;
+[[vk::binding(7)]] RWTexture2D<float4> capture_direct;
 [[vk::binding(8)]] RWStructuredBuffer<uint4> capture_history;
 [[vk::binding(9)]] StructuredBuffer<uint> resample_tiles;
 
 [[vk::binding(10)]] Texture2D<float3> indirect_atlas;
 [[vk::binding(11)]] Texture2D<float> radiosity_frames;
-[[vk::binding(12)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> capture_indirect;
-#ifndef FRAMES_FORMAT
-#define FRAMES_FORMAT "r8"
-#endif
-[[vk::binding(13)]] [[vk::image_format(FRAMES_FORMAT)]] RWTexture2D<float> capture_radiosity_frames;
+[[vk::binding(12)]] RWTexture2D<float4> capture_indirect;
+[[vk::binding(13)]] RWTexture2D<float> capture_radiosity_frames;
 
 groupshared float frames[64];
 groupshared uint4 visibility[64];

@@ -43,10 +43,7 @@ float3 skylight_leaking(float3 direction, float distance)
 }
 
 #ifdef SPG_WRITE_TRACE
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
-[[vk::binding(13)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_radiance;
+[[vk::binding(13)]] RWTexture2D<float4> out_radiance;
 [[vk::binding(14)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_hit;
 #endif
 

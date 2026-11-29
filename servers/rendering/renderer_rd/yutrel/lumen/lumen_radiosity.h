@@ -45,7 +45,7 @@ class LumenRadiosity {
 	bool history_valid = false;
 
 	void free_atlases();
-	bool prepare_dispatch(const LumenSurfaceCache &p_cache, uint32_t p_max_tiles);
+	bool prepare_dispatch(uint32_t p_max_tiles);
 
 public:
 	bool prepare(const LumenSurfaceCache &p_cache, uint32_t p_atlas_size);

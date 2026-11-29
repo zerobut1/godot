@@ -14,7 +14,7 @@ import ibl_common;
 [[vk::binding(16)]] SamplerState point_sampler;
 [[vk::binding(17)]] TextureCube<float4> sky_cube;
 [[vk::binding(18)]] SamplerState sky_sampler;
-[[vk::binding(19)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> trace_radiance_atlas;
+[[vk::binding(19)]] RWTexture2D<float4> trace_radiance_atlas;
 
 struct TraceParams { YutrelSkyParams sky; float max_trace_distance; };
 [[vk::push_constant]] ConstantBuffer<TraceParams> params;

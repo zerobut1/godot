@@ -1,7 +1,7 @@
 #include "lumen_screen_probe_common.slang"
 
 [[vk::binding(13)]] Texture2D<float4> probe_radiance;
-[[vk::binding(14)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture2D<float4> out_sh_ambient;
+[[vk::binding(14)]] RWTexture2D<float4> out_sh_ambient;
 [[vk::binding(15)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> out_sh_directional;
 groupshared SH3 coefficients[3][64];
 

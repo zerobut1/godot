@@ -1,12 +1,6 @@
 import common;
 import lumen_common;
 
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
-#ifndef FRAMES_FORMAT
-#define FRAMES_FORMAT "r8"
-#endif
 struct LumenReflectionUniforms
 {
 	uint2 viewport_origin, viewport_size;

@@ -295,10 +295,10 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 			return false;
 		}
 	}
-	return p_cache.prepare_lighting_shader(shaders[CLEAR_TRACES], "spg_clear_traces") &&
-			p_cache.prepare_lighting_shader(shaders[TRACE_SCREEN], "spg_trace_screen") &&
-			p_cache.prepare_lighting_shader(shaders[HWRT], "spg_hwrt") &&
-			p_cache.prepare_lighting_shader(shaders[APPLY_SKY], "spg_apply_rc_sky");
+	return shaders[CLEAR_TRACES].prepare("lumen/lumen_spg_clear_traces.slang") &&
+			shaders[TRACE_SCREEN].prepare("lumen/lumen_spg_trace_screen.slang") &&
+			shaders[HWRT].prepare("lumen/lumen_spg_hwrt.slang") &&
+			shaders[APPLY_SKY].prepare("lumen/lumen_spg_apply_rc_sky.slang");
 }
 
 bool LumenScreenProbeGather::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups,
@@ -502,12 +502,11 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache) {
 	ERR_FAIL_COND_V(!ready || filter_ready, false);
 	const YutrelScopedLabel label("Lumen Screen Probe Filtering");
-	const char *moving_path = pool->r8_frames ? "lumen/lumen_spg_calculate_moving.slang" : "lumen/lumen_spg_calculate_moving_r16f.slang";
-	if (!p_cache.prepare_lighting_shader(shaders[COMPOSITE_TRACES], "spg_composite_traces", true) ||
-			!prepare_variant(shaders[CALCULATE_MOVING], moving_path) ||
-			!p_cache.prepare_lighting_shader(shaders[FILTER_TRACES], "spg_filter_traces") ||
-			!p_cache.prepare_lighting_shader(shaders[CONVERT_IRRADIANCE], "spg_convert_irradiance") ||
-			!p_cache.prepare_lighting_shader(shaders[FIXUP_BORDERS], "spg_fixup_borders")) {
+	if (!shaders[COMPOSITE_TRACES].prepare("lumen/lumen_spg_composite_traces.slang") ||
+			!shaders[CALCULATE_MOVING].prepare("lumen/lumen_spg_calculate_moving.slang") ||
+			!shaders[FILTER_TRACES].prepare("lumen/lumen_spg_filter_traces.slang") ||
+			!shaders[CONVERT_IRRADIANCE].prepare("lumen/lumen_spg_convert_irradiance.slang") ||
+			!shaders[FIXUP_BORDERS].prepare("lumen/lumen_spg_fixup_borders.slang")) {
 		return false;
 	}
 	const Outputs &o = outputs;
@@ -546,8 +545,8 @@ bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, cons
 bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao, bool p_apply_during_integration) {
 	ERR_FAIL_COND_V(!filter_ready || has_indirect_lighting(), false);
 	const YutrelScopedLabel label("Lumen Screen Probe Integration and Temporal Reprojection");
-	if (!p_cache.prepare_lighting_shader(shaders[INTEGRATE], "spg_integrate", true) ||
-			!p_cache.prepare_lighting_shader(shaders[TEMPORAL], "spg_temporal", true)) {
+	if (!shaders[INTEGRATE].prepare("lumen/lumen_spg_integrate.slang") ||
+			!shaders[TEMPORAL].prepare("lumen/lumen_spg_temporal.slang")) {
 		return false;
 	}
 	const Outputs &o = outputs;

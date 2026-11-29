@@ -4,12 +4,6 @@ import common;
 import gbuffer;
 import lumen_common;
 
-#ifndef LIGHTING_FORMAT
-#define LIGHTING_FORMAT "r11g11b10f"
-#endif
-#ifndef FRAMES_FORMAT
-#define FRAMES_FORMAT "r8"
-#endif
 
 struct LumenScreenProbeUniforms
 {

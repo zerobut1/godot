@@ -7,7 +7,7 @@ import ibl_common;
 import lumen_surface_cache;
 
 [[vk::binding(4)]] Texture2D<float> scene_depth;
-[[vk::binding(5)]] [[vk::image_format(LIGHTING_FORMAT)]] RWTexture3D<float4> out_trace_radiance;
+[[vk::binding(5)]] RWTexture3D<float4> out_trace_radiance;
 [[vk::binding(26)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(27)]] SamplerState sky_sampler;
 [[vk::binding(31)]] Texture3D<uint> rc_indirection;
