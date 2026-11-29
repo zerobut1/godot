@@ -471,6 +471,41 @@ bool LumenSurfaceCache::update_and_capture(const IndirectLightingInputs &p_input
 	return true;
 }
 
+RID LumenSurfaceCache::get_lookup_uniform_set(RID p_shader, const LumenScene &p_scene, RID p_lighting_atlas, uint32_t p_set) const {
+	ERR_FAIL_COND_V(p_shader.is_null() || p_lighting_atlas.is_null(), RID());
+	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	return UniformSetCacheRD::get_singleton()->get_cache(p_shader, p_set,
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_scene.get_uniform_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_scene.get_mesh_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_page_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_scene.get_table_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_scene.get_instance_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, physical.layers[DEPTH]),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_lighting_atlas));
+}
+
+RID LumenSurfaceCache::get_read_uniform_set(RID p_shader, const LumenScene &p_scene, uint32_t p_set) const {
+	ERR_FAIL_COND_V(p_shader.is_null() || final_lighting.is_null(), RID());
+	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	return UniformSetCacheRD::get_singleton()->get_cache(p_shader, p_set,
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_scene.get_uniform_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_scene.get_mesh_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_page_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_scene.get_table_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_scene.get_instance_buffer()),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, physical.layers[DEPTH]),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, final_lighting),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, physical.layers[ALBEDO]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, physical.layers[NORMAL]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, physical.layers[EMISSIVE]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, direct_lighting),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, indirect_lighting));
+}
+
 LumenSurfaceCache::~LumenSurfaceCache() {
 	free_lighting();
 	if (temp_compressed.is_valid()) {

@@ -4,6 +4,7 @@ import lumen_spg_trace_common;
 [[vk::binding(14)]] Texture2D<uint> history_depth;
 [[vk::binding(15)]] Texture2D<float4> history_position;
 [[vk::binding(16)]] Texture2D<float3> history_radiance;
+[[vk::binding(0, 3)]] ParameterBlock<LumenRadianceCacheRead> rc_read;
 
 interface ISPGReductionScratch
 {
@@ -84,12 +85,12 @@ void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, ui
 		if (transparency > 0)
 		{
 			float3 world = probe_position.Load(int3(atlas, 0)).xyz;
-			RadianceCacheCoverage coverage = probe_cache_coverage(world);
+			RadianceCacheCoverage coverage = sp.rc_enabled != 0 ? rc_read.coverage(world, 0) : (RadianceCacheCoverage)0;
 			if (coverage.valid)
 			{
 				uint2 tile = screen_tile(probe_pixel(probe_index(atlas)));
 				float3 direction = equi_area_spherical_mapping((lane.xy + get_probe_texel_center(tile)) / res);
-				lighting += interpolate_cache(coverage, world, direction).radiance * transparency;
+				lighting += rc_read.sample_interpolated(coverage, world, direction).radiance * transparency;
 			}
 			else
 				lighting = 1;

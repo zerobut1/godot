@@ -244,6 +244,34 @@ public RadianceCacheSample sample_radiance_cache_interpolated(LumenRadianceCache
 	return lerp_probe_samples(along_x[0], along_x[1], alpha.x);
 }
 
+public struct LumenRadianceCacheRead
+{
+	public ConstantBuffer<LumenRadianceCacheUniforms> rc;
+	public Texture3D<uint> indirection;
+	public StructuredBuffer<float4> offsets;
+	public Texture2D<float3> radiance;
+	public Texture2D<uint> depth;
+	public SamplerState linear_clamp;
+
+	public RadianceCacheCoverage coverage(float3 world_pos, float dither)
+	{
+		return get_radiance_cache_coverage(rc, world_pos, dither);
+	}
+
+	public RadianceCacheSample sample_probe(uint probe_index, float3 world_dir)
+	{
+		RadianceCacheTextures textures = { radiance, depth, linear_clamp };
+		return sample_radiance_cache_probe(probe_index, world_dir, textures);
+	}
+
+	public RadianceCacheSample sample_interpolated(RadianceCacheCoverage cov, float3 world_pos, float3 world_dir)
+	{
+		RadianceCacheTextures textures = { radiance, depth, linear_clamp };
+		RadianceCacheInterpolation cache = { indirection, offsets, textures };
+		return sample_radiance_cache_interpolated(rc, cov, world_pos, world_dir, cache);
+	}
+};
+
 // Forward translucency needs radiance and parallax only. Fine probes come from
 // opaque depth, while the volume marks the biased clipmap throughout visible space.
 public float3 sample_radiance_cache_for_translucency(LumenRadianceCacheUniforms rc, float3 world, float3 dir, float dither, uint clipmap_bias,

@@ -138,7 +138,8 @@ private:
 
 	bool prepare(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache);
 	bool dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups = Size2i(1, 1),
-			RID p_args = RID(), uint32_t p_index = 0, RID p_rt_set = RID(), const void *p_push = nullptr, uint32_t p_push_size = 0);
+			RID p_args = RID(), uint32_t p_index = 0, RID p_rt_set = RID(), const void *p_push = nullptr, uint32_t p_push_size = 0,
+			RID p_cache_set = RID(), RID p_rc_set = RID());
 	bool compact(bool p_for_sky);
 };
 } // namespace RendererSceneRenderImplementation

@@ -3,18 +3,10 @@ import common;
 import rt_scene;
 import ibl_common;
 
-[[vk::binding(8)]] StructuredBuffer<LumenMeshCardsData> meshes;
-[[vk::binding(9)]] StructuredBuffer<uint2> page_table;
-[[vk::binding(10)]] StructuredBuffer<uint> instance_mapping;
-[[vk::binding(11)]] Texture2D<float4> albedo_atlas;
-[[vk::binding(12)]] Texture2D<float3> emissive_atlas;
-[[vk::binding(13)]] Texture2D<float3> direct_atlas;
-[[vk::binding(14)]] Texture2D<float3> final_atlas;
-[[vk::binding(15)]] Texture2D<float3> indirect_atlas;
-[[vk::binding(16)]] SamplerState point_sampler;
 [[vk::binding(17)]] TextureCube<float4> sky_cube;
 [[vk::binding(18)]] SamplerState sky_sampler;
 [[vk::binding(19)]] RWTexture2D<float4> trace_radiance_atlas;
+[[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 
 struct TraceParams { YutrelSkyParams sky; float max_trace_distance; };
 [[vk::push_constant]] ConstantBuffer<TraceParams> params;
@@ -59,10 +51,8 @@ float3 trace_radiosity(RadiosityTexel texel, float3 direction)
 	if (!sample_hit)
 		return 0;
 
-	LumenSurfaceCacheResources cache = { scene, meshes, cards, pages, page_table, instance_mapping,
-		albedo_atlas, normals, emissive_atlas, depths, direct_atlas, final_atlas, indirect_atlas, point_sampler };
 	float3 position = ray.Origin + query.CommittedRayT() * direction;
-	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(cache, query.CommittedInstanceID(), position, hit_normal, 0.10, false);
+	LumenSurfaceCacheHit hit = surface_cache.sample_lighting(query.CommittedInstanceID(), position, hit_normal);
 	return hit.valid ? hit.final_lighting : float3(0);
 }
 

@@ -3,6 +3,7 @@ import lumen_lighting_common;
 
 [[vk::binding(13)]] RWTexture2D<float4> out_radiance;
 [[vk::binding(14)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_hit;
+[[vk::binding(0, 3)]] ParameterBlock<LumenRadianceCacheRead> rc_read;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -12,13 +13,13 @@ void ScreenProbeApplyRadianceCacheAndSkyCS(uint3 group : SV_GroupID, uint lane :
 	if (index >= compact_count[0])
 		return;
 	ProbeRay ray = get_compacted_ray(index);
-	RadianceCacheCoverage coverage = probe_cache_coverage(ray.world);
+	RadianceCacheCoverage coverage = sp.rc_enabled != 0 ? rc_read.coverage(ray.world, 0) : (RadianceCacheCoverage)0;
 	float distance = sp.max_trace_distance;
 	float3 lighting;
 	bool rc_miss = false;
 	if (coverage.valid)
 	{
-		RadianceCacheSample sample = interpolate_cache(coverage, ray.world, ray.direction);
+		RadianceCacheSample sample = rc_read.sample_interpolated(coverage, ray.world, ray.direction);
 		distance = sample.trace_hit_distance;
 		// UE's MaxHalfFloat distance threshold (65504 cm = 655.04 m), with tolerance for trilinear rounding.
 		rc_miss = distance >= 655.0;

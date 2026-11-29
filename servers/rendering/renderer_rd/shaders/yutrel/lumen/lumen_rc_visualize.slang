@@ -1,14 +1,9 @@
 import lumen_radiance_cache_common;
 import common;
-[[vk::binding(0)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
-[[vk::binding(1)]] ConstantBuffer<FrameData> frame;
-[[vk::binding(2)]] Texture3D<uint> indirection;
-[[vk::binding(3)]] StructuredBuffer<uint4> visualize_probes;
-[[vk::binding(4)]] StructuredBuffer<float4> world_offset;
-[[vk::binding(5)]] Texture2D<float3> final_radiance_atlas;
-[[vk::binding(6)]] [[vk::image_format("r16ui")]] Texture2D<uint> depth_probe_atlas;
-[[vk::binding(7)]] SamplerState linear_clamp;
-[[vk::binding(8)]] Texture2D<float> scene_depth;
+[[vk::binding(0)]] ConstantBuffer<FrameData> frame;
+[[vk::binding(1)]] StructuredBuffer<uint4> visualize_probes;
+[[vk::binding(2)]] Texture2D<float> scene_depth;
+[[vk::binding(0, 3)]] ParameterBlock<LumenRadianceCacheRead> rc_read;
 
 struct ViewParams { int2 render_origin, render_size, output_origin, output_size; uint output_linear; };
 [[vk::push_constant]] ConstantBuffer<ViewParams> params;
@@ -29,16 +24,16 @@ Vertex vertex_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIns
 	float3 local = 2.0 * float3(corner & 1, (corner >> 1) & 1, corner >> 2) - 1.0;
 	uint4 probe = visualize_probes[min(instance, MAX_NUM_PROBES - 1)];
 	Vertex output = {};
-	output.probe_index = decode_probe_indirection(indirection.Load(int4(indirection_coord(int3(probe.xyz), probe.w), 0))).probe_index;
+	output.probe_index = decode_probe_indirection(rc_read.indirection.Load(int4(indirection_coord(int3(probe.xyz), probe.w), 0))).probe_index;
 	if (output.probe_index >= MAX_NUM_PROBES)
 	{
 		output.position = float4(0, 0, -1, 1);
 		return output;
 	}
-	output.sphere = float4(probe_center(rc, int3(probe.xyz), probe.w) + world_offset[output.probe_index].xyz,
-			0.08 * rc.clipmap_corner_and_cell_size[probe.w].w);
+	output.sphere = float4(probe_center(rc_read.rc, int3(probe.xyz), probe.w) + rc_read.offsets[output.probe_index].xyz,
+			0.08 * rc_read.rc.clipmap_corner_and_cell_size[probe.w].w);
 	output.translated_position = output.sphere.xyz + local * output.sphere.w;
-	output.position = mul_4x4(frame.view_projection, float4(output.translated_position + rc.camera_position, 1));
+	output.position = mul_4x4(frame.view_projection, float4(output.translated_position + rc_read.rc.camera_position, 1));
 	return output;
 }
 
@@ -59,7 +54,7 @@ SpherePixel fragment_main(Vertex input)
 	if (t <= 0)
 		discard;
 	float3 position = origin + dir * t;
-	float4 clip_pos = mul_4x4(frame.view_projection, float4(position + rc.camera_position, 1));
+	float4 clip_pos = mul_4x4(frame.view_projection, float4(position + rc_read.rc.camera_position, 1));
 	if (clip_pos.w <= 0)
 		discard;
 	float depth = clip_pos.z / clip_pos.w;
@@ -69,9 +64,8 @@ SpherePixel fragment_main(Vertex input)
 	int2 pixel = params.render_origin + clamp(int2(uv * params.render_size), int2(0), params.render_size - 1);
 	if (depth < scene_depth.Load(int3(pixel, 0)))
 		discard;
-	RadianceCacheTextures textures = { final_radiance_atlas, depth_probe_atlas, linear_clamp };
 	float3 normal = normalize(position - input.sphere.xyz);
-	float3 radiance = max(sanitize_finite(sample_radiance_cache_probe(input.probe_index, normal, textures).radiance), 0.0);
+	float3 radiance = max(sanitize_finite(rc_read.sample_probe(input.probe_index, normal).radiance), 0.0);
 	float3 color = linear_to_srgb(radiance / (1.0 + radiance));
 	SpherePixel output = { float4(params.output_linear != 0 ? srgb_to_linear(color) : color, 1), depth };
 	return output;

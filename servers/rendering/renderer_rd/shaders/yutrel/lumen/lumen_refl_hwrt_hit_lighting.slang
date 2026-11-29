@@ -12,7 +12,6 @@ struct DirectionalLight
 [[vk::binding(13)]] StructuredBuffer<DirectionalLight> directional_lights;
 [[vk::binding(14)]] Texture2D<float2> dfg_lut;
 [[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
-[[vk::binding(47)]] Texture2D<float3> indirect_lighting;
 
 float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, float3 V, float NoV,
 		float3 diffuse, float3 f0, float roughness_squared, float3 compensation)
@@ -92,7 +91,7 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		float NoV = max(dot(N, V), MIN_N_DOT_V);
 		float roughness = max(MIN_PERCEPTUAL_ROUGHNESS, surface.roughness);
 		float3 f0 = standard_f0(surface.base_color, surface.metallic, surface.specular);
-		float2 dfg = dfg_lut.SampleLevel(linear_clamp, float2(NoV, roughness), 0);
+		float2 dfg = dfg_lut.SampleLevel(rc_read.linear_clamp, float2(NoV, roughness), 0);
 		float3 comp = energy_compensation(f0, dfg.y);
 		float3 spec_response = lerp(dfg.xxx, dfg.yyy, f0) * comp;
 		float3 diffuse_albedo = surface.base_color * (1.0 - surface.metallic);
@@ -108,8 +107,8 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		LocalLightRay shadow = { hit_origin, hit.geom_normal, max(0.002, hit.t * 0.0005) };
 		float3 hit_radiance = surface.emissive + direct_lighting_at_hit(hit_pos, shadow, N, V, NoV, diffuse_albedo * diffuse_weight, f0, roughness * roughness, comp);
 		ray_cone.x += hit.t * ray_cone.y;
-		float3 irradiance = sample_card_lighting(indirect_lighting, hit.instance, hit_pos, hit.geom_normal, px, ray_cone.x, false) * surface.material_ao;
-		float3 indirect_diffuse = apply_diffuse_color_boost(diffuse_albedo, scene.diffuse_color_boost) * diffuse_weight;
+		float3 irradiance = sample_card_lighting(hit.instance, hit_pos, hit.geom_normal, px, ray_cone.x, false) * surface.material_ao;
+		float3 indirect_diffuse = apply_diffuse_color_boost(diffuse_albedo, surface_cache.scene.diffuse_color_boost) * diffuse_weight;
 		float3 rough_spec = spec_response * (1.0 - next_alpha);
 		hit_radiance += (indirect_diffuse + rough_spec) * (1.0 / PI) * irradiance;
 		hit_radiance += skylight_leaking_for_reflections(hit.geom_normal);

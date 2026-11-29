@@ -6,11 +6,6 @@ import ibl_common;
 [[vk::binding(27)]] public SamplerState sky_sampler;
 [[vk::binding(28)]] public TextureCube<float4> filtered_sky;
 [[vk::binding(30)]] public ConstantBuffer<LumenRadianceCacheUniforms> rc;
-[[vk::binding(31)]] public Texture3D<uint> rc_indirection;
-[[vk::binding(32)]] public StructuredBuffer<float4> rc_offsets;
-[[vk::binding(33)]] public Texture2D<float3> rc_radiance;
-[[vk::binding(34)]] [[vk::image_format("r16ui")]] public Texture2D<uint> rc_depth;
-[[vk::binding(35)]] public SamplerState linear_clamp;
 
 public RadianceCacheCoverage probe_cache_coverage(float3 world)
 {
@@ -18,12 +13,6 @@ public RadianceCacheCoverage probe_cache_coverage(float3 world)
 	if (sp.rc_enabled != 0)
 		coverage = get_radiance_cache_coverage(rc, world, 0);
 	return coverage;
-}
-public RadianceCacheSample interpolate_cache(RadianceCacheCoverage coverage, float3 world, float3 direction)
-{
-	RadianceCacheTextures textures = { rc_radiance, rc_depth, linear_clamp };
-	RadianceCacheInterpolation cache = { rc_indirection, rc_offsets, textures };
-	return sample_radiance_cache_interpolated(rc, coverage, world, direction, cache);
 }
 public float3 sample_sky(float3 direction, float mip)
 {

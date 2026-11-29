@@ -46,13 +46,15 @@ class LumenRadianceCache {
 	YutrelComputeShader shaders[PASS_COUNT];
 	YutrelShaderProgram visualize_shader;
 	PipelineCacheRD visualize_pipeline;
+	mutable RID inactive_uniforms, inactive_indirection, inactive_offsets, inactive_depth;
 	bool history_valid = false;
 	bool mark_open = false;
 	bool reuse_history = false;
 
+	bool ensure_inactive() const;
 	bool prepare(const LumenSurfaceCache &p_cache);
 	bool dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x = 1, uint32_t p_y = 1, uint32_t p_z = 1,
-			RID p_args = RID(), RID p_rt_set = RID(), const Rect2i *p_viewport = nullptr);
+			RID p_args = RID(), RID p_rt_set = RID(), RID p_cache_set = RID(), const Rect2i *p_viewport = nullptr);
 	bool trace_and_filter(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache);
 
 public:
@@ -69,6 +71,9 @@ public:
 	RID get_world_offset() const;
 	RID get_final_radiance_atlas() const;
 	RID get_depth_probe_atlas() const;
+	RID get_inactive_uniform_buffer() const;
+	RID get_inactive_indirection() const;
+	RID get_read_uniform_set(RID p_shader, bool p_enabled, uint32_t p_set = 3) const;
 	bool is_history_valid() const { return history_valid; }
 	bool render_debug_view(const IndirectLightingInputs &p_inputs);
 	void disable();

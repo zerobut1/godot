@@ -8,45 +8,16 @@ import lumen_surface_cache;
 [[vk::binding(5)]] RWTexture3D<float4> out_trace_radiance;
 [[vk::binding(26)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(27)]] SamplerState sky_sampler;
-[[vk::binding(30)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
-[[vk::binding(31)]] Texture3D<uint> rc_indirection;
-[[vk::binding(32)]] StructuredBuffer<float4> rc_offsets;
-[[vk::binding(33)]] Texture2D<float3> rc_radiance;
-[[vk::binding(34)]] [[vk::image_format("r16ui")]] Texture2D<uint> rc_depth;
-[[vk::binding(35)]] SamplerState linear_clamp;
-[[vk::binding(40)]] ConstantBuffer<LumenSceneUniforms> scene;
-[[vk::binding(41)]] StructuredBuffer<LumenMeshCardsData> meshes;
-[[vk::binding(42)]] StructuredBuffer<LumenCardData> cards;
-[[vk::binding(43)]] StructuredBuffer<LumenCardPageData> pages;
-[[vk::binding(44)]] StructuredBuffer<uint2> page_table;
-[[vk::binding(45)]] StructuredBuffer<uint> instance_mapping;
-[[vk::binding(46)]] Texture2D<float> cache_depth;
-[[vk::binding(47)]] Texture2D<float3> final_lighting;
+[[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
+[[vk::binding(0, 3)]] ParameterBlock<LumenRadianceCacheRead> rc_read;
 
 struct TraceParams { uint rc_enabled; };
 [[vk::push_constant]] ConstantBuffer<TraceParams> trace_params;
 
 float3 sample_card_lighting(uint instance, float3 world, float3 normal, float radius)
 {
-	if (instance >= scene.num_scene_instances || instance_mapping[instance] >= scene.num_mesh_cards)
-		return 0;
-	LumenMeshCardsData mesh = meshes[instance_mapping[instance]];
-	LumenCardLookupResources lookup = { scene, cards, pages, page_table, cache_depth, point_clamp };
-	float3 mesh_pos, axis_weights;
-	uint mask = mesh_card_mask(mesh, world, normal, mesh_pos, axis_weights);
-	float bias = min(radius, 0.10) + ((mesh.flags & 1u) != 0 ? 0.50 : 0.0);
-	float3 sum = 0;
-	float total = 0;
-	LumenCardData card;
-	LumenCardSample sample;
-	float4 w;
-	float weight;
-	while (next_card_sample(lookup, mesh, world, mesh_pos, axis_weights, bias, false, mask, card, sample, w, weight))
-	{
-		sum += weight * gather_lighting(final_lighting, point_clamp, sample.atlas_uv, w);
-		total += weight;
-	}
-	return total > 0 ? sum / total : float3(0);
+	LumenSurfaceCacheHit hit = surface_cache.sample_lighting(instance, world, normal, min(radius, 0.10));
+	return hit.valid ? hit.final_lighting : float3(0);
 }
 
 float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
@@ -54,13 +25,13 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 	RadianceCacheCoverage coverage = {};
 	if (trace_params.rc_enabled != 0)
 	{
-		uint finest = get_radiance_probe_clipmap(rc, world, 0.5);
+		uint finest = get_radiance_probe_clipmap(rc_read.rc, world, 0.5);
 		if (finest < RC_NUM_CLIPMAPS)
 		{
 			uint c = min(finest + tv.rc_clipmap_bias, RC_NUM_CLIPMAPS - 1);
 			coverage.clipmap = c;
 			coverage.valid = true;
-			coverage.min_trace_distance_before_interpolation = rc.probe_tmin[c] + rc.clipmap_corner_and_cell_size[c].w * sqrt(3.0);
+			coverage.min_trace_distance_before_interpolation = rc_read.rc.probe_tmin[c] + rc_read.rc.clipmap_corner_and_cell_size[c].w * sqrt(3.0);
 		}
 	}
 	float limit = coverage.valid ? min(tv.max_trace_distance, coverage.min_trace_distance_before_interpolation) : tv.max_trace_distance;
@@ -94,9 +65,7 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 	}
 	else if (coverage.valid)
 	{
-		RadianceCacheTextures textures = { rc_radiance, rc_depth, linear_clamp };
-		RadianceCacheInterpolation cache = { rc_indirection, rc_offsets, textures };
-		RadianceCacheSample sample = sample_radiance_cache_interpolated(rc, coverage, world, dir, cache);
+		RadianceCacheSample sample = rc_read.sample_interpolated(coverage, world, dir);
 		hit_dist = sample.trace_hit_distance;
 		radiance = sample.radiance;
 	}

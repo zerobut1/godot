@@ -101,20 +101,75 @@ public LumenCardSample compute_surface_cache_sample(LumenCardData card, uint car
 	return result;
 }
 
-public struct LumenSurfaceCacheResources
+public struct LumenSurfaceLookup
 {
-	public LumenSceneUniforms scene;
+	public ConstantBuffer<LumenSceneUniforms> scene;
 	public StructuredBuffer<LumenMeshCardsData> meshes;
 	public StructuredBuffer<LumenCardData> cards;
 	public StructuredBuffer<LumenCardPageData> pages;
 	public StructuredBuffer<uint2> page_table;
 	public StructuredBuffer<uint> instance_mapping;
+	public Texture2D<float> depth;
+	public SamplerState point_sampler;
+	public Texture2D<float3> lighting;
+
+	public LumenSurfaceCacheHit sample_lighting(uint instance_id, float3 world_pos, float3 world_normal, float bias = 0.10, bool hi_res = false)
+	{
+		LumenSurfaceCacheHit result = {};
+		if (instance_id >= scene.num_scene_instances)
+			return result;
+		uint mesh_index = instance_mapping[instance_id];
+		if (mesh_index >= scene.num_mesh_cards)
+			return result;
+		LumenMeshCardsData mesh = meshes[mesh_index];
+		result.valid_mesh = mesh.card_count > 0;
+		if (!result.valid_mesh)
+			return result;
+		if ((mesh.flags & 1u) != 0)
+			bias += 0.50;
+		float3 mesh_pos, axis_weights;
+		uint mask = mesh_card_mask(mesh, world_pos, world_normal, mesh_pos, axis_weights);
+		LumenCardLookupResources lookup = { scene, cards, pages, page_table, depth, point_sampler };
+		LumenCardData card;
+		LumenCardSample sample;
+		float4 w;
+		float weight;
+		float best = 0;
+		while (next_card_sample(lookup, mesh, world_pos, mesh_pos, axis_weights, bias, hi_res, mask, card, sample, w, weight))
+		{
+			result.final_lighting += weight * gather_lighting(lighting, point_sampler, sample.atlas_uv, w);
+			result.weight_sum += weight;
+			if (weight > best)
+			{
+				best = weight;
+				result.winning_card = sample;
+			}
+		}
+		if (result.weight_sum > 0)
+		{
+			result.final_lighting /= result.weight_sum;
+			result.valid = true;
+		}
+		return result;
+	}
+};
+
+public struct LumenSurfaceCacheRead
+{
+	public ConstantBuffer<LumenSceneUniforms> scene;
+	public StructuredBuffer<LumenMeshCardsData> meshes;
+	public StructuredBuffer<LumenCardData> cards;
+	public StructuredBuffer<LumenCardPageData> pages;
+	public StructuredBuffer<uint2> page_table;
+	public StructuredBuffer<uint> instance_mapping;
+	public Texture2D<float> depth;
+	public SamplerState point_sampler;
+	public Texture2D<float3> final_lighting;
 	public Texture2D<float4> albedo;
 	public Texture2D<float2> normal;
 	public Texture2D<float3> emissive;
-	public Texture2D<float> depth;
-	public Texture2D<float3> direct_lighting_atlas, final_lighting_atlas, indirect_lighting_atlas;
-	public SamplerState point_sampler;
+	public Texture2D<float3> direct_lighting;
+	public Texture2D<float3> indirect_lighting;
 };
 
 public struct LumenSurfaceCacheHit
@@ -203,7 +258,7 @@ public bool next_card_sample(LumenCardLookupResources cache, LumenMeshCardsData 
 	return false;
 }
 
-public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources cache, uint mesh_index,
+public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheRead cache, uint mesh_index,
 		float3 world_pos, float3 world_normal, float bias, bool hi_res)
 {
 	LumenSurfaceCacheHit result = {};
@@ -234,9 +289,9 @@ public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources c
 		result.albedo += weight * decode_surface_cache_albedo(albedo, cache.scene.diffuse_color_boost);
 		result.normal += weight * decode_surface_cache_normal(card, normal);
 		result.emissive += weight * emission;
-		result.direct_lighting += weight * gather_lighting(cache.direct_lighting_atlas, cache.point_sampler, uv, w);
-		result.indirect_lighting += weight * gather_lighting(cache.indirect_lighting_atlas, cache.point_sampler, uv, w);
-		result.final_lighting += weight * gather_lighting(cache.final_lighting_atlas, cache.point_sampler, uv, w);
+		result.direct_lighting += weight * gather_lighting(cache.direct_lighting, cache.point_sampler, uv, w);
+		result.indirect_lighting += weight * gather_lighting(cache.indirect_lighting, cache.point_sampler, uv, w);
+		result.final_lighting += weight * gather_lighting(cache.final_lighting, cache.point_sampler, uv, w);
 		result.weight_sum += weight;
 		if (weight > best)
 		{
@@ -257,7 +312,7 @@ public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheResources c
 	return result;
 }
 
-public LumenSurfaceCacheHit evaluate_surface_cache_hit(LumenSurfaceCacheResources cache, uint instance_id,
+public LumenSurfaceCacheHit evaluate_surface_cache_hit(LumenSurfaceCacheRead cache, uint instance_id,
 		float3 world_pos, float3 world_normal, float bias, bool hi_res = false)
 {
 	uint mesh = 0xffffffffu;

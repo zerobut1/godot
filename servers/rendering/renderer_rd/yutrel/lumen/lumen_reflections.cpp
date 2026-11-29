@@ -102,7 +102,7 @@ struct LumenReflections::Pool {
 	RID ray_depth, ray_buffer, ray_trace_distance, trace_radiance, trace_hit;
 	RID resolved_radiance, resolved_hit_distance, final_specular;
 	RID specular_and_second_moment[2], num_frames_history[2];
-	RID inactive_uniforms, inactive_indirection, inactive_rc_depth, hzb_sampler;
+	RID hzb_sampler;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	uint32_t last_hit_lighting_bounces = 0;
 	bool temporal_history_valid = false;
@@ -155,15 +155,6 @@ struct LumenReflections::Pool {
 			num_frames_history[i] = make_image(scalar, "Lumen Reflection History Length");
 		}
 		final_specular = make_image(lighting, "Lumen Filtered Reflections");
-		inactive_uniforms = own(rd->uniform_buffer_create(sizeof(LumenRadianceCacheUniformsGPU)), "Lumen Inactive Reflection Cache Uniforms");
-		RD::TextureFormat volume;
-		volume.texture_type = RD::TEXTURE_TYPE_3D;
-		volume.format = RD::DATA_FORMAT_R32_UINT;
-		volume.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-		inactive_indirection = own(rd->texture_create(volume, {}), "Lumen Inactive Reflection Cache Indirection");
-		volume.texture_type = RD::TEXTURE_TYPE_2D;
-		volume.format = RD::DATA_FORMAT_R16_UINT;
-		inactive_rc_depth = own(rd->texture_create(volume, {}), "Lumen Inactive Reflection Cache Depth");
 		hzb_sampler = own(rd->sampler_create(RD::SamplerState()), "Lumen Reflection HZB Sampler");
 		return !allocation_failed;
 	}
@@ -183,7 +174,7 @@ struct LumenReflections::Pool {
 	}
 
 	bool dispatch(ReflectionPass p_pass, const LocalVector<RD::Uniform> &p_uniforms, DispatchSlot p_slot,
-			const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID()) {
+			const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
 		const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, p_uniforms);
 		ERR_FAIL_COND_V(set.is_null(), false);
 		RD *rd = RD::get_singleton();
@@ -192,6 +183,12 @@ struct LumenReflections::Pool {
 		rd->compute_list_bind_uniform_set(list, set, 0);
 		if (p_rt_set.is_valid()) {
 			rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
+		}
+		if (p_cache_set.is_valid()) {
+			rd->compute_list_bind_uniform_set(list, p_cache_set, 2);
+		}
+		if (p_rc_set.is_valid()) {
+			rd->compute_list_bind_uniform_set(list, p_rc_set, 3);
 		}
 		if (p_push_size) {
 			rd->compute_list_set_push_constant(list, p_push, p_push_size);
@@ -296,7 +293,9 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	const RD::Uniform rf = ubo(0, pool->uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
 	const RD::Uniform z = texture(2, targets.scene_depth), b = texture(4, targets.gbuffer_b), c = texture(7, targets.gbuffer_c);
 	const RD::Uniform tiles = buffer(5, pool->active_tiles), counts = buffer(6, pool->compact_count), args = buffer(8, pool->tile_indirect_args);
-	const RD::Uniform rc = ubo(30, p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : pool->inactive_uniforms);
+	const RID rc_ubo = p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : p_radiance_cache.get_inactive_uniform_buffer();
+	ERR_FAIL_COND_V(rc_ubo.is_null(), false);
+	const RD::Uniform rc = ubo(30, rc_ubo);
 	const RD::Uniform out_radiance = image(11, pool->trace_radiance), out_hit = image(12, pool->trace_hit);
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
 	const uint32_t setup_tiles = 1, setup_rays = 0;
@@ -306,7 +305,6 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 			!pool->dispatch(GENERATE_RAYS, { rf, frame, z, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc }, ACTIVE_TILES)) {
 		return false;
 	}
-	const RID point = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RD::Uniform depth = texture(8, pool->ray_depth), rays = texture(9, pool->ray_buffer);
 	if (params.screen_traces_enabled &&
@@ -320,40 +318,34 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	}
 
 	const ReflectionPass hwrt_pass = hit_lighting ? HWRT_HIT_LIGHTING : HWRT;
-	const RID rt_set = p_inputs.rt_scene.get_uniform_set(pool->shaders[hwrt_pass].shader.get_shader());
-	ERR_FAIL_COND_V(rt_set.is_null(), false);
+	const RID hwrt_shader = pool->shaders[hwrt_pass].shader.get_shader();
+	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
 	using TextureStorage = RendererRD::TextureStorage;
 	auto *textures = TextureStorage::get_singleton();
+	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID lighting_atlas = hit_lighting ? (settings.radiosity_enabled ? p_cache.get_indirect_lighting() : black) : p_cache.get_final_lighting();
+	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, r_scene, lighting_atlas);
+	const RID rc_set = p_radiance_cache.get_read_uniform_set(hwrt_shader, p_radiance_cache_enabled);
+	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null() || rc_set.is_null(), false);
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_prefilter_cubemap() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	LumenSurfaceCacheFeedback &feedback = r_scene.get_feedback();
 	if (!(p_allow_feedback_submit ? feedback.begin(size, r_scene.page_count()) : feedback.ensure_resources(size, r_scene.page_count()))) {
 		return false;
 	}
 	const auto feedback_params = feedback.get_params(r_scene.get_update_frame_index());
-	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	LocalVector<RD::Uniform> hwrt_uniforms = {
 		rf, frame, z, b, counts, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit,
 		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear),
-		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : r_scene.get_mesh_buffer()), rc,
-		texture(31, p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection),
-		buffer(32, p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : r_scene.get_mesh_buffer()),
-		texture(33, p_radiance_cache_enabled ? p_radiance_cache.get_final_radiance_atlas() : black),
-		texture(34, p_radiance_cache_enabled ? p_radiance_cache.get_depth_probe_atlas() : pool->inactive_rc_depth), sampler(35, linear),
-		ubo(40, r_scene.get_uniform_buffer()), buffer(41, r_scene.get_mesh_buffer()), buffer(42, r_scene.get_card_buffer()),
-		buffer(43, r_scene.get_page_buffer()), buffer(44, r_scene.get_table_buffer()), buffer(45, r_scene.get_instance_buffer()),
-		texture(46, p_cache.get_atlas(LumenSurfaceCache::DEPTH)), sampler(48, point), buffer(49, feedback.get_allocator()),
-		buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true))
+		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : r_scene.get_mesh_buffer()),
+		buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true))
 	};
 	if (hit_lighting) {
 		hwrt_uniforms.push_back(c);
 		hwrt_uniforms.push_back(p_inputs.light_snapshot.directional_uniform(13));
 		hwrt_uniforms.push_back(texture(14, p_inputs.dfg_lut));
 		hwrt_uniforms.push_back(p_inputs.light_snapshot.local_uniform(16));
-		hwrt_uniforms.push_back(texture(47, settings.radiosity_enabled ? p_cache.get_indirect_lighting() : black));
-	} else {
-		hwrt_uniforms.push_back(texture(47, p_cache.get_final_lighting()));
 	}
-	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set) ||
+	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set, cache_set, rc_set) ||
 			(p_allow_feedback_submit && !feedback.submit(r_scene.get_card_mapping_generation()))) {
 		return false;
 	}

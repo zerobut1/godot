@@ -76,7 +76,7 @@ RID furthest_hzb(const IndirectLightingInputs &p_inputs) {
 }
 
 bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform> &p_uniforms, Vector3i p_groups,
-		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID()) {
+		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader.shader.get_shader(), 0, p_uniforms);
 	ERR_FAIL_COND_V(set.is_null(), false);
 	RD *rd = RD::get_singleton();
@@ -85,6 +85,12 @@ bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform
 	rd->compute_list_bind_uniform_set(list, set, 0);
 	if (p_rt_set.is_valid()) {
 		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
+	}
+	if (p_cache_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_cache_set, 2);
+	}
+	if (p_rc_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_rc_set, 3);
 	}
 	if (p_push_size) {
 		rd->compute_list_set_push_constant(list, p_push, p_push_size);
@@ -100,7 +106,7 @@ struct LumenTranslucencyVolume::Pool {
 	Vector3i grid_size, prev_grid_size, froxel_groups, trace_groups;
 	bool packed = false;
 	RID uniform_buffer, sample_uniform_buffer, trace_radiance[2], sh_history0[2], sh_history1[2];
-	RID inactive_uniforms, inactive_indirection, inactive_rc_depth, hzb_sampler;
+	RID hzb_sampler;
 	YutrelComputeShader mark, hwrt, filter, integrate;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	bool temporal_history_valid = false;
@@ -143,14 +149,6 @@ struct LumenTranslucencyVolume::Pool {
 			format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 			sh_history1[i] = own(rd->texture_create(format, {}), "Lumen Translucency Directional SH");
 		}
-		inactive_uniforms = own(rd->uniform_buffer_create(sizeof(LumenRadianceCacheUniformsGPU)), "Lumen Translucency Inactive RC Uniforms");
-		format.width = format.height = format.depth = 1;
-		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-		format.format = RD::DATA_FORMAT_R32_UINT;
-		inactive_indirection = own(rd->texture_create(format, {}), "Lumen Translucency Inactive RC Indirection");
-		format.texture_type = RD::TEXTURE_TYPE_2D;
-		format.format = RD::DATA_FORMAT_R16_UINT;
-		inactive_rc_depth = own(rd->texture_create(format, {}), "Lumen Translucency Inactive RC Depth");
 		hzb_sampler = own(rd->sampler_create(RD::SamplerState()), "Lumen Translucency Point Clamp");
 		return !allocation_failed;
 	}
@@ -243,14 +241,17 @@ TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(c
 	if (!is_ready()) {
 		return {};
 	}
+	const RID rc_ubo = p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : p_radiance_cache.get_inactive_uniform_buffer();
+	const RID rc_indirection = p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : p_radiance_cache.get_inactive_indirection();
+	ERR_FAIL_COND_V(rc_ubo.is_null() || rc_indirection.is_null(), {});
 	const uint32_t last_dst = pool->temporal_slot ^ 1u;
 	using TextureStorage = RendererRD::TextureStorage;
 	return { "lumen/lumen_transparent.slang", "lumen/lumen_transparent_rt.slang", {
 			ubo(20, pool->sample_uniform_buffer),
 			texture(21, pool->sh_history0[last_dst]),
 			texture(22, pool->sh_history1[last_dst]),
-			ubo(23, p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : pool->inactive_uniforms),
-			texture(24, p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection),
+			ubo(23, rc_ubo),
+			texture(24, rc_indirection),
 			buffer(25, p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : p_scene.get_mesh_buffer()),
 			texture(26, p_radiance_cache_enabled ? p_radiance_cache.get_final_radiance_atlas() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK)),
 	} };
@@ -259,8 +260,11 @@ TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(c
 bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
 		const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) {
 	const YutrelScopedLabel label("Lumen Translucency GI Volume");
-	const RID rt_set = p_inputs.rt_scene.get_uniform_set(pool->hwrt.shader.get_shader());
-	ERR_FAIL_COND_V(rt_set.is_null(), false);
+	const RID hwrt_shader = pool->hwrt.shader.get_shader();
+	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
+	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, p_scene, p_cache.get_final_lighting());
+	const RID rc_set = p_radiance_cache.get_read_uniform_set(hwrt_shader, p_radiance_cache_enabled);
+	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null() || rc_set.is_null(), false);
 	using TextureStorage = RendererRD::TextureStorage;
 	auto *textures = TextureStorage::get_singleton();
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_prefilter_cubemap() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
@@ -268,7 +272,7 @@ bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, con
 	const RD::Uniform tv = ubo(0, pool->uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
 	const RD::Uniform hzb = texture(2, furthest_hzb(p_inputs)), point = sampler(3, pool->hzb_sampler);
 	const uint32_t rc_enabled = p_radiance_cache_enabled;
-	if (!dispatch(pool->hwrt, { tv, frame, hzb, point, texture(4, p_inputs.targets.scene_depth), image(5, pool->trace_radiance[0]), texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear), ubo(30, rc_enabled ? p_radiance_cache.get_uniform_buffer() : pool->inactive_uniforms), texture(31, rc_enabled ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection), buffer(32, rc_enabled ? p_radiance_cache.get_world_offset() : p_scene.get_mesh_buffer()), texture(33, rc_enabled ? p_radiance_cache.get_final_radiance_atlas() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK)), texture(34, rc_enabled ? p_radiance_cache.get_depth_probe_atlas() : pool->inactive_rc_depth), sampler(35, linear), ubo(40, p_scene.get_uniform_buffer()), buffer(41, p_scene.get_mesh_buffer()), buffer(42, p_scene.get_card_buffer()), buffer(43, p_scene.get_page_buffer()), buffer(44, p_scene.get_table_buffer()), buffer(45, p_scene.get_instance_buffer()), texture(46, p_cache.get_atlas(LumenSurfaceCache::DEPTH)), texture(47, p_cache.get_final_lighting()) }, pool->trace_groups, &rc_enabled, sizeof(rc_enabled), rt_set)) {
+	if (!dispatch(pool->hwrt, { tv, frame, hzb, point, texture(4, p_inputs.targets.scene_depth), image(5, pool->trace_radiance[0]), texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear) }, pool->trace_groups, &rc_enabled, sizeof(rc_enabled), rt_set, cache_set, rc_set)) {
 		return false;
 	}
 	for (uint32_t pass = 0; pass < 3; ++pass) {

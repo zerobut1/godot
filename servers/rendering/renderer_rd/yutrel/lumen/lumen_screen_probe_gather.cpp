@@ -46,7 +46,7 @@ struct LumenScreenProbeGather::Pool {
 	LocalVector<RID> owned;
 	bool packed = false, r8_frames = false, allocation_failed = false;
 	float quality = 0.0f;
-	RID resume_distances, inactive_uniforms, inactive_indirection;
+	RID resume_distances;
 
 	RID probe_depth[2], probe_position[2], gather_radiance[2], probe_radiance_history;
 	RID hit_distance, trace_moving, probe_moving, sh_ambient, sh_directional, radiance_with_border;
@@ -152,14 +152,6 @@ struct LumenScreenProbeGather::Pool {
 		raw_diffuse = make_image(lighting, r.viewport_size, "Lumen Diffuse Indirect");
 		raw_rough_specular = make_image(lighting, r.viewport_size, "Lumen Rough Specular Indirect");
 		light_is_moving = make_image(scalar, r.viewport_size, "Lumen Light Is Moving");
-
-		// A disabled cache still needs type-correct descriptors in the shared pipelines.
-		inactive_uniforms = own(rd->uniform_buffer_create(sizeof(LumenRadianceCacheUniformsGPU)), "Lumen Inactive Probe Cache Uniforms");
-		RD::TextureFormat volume;
-		volume.texture_type = RD::TEXTURE_TYPE_3D;
-		volume.format = RD::DATA_FORMAT_R32_UINT;
-		volume.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-		inactive_indirection = own(rd->texture_create(volume, {}), "Lumen Inactive Probe Indirection");
 		hzb_sampler = own(rd->sampler_create(RD::SamplerState()), "Lumen Screen Probe HZB Sampler");
 		return !allocation_failed;
 	}
@@ -291,7 +283,7 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 }
 
 bool LumenScreenProbeGather::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups,
-		RID p_args, uint32_t p_index, RID p_rt_set, const void *p_push, uint32_t p_push_size) {
+		RID p_args, uint32_t p_index, RID p_rt_set, const void *p_push, uint32_t p_push_size, RID p_cache_set, RID p_rc_set) {
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, p_uniforms);
 	ERR_FAIL_COND_V(set.is_null(), false);
 	RD *rd = RD::get_singleton();
@@ -300,6 +292,12 @@ bool LumenScreenProbeGather::dispatch(Pass p_pass, const LocalVector<RD::Uniform
 	rd->compute_list_bind_uniform_set(list, set, 0);
 	if (p_rt_set.is_valid()) {
 		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
+	}
+	if (p_cache_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_cache_set, 2);
+	}
+	if (p_rc_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_rc_set, 3);
 	}
 	if (p_push_size) {
 		rd->compute_list_set_push_constant(list, p_push, p_push_size);
@@ -447,20 +445,19 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	}
 
 	const RID point = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_cubemap() : RID();
 	const RID cube = sky.is_valid() ? sky : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	const RD::Uniform sky_texture = texture(26, cube), sky_sampler = sampler(27, sky.is_valid() ? p_inputs.ibl_pass.get_cube_sampler() : point);
 	const RID filtered = sky.is_valid() ? p_inputs.ibl_pass.get_prefilter_cubemap() : cube;
 	const RD::Uniform filtered_sky = texture(28, filtered);
-	const RD::Uniform rc = ubo(30, updated_radiance_cache ? p_radiance_cache.get_uniform_buffer() : pool->inactive_uniforms);
-	const RD::Uniform indirection = texture(31, updated_radiance_cache ? p_radiance_cache.get_current_indirection() : pool->inactive_indirection);
-	const RD::Uniform offsets = buffer(32, updated_radiance_cache ? p_radiance_cache.get_world_offset() : o.brdf_pdf_sh);
-	const RD::Uniform rc_radiance = texture(33, updated_radiance_cache ? p_radiance_cache.get_final_radiance_atlas() : o.screen_probe_world_position);
-	const RD::Uniform rc_depth = texture(34, updated_radiance_cache ? p_radiance_cache.get_depth_probe_atlas() : o.screen_probe_world_speed);
+	const RID rc_ubo = updated_radiance_cache ? p_radiance_cache.get_uniform_buffer() : p_radiance_cache.get_inactive_uniform_buffer();
+	const RID pdf_rc_set = p_radiance_cache.get_read_uniform_set(shaders[LIGHTING_PDF].shader.get_shader(), updated_radiance_cache);
+	const RID sky_rc_set = p_radiance_cache.get_read_uniform_set(shaders[APPLY_SKY].shader.get_shader(), updated_radiance_cache);
+	ERR_FAIL_COND_V(rc_ubo.is_null() || pdf_rc_set.is_null() || sky_rc_set.is_null(), false);
+	const RD::Uniform rc = ubo(30, rc_ubo);
 	const RD::Uniform write_radiance = image(13, o.trace_radiance), write_hit = image(14, o.trace_hit);
-	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, previous.scene_depth), texture(15, previous.world_position), texture(16, previous.radiance), rc, indirection, offsets, rc_radiance, rc_depth, sampler(35, linear) },
-				{}, args, GROUP_PER_PROBE) ||
+	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, previous.scene_depth), texture(15, previous.world_position), texture(16, previous.radiance) },
+				{}, args, GROUP_PER_PROBE, RID(), nullptr, 0, RID(), pdf_rc_set) ||
 			!dispatch(GENERATE_RAYS, { sp, depth, count, buffer(13, o.brdf_pdf_sh), texture(14, o.lighting_pdf), image(15, o.structured_is_ray_infos) },
 					{}, args, GROUP_PER_PROBE) ||
 			!dispatch(CLEAR_TRACES, { sp, write_radiance, write_hit }, {}, args, THREAD_PER_TRACE)) {
@@ -472,19 +469,21 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	}
 
 	LumenSurfaceCacheFeedback &feedback = p_scene.get_feedback();
-	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[HWRT].shader.get_shader());
-	if (rt_set.is_null() || !pool->upload_previous_models(p_inputs) || !compact(false) || !feedback.ensure_resources(o.viewport_size, p_scene.page_count())) {
+	const RID hwrt_shader = shaders[HWRT].shader.get_shader();
+	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
+	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, p_scene, p_cache.get_final_lighting());
+	if (rt_set.is_null() || cache_set.is_null() || !pool->upload_previous_models(p_inputs) || !compact(false) || !feedback.ensure_resources(o.viewport_size, p_scene.page_count())) {
 		return false;
 	}
 	const auto feedback_params = feedback.get_params(p_scene.get_update_frame_index());
 	const RD::Uniform compact_count = buffer(20, o.compacted_trace_allocator), compact_data = buffer(21, o.compacted_trace_data);
-	if (!dispatch(HWRT, { sp, frame, depth, position, normal, speed, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, buffer(22, pool->resume_distances), buffer(23, pool->previous_models.get_buffer()), sky_texture, sky_sampler, filtered_sky, rc, ubo(40, p_scene.get_uniform_buffer()), buffer(41, p_scene.get_mesh_buffer()), buffer(42, p_scene.get_card_buffer()), buffer(43, p_scene.get_page_buffer()), buffer(44, p_scene.get_table_buffer()), buffer(45, p_scene.get_instance_buffer()), texture(46, p_cache.get_atlas(LumenSurfaceCache::DEPTH)), texture(47, p_cache.get_final_lighting()), sampler(48, point), buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
-				{}, o.compacted_trace_indirect_args, 0, rt_set, &feedback_params, sizeof(feedback_params)) ||
+	if (!dispatch(HWRT, { sp, frame, depth, position, normal, speed, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, buffer(22, pool->resume_distances), buffer(23, pool->previous_models.get_buffer()), sky_texture, sky_sampler, filtered_sky, rc, buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
+				{}, o.compacted_trace_indirect_args, 0, rt_set, &feedback_params, sizeof(feedback_params), cache_set) ||
 			!compact(true)) {
 		return false;
 	}
-	ready = dispatch(APPLY_SKY, { sp, frame, position, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, sky_texture, sky_sampler, filtered_sky, rc, indirection, offsets, rc_radiance, rc_depth, sampler(35, linear) },
-			{}, o.compacted_trace_indirect_args);
+	ready = dispatch(APPLY_SKY, { sp, frame, position, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, sky_texture, sky_sampler, filtered_sky },
+			{}, o.compacted_trace_indirect_args, 0, RID(), nullptr, 0, RID(), sky_rc_set);
 	return ready;
 }
 

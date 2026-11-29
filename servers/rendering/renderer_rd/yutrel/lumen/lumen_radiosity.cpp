@@ -181,10 +181,7 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_cubemap() : RID();
 	const RID cube = sky.is_valid() ? sky : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	const RID sky_sampler = sky.is_valid() ? p_inputs.ibl_pass.get_cube_sampler() : point_sampler;
-	bind_tiles(HWRT, probe_count.rid, probe_tiles.rid, { buffer(8, p_scene.get_mesh_buffer()), buffer(9, p_scene.get_table_buffer()), buffer(10, p_scene.get_instance_buffer()),
-			texture(11, p_cache.get_atlas(LumenSurfaceCache::ALBEDO)), texture(12, p_cache.get_atlas(LumenSurfaceCache::EMISSIVE)),
-			texture(13, p_cache.get_direct_lighting()), texture(14, p_cache.get_final_lighting()), texture(15, p_cache.get_indirect_lighting()),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 16, point_sampler), texture(17, cube), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 18, sky_sampler),
+	bind_tiles(HWRT, probe_count.rid, probe_tiles.rid, { texture(17, cube), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 18, sky_sampler),
 			image(19, trace_radiance_atlas) });
 	bind_tiles(SPATIAL_FILTER, probe_count.rid, probe_tiles.rid, { texture(8, trace_radiance_atlas), image(9, filtered_trace_radiance_atlas) });
 	bind_tiles(CONVERT_SH, probe_count.rid, probe_tiles.rid, { texture(8, filtered_trace_radiance_atlas), image(9, probe_sh_red_atlas),
@@ -194,8 +191,10 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 	for (RID set : sets) {
 		ERR_FAIL_COND_V(set.is_null(), false);
 	}
-	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[HWRT].shader.get_shader());
-	ERR_FAIL_COND_V(rt_set.is_null(), false);
+	const RID hwrt_shader = shaders[HWRT].shader.get_shader();
+	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
+	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, p_scene, p_cache.get_final_lighting());
+	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null(), false);
 
 	const YutrelScopedLabel label("Lumen Card Radiosity");
 	RD *rd = RD::get_singleton();
@@ -212,6 +211,7 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 		rd->compute_list_bind_uniform_set(list, sets[p_pass], 0);
 		if (p_pass == HWRT) {
 			rd->compute_list_bind_uniform_set(list, rt_set, 1);
+			rd->compute_list_bind_uniform_set(list, cache_set, 2);
 			rd->compute_list_set_push_constant(list, &trace_params, sizeof(trace_params));
 		} else if (p_pass == SPATIAL_FILTER || p_pass == INTEGRATE) {
 			rd->compute_list_set_push_constant(list, &quant_params, sizeof(quant_params));

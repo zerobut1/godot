@@ -36,24 +36,11 @@ import lumen_surface_cache;
 import rt_scene;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
-[[vk::binding(1, 0)]] ConstantBuffer<LumenSceneUniforms> scene;
-[[vk::binding(2, 0)]] StructuredBuffer<LumenMeshCardsData> meshes;
-[[vk::binding(3, 0)]] StructuredBuffer<LumenCardData> cards;
-[[vk::binding(4, 0)]] StructuredBuffer<LumenCardPageData> pages;
-[[vk::binding(5, 0)]] StructuredBuffer<uint2> page_table;
-[[vk::binding(6, 0)]] StructuredBuffer<uint> instance_mapping;
-[[vk::binding(7, 0)]] Texture2D<float4> albedo_atlas;
-[[vk::binding(8, 0)]] Texture2D<float2> normal_atlas;
-[[vk::binding(9, 0)]] Texture2D<float3> emissive_atlas;
-[[vk::binding(10, 0)]] Texture2D<float> depth_atlas;
-[[vk::binding(11, 0)]] SamplerState point_sampler;
-[[vk::binding(12, 0)]] Texture2D<float3> direct_lighting_atlas;
-[[vk::binding(13, 0)]] RWStructuredBuffer<uint> feedback_allocator;
-[[vk::binding(14, 0)]] RWStructuredBuffer<uint2> feedback_buffer;
-[[vk::binding(15, 0)]] RWStructuredBuffer<uint> card_page_last_used;
-[[vk::binding(16, 0)]] RWStructuredBuffer<uint> card_page_hi_res_last_used;
-[[vk::binding(17, 0)]] Texture2D<float3> final_lighting_atlas;
-[[vk::binding(18, 0)]] Texture2D<float3> indirect_lighting_atlas;
+[[vk::binding(1, 0)]] RWStructuredBuffer<uint> feedback_allocator;
+[[vk::binding(2, 0)]] RWStructuredBuffer<uint2> feedback_buffer;
+[[vk::binding(3, 0)]] RWStructuredBuffer<uint> card_page_last_used;
+[[vk::binding(4, 0)]] RWStructuredBuffer<uint> card_page_hi_res_last_used;
+[[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceCacheRead> surface_cache;
 
 struct CacheViewParams
 {
@@ -101,15 +88,13 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 	float3 n = tri.face_normal(instance, area);
 	n = dot(n, direction) > 0 ? -n : n;
 	float3 pos = origin + direction * query.CommittedRayT();
-	LumenSurfaceCacheResources cache = { scene, meshes, cards, pages, page_table, instance_mapping,
-		albedo_atlas, normal_atlas, emissive_atlas, depth_atlas, direct_lighting_atlas, final_lighting_atlas, indirect_lighting_atlas, point_sampler };
-	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(cache, instance_id, pos, n, 0.10, params.hi_res != 0);
+	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(surface_cache, instance_id, pos, n, 0.10, params.hi_res != 0);
 	if (!hit.valid)
 		return hit.valid_mesh ? float3(1, 0, 1) : float3(1, 1, 0);
 	// One vertical pixel at the ray hit distance (a constant width for an orthographic view).
 	float pixel_width = 2.0 * frame.inv_viewport_size.y / length(frame.unjittered_view_projection[1].xyz);
 	float pixel_world_footprint = frame.camera_forward.w != 0 ? pixel_width : pixel_width * query.CommittedRayT();
-	write_surface_cache_feedback(params.feedback, dither_coord, hit, cards[hit.winning_card.card_index], pixel_world_footprint,
+	write_surface_cache_feedback(params.feedback, dither_coord, hit, surface_cache.cards[hit.winning_card.card_index], pixel_world_footprint,
 			params.hi_res != 0, feedback_allocator, feedback_buffer, card_page_last_used, card_page_hi_res_last_used);
 	if (mode == 24)
 		return linear_to_srgb(hit.albedo);
@@ -125,7 +110,7 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 		return display_radiance(hit.final_lighting);
 	uint index = hit.winning_card.card_index;
 	float2 rg = float2(index % 4, (index / 4) % 4) / 3.0;
-	float2 grid = frac(hit.winning_card.atlas_uv * scene.physical_atlas_size / CARD_TILE_SIZE);
+	float2 grid = frac(hit.winning_card.atlas_uv * surface_cache.scene.physical_atlas_size / CARD_TILE_SIZE);
 	float2 line = smoothstep(abs(grid - 0.5), 0.0, 0.01);
 	return float3(rg, saturate(1.0 - rg.x - rg.y)) * lerp(0.25, 1.0, line.x * line.y);
 }

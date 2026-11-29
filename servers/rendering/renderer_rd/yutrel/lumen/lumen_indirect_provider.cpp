@@ -229,32 +229,18 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 		if (!feedback.begin(targets.region.size, lumen_scene.page_count())) {
 			return false;
 		}
-		const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 		const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
 				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
-				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, lumen_scene.get_uniform_buffer()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, lumen_scene.get_mesh_buffer()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, lumen_scene.get_card_buffer()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, lumen_scene.get_page_buffer()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, lumen_scene.get_table_buffer()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, lumen_scene.get_instance_buffer()),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, surface_cache.get_atlas(LumenSurfaceCache::ALBEDO)),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, surface_cache.get_atlas(LumenSurfaceCache::NORMAL)),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, surface_cache.get_atlas(LumenSurfaceCache::EMISSIVE)),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, surface_cache.get_atlas(LumenSurfaceCache::DEPTH)),
-				Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, sampler),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, surface_cache.get_direct_lighting()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 13, feedback.get_allocator()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, feedback.get_feedback()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 15, feedback.get_last_used(false)),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, feedback.get_last_used(true)),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, surface_cache.get_final_lighting()),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, surface_cache.get_indirect_lighting()));
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, feedback.get_allocator()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, feedback.get_feedback()),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, feedback.get_last_used(false)),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, feedback.get_last_used(true)));
 		const RID rt_set = p_inputs.rt_scene.get_uniform_set(shader);
-		ERR_FAIL_COND_V(set.is_null() || rt_set.is_null(), false);
+		const RID cache_set = surface_cache.get_read_uniform_set(shader, lumen_scene);
+		ERR_FAIL_COND_V(set.is_null() || rt_set.is_null() || cache_set.is_null(), false);
 		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, 1, feedback.get_params(lumen_scene.get_update_frame_index()) };
 		draw_fullscreen("Lumen Surface Cache Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
-				cache_view_pipeline, set, &params, sizeof(params), false, rt_set);
+				cache_view_pipeline, set, &params, sizeof(params), false, rt_set, cache_set);
 		return feedback.submit(lumen_scene.get_card_mapping_generation());
 	}
 

@@ -107,6 +107,8 @@ public:
 	bool uses_r8_frames() const { return r8_frames; }
 	bool update_and_capture(const IndirectLightingInputs &p_inputs, LumenScene &r_scene);
 	RID get_atlas(Layer p_layer) const { return physical.layers[p_layer]; }
+	RID get_lookup_uniform_set(RID p_shader, const LumenScene &p_scene, RID p_lighting_atlas, uint32_t p_set = 2) const;
+	RID get_read_uniform_set(RID p_shader, const LumenScene &p_scene, uint32_t p_set = 2) const;
 };
 
 } // namespace RendererSceneRenderImplementation

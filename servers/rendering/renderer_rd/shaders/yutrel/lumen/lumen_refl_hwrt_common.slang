@@ -12,58 +12,23 @@ import ibl_common;
 [[vk::binding(26)]] public TextureCube<float4> prefilter_cubemap;
 [[vk::binding(27)]] public SamplerState sky_sampler;
 [[vk::binding(28)]] public StructuredBuffer<float4> sky_sh;
-[[vk::binding(30)]] public ConstantBuffer<LumenRadianceCacheUniforms> rc;
-[[vk::binding(31)]] public Texture3D<uint> rc_indirection;
-[[vk::binding(32)]] public StructuredBuffer<float4> rc_offsets;
-[[vk::binding(33)]] public Texture2D<float3> rc_radiance;
-[[vk::binding(34)]] [[vk::image_format("r16ui")]] public Texture2D<uint> rc_depth;
-[[vk::binding(35)]] public SamplerState linear_clamp;
-
-[[vk::binding(40)]] public ConstantBuffer<LumenSceneUniforms> scene;
-[[vk::binding(41)]] public StructuredBuffer<LumenMeshCardsData> meshes;
-[[vk::binding(42)]] public StructuredBuffer<LumenCardData> cards;
-[[vk::binding(43)]] public StructuredBuffer<LumenCardPageData> pages;
-[[vk::binding(44)]] public StructuredBuffer<uint2> page_table;
-[[vk::binding(45)]] public StructuredBuffer<uint> instance_mapping;
-[[vk::binding(46)]] public Texture2D<float> cache_depth;
-[[vk::binding(48)]] public SamplerState cache_sampler;
+[[vk::binding(0, 2)]] public ParameterBlock<LumenSurfaceLookup> surface_cache;
+[[vk::binding(0, 3)]] public ParameterBlock<LumenRadianceCacheRead> rc_read;
 [[vk::binding(49)]] public RWStructuredBuffer<uint> feedback_allocator;
 [[vk::binding(50)]] public RWStructuredBuffer<uint2> feedback_data;
 [[vk::binding(51)]] public RWStructuredBuffer<uint> last_used;
 [[vk::binding(52)]] public RWStructuredBuffer<uint> last_used_hi_res;
 [[vk::push_constant]] public ConstantBuffer<LumenFeedbackParams> feedback_params;
 
-public float3 sample_card_lighting(Texture2D<float3> atlas, uint instance, float3 world, float3 normal, uint2 tile, float radius, bool hi_res)
+public float3 sample_card_lighting(uint instance, float3 world, float3 normal, uint2 tile, float radius, bool hi_res)
 {
-	if (instance >= scene.num_scene_instances || instance_mapping[instance] >= scene.num_mesh_cards)
-		return 0;
-	LumenMeshCardsData mesh = meshes[instance_mapping[instance]];
-	LumenCardLookupResources lookup = { scene, cards, pages, page_table, cache_depth, cache_sampler };
-	float3 mesh_pos, axis_weights;
-	uint mask = mesh_card_mask(mesh, world, normal, mesh_pos, axis_weights);
-	float bias = 0.10 + ((mesh.flags & 1u) != 0 ? 0.50 : 0.0);
-	LumenSurfaceCacheHit hit = {};
-	LumenCardData card;
-	LumenCardSample sample;
-	float4 w;
-	float weight, best = 0;
-	float3 lighting = 0;
-	while (next_card_sample(lookup, mesh, world, mesh_pos, axis_weights, bias, hi_res, mask, card, sample, w, weight))
-	{
-		lighting += weight * gather_lighting(atlas, cache_sampler, sample.atlas_uv, w);
-		hit.weight_sum += weight;
-		if (weight > best)
-		{
-			best = weight;
-			hit.winning_card = sample;
-		}
-	}
-	if (hit.weight_sum <= 0)
+	LumenSurfaceCacheHit hit = surface_cache.sample_lighting(instance, world, normal, 0.10, hi_res);
+	if (!hit.valid)
 		return 0;
 	if (rf.write_feedback != 0)
-		write_surface_cache_feedback(feedback_params, tile, hit, cards[hit.winning_card.card_index], radius, hi_res,
+		write_surface_cache_feedback(feedback_params, tile, hit, surface_cache.cards[hit.winning_card.card_index], radius, hi_res,
 			feedback_allocator, feedback_data, last_used, last_used_hi_res);
-	return lighting / hit.weight_sum;
+	return hit.final_lighting;
 }
 
 public bool accept_refl_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 direction, float t, float min_two_sided_t)
@@ -152,12 +117,10 @@ public float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, i
 	if (use_rc && rf.rc_enabled != 0)
 	{
 		float dither = rand3d_pcg16(uint3(px, rf.state_frame_index)).z / 65536.0;
-		RadianceCacheCoverage coverage = get_radiance_cache_coverage(rc, world, dither);
+		RadianceCacheCoverage coverage = rc_read.coverage(world, dither);
 		if (coverage.valid)
 		{
-			RadianceCacheTextures textures = { rc_radiance, rc_depth, linear_clamp };
-			RadianceCacheInterpolation cache = { rc_indirection, rc_offsets, textures };
-			RadianceCacheSample sample = sample_radiance_cache_interpolated(rc, coverage, world, dir, cache);
+			RadianceCacheSample sample = rc_read.sample_interpolated(coverage, world, dir);
 			dist = min(sample.trace_hit_distance, rf.max_trace_distance);
 			// Radiance Cache probes omit skylight leaking, and a cache hit has no geometry normal.
 			return sample.radiance + skylight_leaking_for_reflections(float3(0.0));

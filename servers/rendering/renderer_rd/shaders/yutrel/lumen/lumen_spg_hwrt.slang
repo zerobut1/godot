@@ -9,15 +9,7 @@ import lumen_surface_cache;
 [[vk::binding(22)]] StructuredBuffer<float> resume_distances;
 struct PreviousTransform { float4 rows[3]; };
 [[vk::binding(23)]] StructuredBuffer<PreviousTransform> previous_transforms;
-[[vk::binding(40)]] ConstantBuffer<LumenSceneUniforms> scene;
-[[vk::binding(41)]] StructuredBuffer<LumenMeshCardsData> meshes;
-[[vk::binding(42)]] StructuredBuffer<LumenCardData> cards;
-[[vk::binding(43)]] StructuredBuffer<LumenCardPageData> pages;
-[[vk::binding(44)]] StructuredBuffer<uint2> page_table;
-[[vk::binding(45)]] StructuredBuffer<uint> instance_mapping;
-[[vk::binding(46)]] Texture2D<float> cache_depth;
-[[vk::binding(47)]] Texture2D<float3> final_lighting;
-[[vk::binding(48)]] SamplerState cache_sampler;
+[[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 [[vk::binding(49)]] RWStructuredBuffer<uint> feedback_allocator;
 [[vk::binding(50)]] RWStructuredBuffer<uint2> feedback_data;
 [[vk::binding(51)]] RWStructuredBuffer<uint> last_used;
@@ -26,33 +18,12 @@ struct PreviousTransform { float4 rows[3]; };
 
 float3 sample_final_lighting(uint instance, float3 world, float3 normal, uint2 tile, float radius)
 {
-	if (instance >= scene.num_scene_instances || instance_mapping[instance] >= scene.num_mesh_cards)
+	LumenSurfaceCacheHit hit = surface_cache.sample_lighting(instance, world, normal);
+	if (!hit.valid)
 		return 0;
-	LumenMeshCardsData mesh = meshes[instance_mapping[instance]];
-	LumenCardLookupResources lookup = { scene, cards, pages, page_table, cache_depth, cache_sampler };
-	float3 mesh_pos, axis_weights;
-	uint mask = mesh_card_mask(mesh, world, normal, mesh_pos, axis_weights);
-	float bias = 0.10 + ((mesh.flags & 1u) != 0 ? 0.50 : 0.0);
-	LumenSurfaceCacheHit hit = {};
-	LumenCardData card;
-	LumenCardSample sample;
-	float4 w;
-	float weight, best = 0;
-	while (next_card_sample(lookup, mesh, world, mesh_pos, axis_weights, bias, false, mask, card, sample, w, weight))
-	{
-		hit.final_lighting += weight * gather_lighting(final_lighting, cache_sampler, sample.atlas_uv, w);
-		hit.weight_sum += weight;
-		if (weight > best)
-		{
-			best = weight;
-			hit.winning_card = sample;
-		}
-	}
-	if (hit.weight_sum <= 0)
-		return 0;
-	write_surface_cache_feedback(feedback_params, tile, hit, cards[hit.winning_card.card_index], radius, false,
+	write_surface_cache_feedback(feedback_params, tile, hit, surface_cache.cards[hit.winning_card.card_index], radius, false,
 			feedback_allocator, feedback_data, last_used, last_used_hi_res);
-	return hit.final_lighting / hit.weight_sum;
+	return hit.final_lighting;
 }
 
 // Inline any-hit self-intersection rejection (UE SkipTwoSidedHitDistance and SkipBackFaceHitDistance).

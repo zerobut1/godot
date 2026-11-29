@@ -9,24 +9,11 @@ import lumen_surface_cache;
 [[vk::binding(2)]] StructuredBuffer<uint2> tile_data;
 [[vk::binding(3)]] StructuredBuffer<float4> trace_data;
 [[vk::binding(4)]] StructuredBuffer<float4> world_offset;
-[[vk::binding(5)]] ConstantBuffer<LumenSceneUniforms> scene;
-[[vk::binding(6)]] StructuredBuffer<LumenMeshCardsData> meshes;
-[[vk::binding(7)]] StructuredBuffer<LumenCardData> cards;
-[[vk::binding(8)]] StructuredBuffer<LumenCardPageData> pages;
-[[vk::binding(9)]] StructuredBuffer<uint2> page_table;
-[[vk::binding(10)]] StructuredBuffer<uint> instance_mapping;
-[[vk::binding(11)]] Texture2D<float4> albedo_atlas;
-[[vk::binding(12)]] Texture2D<float2> normals;
-[[vk::binding(13)]] Texture2D<float3> emissive_atlas;
-[[vk::binding(14)]] Texture2D<float> depths;
-[[vk::binding(15)]] Texture2D<float3> direct_atlas;
-[[vk::binding(16)]] Texture2D<float3> final_atlas;
-[[vk::binding(17)]] Texture2D<float3> indirect_atlas;
-[[vk::binding(18)]] TextureCube<float4> sky_cube;
-[[vk::binding(19)]] SamplerState point_sampler;
-[[vk::binding(20)]] SamplerState sky_sampler;
-[[vk::binding(21)]] RWTexture2D<float4> radiance_probe_atlas;
-[[vk::binding(22)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> depth_probe_atlas;
+[[vk::binding(5)]] TextureCube<float4> sky_cube;
+[[vk::binding(6)]] SamplerState sky_sampler;
+[[vk::binding(7)]] RWTexture2D<float4> radiance_probe_atlas;
+[[vk::binding(8)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> depth_probe_atlas;
+[[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 
 float3 trace_probe_ray(RayDesc ray, out ProbeDepth depth)
 {
@@ -58,10 +45,8 @@ float3 trace_probe_ray(RayDesc ray, out ProbeDepth depth)
 		depth.two_sided = (flags & DOUBLE_SIDED) != 0;
 		if (depth.frontface || depth.two_sided)
 		{
-			LumenSurfaceCacheResources cache = { scene, meshes, cards, pages, page_table, instance_mapping,
-				albedo_atlas, normals, emissive_atlas, depths, direct_atlas, final_atlas, indirect_atlas, point_sampler };
 			float3 position = ray.Origin + ray.Direction * depth.hit_distance;
-			LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(cache, instance_id, position, depth.frontface ? face : -face, 0.10, false);
+			LumenSurfaceCacheHit hit = surface_cache.sample_lighting(instance_id, position, depth.frontface ? face : -face);
 			radiance = hit.valid ? hit.final_lighting : float3(0);
 		}
 	}

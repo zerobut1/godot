@@ -1,8 +1,6 @@
 import rt_scene;
 import lumen_refl_hwrt_common;
 
-[[vk::binding(47)]] Texture2D<float3> final_lighting;
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void trace_hardware(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
@@ -24,7 +22,7 @@ void trace_hardware(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		if (hit.visible)
 		{
 			float radius = max(dist * sqrt(solid_angle / 3.14159265), 0.005);
-			lighting = sample_card_lighting(final_lighting, hit.instance, ray.Origin + ray.Direction * dist, hit.geom_normal, px, radius, true);
+			lighting = sample_card_lighting(hit.instance, ray.Origin + ray.Direction * dist, hit.geom_normal, px, radius, true);
 			lighting += skylight_leaking_for_reflections(hit.geom_normal);
 		}
 	}
