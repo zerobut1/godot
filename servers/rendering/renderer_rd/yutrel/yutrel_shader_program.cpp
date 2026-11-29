@@ -39,6 +39,8 @@
 
 #include "modules/modules_enabled.gen.h"
 
+#include <filesystem>
+
 #ifdef MODULE_SLANG_ENABLED
 #include "servers/rendering/renderer_rd/shaders/yutrel/yutrel_embedded_shaders.gen.h"
 
@@ -49,6 +51,12 @@ namespace RendererSceneRenderImplementation {
 
 #ifdef MODULE_SLANG_ENABLED
 namespace {
+uint64_t shader_file_mtime(const String &p_path) {
+	std::error_code error;
+	const auto stamp = std::filesystem::last_write_time(std::filesystem::path(p_path.utf16().get_data()), error);
+	return error ? FileAccess::get_modified_time(p_path) : uint64_t(stamp.time_since_epoch().count());
+}
+
 struct CachedSpirv {
 	Vector<RD::ShaderStageSPIRVData> stages;
 	HashMap<String, uint64_t> dependency_mtimes;
@@ -110,7 +118,7 @@ bool YutrelShaderProgram::_compile(bool p_from_disk) {
 			cache_hit = true;
 			if (p_from_disk) {
 				for (const KeyValue<String, uint64_t> &dep : cached->dependency_mtimes) {
-					if (FileAccess::get_modified_time(dep.key) != dep.value) {
+					if (shader_file_mtime(dep.key) != dep.value) {
 						cache_hit = false;
 						break;
 					}
@@ -158,7 +166,16 @@ bool YutrelShaderProgram::_compile(bool p_from_disk) {
 
 		SlangCompilerService::SlangCompileResult result;
 		const Error error = SlangCompilerService::compile_slang_to_spirv(request, result);
-		ERR_FAIL_COND_V_MSG(error != OK, false, vformat("Yutrel: failed to compile %s (error %d).\n%s", request.module_path, error, result.diagnostics));
+		if (error != OK) {
+			if (p_from_disk) {
+				for (const String &path : result.dependency_paths) {
+					if (!observed_mtimes.has(path)) {
+						observed_mtimes.insert(path, shader_file_mtime(path));
+					}
+				}
+			}
+			ERR_FAIL_V_MSG(false, vformat("Yutrel: failed to compile %s (error %d).\n%s", request.module_path, error, result.diagnostics));
+		}
 
 		for (const SlangCompilerService::SlangEntryPoint &entry_point : result.entry_points) {
 			const RD::ShaderStage stage = to_rd_stage(entry_point.stage);
@@ -167,10 +184,10 @@ bool YutrelShaderProgram::_compile(bool p_from_disk) {
 		}
 
 		if (p_from_disk) {
-			next_mtimes.insert(disk_path, FileAccess::get_modified_time(disk_path));
+			next_mtimes.insert(disk_path, shader_file_mtime(disk_path));
 			for (const String &path : result.dependency_paths) {
 				if (!next_mtimes.has(path)) {
-					next_mtimes.insert(path, FileAccess::get_modified_time(path));
+					next_mtimes.insert(path, shader_file_mtime(path));
 				}
 			}
 		}
@@ -224,7 +241,7 @@ void YutrelShaderProgram::load(const String &p_module_path, const Vector<String>
 	bool from_disk = false;
 #ifdef YUTREL_SHADER_SOURCE_DIR
 	disk_path = String::utf8(YUTREL_SHADER_SOURCE_DIR).path_join(module_path).simplify_path();
-	observed_mtimes.insert(disk_path, FileAccess::get_modified_time(disk_path));
+	observed_mtimes.insert(disk_path, shader_file_mtime(disk_path));
 	from_disk = FileAccess::exists(disk_path);
 #endif
 	if (_compile(from_disk)) {
@@ -244,7 +261,7 @@ void YutrelShaderProgram::poll_hot_reload() {
 
 	bool changed = false;
 	for (KeyValue<String, uint64_t> &file : observed_mtimes) {
-		const uint64_t mtime = FileAccess::get_modified_time(file.key);
+		const uint64_t mtime = shader_file_mtime(file.key);
 		if (file.value != mtime) {
 			file.value = mtime;
 			changed = true;

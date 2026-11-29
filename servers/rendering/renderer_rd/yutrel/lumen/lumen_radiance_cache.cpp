@@ -78,9 +78,10 @@ struct LumenRadianceCache::Pool {
 		generation = p_cache.get_lighting_generation();
 		const RD::DataFormat lighting = packed ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 		constexpr uint32_t rw = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		constexpr uint32_t rw_atomic = rw | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT;
 		constexpr uint32_t clearable = rw | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 		for (RID &volume : indirection) {
-			volume = create_texture(RD::DATA_FORMAT_R32_UINT, RC_CLIPMAP_GRID_RES * RC_NUM_CLIPMAPS, RC_CLIPMAP_GRID_RES, RC_CLIPMAP_GRID_RES, rw, "Lumen RC Indirection");
+			volume = create_texture(RD::DATA_FORMAT_R32_UINT, RC_CLIPMAP_GRID_RES * RC_NUM_CLIPMAPS, RC_CLIPMAP_GRID_RES, RC_CLIPMAP_GRID_RES, rw_atomic, "Lumen RC Indirection");
 			ERR_FAIL_COND_V(volume.is_null(), false);
 		}
 		constexpr uint32_t size = RC_ATLAS_PROBES_X * RC_PROBE_RESOLUTION;

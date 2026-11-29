@@ -56,6 +56,7 @@ bool PathTracerPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	uint64_t hash = rt_hash_bytes(p_scene.get_scene_hash(), &p_frame, offsetof(YutrelFrameData, unjittered_view_projection));
 	hash = hash_djb2_one_64(p_lights.combined_hash, hash);
 	hash = hash_djb2_one_64(shader.get_version(), hash);
+	hash = hash_djb2_one_64(p_ibl.get_bake_input_hash(), hash);
 	hash = hash_djb2_one_64(uint32_t(p_environment.sky_mode), hash);
 	hash = hash_djb2_one_64(p_environment.sky_texture_rid.get_id(), hash);
 	hash = rt_hash_bytes(hash, &p_environment.linear_sky_color, sizeof(Color));

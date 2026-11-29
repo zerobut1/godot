@@ -121,7 +121,10 @@ uint get_radiance_probe_clipmap(float3 world_pos, float dither)
 void mark_probe_indirection_coord(int3 coord, uint clipmap)
 {
 	if (in_clipmap(coord) && clipmap < RC_NUM_CLIPMAPS)
-		mark_indirection[indirection_coord(coord, clipmap)] = USED_PROBE_INDEX;
+	{
+		uint prev;
+		InterlockedExchange(mark_indirection[indirection_coord(coord, clipmap)], USED_PROBE_INDEX, prev);
+	}
 }
 
 void mark_position_used_in_indirection(float3 world_pos, uint clipmap)

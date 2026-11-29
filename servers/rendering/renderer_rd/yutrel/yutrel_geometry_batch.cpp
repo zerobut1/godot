@@ -93,8 +93,10 @@ void YutrelGeometryBatch::clear() {
 		const auto entry = it;
 		++it;
 		YutrelShaderSource source;
-		if (!YutrelShaderRegistry::get(entry->key.first, source) || source.version != entry->value->version) {
-			memdelete(entry->value);
+		if (!entry->value || !YutrelShaderRegistry::get(entry->key.first, source) || source.version != entry->value->version) {
+			if (entry->value) {
+				memdelete(entry->value);
+			}
 			custom_programs.remove(entry);
 		}
 	}
@@ -273,19 +275,21 @@ YutrelGeometryBatch::~YutrelGeometryBatch() {
 
 YutrelCustomProgram *YutrelGeometryBatch::get_program(const BatchMaterial &p_material, CustomPass p_pass, PipelineTable &p_pipelines) {
 	const RID id = p_material.custom_shader;
-	auto &program = custom_programs[Pair<RID, int>(id, int(p_pass))];
+	const Pair<RID, int> key(id, int(p_pass));
 	const uint64_t version = custom_materials[p_material.rid].custom_shader_version;
-	if (program && program->version == version) {
-		return program->shader.is_valid() ? program : nullptr;
+	if (YutrelCustomProgram **cached = custom_programs.getptr(key); cached && *cached && (*cached)->version == version) {
+		return (*cached)->shader.is_valid() ? *cached : nullptr;
 	}
 	YutrelShaderSource source;
 	if (!YutrelShaderRegistry::get(id, source) || source.version != version) {
 		return nullptr;
 	}
-	if (program) {
-		memdelete(program);
+	if (YutrelCustomProgram **cached = custom_programs.getptr(key); cached && *cached) {
+		memdelete(*cached);
+		*cached = nullptr;
 	}
-	program = memnew(YutrelCustomProgram);
+	YutrelCustomProgram *program = memnew(YutrelCustomProgram);
+	custom_programs[key] = program;
 	if (!program->compile(source, p_pass, id)) {
 		return nullptr;
 	}
@@ -343,9 +347,21 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 				if (p_bindings.rt_scene && program->reflection.active_bindings.has(2)) {
 					custom.scene = p_bindings.rt_scene->get_uniform_set(program->shader, 2);
 				}
+				const bool missing_required =
+						(program->reflection.active_bindings.has(0) && custom.frame.is_null()) ||
+						(program->reflection.active_bindings.has(2) && custom.scene.is_null()) ||
+						(program->reflection.active_bindings.has(3) && custom.shadows.is_null()) ||
+						(program->reflection.active_bindings.has(4) && custom.clustered.is_null());
+				if (missing_required) {
+					custom.frame = RID();
+				}
 				sets = &shader_sets.insert(program->shader, custom)->value;
 			}
 			item.sets = *sets;
+			if (item.sets.frame.is_null()) {
+				item.pipeline = RID();
+				continue;
+			}
 			if (program->reflection.active_bindings.has(1)) {
 				RID *set = custom_sets.getptr(item.material.rid);
 				if (!set) {
@@ -359,6 +375,10 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 			}
 		} else {
 			item.sets.material = p_sets[item.material.id];
+			if (item.sets.material.is_null()) {
+				item.pipeline = RID();
+				continue;
+			}
 		}
 		resolve_draw(item, p_format, (*table)[mode][item.mirrored][item.double_sided], specialize);
 	}

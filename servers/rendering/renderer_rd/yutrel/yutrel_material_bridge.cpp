@@ -404,7 +404,9 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 }
 
 void YutrelMaterialBridge::set_sampler_state(float p_mip_lod_bias, float p_anisotropy_max) {
-	const float bias = p_mip_lod_bias == 0.0f ? 0.0f : p_mip_lod_bias;
+	// Quantize LOD bias so continuous viewport resizing reuses a bounded sampler set.
+	const float quantized = Math::round(p_mip_lod_bias * 64.0f) / 64.0f;
+	const float bias = quantized == 0.0f ? 0.0f : quantized;
 	const float anisotropy = CLAMP(p_anisotropy_max, 1.0f, 16.0f);
 	uint32_t bias_bits = 0;
 	memcpy(&bias_bits, &bias, sizeof(bias_bits));

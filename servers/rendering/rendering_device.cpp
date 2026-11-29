@@ -257,19 +257,21 @@ Error RenderingDevice::_acceleration_structure_scratch_buffer_create(Acceleratio
 		if (scratch_buffer_size < scratch_size) {
 			Buffer to_dispose = Buffer();
 			to_dispose.driver_id = p_acceleration_structure->scratch_buffer;
-			DEV_ASSERT(scratch_buffer_size <= UINT32_MAX);
-			to_dispose.size = scratch_buffer_size;
+			DEV_ASSERT(p_acceleration_structure->scratch_buffer_size <= UINT32_MAX);
+			to_dispose.size = p_acceleration_structure->scratch_buffer_size;
 			frames[frame].buffers_to_dispose_of.push_back(to_dispose);
 			p_acceleration_structure->scratch_buffer = RDD::BufferID();
+			p_acceleration_structure->scratch_buffer_size = 0;
 		}
 	}
 
 	if (!p_acceleration_structure->scratch_buffer) {
 		p_acceleration_structure->scratch_buffer = driver->buffer_create(scratch_size, RDD::BUFFER_USAGE_STORAGE_BIT | RDD::BUFFER_USAGE_DEVICE_ADDRESS_BIT, RDD::MEMORY_ALLOCATION_TYPE_GPU, frames_drawn);
 		ERR_FAIL_COND_V(!p_acceleration_structure->scratch_buffer, ERR_CANT_CREATE);
+		p_acceleration_structure->scratch_buffer_size = driver->buffer_get_allocation_size(p_acceleration_structure->scratch_buffer);
 
 		_THREAD_SAFE_LOCK_
-		buffer_memory += scratch_size;
+		buffer_memory += p_acceleration_structure->scratch_buffer_size;
 		_THREAD_SAFE_UNLOCK_
 	}
 
@@ -519,7 +521,7 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 		AccelerationStructure::InstanceBuffer instance_buffer;
 		instance_buffer.driver_id = instance_buffer_driver_id;
 		instance_buffer.frame_used = frames_drawn;
-		instance_buffer.used_size = 0;
+		instance_buffer.used_size = instance_buffer_used_size;
 		instance_buffer.data_ptr = data_ptr;
 
 		instance_buffer_index = tlas->instance_buffers.size();
@@ -7938,9 +7940,8 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 		driver->acceleration_structure_free(acceleration_structure.driver_id);
 
 		if (acceleration_structure.scratch_buffer) {
-			size_t scratch_size = driver->buffer_get_allocation_size(acceleration_structure.scratch_buffer);
 			_THREAD_SAFE_LOCK_
-			buffer_memory -= scratch_size;
+			buffer_memory -= acceleration_structure.scratch_buffer_size;
 			_THREAD_SAFE_UNLOCK_
 
 			driver->buffer_free(acceleration_structure.scratch_buffer);

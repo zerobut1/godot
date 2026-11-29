@@ -71,8 +71,9 @@ class TransparentPass : public YutrelGeometryBatch {
 
 public:
 	// Material maps, DFG, prefiltered sky, the CSM atlas and the active indirect textures.
-	static constexpr uint32_t get_rt_sampled_images(uint32_t p_indirect_textures = WorldGIBindings::TEXTURE_COUNT) {
-		return YutrelMaterialBridge::TEXTURE_COUNT + 3 + p_indirect_textures;
+	static constexpr uint32_t get_rt_sampled_images(uint32_t p_indirect_textures = WorldGIBindings::TEXTURE_COUNT,
+			uint32_t p_material_textures = YutrelMaterialBridge::TEXTURE_COUNT) {
+		return p_material_textures + 3 + p_indirect_textures;
 	}
 
 	TransparentPass() : YutrelGeometryBatch(TRANSPARENT) {}

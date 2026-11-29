@@ -120,6 +120,8 @@ class YutrelRayTracingScene {
 		uint32_t reset_generation = 0;
 		bool initialized = false;
 		bool scene_invalidated = true;
+		RID scenario;
+		uint64_t last_seen_frame = 0;
 		Vector<RID> arena_blas;
 		HashMap<RID, ArenaOffset> arena_offsets;
 		Vector<RID> textures;
@@ -132,10 +134,14 @@ class YutrelRayTracingScene {
 		void free_sets();
 		~ScenarioState();
 	};
-	HashMap<RID, ScenarioState *> scenarios;
+public:
+	using WorldKey = Pair<uint64_t, uint32_t>;
+
+private:
+	HashMap<WorldKey, ScenarioState *> scenarios;
 	ScenarioState *active_scenario = nullptr;
 
-	ScenarioState &_get_or_create_scenario(RID p_scenario);
+	ScenarioState &_get_or_create_scenario(const WorldKey &p_key, RID p_scenario);
 	void _invalidate_all_scenarios();
 	bool _update_arena(ScenarioState &r_state, const Vector<RID> &p_meshes);
 	void _free_mesh(RID p_mesh);
@@ -160,6 +166,7 @@ public:
 
 	static bool is_supported(uint32_t p_pass_textures);
 	static RID get_scenario(const RenderDataRD &p_data);
+	static WorldKey get_world_key(const RenderDataRD &p_data);
 
 	YutrelRayTracingScene() = default;
 	YutrelRayTracingScene(const YutrelRayTracingScene &) = delete;
@@ -168,6 +175,7 @@ public:
 
 	// Compute passes bind the scene at set 1. Forward geometry uses set 2.
 	bool update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge);
+	void prune_destroyed(const WorldKey *p_keep = nullptr);
 	void notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry);
 	RID get_uniform_set(RID p_shader, uint32_t p_set_index = 1);
 	const YutrelSceneSnapshot &get_snapshot() const;

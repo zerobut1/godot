@@ -46,6 +46,7 @@ public:
 	struct Result {
 		PackedByteArray data;
 		uint32_t buffer_size = 0;
+		uint64_t card_generation = 0;
 	};
 	struct Params {
 		uint32_t tile_wrap_mask;
@@ -87,7 +88,7 @@ public:
 	~LumenSurfaceCacheFeedback();
 	bool ensure_resources(Size2i p_render_size, uint32_t p_pages);
 	bool begin(Size2i p_render_size, uint32_t p_pages);
-	bool submit();
+	bool submit(uint64_t p_card_generation = 0);
 	Result take_latest();
 	void take_ready(LocalVector<Result> &r_results);
 	Point2i get_tile_jitter() const;

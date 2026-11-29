@@ -38,13 +38,15 @@ def validate_spirv(source_dir, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     count = 0
     for source in sorted(source_dir.glob("*.slang")):
-        for stage in re.findall(r'^\[shader\("(\w+)"\)\]', source.read_text(encoding="utf-8"), re.M):
-            binary = output_dir / f"{source.stem}-{stage}.spv"
-            subprocess.run(["slangc", source, "-I", source_dir, "-entry", f"{stage}_main", "-stage", stage,
-                            "-target", "spirv", "-profile", "spirv_1_5", "-emit-spirv-directly",
-                            "-o", binary], check=True)
-            subprocess.run(["spirv-val", "--target-env", "vulkan1.2", binary], check=True)
-            count += 1
+        stages = re.findall(r'^\[shader\("(\w+)"\)\]', source.read_text(encoding="utf-8"), re.M)
+        if not stages:
+            continue
+        binary = output_dir / f"{source.stem}.spv"
+        subprocess.run(["slangc", source, "-I", source_dir,
+                        "-target", "spirv", "-profile", "spirv_1_5", "-emit-spirv-directly",
+                        "-o", binary], check=True)
+        subprocess.run(["spirv-val", "--target-env", "vulkan1.2", binary], check=True)
+        count += len(stages)
     if count < 17:
         raise RuntimeError(f"Expected the Yutrel stages in {source_dir}, got {count}")
     print(f"{output_dir.name}: spirv-val passed for {count} stages", flush=True)
@@ -58,7 +60,9 @@ def extract_embedded(header, destination):
         data = bytes.fromhex(" ".join(re.findall(r"0x([\da-f]{2})", sources[index])))
         if data[-1:] != b"\0" or data[:-1] != (SHADERS / filename).read_bytes():
             raise RuntimeError(f"Embedded shader {filename} differs from the disk source")
-        (destination / filename).write_bytes(data[:-1])
+        out = destination / filename
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data[:-1])
 
 
 def read_log(path):

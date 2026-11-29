@@ -31,7 +31,7 @@ func run(shader_dir: String) -> bool:
 	var colors: Array[RID] = []
 	var blend := RDPipelineColorBlendState.new()
 	var attachments: Array[RDPipelineColorBlendStateAttachment] = []
-	for _i in 5:
+	for _i in 6:
 		var fmt := RDTextureFormat.new()
 		fmt.width = 8
 		fmt.height = 8
@@ -44,11 +44,11 @@ func run(shader_dir: String) -> bool:
 	var attributes: Array[RDVertexAttribute] = []
 	var buffers: Array[RID] = []
 	var positions := PackedFloat32Array([-1, -1, 0.5, 1, 3, -1, 0.5, 1, -1, 3, 0.5, 1])
-	for location in [0, 1, 3, 4]:
+	for location in [0, 1, 3, 4, 5]:
 		var attr := RDVertexAttribute.new()
 		attr.location = location
 		attr.stride = 16
-		attr.format = RenderingDevice.DATA_FORMAT_R32G32_SFLOAT if location == 4 else RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
+		attr.format = RenderingDevice.DATA_FORMAT_R32G32_SFLOAT if location >= 4 else RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
 		attributes.append(attr)
 		var values := positions.duplicate()
 		if location != 0:
@@ -89,7 +89,7 @@ func run(shader_dir: String) -> bool:
 	textures.append(uniform_at(6, RenderingDevice.UNIFORM_TYPE_SAMPLER, keep(rd.sampler_create(RDSamplerState.new()))))
 	var material_set := keep(rd.uniform_set_create(textures, shader, 1))
 	var clear := PackedColorArray()
-	clear.resize(5)
+	clear.resize(6)
 	clear.fill(Color.WHITE)
 	var valid := true
 	for expected: Vector4 in [Vector4.ZERO, Vector4(0.125, -0.0625, 0.125, 0), Vector4(0, 0, -0.125, 0), Vector4(10, 10, 0, 0)]:
@@ -110,7 +110,7 @@ func run(shader_dir: String) -> bool:
 		rd.draw_list_end()
 		rd.submit()
 		rd.sync()
-		var measured := read_velocity(colors[4])
+		var measured := read_velocity(colors[5])
 		print("UPSCALER RGBA16F expected=%s measured=%s" % [expected, measured])
 		valid = valid and measured == expected
 	valid = check_sky(shader_dir, frame_buffer, colors) and valid

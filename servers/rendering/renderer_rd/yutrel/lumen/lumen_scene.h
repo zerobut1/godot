@@ -208,6 +208,7 @@ private:
 	RID uniform_buffer, page_lighting_state_buffer;
 	uint32_t lighting_state_capacity = 0;
 	uint32_t mapped_tiles = 0;
+	uint64_t card_mapping_generation = 0;
 	LocalVector<uint32_t> lighting_state_resets;
 	bool upload_lighting_state();
 	LumenSceneUniformsGPU uniforms = {};
@@ -258,6 +259,7 @@ public:
 	void update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache, uint64_t p_view_id = 0);
 	bool upload();
 	int get_atlas_size() const { return atlas_size; }
+	uint64_t get_card_mapping_generation() const { return card_mapping_generation; }
 	const LocalVector<CardPageRenderData> &get_captures() const { return card_pages_to_render; }
 	LumenSurfaceCacheFeedback &get_feedback() const { return *feedback; }
 	uint32_t get_update_frame_index() const { return uniforms.update_frame_index; }

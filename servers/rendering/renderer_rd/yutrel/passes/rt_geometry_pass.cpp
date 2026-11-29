@@ -97,7 +97,9 @@ void RTGeometryPass::History::finish_frame(const YutrelFrameData &p_frame) {
 
 void RTGeometryPass::History::invalidate() {
 	half.has_history = false;
+	half.prepared = false;
 	full.has_history = false;
+	full.prepared = false;
 }
 
 void RTGeometryPass::History::clear() {

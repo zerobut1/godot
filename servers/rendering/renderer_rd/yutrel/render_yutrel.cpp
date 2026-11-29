@@ -158,6 +158,8 @@ public:
 };
 
 bool prepare_opaque_framebuffers(YutrelPipelineTargets &r_targets) {
+	ERR_FAIL_COND_V_MSG(RD::get_singleton()->limit_get(RD::LIMIT_MAX_FRAMEBUFFER_COLOR_ATTACHMENTS) < 6, false,
+			"Yutrel requires at least 6 framebuffer color attachments.");
 	auto *framebuffers = FramebufferCacheRD::get_singleton();
 	r_targets.base_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.gbuffer_a, r_targets.gbuffer_b, r_targets.gbuffer_c, r_targets.gbuffer_d, r_targets.velocity, r_targets.scene_depth);
 	r_targets.lighting_framebuffer = framebuffers->get_cache(r_targets.scene_color);
@@ -295,6 +297,7 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 	const StringName &scope = SNAME("Yutrel");
 	if (custom->prev_render_size != render_size) {
 		buffers->clear_context(scope);
+		buffers->clear_context(SNAME("YutrelPathTracer"));
 		custom->release_sss_targets(buffers.ptr());
 		custom->path_tracer_accum = RID();
 		custom->pt_sample_count = 0;
@@ -429,12 +432,15 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const RendererViewport::Viewport *viewport = custom->get_viewport(p_render_data->render_buffers.ptr());
 	const RID viewport_camera = viewport ? viewport->camera : RID();
 	const RID scenario = viewport ? viewport->scenario : RID();
-	const bool reset = !custom->has_prev_camera || custom->prev_scenario != scenario || custom->active_indirect_provider != active_provider || custom->prev_region != targets.region || custom->prev_orthogonal != scene.cam_orthogonal ||
+	const bool scenario_changed = custom->prev_scenario != scenario;
+	if (scenario_changed) {
+		custom->auto_exposure_history.clear();
+	}
+	const bool reset = !custom->has_prev_camera || scenario_changed || custom->prev_camera != viewport_camera || custom->active_indirect_provider != active_provider || custom->prev_region != targets.region || custom->prev_orthogonal != scene.cam_orthogonal ||
 			custom->prev_mode != environment.upscaler_mode || custom->prev_quality != environment.upscaler_quality ||
 			custom->prev_upscaler_active != active || ((special_view || is_rt_surface_debug_view(custom->prev_view) ||
 					custom->prev_view == DebugViewMode::PATH_TRACER) && settings.debug_view != custom->prev_view);
-	// A camera switch also invalidates the new frame history, independently of the upscaler's reset policy.
-	const bool history_valid = !reset && !special_view && custom->prev_camera == viewport_camera;
+	const bool history_valid = !reset && !special_view;
 	if (!history_valid) {
 		custom->frame_history.invalidate();
 	}
@@ -442,6 +448,12 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->rt_geometry_history.invalidate();
 		custom->jitter_index = 0;
 		custom->rt_shadow_history.invalidate();
+	}
+	if (settings.debug_view != DebugViewMode::PATH_TRACER && custom->path_tracer_accum.is_valid()) {
+		p_render_data->render_buffers->clear_context(SNAME("YutrelPathTracer"));
+		custom->path_tracer_accum = RID();
+		custom->pt_sample_count = 0;
+		custom->pt_state_hash = 0;
 	}
 	const uint32_t phases = active ? UpscalerPass::get_phase_count(render_size, display_size) : 1;
 	const Vector2 jitter_px = active ? UpscalerPass::get_jitter(custom->jitter_index++, phases) : Vector2();
@@ -546,7 +558,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		}
 #endif
 		if (custom->path_tracer_accum.is_null()) {
-			custom->path_tracer_accum = p_render_data->render_buffers->create_texture(SNAME("Yutrel"), SNAME("PathTracerAccum"),
+			custom->path_tracer_accum = p_render_data->render_buffers->create_texture(SNAME("YutrelPathTracer"), SNAME("PathTracerAccum"),
 					RD::DATA_FORMAT_R32G32B32A32_SFLOAT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT);
 		}
 		targets.path_tracer_accum = custom->path_tracer_accum;
@@ -610,7 +622,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool draw_transparent = indirect_inputs.is_lighting_view() && indirect_inputs.has_transparent_draws;
 	const bool debug_mask = settings.debug_view == DebugViewMode::SHADOW_MASK;
 	const bool debug_cascades = settings.debug_view == DebugViewMode::CSM_CASCADES;
-	const bool transparent_rt_supported = draw_transparent && YutrelRayTracingScene::is_supported(TransparentPass::get_rt_sampled_images(indirect_requirements.transparent_rt_textures));
+	const bool transparent_rt_supported = draw_transparent && YutrelRayTracingScene::is_supported(
+			TransparentPass::get_rt_sampled_images(indirect_requirements.transparent_rt_textures, transparent_pass.get_max_material_textures()));
 	const bool want_rt_shadow = environment.shadow_mode == ShadowMode::RAY_TRACED && !debug_cascades &&
 			YutrelRayTracingScene::is_supported(2) && (!draw_transparent || transparent_rt_supported);
 	bool has_shadow_light = false;
@@ -660,6 +673,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (indirect_requirements.needs_rt_scene() || needs_rt_shadow || needs_local_rt_shadow || rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel RT Scene Update");
 		rt_ready = rt_scene.update(*p_render_data, material_bridge);
+	} else {
+		rt_scene.prune_destroyed();
 	}
 	indirect_inputs.rt_ready = rt_ready;
 

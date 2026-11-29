@@ -294,9 +294,9 @@ public void write_surface_cache_feedback(LumenFeedbackParams params, uint2 dithe
 			InterlockedAdd(allocator[0], 1, offset);
 			if (offset < params.buffer_size)
 				feedback[offset] = compute_surface_cache_feedback(card, hit.winning_card, sample_radius, params.res_level_bias);
-			hi_res_last_used[hit.winning_card.page_index] = params.update_frame_index;
+			InterlockedMax(hi_res_last_used[hit.winning_card.page_index], params.update_frame_index);
 		}
 		else
-			last_used[hit.winning_card.page_index] = params.update_frame_index;
+			InterlockedMax(last_used[hit.winning_card.page_index], params.update_frame_index);
 	}
 }

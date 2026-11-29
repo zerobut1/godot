@@ -354,7 +354,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		hwrt_uniforms.push_back(texture(47, p_cache.get_final_lighting()));
 	}
 	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set) ||
-			(p_allow_feedback_submit && !feedback.submit())) {
+			(p_allow_feedback_submit && !feedback.submit(r_scene.get_card_mapping_generation()))) {
 		return false;
 	}
 

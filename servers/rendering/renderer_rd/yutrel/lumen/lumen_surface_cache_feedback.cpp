@@ -158,7 +158,7 @@ void LumenSurfaceCacheFeedback::take_ready(LocalVector<Result> &r_results) {
 	}
 }
 
-bool LumenSurfaceCacheFeedback::submit() {
+bool LumenSurfaceCacheFeedback::submit(uint64_t p_card_generation) {
 	if (pending == MAX_SLOTS) {
 		return true;
 	}
@@ -202,6 +202,7 @@ bool LumenSurfaceCacheFeedback::submit() {
 	Ref<ReadbackState> state;
 	state.instantiate();
 	state->result.buffer_size = buffer_size;
+	state->result.card_generation = p_card_generation;
 	// The bound Ref keeps only the CPU mailbox alive across viewport/scene destruction.
 	const Callable callback = callable_mp_static(&ReadbackState::complete).bind(state);
 	if (rd->buffer_copy(compacted, slot.buffer, 0, 0, COMPACT_BYTES) != OK || rd->buffer_get_data_async(slot.buffer, callback) != OK) {

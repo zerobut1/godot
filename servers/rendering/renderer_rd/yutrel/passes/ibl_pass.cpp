@@ -178,6 +178,10 @@ bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment
 	const bool downsample_ready = downsample.prepare("ibl_downsample_cube.slang");
 	const bool prefilter_ready = prefilter.prepare("ibl_prefilter_specular.slang");
 	const bool sh_ready = convolve_sh.prepare("ibl_convolve_sh.slang");
+	lighting[0].prepare("ibl.slang", false);
+	if (lighting[1].shader.is_loaded()) {
+		lighting[1].prepare("ibl.slang", true);
+	}
 	if (!equirect_ready || !downsample_ready || !prefilter_ready || !sh_ready) {
 		return false;
 	}

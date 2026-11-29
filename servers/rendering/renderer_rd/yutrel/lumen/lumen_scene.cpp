@@ -425,6 +425,7 @@ void LumenScene::release_instance(uint32_t p_slot) {
 	}
 	if (mesh.card_count) {
 		card_spans.release(mesh.first_card, mesh.card_count);
+		++card_mapping_generation;
 	}
 	meshes[p_slot] = {};
 	scene_instance_to_mesh_cards[p_slot] = LUMEN_INVALID_MESH_CARDS_INDEX;
@@ -495,6 +496,7 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 			return;
 		}
 		mesh.gpu.first_card = card_spans.allocate(mesh.gpu.card_count);
+		++card_mapping_generation;
 		if (cards.size() < card_spans.end) {
 			cards.resize(card_spans.end);
 		}
@@ -571,7 +573,7 @@ void LumenScene::update_surface_cache_feedback(Requests &r_requests) {
 	LocalVector<LumenSurfaceCacheFeedback::Result> results;
 	feedback->take_ready(results);
 	for (const LumenSurfaceCacheFeedback::Result &result : results) {
-		if (result.data.size() < int(sizeof(LumenSurfaceCacheFeedbackGPU)) || !result.buffer_size) {
+		if (result.card_generation != card_mapping_generation || result.data.size() < int(sizeof(LumenSurfaceCacheFeedbackGPU)) || !result.buffer_size) {
 			continue;
 		}
 		const uint32_t capacity = uint32_t(result.data.size() / sizeof(LumenSurfaceCacheFeedbackGPU));

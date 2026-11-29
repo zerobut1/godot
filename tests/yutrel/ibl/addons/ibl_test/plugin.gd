@@ -68,17 +68,19 @@ func run() -> void:
 				check(image.get_data() != previous.get_data(), "Editor debug views produce distinct output")
 			core_images.append(image)
 		images_by_id[id] = image
-	check(sections == PackedStringArray(["Output", "G-Buffer", "Lighting & Shadows", "Indirect & RT", "RT Surface"]),
+	check(sections == PackedStringArray(["Output", "G-Buffer", "Lighting & Shadows", "Indirect & RT", "RT Surface", "Lumen"]),
 			"Editor debug menu groups views into expected categories")
 	check(labels == PackedStringArray([
 				"Final", "Path Tracer",
-				"Base Color", "World Normal", "Roughness", "Metallic", "Material AO", "Depth", "Motion Vectors",
-				"Lighting", "Shadow Mask", "CSM Cascades",
+				"Base Color", "World Normal", "Roughness", "Metallic", "Material AO", "G-Buffer Custom Data (RGB)", "Shading Model", "Depth", "Motion Vectors",
+				"Lighting", "Subsurface Diffuse", "Shadow Mask", "CSM Cascades",
 				"RTAO", "RT Reflection", "DDGI Indirect", "DDGI Probes",
 				"RT Base Color", "RT Shading Normal", "RT Geometric Normal", "RT Roughness", "RT Metallic", "RT Emissive", "RT Hit & Facing",
+				"Overview", "Surface Cache Albedo", "Surface Cache Normal", "Surface Cache Emissive", "Surface Cache Direct", "Surface Cache Indirect", "Surface Cache Final",
+				"Mesh Cards", "Screen Probes", "Radiance Cache", "Short Range AO", "Reflections",
 			]),
 			"Editor debug menus expose all expected views")
-	if labels.size() != 23:
+	if labels.size() != 38:
 		get_tree().quit(1)
 		return
 

@@ -36,14 +36,7 @@ void build_hash_table_cs(uint3 tid : SV_DispatchThreadID)
 	for (uint step = 0; step < 32; ++step)
 	{
 		bucket = (key + step) & 2047u;
-		uint stored = keys[bucket];
-		if (stored == key)
-		{
-			found = true;
-			break;
-		}
-		if (stored != 0)
-			continue;
+		uint stored;
 		InterlockedCompareExchange(keys[bucket], 0, key, stored);
 		if (stored == 0)
 		{

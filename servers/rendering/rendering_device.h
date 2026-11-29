@@ -1332,6 +1332,7 @@ private:
 
 		// Scratch buffer used during build, owned by the AS.
 		RDD::BufferID scratch_buffer;
+		uint64_t scratch_buffer_size = 0;
 
 		// --- Bottom Level ---
 		Vector<RDG::ResourceTracker *> draw_trackers;

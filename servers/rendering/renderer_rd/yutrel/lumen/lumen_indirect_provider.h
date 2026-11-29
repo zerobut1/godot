@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/pair.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 
 #include <memory>
@@ -41,11 +42,11 @@ class LumenMeshCardsCache;
 class LumenIndirectProvider : public IndirectLightingProvider {
 	struct SharedResources;
 	struct Resources;
-	// Scene caches are shared. Screen probes and their history belong to the viewport.
-	HashMap<RID, ObjectID> scenario_worlds;
+	// Scene caches are shared per scenario + visibility layer mask. Screen probes and their history belong to the viewport.
+	HashMap<Pair<uint64_t, uint32_t>, ObjectID> scenario_worlds;
 	std::unique_ptr<LumenMeshCardsCache> mesh_cards_cache;
 
-	Ref<SharedResources> _acquire_scenario_world(RID p_scenario);
+	Ref<SharedResources> _acquire_scenario_world(const Pair<uint64_t, uint32_t> &p_world_key);
 
 public:
 	LumenIndirectProvider();

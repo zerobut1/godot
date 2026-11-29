@@ -94,7 +94,6 @@ public:
 	bool prepare_environment(const YutrelEnvironmentSettings &p_environment);
 	RID get_source_cubemap() const { return baked ? source.texture : RID(); }
 	uint64_t get_bake_version() const { return bake_version; }
-#ifdef TOOLS_ENABLED
 	// The shared cubemap can be rebaked when switching between editor worlds.
 	// Use its inputs for convergence so an unrelated viewport cannot restart it.
 	uint64_t get_bake_input_hash() const {
@@ -105,7 +104,6 @@ public:
 		}
 		return hash;
 	}
-#endif
 	RID get_prefilter_cubemap() const { return filtered.texture; }
 	RID get_sh_buffer() const { return sh_buffer; }
 	static constexpr float get_prefilter_max_mip() { return PREFILTER_MIPS - 1.0f; }

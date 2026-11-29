@@ -45,6 +45,7 @@ namespace RendererSceneRenderImplementation {
 bool YutrelRayTracingScene::is_supported(uint32_t p_pass_textures) {
 	RD *rd = RD::get_singleton();
 	return rd->has_feature(RD::SUPPORTS_RAY_QUERY) &&
+			rd->has_feature(RD::SUPPORTS_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING) &&
 			rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE) >= MAX_TEXTURES + p_pass_textures &&
 			rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_UNIFORM_SET) >= MAX_TEXTURES + p_pass_textures;
 }
@@ -443,22 +444,23 @@ const YutrelSceneSnapshot &YutrelRayTracingScene::get_snapshot() const {
 	return active_scenario ? active_scenario->snapshot : empty_snapshot;
 }
 
-YutrelRayTracingScene::ScenarioState &YutrelRayTracingScene::_get_or_create_scenario(RID p_scenario) {
-	ScenarioState *&state = scenarios[p_scenario];
+YutrelRayTracingScene::ScenarioState &YutrelRayTracingScene::_get_or_create_scenario(const WorldKey &p_key, RID p_scenario) {
+	ScenarioState *&state = scenarios[p_key];
 	if (!state) {
 		state = memnew(ScenarioState);
+		state->scenario = p_scenario;
 	}
 	return *state;
 }
 
 void YutrelRayTracingScene::_invalidate_all_scenarios() {
-	for (const KeyValue<RID, ScenarioState *> &entry : scenarios) {
+	for (const KeyValue<WorldKey, ScenarioState *> &entry : scenarios) {
 		entry.value->scene_invalidated = true;
 	}
 }
 
 void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry) {
-	for (const KeyValue<RID, ScenarioState *> &entry : scenarios) {
+	for (const KeyValue<WorldKey, ScenarioState *> &entry : scenarios) {
 		ScenarioState &state = *entry.value;
 		if (const uint32_t *slot = state.geometry_to_slot.getptr(p_geometry)) {
 			// Retire the old slot even if the allocator reuses this geometry's address.
@@ -471,7 +473,7 @@ void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBa
 
 void YutrelRayTracingScene::_free_mesh(RID p_mesh) {
 	MeshEntry *mesh = meshes[p_mesh];
-	for (const KeyValue<RID, ScenarioState *> &entry : scenarios) {
+	for (const KeyValue<WorldKey, ScenarioState *> &entry : scenarios) {
 		ScenarioState &state = *entry.value;
 		state.scene_invalidated = true;
 		if (state.arena_blas.has(mesh->blas)) {
@@ -483,13 +485,28 @@ void YutrelRayTracingScene::_free_mesh(RID p_mesh) {
 	meshes.erase(p_mesh);
 }
 
-bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge) {
-	const uint64_t current_frame = RendererCompositor::get_singleton()->get_frame_number();
+YutrelRayTracingScene::WorldKey YutrelRayTracingScene::get_world_key(const RenderDataRD &p_data) {
 	const RID scenario = get_scenario(p_data);
+	const uint32_t layer_mask = p_data.scene_data ? (p_data.scene_data->camera_visible_layers & SCENE_LAYER_MASK) : SCENE_LAYER_MASK;
+	const uint64_t owner_id = scenario.is_valid() ? scenario.get_id() : uint64_t(uintptr_t(p_data.render_buffers.ptr()));
+	return WorldKey(owner_id, layer_mask);
+}
+
+void YutrelRayTracingScene::prune_destroyed(const WorldKey *p_keep) {
+	if (scenarios.is_empty() && meshes.is_empty()) {
+		return;
+	}
+	const uint64_t current_frame = RendererCompositor::get_singleton()->get_frame_number();
 	for (auto it = scenarios.begin(); it;) {
 		auto entry = it;
 		++it;
-		if (entry->key.is_valid() && entry->key != scenario && !RendererSceneCull::singleton->scenario_owner.owns(entry->key)) {
+		if (p_keep && entry->key == *p_keep) {
+			continue;
+		}
+		const ScenarioState *state = entry->value;
+		const bool dead_scenario = state->scenario.is_valid() && !RendererSceneCull::singleton->scenario_owner.owns(state->scenario);
+		const bool stale_preview = state->scenario.is_null() && current_frame > state->last_seen_frame + 120;
+		if (dead_scenario || stale_preview) {
 			if (active_scenario == entry->value) {
 				active_scenario = nullptr;
 			}
@@ -497,14 +514,6 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 			scenarios.remove(entry);
 		}
 	}
-	ScenarioState &state = _get_or_create_scenario(scenario);
-	active_scenario = &state;
-	const uint32_t layer_mask = p_data.scene_data->camera_visible_layers & SCENE_LAYER_MASK;
-	if (state.tables_valid && !state.scene_invalidated && scenario.is_valid() &&
-			layer_mask == state.last_layer_mask && state.last_update_frame == current_frame) {
-		return true;
-	}
-
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	Vector<RID> stale;
 	for (const KeyValue<RID, MeshEntry *> &entry : meshes) {
@@ -516,7 +525,23 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		_free_mesh(rid);
 		mesh_versions.erase(rid);
 	}
+}
 
+bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge) {
+	const uint64_t current_frame = RendererCompositor::get_singleton()->get_frame_number();
+	const RID scenario = get_scenario(p_data);
+	const WorldKey world_key = get_world_key(p_data);
+	prune_destroyed(&world_key);
+	ScenarioState &state = _get_or_create_scenario(world_key, scenario);
+	state.last_seen_frame = current_frame;
+	active_scenario = &state;
+	const uint32_t layer_mask = world_key.second;
+	if (state.tables_valid && !state.scene_invalidated && scenario.is_valid() &&
+			layer_mask == state.last_layer_mask && state.last_update_frame == current_frame) {
+		return true;
+	}
+
+	auto *storage = RendererRD::MeshStorage::get_singleton();
 	LocalVector<RD::AccelerationStructureInstance> builds;
 	LocalVector<YutrelRTInstance> records;
 	LocalVector<YutrelRTSurface> surface_records;
@@ -770,7 +795,7 @@ YutrelRayTracingScene::ScenarioState::~ScenarioState() {
 }
 
 YutrelRayTracingScene::~YutrelRayTracingScene() {
-	for (const KeyValue<RID, ScenarioState *> &entry : scenarios) {
+	for (const KeyValue<WorldKey, ScenarioState *> &entry : scenarios) {
 		memdelete(entry.value);
 	}
 	scenarios.clear();

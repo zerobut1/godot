@@ -265,6 +265,8 @@ void LumenSurfaceCache::free_lighting() {
 bool LumenSurfaceCache::create_lighting() {
 	free_lighting();
 	RD *rd = RD::get_singleton();
+	ERR_FAIL_COND_V_MSG(!rd->has_feature(RD::SUPPORTS_STORAGE_IMAGE_READ_WRITE_WITHOUT_FORMAT), false,
+			"Yutrel Lumen requires shaderStorageImageReadWithoutFormat and shaderStorageImageWriteWithoutFormat.");
 	RD::TextureFormat format;
 	format.width = format.height = atlas_size;
 	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;

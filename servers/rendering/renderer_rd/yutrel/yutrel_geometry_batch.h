@@ -166,6 +166,13 @@ public:
 #endif
 	bool has_draws() const { return !draws.is_empty(); }
 	bool has_custom_materials() const { return !custom_materials.is_empty(); }
+	uint32_t get_max_material_textures() const {
+		uint32_t max_textures = YutrelMaterialBridge::TEXTURE_COUNT;
+		for (const KeyValue<RID, YutrelCustomMaterialData> &entry : custom_materials) {
+			max_textures = MAX(max_textures, uint32_t(entry.value.custom_textures.size()));
+		}
+		return max_textures;
+	}
 };
 
 } // namespace RendererSceneRenderImplementation

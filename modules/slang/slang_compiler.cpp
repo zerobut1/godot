@@ -284,6 +284,12 @@ bool reflect_material(slang::ProgramLayout *p_layout, const String &p_name, Slan
 			const String name = String::utf8(field->getName());
 			const uint32_t binding = field->getOffset(Category::DescriptorTableSlot);
 			if (type->getKind() == Type::Kind::Resource && type->getResourceShape() == SLANG_TEXTURE_2D && type->getResourceAccess() == SLANG_RESOURCE_ACCESS_READ) {
+				slang::TypeReflection *result_type = type->getResourceResultType();
+				const auto scalar = result_type ? result_type->getScalarType() : Type::Float32;
+				if (scalar != Type::Float32 && scalar != Type::Float16 && scalar != Type::Float64) {
+					r_result.diagnostics += "Unsupported non-float texture parameter: " + name;
+					return false;
+				}
 				out.textures.push_back({ name, out.ubo_set, binding });
 				continue;
 			}
@@ -314,11 +320,14 @@ bool reflect_material(slang::ProgramLayout *p_layout, const String &p_name, Slan
 	return false;
 }
 
+Mutex slang_service_mutex;
+
 } // namespace
 
 slang::IGlobalSession *SlangCompilerService::global_session = nullptr;
 
 Error SlangCompilerService::initialize() {
+	MutexLock lock(slang_service_mutex);
 	if (global_session != nullptr) {
 		return OK;
 	}
@@ -336,8 +345,7 @@ Error SlangCompilerService::initialize() {
 }
 
 Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_request, SlangCompileResult &r_result) {
-	static Mutex compile_mutex;
-	MutexLock lock(compile_mutex);
+	MutexLock lock(slang_service_mutex);
 	r_result = {};
 	if (!global_session) {
 		r_result.diagnostics = "The Slang global session is not initialized.";
@@ -510,6 +518,7 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 }
 
 void SlangCompilerService::finalize() {
+	MutexLock lock(slang_service_mutex);
 	if (global_session == nullptr) {
 		return;
 	}

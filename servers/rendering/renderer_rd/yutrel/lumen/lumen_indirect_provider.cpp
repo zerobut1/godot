@@ -255,7 +255,7 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, 1, feedback.get_params(lumen_scene.get_update_frame_index()) };
 		draw_fullscreen("Lumen Surface Cache Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
 				cache_view_pipeline, set, &params, sizeof(params), false, rt_set);
-		return feedback.submit();
+		return feedback.submit(lumen_scene.get_card_mapping_generation());
 	}
 
 	WorldGIBindings get_inactive_bindings() {
@@ -293,18 +293,19 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 	}
 };
 
-Ref<LumenIndirectProvider::SharedResources> LumenIndirectProvider::_acquire_scenario_world(RID p_scenario) {
+Ref<LumenIndirectProvider::SharedResources> LumenIndirectProvider::_acquire_scenario_world(const Pair<uint64_t, uint32_t> &p_world_key) {
 	for (auto it = scenario_worlds.begin(); it;) {
 		auto entry = it;
 		++it;
-		if (entry->key != p_scenario && (!entry->value.is_valid() || !ObjectDB::get_instance(entry->value))) {
+		if (entry->key != p_world_key && (!entry->value.is_valid() || !ObjectDB::get_instance(entry->value))) {
 			scenario_worlds.remove(entry);
 		}
 	}
-	return acquire_indirect_resources<SharedResources>(scenario_worlds[p_scenario]);
+	return acquire_indirect_resources<SharedResources>(scenario_worlds[p_world_key]);
 }
 
 struct LumenIndirectProvider::Resources : public RefCounted {
+	YutrelRayTracingScene::WorldKey bound_world;
 	RID bound_scenario;
 	Ref<SharedResources> shared;
 	LumenRadianceCache radiance_cache;
@@ -368,13 +369,13 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 	outputs.rt_reflection_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
 	History &history = static_cast<History &>(r_history);
 	const bool lighting = p_requirements.needs_rt_scene();
-	const RID scenario = YutrelRayTracingScene::get_scenario(p_inputs.render_data);
+	const YutrelRayTracingScene::WorldKey world_key = YutrelRayTracingScene::get_world_key(p_inputs.render_data);
 	if (lighting) {
 		if (history.resources.is_null()) {
 			history.resources.instantiate();
 		}
 		Resources &view = *history.resources.ptr();
-		if (view.shared.is_null() || view.bound_scenario != scenario) {
+		if (view.shared.is_null() || view.bound_world != world_key) {
 			if (view.shared.is_valid()) {
 				view.shared->lumen_scene.unregister_view(uint64_t(view.get_instance_id()));
 				view.disable_gather();
@@ -382,10 +383,11 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 				view.translucency_volume.disable();
 				view.shared.unref();
 			}
-			view.shared = _acquire_scenario_world(scenario);
-			view.bound_scenario = scenario;
+			view.shared = _acquire_scenario_world(world_key);
+			view.bound_world = world_key;
+			view.bound_scenario = YutrelRayTracingScene::get_scenario(p_inputs.render_data);
 		}
-	} else if (history.resources.is_null() || history.resources->bound_scenario != scenario) {
+	} else if (history.resources.is_null() || history.resources->bound_world != world_key) {
 		history.clear();
 		return outputs;
 	}
