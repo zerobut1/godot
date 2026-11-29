@@ -33,8 +33,7 @@ import lumen_common;
 import lumen_surface_cache;
 
 // Share the RT scene's alpha-mask, material override and face-culling rules.
-// Including the module exposes the same candidate filter used by trace_surface.
-#include "rt_scene.slang"
+import rt_scene;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] ConstantBuffer<LumenSceneUniforms> scene;
@@ -84,7 +83,7 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 	RayDesc ray = { origin, 0.0, direction, length(far_point - origin) };
 	// Force callbacks so an opaque BLAS cannot commit a culled back face.
 	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-	query.TraceRayInline(rt_tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
 	while (query.Proceed())
 	{
 		if (accept_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
@@ -95,8 +94,8 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 		return 0;
 
 	uint instance_id = query.CommittedInstanceID();
-	RTInstance instance = rt_instances[instance_id];
-	RTSurface surface = rt_surfaces[instance.first_surface + query.CommittedGeometryIndex()];
+	RTInstance instance = rt_scene.instances[instance_id];
+	RTSurface surface = rt_scene.surfaces[instance.first_surface + query.CommittedGeometryIndex()];
 	Triangle tri = load_triangle(surface, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics());
 	float area;
 	float3 n = tri.face_normal(instance, area);

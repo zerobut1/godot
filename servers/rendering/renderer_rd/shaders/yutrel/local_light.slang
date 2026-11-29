@@ -12,6 +12,7 @@ import pbr;
 [[vk::binding(5, 0)]] Texture2D<float2> dfg_lut;
 [[vk::binding(6, 0)]] SamplerState dfg_sampler;
 [[vk::binding(7, 0)]] Texture2D<float4> gbuffer_d;
+[[vk::binding(0, 2)]] ParameterBlock<ClusteredLocalLights> clustered_lights;
 
 public interface ILocalLightShadowFactory
 {
@@ -49,7 +50,7 @@ public Output::Targets evaluate_local_light_pass<Output : IOpaqueLightingOutput,
 	ShadingData p = Output::prepare(surface, frame, world, dfg_lut, dfg_sampler);
 
 	F::Shadows shadows = F::make(scene_depth, frame, pixel.xy, depth, world, p.N);
-	LightingContribution lighting = shade_cluster(position.xy, world, p, shadows, p.is_subsurface);
+	LightingContribution lighting = clustered_lights.shade(position.xy, world, p, shadows, p.is_subsurface);
 	return Output::pack(lighting, -65504.0);
 }
 

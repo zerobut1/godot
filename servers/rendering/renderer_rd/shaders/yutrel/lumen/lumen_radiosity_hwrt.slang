@@ -1,6 +1,6 @@
 #include "lumen_radiosity_common.slang"
-#define YUTREL_RT_SCENE_SET 1
-#include "rt_scene.slang"
+import common;
+import rt_scene;
 import ibl_common;
 
 [[vk::binding(8)]] StructuredBuffer<LumenMeshCardsData> meshes;
@@ -23,7 +23,7 @@ float3 trace_radiosity(RadiosityTexel texel, float3 direction)
 {
 	RayDesc ray = { texel.position + texel.normal * 0.001, 0.001, direction, params.max_trace_distance };
 	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-	query.TraceRayInline(rt_tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
 	bool sample_hit = false;
 	float3 hit_normal = 0;
 	while (query.Proceed())
@@ -36,9 +36,9 @@ float3 trace_radiosity(RadiosityTexel texel, float3 direction)
 		// visibility and alpha filters before the radiosity any-hit distance test.
 		if (!accept_candidate(instance_id, geometry, primitive, bary, direction, false, true))
 			continue;
-		RTInstance instance = rt_instances[instance_id];
-		RTSurface surface = rt_surfaces[instance.first_surface + geometry];
-		uint flags = rt_materials[surface.material_id].flags;
+		RTInstance instance = rt_scene.instances[instance_id];
+		RTSurface surface = rt_scene.surfaces[instance.first_surface + geometry];
+		uint flags = rt_scene.materials[surface.material_id].flags;
 		Triangle tri = load_triangle(surface, primitive, bary);
 		float area;
 		float3 face = tri.face_normal(instance, area);

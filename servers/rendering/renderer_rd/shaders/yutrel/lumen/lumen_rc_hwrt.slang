@@ -1,6 +1,6 @@
 #include "lumen_rc_update_common.slang"
-#define YUTREL_RT_SCENE_SET 1
-#include "rt_scene.slang"
+import common;
+import rt_scene;
 import ibl_common;
 import lumen_lighting_common;
 import lumen_surface_cache;
@@ -31,7 +31,7 @@ import lumen_surface_cache;
 float3 trace_probe_ray(RayDesc ray, out ProbeDepth depth)
 {
 	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-	query.TraceRayInline(rt_tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
 	while (query.Proceed())
 	{
 		if (accept_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
@@ -45,9 +45,9 @@ float3 trace_probe_ray(RayDesc ray, out ProbeDepth depth)
 	if (depth.hit)
 	{
 		uint instance_id = query.CommittedInstanceID();
-		RTInstance inst = rt_instances[instance_id];
-		RTSurface surface = rt_surfaces[inst.first_surface + query.CommittedGeometryIndex()];
-		uint flags = rt_materials[surface.material_id].flags;
+		RTInstance inst = rt_scene.instances[instance_id];
+		RTSurface surface = rt_scene.surfaces[inst.first_surface + query.CommittedGeometryIndex()];
+		uint flags = rt_scene.materials[surface.material_id].flags;
 		Triangle tri = load_triangle(surface, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics());
 		float area;
 		float3 face = tri.face_normal(inst, area);

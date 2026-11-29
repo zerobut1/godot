@@ -1,7 +1,6 @@
 import brdf;
 import local_lights;
-#define YUTREL_RT_SCENE_SET 1
-#include "local_light_ray.slang"
+import local_light_ray;
 #include "lumen_refl_hwrt_common.slang"
 
 struct DirectionalLight
@@ -12,6 +11,7 @@ struct DirectionalLight
 };
 [[vk::binding(13)]] StructuredBuffer<DirectionalLight> directional_lights;
 [[vk::binding(14)]] Texture2D<float2> dfg_lut;
+[[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
 [[vk::binding(47)]] Texture2D<float3> indirect_lighting;
 
 float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, float3 V, float NoV,

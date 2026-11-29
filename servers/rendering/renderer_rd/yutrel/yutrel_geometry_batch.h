@@ -64,12 +64,14 @@ protected:
 		RID material;
 		RID scene;
 		RID shadows;
+		RID clustered;
 	};
 
 	struct PassBindings {
 		DrawSets builtin;
 		LocalVector<RD::Uniform> frame;
 		LocalVector<RD::Uniform> shadows;
+		LocalVector<RD::Uniform> clustered;
 		YutrelRayTracingScene *rt_scene = nullptr;
 	};
 

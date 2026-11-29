@@ -145,14 +145,15 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 		ERR_FAIL_COND(p_world_gi.uniform_buffer.is_null());
 		p_world_gi.append_uniforms(uniforms, 12);
 	}
-	p_local.append_clustered_uniforms(uniforms);
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shader_rid, 0, uniforms);
+	const RID clustered_set = p_local.get_clustered_set(shader_rid, 4);
 	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_targets.scene_color, p_targets.reactive_mask, p_targets.scene_depth);
-	ERR_FAIL_COND(set.is_null() || framebuffer.is_null());
+	ERR_FAIL_COND(set.is_null() || clustered_set.is_null() || framebuffer.is_null());
 
 	draws.sort_custom<BackToFront>();
 	bindings.frame = std::move(uniforms);
-	bindings.builtin = { shader_rid, set, RID(), scene_set, csm_set };
+	bindings.clustered = p_local.get_clustered_uniforms();
+	bindings.builtin = { shader_rid, set, RID(), scene_set, csm_set, clustered_set };
 	bindings.rt_scene = p_rt_scene;
 	const CustomPass variant = use_extension ? (p_rt_scene ? CustomPass::TRANSPARENT_LUMEN_RT : CustomPass::TRANSPARENT_LUMEN) : (p_rt_scene ? CustomPass::TRANSPARENT_RT : CustomPass::TRANSPARENT);
 	resolve_pass(rd->framebuffer_get_format(framebuffer), variant, *active_pipelines, bindings, material_sets);

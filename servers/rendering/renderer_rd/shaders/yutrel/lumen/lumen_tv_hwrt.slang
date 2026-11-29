@@ -1,8 +1,7 @@
 #include "lumen_tv_common.slang"
 #define LUMEN_RC_UNIFORM_BINDING 30
 #include "lumen_radiance_cache_common.slang"
-#define YUTREL_RT_SCENE_SET 1
-#include "rt_scene.slang"
+import rt_scene;
 import ibl_common;
 import lumen_surface_cache;
 
@@ -67,7 +66,7 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 	float limit = coverage.valid ? min(tv.max_trace_distance, coverage.min_trace_distance_before_interpolation) : tv.max_trace_distance;
 	RayDesc ray = { world, 0.0, dir, limit };
 	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-	query.TraceRayInline(rt_tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
 	while (query.Proceed())
 	{
 		if (accept_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
@@ -81,12 +80,12 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 	{
 		hit_dist = query.CommittedRayT();
 		uint instance = query.CommittedInstanceID();
-		RTInstance inst = rt_instances[instance];
-		RTSurface surface = rt_surfaces[inst.first_surface + query.CommittedGeometryIndex()];
+		RTInstance inst = rt_scene.instances[instance];
+		RTSurface surface = rt_scene.surfaces[inst.first_surface + query.CommittedGeometryIndex()];
 		Triangle tri = load_triangle(surface, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics());
 		float area;
 		float3 normal = tri.face_normal(inst, area);
-		uint flags = rt_materials[surface.material_id].flags;
+		uint flags = rt_scene.materials[surface.material_id].flags;
 		if ((flags & CULL_FRONT) != 0)
 			normal = -normal;
 		bool front = dot(normal, dir) < 0;

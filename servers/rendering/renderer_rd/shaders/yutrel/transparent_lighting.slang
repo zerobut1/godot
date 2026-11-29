@@ -28,6 +28,7 @@ public interface ITransparentIndirect
 [[vk::binding(9, 0)]] public TextureCube<float4> prefilter_cubemap;
 [[vk::binding(10, 0)]] public SamplerState cube_sampler;
 [[vk::binding(11, 0)]] public StructuredBuffer<float4> sh;
+[[vk::binding(0, 4)]] ParameterBlock<ClusteredLocalLights> clustered_lights;
 
 public struct DrawData
 {
@@ -72,7 +73,7 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 				color += direct_brdf(p, L, NoL) * light.radiance * (NoL * visibility);
 			}
 		}
-		color += shade_cluster(input.position.xy, world, p, shadows).scene_color;
+		color += clustered_lights.shade(input.position.xy, world, p, shadows).scene_color;
 		color += indirect.evaluate(p, surface.material_ao, world, input.position.xy);
 	}
 	color = clamp(sanitize_finite(color), 0.0, 65504.0);

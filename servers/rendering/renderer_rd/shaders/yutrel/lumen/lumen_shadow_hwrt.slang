@@ -1,5 +1,5 @@
 #include "lumen_lighting_surface.slang"
-#include "rt_scene.slang"
+import rt_scene;
 [[vk::binding(8)]] StructuredBuffer<uint> trace_count;
 [[vk::binding(9)]] StructuredBuffer<uint> traces;
 [[vk::binding(10)]] StructuredBuffer<uint2> compact_tiles;

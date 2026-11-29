@@ -3,6 +3,7 @@ import local_lights;
 [[vk::binding(0, 0)]] ConstantBuffer<ClusterParams> cp;
 [[vk::binding(2, 0)]] RWStructuredBuffer<uint2> grid;
 [[vk::binding(3, 0)]] RWStructuredBuffer<uint> indices;
+[[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
 
 float slice_depth(uint slice)
 {

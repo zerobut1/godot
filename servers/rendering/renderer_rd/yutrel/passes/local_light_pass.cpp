@@ -188,16 +188,17 @@ bool LocalLightPass::build_clusters(const RenderDataRD &p_data, const Rect2i &p_
 	return true;
 }
 
-RID LocalLightPass::get_clustered_set(RID p_shader, LocalVector<RD::Uniform> p_uniforms) const {
-	append_clustered_uniforms(p_uniforms);
-	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, 0, p_uniforms);
+LocalVector<RD::Uniform> LocalLightPass::get_clustered_uniforms() const {
+	return {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, local_light_buffer.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, grid),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, indices),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, params_buffer),
+	};
 }
 
-void LocalLightPass::append_clustered_uniforms(LocalVector<RD::Uniform> &p_uniforms) const {
-	p_uniforms.push_back(light_uniform());
-	p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 17, grid));
-	p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, indices));
-	p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 19, params_buffer));
+RID LocalLightPass::get_clustered_set(RID p_shader, uint32_t p_set_index) const {
+	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, p_set_index, get_clustered_uniforms());
 }
 
 void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear) {
@@ -214,20 +215,20 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 		ERR_FAIL_COND(active.is_null());
 	}
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID set = get_clustered_set(active, {
-													  RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
-													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
-													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.gbuffer_c),
-													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth),
-													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_dfg_lut),
-													  RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
-													  RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_d),
-											  });
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(active, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.gbuffer_c),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_dfg_lut),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_d));
 	const RID scene_set = p_scene ? p_scene->get_uniform_set(active) : RID();
-	ERR_FAIL_COND(set.is_null() || (p_scene && scene_set.is_null()));
+	const RID clustered_set = get_clustered_set(active, 2);
+	ERR_FAIL_COND(set.is_null() || clustered_set.is_null() || (p_scene && scene_set.is_null()));
 	RENDER_TIMESTAMP("Yutrel Local Lights");
-	draw_fullscreen("Yutrel Local Lights", Color(1, 0.7, 0.3), p_targets.region, p_targets.get_lighting_framebuffer(), p_scene ? rt_lighting[split].pipeline : lighting[split].pipeline, set, nullptr, 0, p_clear, scene_set);
+	draw_fullscreen("Yutrel Local Lights", Color(1, 0.7, 0.3), p_targets.region, p_targets.get_lighting_framebuffer(), p_scene ? rt_lighting[split].pipeline : lighting[split].pipeline, set, nullptr, 0, p_clear, scene_set, clustered_set, 2);
 }
 
 LocalLightPass::~LocalLightPass() {

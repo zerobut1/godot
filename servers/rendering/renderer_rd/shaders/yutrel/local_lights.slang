@@ -103,32 +103,35 @@ public struct UnshadowedLocalLights : ILocalLightShadows
 	public float local_visibility(LocalLightData light, float3 L, float dist) { return 1; }
 };
 
-[[vk::binding(16, 0)]] public StructuredBuffer<LocalLightData> local_lights;
-[[vk::binding(17, 0)]] StructuredBuffer<uint2> cluster_grid;
-[[vk::binding(18, 0)]] StructuredBuffer<uint> cluster_indices;
-[[vk::binding(19, 0)]] ConstantBuffer<ClusterParams> clusters;
-
-public LightingContribution shade_cluster<S : ILocalLightShadows>(float2 pixel, float3 world, ShadingData p, S shadows, bool split_diffuse = false)
+public struct ClusteredLocalLights
 {
-	LightingContribution sum = {};
-	if (clusters.light_count == 0)
-		return sum;
-	float z = -mul(clusters.view_matrix, float4(world, 1)).z;
-	uint2 list = cluster_grid[cluster_index_from_screen(pixel, z, clusters)];
-	for (uint i = 0; i < list.y; ++i)
+	public StructuredBuffer<LocalLightData> lights;
+	public StructuredBuffer<uint2> grid;
+	public StructuredBuffer<uint> indices;
+	public ConstantBuffer<ClusterParams> params;
+
+	public LightingContribution shade<S : ILocalLightShadows>(float2 pixel, float3 world, ShadingData p, S shadows, bool split_diffuse = false)
 	{
-		LocalLightData light = local_lights[cluster_indices[list.x + i]];
-		float3 L;
-		float dist;
-		float atten = evaluate_local_light_attenuation(light, world, L, dist);
-		float NoL = saturate(dot(p.N, L));
-		if (atten > 0 && NoL > 0)
+		LightingContribution sum = {};
+		if (params.light_count == 0)
+			return sum;
+		float z = -mul(params.view_matrix, float4(world, 1)).z;
+		uint2 list = grid[cluster_index_from_screen(pixel, z, params)];
+		for (uint i = 0; i < list.y; ++i)
 		{
-			float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
-			LightingContribution value = direct_light_contribution(p, L, NoL, light.radiance, attenuation, split_diffuse);
-			sum.scene_color += value.scene_color;
-			sum.sss_diffuse += value.sss_diffuse;
+			LocalLightData light = lights[indices[list.x + i]];
+			float3 L;
+			float dist;
+			float atten = evaluate_local_light_attenuation(light, world, L, dist);
+			float NoL = saturate(dot(p.N, L));
+			if (atten > 0 && NoL > 0)
+			{
+				float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
+				LightingContribution value = direct_light_contribution(p, L, NoL, light.radiance, attenuation, split_diffuse);
+				sum.scene_color += value.scene_color;
+				sum.sss_diffuse += value.sss_diffuse;
+			}
 		}
+		return sum;
 	}
-	return sum;
-}
+};

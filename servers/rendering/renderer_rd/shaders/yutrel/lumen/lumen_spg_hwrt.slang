@@ -1,7 +1,6 @@
 #define SPG_WRITE_TRACE
 #include "lumen_spg_trace_common.slang"
-#define YUTREL_RT_SCENE_SET 1
-#include "rt_scene.slang"
+import rt_scene;
 import lumen_lighting_common;
 import lumen_surface_cache;
 
@@ -61,9 +60,9 @@ bool accept_probe_candidate(uint instance, uint geometry, uint primitive, float2
 		return false;
 	if (t >= 0.05)
 		return true;
-	RTInstance inst = rt_instances[instance];
-	RTSurface surface = rt_surfaces[inst.first_surface + geometry];
-	uint flags = rt_materials[surface.material_id].flags;
+	RTInstance inst = rt_scene.instances[instance];
+	RTSurface surface = rt_scene.surfaces[inst.first_surface + geometry];
+	uint flags = rt_scene.materials[surface.material_id].flags;
 	if ((flags & DOUBLE_SIDED) != 0)
 		return t >= 0.01;
 	Triangle tri = load_triangle(surface, primitive, bary);
@@ -93,7 +92,7 @@ void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint l
 	if (ray.TMin < ray.TMax)
 	{
 		RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-		query.TraceRayInline(rt_tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+		query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
 		while (query.Proceed())
 		{
 			if (accept_probe_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
@@ -105,12 +104,12 @@ void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint l
 		{
 			distance = query.CommittedRayT();
 			uint instance = query.CommittedInstanceID();
-			RTInstance inst = rt_instances[instance];
-			RTSurface surface = rt_surfaces[inst.first_surface + query.CommittedGeometryIndex()];
+			RTInstance inst = rt_scene.instances[instance];
+			RTSurface surface = rt_scene.surfaces[inst.first_surface + query.CommittedGeometryIndex()];
 			Triangle tri = load_triangle(surface, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics());
 			float area;
 			float3 normal = tri.face_normal(inst, area);
-			uint flags = rt_materials[surface.material_id].flags;
+			uint flags = rt_scene.materials[surface.material_id].flags;
 			if ((flags & CULL_FRONT) != 0)
 				normal = -normal;
 			bool front = dot(normal, ray.Direction) < 0;

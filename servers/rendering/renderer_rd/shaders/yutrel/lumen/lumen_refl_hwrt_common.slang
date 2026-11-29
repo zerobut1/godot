@@ -72,9 +72,9 @@ bool accept_refl_candidate(uint instance, uint geometry, uint primitive, float2 
 		return false;
 	if (t >= 0.05)
 		return true;
-	RTInstance inst = rt_instances[instance];
-	RTSurface surface = rt_surfaces[inst.first_surface + geometry];
-	uint flags = rt_materials[surface.material_id].flags;
+	RTInstance inst = rt_scene.instances[instance];
+	RTSurface surface = rt_scene.surfaces[inst.first_surface + geometry];
+	uint flags = rt_scene.materials[surface.material_id].flags;
 	if ((flags & DOUBLE_SIDED) != 0)
 		return t >= min_two_sided_t;
 	Triangle tri = load_triangle(surface, primitive, bary);
@@ -113,7 +113,7 @@ bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_materia
 	if (ray.TMin >= ray.TMax)
 		return false;
 	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-	query.TraceRayInline(rt_tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
 	while (query.Proceed())
 	{
 		if (accept_refl_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
@@ -124,10 +124,10 @@ bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_materia
 		return false;
 	hit.t = query.CommittedRayT();
 	hit.instance = query.CommittedInstanceID();
-	RTInstance inst = rt_instances[hit.instance];
-	RTSurface surface = rt_surfaces[inst.first_surface + query.CommittedGeometryIndex()];
+	RTInstance inst = rt_scene.instances[hit.instance];
+	RTSurface surface = rt_scene.surfaces[inst.first_surface + query.CommittedGeometryIndex()];
 	Triangle tri = load_triangle(surface, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics());
-	MaterialData mat = rt_materials[surface.material_id];
+	MaterialData mat = rt_scene.materials[surface.material_id];
 	float area;
 	float3 face = tri.face_normal(inst, area);
 	float3 n = (mat.flags & CULL_FRONT) != 0 ? -face : face;

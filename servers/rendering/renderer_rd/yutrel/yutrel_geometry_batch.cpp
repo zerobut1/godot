@@ -339,6 +339,7 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 				frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, pass == TRANSPARENT ? 31 : 3, material_bridge->get_material_sampler()));
 				custom.frame = program->uniform_set(0, frame);
 				custom.shadows = program->uniform_set(3, p_bindings.shadows);
+				custom.clustered = program->uniform_set(4, p_bindings.clustered);
 				if (p_bindings.rt_scene && program->reflection.active_bindings.has(2)) {
 					custom.scene = p_bindings.rt_scene->get_uniform_set(program->shader, 2);
 				}
@@ -381,6 +382,9 @@ bool YutrelGeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_ite
 		}
 		if (sets.shadows.is_valid()) {
 			rd->draw_list_bind_uniform_set(p_list, sets.shadows, 3);
+		}
+		if (sets.clustered.is_valid()) {
+			rd->draw_list_bind_uniform_set(p_list, sets.clustered, 4);
 		}
 	}
 	if (sets.material.is_valid() && (shader_changed || sets.material != r_bound.material)) {

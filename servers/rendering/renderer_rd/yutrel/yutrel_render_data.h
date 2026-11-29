@@ -279,7 +279,7 @@ struct YutrelScopedLabel {
 	YutrelScopedLabel &operator=(const YutrelScopedLabel &) = delete;
 };
 
-inline void draw_fullscreen(Span<char> p_label, const Color &p_color, const Rect2i &p_region, RID p_framebuffer, PipelineCacheRD &p_pipeline, RID p_uniform_set, const void *p_constants = nullptr, uint32_t p_constants_size = 0, bool p_clear = false, RID p_scene_set = RID()) {
+inline void draw_fullscreen(Span<char> p_label, const Color &p_color, const Rect2i &p_region, RID p_framebuffer, PipelineCacheRD &p_pipeline, RID p_uniform_set, const void *p_constants = nullptr, uint32_t p_constants_size = 0, bool p_clear = false, RID p_scene_set = RID(), RID p_extra_set = RID(), uint32_t p_extra_set_index = 2) {
 	RD *rd = RD::get_singleton();
 	const RID pipeline = p_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(p_framebuffer));
 	ERR_FAIL_COND(pipeline.is_null() || p_uniform_set.is_null());
@@ -291,6 +291,9 @@ inline void draw_fullscreen(Span<char> p_label, const Color &p_color, const Rect
 	rd->draw_list_bind_uniform_set(list, p_uniform_set, 0);
 	if (p_scene_set.is_valid()) {
 		rd->draw_list_bind_uniform_set(list, p_scene_set, 1);
+	}
+	if (p_extra_set.is_valid()) {
+		rd->draw_list_bind_uniform_set(list, p_extra_set, p_extra_set_index);
 	}
 	if (p_constants) {
 		rd->draw_list_set_push_constant(list, p_constants, p_constants_size);

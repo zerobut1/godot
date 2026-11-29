@@ -16,6 +16,7 @@ struct DirectionalLight
 [[vk::binding(2, 0)]] TextureCube<float4> sky_cubemap;
 [[vk::binding(3, 0)]] SamplerState cube_sampler;
 [[vk::binding(4, 0)]] RWTexture2D<float4> accum_image;
+[[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
 
 struct Params
 {

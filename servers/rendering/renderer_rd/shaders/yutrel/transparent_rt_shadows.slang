@@ -5,23 +5,13 @@ import surface;
 import transparent_csm;
 import transparent_lighting;
 
-[[vk::binding(0, 2)]] RaytracingAccelerationStructure rt_tlas;
-[[vk::binding(1, 2)]] StructuredBuffer<RTVertex> rt_vertices;
-[[vk::binding(2, 2)]] StructuredBuffer<uint> rt_indices;
-[[vk::binding(3, 2)]] StructuredBuffer<RTInstance> rt_instances;
-[[vk::binding(4, 2)]] StructuredBuffer<RTSurface> rt_surfaces;
-[[vk::binding(5, 2)]] StructuredBuffer<MaterialData> rt_materials;
-[[vk::binding(6, 2)]] StructuredBuffer<RTMaterialTextures> rt_material_textures;
-[[vk::binding(7, 2)]] SamplerState rt_sampler;
-[[vk::binding(8, 2)]] Texture2D<float4> rt_textures[2048];
+[[vk::binding(0, 2)]] ParameterBlock<RTScene> rt_scene;
 
 struct TransparentShadowRayTracer : IShadowRayTracer
 {
 	static bool trace_shadow(float3 origin, float3 dir, float t_min, float t_max)
 	{
-		RTScene scene = { rt_tlas, rt_vertices, rt_indices, rt_instances, rt_surfaces,
-				rt_materials, rt_material_textures, rt_sampler, rt_textures };
-		return scene.trace_shadow_ray(origin, dir, t_min, t_max);
+		return rt_scene.trace_shadow_ray(origin, dir, t_min, t_max);
 	}
 };
 

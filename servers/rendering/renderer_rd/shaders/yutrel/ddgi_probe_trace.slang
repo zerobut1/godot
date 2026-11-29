@@ -22,6 +22,7 @@ struct DirectionalLight
 [[vk::binding(6, 0)]] SamplerState linear_clamp;
 [[vk::binding(7, 0)]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> ray_data;
 [[vk::binding(8, 0)]] Texture2DArray<float4> probe_data;
+[[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
 
 struct TraceParams
 {

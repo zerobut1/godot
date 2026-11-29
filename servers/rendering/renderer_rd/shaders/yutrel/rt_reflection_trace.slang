@@ -28,6 +28,7 @@ struct DirectionalLight
 [[vk::binding(10, 0)]] StructuredBuffer<float4> sh;
 [[vk::binding(11, 0)]] ConstantBuffer<WorldGIUniformData> gi_data;
 [[vk::binding(12, 0)]] Texture2DArray<float4> irradiance;
+[[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
 [[vk::binding(13, 0)]] Texture2DArray<float2> distance_atlas;
 [[vk::binding(14, 0)]] Texture2DArray<float4> probe_data;
 [[vk::binding(15, 0)]] SamplerState linear_clamp;
