@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
+#include "core/os/os.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
@@ -321,9 +322,12 @@ MaterialEditor::MaterialEditor() {
 	world_3d.instantiate();
 	viewport->set_world_3d(world_3d); // Use own world.
 	vc->add_child(viewport);
+	const bool yutrel_renderer = OS::get_singleton()->get_current_rendering_method() == "yutrel";
 	viewport->set_disable_input(true);
-	viewport->set_transparent_background(true);
-	viewport->set_msaa_3d(Viewport::MSAA_4X);
+	viewport->set_transparent_background(!yutrel_renderer);
+	if (!yutrel_renderer) {
+		viewport->set_msaa_3d(Viewport::MSAA_4X);
+	}
 
 	camera = memnew(Camera3D);
 	camera->set_transform(Transform3D(Basis(), Vector3(0, 0, 1.1)));

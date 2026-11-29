@@ -35,6 +35,7 @@
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
+#include "core/os/os.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
@@ -47,6 +48,12 @@
 #include "scene/resources/mesh.h"
 #include "servers/audio/audio_stream.h"
 #include "servers/rendering/rendering_server.h"
+
+#include "modules/modules_enabled.gen.h"
+#ifdef MODULE_YUTREL_ENABLED
+#include "modules/yutrel/yutrel_material.h"
+#include "modules/yutrel/yutrel_shader_material.h"
+#endif
 
 void post_process_preview(Ref<Image> p_image) {
 	if (p_image->get_format() != Image::FORMAT_RGBA8) {
@@ -340,6 +347,20 @@ Ref<Texture2D> EditorMaterialPreviewPlugin::generate(const Ref<Resource> &p_from
 	ERR_FAIL_COND_V(material.is_null(), Ref<Texture2D>());
 
 	if (material->get_shader_mode() == Shader::MODE_SPATIAL) {
+		bool transparent_bg = true;
+		if (OS::get_singleton()->get_current_rendering_method() == "yutrel") {
+#ifdef MODULE_YUTREL_ENABLED
+			if (const YutrelMaterial *ym = Object::cast_to<YutrelMaterial>(material.ptr())) {
+				transparent_bg = ym->get_alpha_mode() != YutrelMaterial::ALPHA_MODE_BLEND;
+			} else if (const YutrelShaderMaterial *ysm = Object::cast_to<YutrelShaderMaterial>(material.ptr())) {
+				transparent_bg = ysm->get_alpha_mode() != YutrelShaderMaterial::ALPHA_MODE_BLEND;
+			} else
+#endif
+			if (const BaseMaterial3D *bm = Object::cast_to<BaseMaterial3D>(material.ptr())) {
+				transparent_bg = bm->get_transparency() == BaseMaterial3D::TRANSPARENCY_DISABLED || bm->get_transparency() == BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR;
+			}
+		}
+		RS::get_singleton()->viewport_set_transparent_background(viewport, transparent_bg);
 		RS::get_singleton()->mesh_surface_set_material(sphere, 0, material->get_rid());
 
 		draw_requester.request_and_wait(viewport);
