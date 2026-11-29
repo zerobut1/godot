@@ -267,18 +267,38 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 	}
 	YutrelMaterialSettings native;
 	if (YutrelMaterialSettings::get(p_material, native)) {
+		auto *textures = TextureStorage::get_singleton();
 		r_material.data = native.data;
 		r_material.transparent = (native.data.flags & YutrelMaterialData::TRANSPARENT) != 0;
 		r_material.blend_mode = BlendMode(native.data.blend_mode);
 		r_material.render_priority = native.render_priority;
 		for (int i = 0; i < TEXTURE_COUNT; i++) {
 			if (native.textures[i].is_valid()) {
-				const RID texture = TextureStorage::get_singleton()->texture_get_rd_texture(native.textures[i], i == ALBEDO || i == EMISSION);
+				const RID texture = textures->texture_get_rd_texture(native.textures[i], i == ALBEDO || i == EMISSION);
 				if (texture.is_valid()) {
 					r_material.textures[i] = texture;
 				}
+#ifdef TOOLS_ENABLED
+				textures->texture_trigger_detect_3d(native.textures[i]);
+				if (i == NORMAL) {
+					textures->texture_trigger_detect_normal(native.textures[i]);
+				}
+#endif
 			}
 		}
+#ifdef TOOLS_ENABLED
+		if (native.textures[ROUGHNESS].is_valid() && native.textures[NORMAL].is_valid()) {
+			RSE::TextureDetectRoughnessChannel channel = RSE::TEXTURE_DETECT_ROUGHNESS_R;
+			if (native.data.roughness_channel[1] > 0.5f) {
+				channel = RSE::TEXTURE_DETECT_ROUGHNESS_G;
+			} else if (native.data.roughness_channel[2] > 0.5f) {
+				channel = RSE::TEXTURE_DETECT_ROUGHNESS_B;
+			} else if (native.data.roughness_channel[3] > 0.5f) {
+				channel = RSE::TEXTURE_DETECT_ROUGHNESS_A;
+			}
+			textures->texture_trigger_detect_roughness(native.textures[ROUGHNESS], native.textures[NORMAL], channel);
+		}
+#endif
 		return true;
 	}
 	const BridgeMaterialData *source = get_bridge_data(p_material);

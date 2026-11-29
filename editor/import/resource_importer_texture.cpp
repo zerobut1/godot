@@ -932,7 +932,7 @@ Error ResourceImporterTexture::import(ResourceUID::ID p_source_id, const String 
 			if (can_s3tc_bptc) {
 				Image::CompressMode image_compress_mode;
 				String image_compress_format;
-				if (high_quality || is_hdr) {
+				if ((high_quality && !force_normal) || is_hdr) {
 					image_compress_mode = Image::COMPRESS_BPTC;
 					image_compress_format = "bptc";
 				} else {
