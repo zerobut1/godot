@@ -1,4 +1,5 @@
 import brdf;
+import cloth_lighting;
 import common;
 import eye_lighting;
 import hair_lighting;
@@ -31,6 +32,11 @@ public struct ShadingData
 	public float hair_backlit;
 	public float hair_roughness;
 	public float hair_specular;
+	public float3 cloth_fuzz_color;
+	public float cloth_weight;
+	public float cloth_fuzz_roughness;
+	public float cloth_dir_albedo;
+	public float cloth_transmission;
 };
 
 public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 world, Texture2D<float2> dfg_lut, SamplerState dfg_sampler, bool enable_subsurface = true)
@@ -47,7 +53,8 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 	float3 compensation = energy_compensation(f0, dfg.g);
 	bool is_sss = enable_subsurface && (surface.shading_model_id == SHADING_SUBSURFACE_PROFILE || surface.shading_model_id == SHADING_EYE);
 	ShadingData p = { N, V, NoV, perceptual_roughness, roughness, f0, diffuse, dfg, compensation,
-			is_sss, surface.shading_model_id, 0, 0, 0, 0, 0, N, N, 0, 1, float3(0, 1, 0), 0, 0, 0.35, 0.5 };
+			is_sss, surface.shading_model_id, 0, 0, 0, 0, 0, N, N, 0, 1, float3(0, 1, 0), 0, 0, 0.35, 0.5,
+			float3(0.0), 0.0, perceptual_roughness, 0.0, 1.0 };
 	if (enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
 		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
@@ -76,6 +83,19 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 		p.hair_backlit = saturate(hair.backlit);
 		p.hair_roughness = clamp(surface.roughness, 1.0 / 255.0, 1.0);
 		p.hair_specular = saturate(surface.specular);
+	}
+	else if (surface.shading_model_id == SHADING_CLOTH)
+	{
+		ClothData cloth = unpack_cloth(surface.custom_data);
+		p.cloth_fuzz_color = saturate(cloth.fuzz_color);
+		p.cloth_weight = saturate(cloth.cloth_weight);
+		if (p.cloth_weight > 0.0)
+		{
+			// ClothSurface already resolves negative inheritance to base roughness before packing GBuffer_B.a.
+			p.cloth_fuzz_roughness = clamp(surface.gbuffer_b_aux, CLOTH_MIN_FUZZ_ROUGHNESS, 1.0);
+			p.cloth_dir_albedo = sheen_ltc_directional_albedo(NoV, p.cloth_fuzz_roughness);
+			p.cloth_transmission = cloth_underlayer_transmission(p.cloth_dir_albedo, p.cloth_weight);
+		}
 	}
 	return p;
 }
@@ -126,7 +146,14 @@ public DirectLighting evaluate_direct_lighting(ShadingData p, float3 L, float No
 		float3 secondary = D_GGX(p.secondary_roughness, NoH) * V_SmithGGXCorrelated(p.secondary_roughness, p.NoV, NoL) * F * p.secondary_compensation;
 		specular = lerp(specular, secondary, p.dual_lobe_weight);
 	}
-	return { p.diffuse * Fd_Lambert(), specular };
+	float3 diffuse = p.diffuse * Fd_Lambert();
+	if (p.cloth_weight > 0.0)
+	{
+		float sheen = sheen_ltc_brdf(p.N, p.V, L, p.NoV, p.cloth_fuzz_roughness);
+		diffuse *= p.cloth_transmission;
+		specular = specular * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_weight * sheen);
+	}
+	return { diffuse, specular };
 }
 
 public float3 direct_brdf(ShadingData p, float3 L, float NoL)

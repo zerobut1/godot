@@ -136,6 +136,12 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		float3 diffuse = raw_diffuse * p.diffuse;
 		if (p.dual_lobe_weight > 0.0)
 			specular = lerp(specular, rough_specular * secondary_response, p.dual_lobe_weight);
+		if (p.cloth_weight > 0.0)
+		{
+			float3 cloth_irradiance = diffuse_indirect.Load(local_px).rgb * diffuse_occlusion;
+			specular *= p.cloth_transmission;
+			diffuse = diffuse * p.cloth_transmission + cloth_irradiance * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight);
+		}
 		DirectLighting lighting = { diffuse, specular * material_specular_ao };
 		return lumen_lighting_targets<Output>(lighting, p.is_subsurface, params.indirect_intensity);
 	}
@@ -170,6 +176,12 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		float3 secondary = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.secondary_perceptual_roughness,
 				params.sky.sin_rot, params.sky.cos_rot, params.prefilter_max_mip) * secondary_response;
 		specular = lerp(specular, secondary, p.dual_lobe_weight);
+	}
+	if (p.cloth_weight > 0.0)
+	{
+		float3 sky_irradiance = evaluate_sh3(sky_sh, n) * surface.material_ao;
+		specular *= p.cloth_transmission;
+		diffuse = diffuse * p.cloth_transmission + sky_irradiance * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight);
 	}
 	DirectLighting lighting = { diffuse, specular * material_specular_ao };
 	return lumen_lighting_targets<Output>(lighting, p.is_subsurface, params.sky.intensity * params.indirect_intensity);

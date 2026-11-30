@@ -47,7 +47,12 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 		return route_eye_lighting(cornea_spec, iris_indirect * transmittance, indirect * transmittance, p.diffuse, p.iris_mask, split_diffuse);
 	}
 	if (sky.indirect_only != 0)
-		return { gi_diffuse * p.diffuse * material_ao, 0 };
+	{
+		float3 albedo_weight = p.cloth_weight > 0.0
+				? (p.diffuse * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight))
+				: p.diffuse;
+		return { gi_diffuse * albedo_weight * material_ao, 0 };
+	}
 	float3 primary_response = specular_response(p.dfg, p.f0, p.compensation);
 	float3 response = primary_response;
 	float3 fallback = float3(0);
@@ -68,6 +73,11 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 		response = lerp(primary_response, secondary_response, p.dual_lobe_weight);
 	}
 	float3 diffuse = indirect * p.diffuse * saturate(1 - response) * material_ao;
+	if (p.cloth_weight > 0.0)
+	{
+		specular *= p.cloth_transmission;
+		diffuse = diffuse * p.cloth_transmission + indirect * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight * material_ao);
+	}
 	DirectLighting lighting = { diffuse, specular };
 	return route_lighting(lighting, split_diffuse);
 }

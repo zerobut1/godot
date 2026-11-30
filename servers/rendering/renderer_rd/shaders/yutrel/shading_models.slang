@@ -74,12 +74,12 @@ public struct ClothData
 
 public float4 pack_cloth(ClothData data)
 {
-	return float4(saturate(data.fuzz_color), saturate(data.cloth_weight));
+	return float4(sqrt(saturate(data.fuzz_color)), saturate(data.cloth_weight));
 }
 
 public ClothData unpack_cloth(float4 raw)
 {
-	return { raw.rgb, raw.a };
+	return { raw.rgb * raw.rgb, raw.a };
 }
 
 public struct ClearCoatData

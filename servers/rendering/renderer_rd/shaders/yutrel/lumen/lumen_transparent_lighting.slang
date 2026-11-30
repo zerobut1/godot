@@ -73,7 +73,13 @@ float3 evaluate_translucency_volume(ShadingData p, float material_ao, float3 wor
 	float3 response = lerp(p.dfg.xxx, p.dfg.yyy, p.f0) * p.compensation;
 	float specular_ao = saturate(pow(p.NoV + material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + material_ao);
 	float3 diffuse = irradiance * p.diffuse * saturate(1.0 - response) * material_ao;
-	return (diffuse + spec_lighting * response * specular_ao) * lumen_tv.indirect_intensity;
+	float3 specular = spec_lighting * response * specular_ao;
+	if (p.cloth_weight > 0.0)
+	{
+		specular *= p.cloth_transmission;
+		diffuse = diffuse * p.cloth_transmission + irradiance * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight * material_ao);
+	}
+	return (diffuse + specular) * lumen_tv.indirect_intensity;
 }
 
 public struct LumenTransparentIndirect : ITransparentIndirect

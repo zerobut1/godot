@@ -214,11 +214,13 @@ public struct ClothSurface : ISurfaceOutput
 	public float alpha = 1.0;
 	public float3 fuzz_color = float3(1);
 	public float cloth_weight = 1.0;
+	public float fuzz_roughness = -1.0;
 
 	public SurfaceData to_surface_data()
 	{
 		SurfaceData s = make_lit_surface(SHADING_CLOTH, base_color, normal_ws, roughness,
 				metallic, specular, material_ao, emissive, alpha);
+		s.gbuffer_b_aux = clamp(fuzz_roughness < 0.0 ? s.roughness : fuzz_roughness, 0.08, 1.0);
 		s.custom_data = pack_cloth(ClothData(fuzz_color, cloth_weight));
 		return s;
 	}
