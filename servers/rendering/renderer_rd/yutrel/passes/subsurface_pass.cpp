@@ -30,9 +30,11 @@
 
 #include "subsurface_pass.h"
 
+#include "local_light_pass.h"
 #include "screen_space_compute.h"
 
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_subsurface_profile_settings.h"
 #include "servers/rendering/rendering_server_globals.h"
 
@@ -46,7 +48,9 @@ SubsurfacePass::~SubsurfacePass() {
 	}
 }
 
-void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_temporal_jitter) {
+void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
+		RID p_directional_buffer, uint32_t p_directional_count,
+		const LocalLightPass *p_local_lights, YutrelRayTracingScene *p_rt_scene) {
 	ERR_FAIL_COND(!classify.prepare("subsurface_classify.slang") || !burley.prepare("subsurface_burley.slang"));
 	RD *rd = RD::get_singleton();
 	const Rect2i region = p_targets.region;
@@ -101,24 +105,85 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, p_targets.scene_color), Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, p_targets.gbuffer_b));
 	ERR_FAIL_COND(classify_set.is_null() || burley_set.is_null());
 
+	RID trans_set, trans_rt_set, trans_clustered_set;
+	const bool run_transmission = p_rt_scene && p_local_lights && p_directional_buffer.is_valid() &&
+			(p_directional_count > 0 || p_local_lights->get_lights().size() > 0) &&
+			YutrelSubsurfaceProfileRegistry::has_transmission() &&
+			transmission.prepare("subsurface_transmission.slang");
+	if (run_transmission) {
+		const RID trans_shader = transmission.shader.get_shader();
+		trans_set = cache->get_cache(trans_shader, 0,
+				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.gbuffer_c),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_d),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.scene_depth),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, tile_list),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, profile_table),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, p_directional_buffer),
+				Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_targets.sss_diffuse));
+		trans_rt_set = p_rt_scene->get_uniform_set(trans_shader);
+		trans_clustered_set = p_local_lights->get_clustered_set(trans_shader, 2);
+	}
+	const bool transmission_ready = run_transmission && trans_set.is_valid() && trans_rt_set.is_valid() && trans_clustered_set.is_valid();
+
 	struct ClassifyParams {
 		Rect2i region;
 		uint32_t first_tile_row;
+	};
+	struct TransmissionParams {
+		Rect2i region;
+		uint32_t directional_count;
 	};
 	struct BurleyParams {
 		Rect2i region;
 		uint32_t temporal_jitter;
 	};
-	static_assert(sizeof(ClassifyParams) == 20 && sizeof(BurleyParams) == 20);
+	static_assert(sizeof(ClassifyParams) == 20 && sizeof(TransmissionParams) == 20 && sizeof(BurleyParams) == 20);
+	const TransmissionParams trans_params = { region, p_directional_count };
 	const BurleyParams burley_params = { region, p_temporal_jitter };
 	const Color label_color(0.95f, 0.45f, 0.35f);
 	const YutrelScopedLabel pass_label("Yutrel Subsurface", label_color);
 	RENDER_TIMESTAMP("Yutrel Subsurface");
+	const bool multi_batch = tile_rows > rows_per_batch;
+	if (transmission_ready && multi_batch) {
+		// Complete transmission writes across all batches before Burley reads cross-batch neighbors.
+		for (uint32_t row = 0; row < tile_rows; row += rows_per_batch) {
+			const ClassifyParams classify_params = { region, row };
+			const Size2i batch_size(region.size.x, MIN(rows_per_batch, tile_rows - row) * 8);
+			ERR_FAIL_COND(rd->buffer_update(indirect_args, 0, sizeof(initial_args), initial_args) != OK);
+			ScreenSpaceCompute::dispatch("Subsurface Classify", classify.pipeline, classify_set, classify_params, batch_size, RID(), label_color);
+
+			const YutrelScopedLabel trans_label("Subsurface Transmission", label_color);
+			const RD::ComputeListID list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(list, transmission.pipeline);
+			rd->compute_list_bind_uniform_set(list, trans_set, 0);
+			rd->compute_list_bind_uniform_set(list, trans_rt_set, 1);
+			rd->compute_list_bind_uniform_set(list, trans_clustered_set, 2);
+			rd->compute_list_set_push_constant(list, &trans_params, sizeof(trans_params));
+			rd->compute_list_dispatch_indirect(list, indirect_args, 0);
+			rd->compute_list_end();
+		}
+	}
+
 	for (uint32_t row = 0; row < tile_rows; row += rows_per_batch) {
 		const ClassifyParams classify_params = { region, row };
 		const Size2i batch_size(region.size.x, MIN(rows_per_batch, tile_rows - row) * 8);
 		ERR_FAIL_COND(rd->buffer_update(indirect_args, 0, sizeof(initial_args), initial_args) != OK);
 		ScreenSpaceCompute::dispatch("Subsurface Classify", classify.pipeline, classify_set, classify_params, batch_size, RID(), label_color);
+
+		if (transmission_ready && !multi_batch) {
+			const YutrelScopedLabel trans_label("Subsurface Transmission", label_color);
+			const RD::ComputeListID list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(list, transmission.pipeline);
+			rd->compute_list_bind_uniform_set(list, trans_set, 0);
+			rd->compute_list_bind_uniform_set(list, trans_rt_set, 1);
+			rd->compute_list_bind_uniform_set(list, trans_clustered_set, 2);
+			rd->compute_list_set_push_constant(list, &trans_params, sizeof(trans_params));
+			rd->compute_list_dispatch_indirect(list, indirect_args, 0);
+			rd->compute_list_end();
+		}
 
 		// Separate lists expose both the tile-list read and the indirect-command read to RD.
 		const YutrelScopedLabel blur_label("Subsurface Burley", label_color);

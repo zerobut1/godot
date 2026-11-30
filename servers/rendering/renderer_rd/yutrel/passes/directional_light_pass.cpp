@@ -136,8 +136,10 @@ bool DirectionalLightPass::upload_lights(const LocalVector<DirectionalLightItem>
 	records.reserve(MAX(1u, p_lights.size()));
 	for (const DirectionalLightItem &light : p_lights) {
 		// Inline rays use the light's shadow setting before the screen shadow mask is rendered.
+		// Pack 8-bit shadow opacity [0..255] so has_shadow != 0 remains binary-compatible while
+		// transmission passes can honor continuous directional shadow_opacity.
 		DirectionalLightParams record = light.params;
-		record.has_shadow = light.shadow_enabled;
+		record.has_shadow = light.shadow_enabled ? uint32_t(Math::round(CLAMP(light.shadow_opacity, 0.0f, 1.0f) * 255.0f)) : 0u;
 		records.push_back(record);
 	}
 	r_hash = rt_hash_bytes(5381, records.ptr(), records.size() * sizeof(DirectionalLightParams));

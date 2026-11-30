@@ -34,14 +34,21 @@
 
 namespace RendererSceneRenderImplementation {
 
+class LocalLightPass;
+class YutrelRayTracingScene;
+
 class SubsurfacePass {
-	YutrelComputeShader classify, burley;
+	YutrelComputeShader classify, transmission, burley;
 	RID tile_list, indirect_args, profile_table;
 	uint32_t tile_capacity = 0;
 	uint64_t uploaded_revision = 0;
 
 public:
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_temporal_jitter);
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 5;
+
+	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
+			RID p_directional_buffer = RID(), uint32_t p_directional_count = 0,
+			const LocalLightPass *p_local_lights = nullptr, YutrelRayTracingScene *p_rt_scene = nullptr);
 	~SubsurfacePass();
 };
 

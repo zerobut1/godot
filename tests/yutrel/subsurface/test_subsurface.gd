@@ -192,6 +192,127 @@ func test_lighting_paths() -> void:
 	check(is_finite(temporal.r) and temporal.r > 0.005, "FSR2 Native AA resolves the scattered terminator")
 
 
+func test_transmission(plane: MeshInstance3D) -> void:
+	plane.hide()
+	sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	sky.sky_intensity = 0.0
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 0.5
+	camera.position = Vector3(0.0, 0.0, 1.0)
+	camera.rotation = Vector3.ZERO
+	material.set_shader_parameter("light_step", false)
+	material.set_shader_parameter("surface_mode", 1)
+	material.set_shader_parameter("opacity", 1.0)
+	material.set_shader_parameter("highlight", 0.0)
+	material.set_shader_parameter("lobe_weight", 0.0)
+	profile.mean_free_path_color = Color(1.0, 0.57, 0.467, 1.0)
+	profile.mean_free_path_distance = 1.2
+	profile.world_unit_scale = 1.0
+	profile.scatter_tint = Color.WHITE
+	profile.transmission_tint = Color(1.0, 0.46, 0.31, 1.0)
+
+	var slab := MeshInstance3D.new()
+	var slab_mesh := BoxMesh.new()
+	slab_mesh.size = Vector3(0.6, 0.6, 0.008)
+	slab.mesh = slab_mesh
+	slab.material_override = material
+	view.add_child(slab)
+
+	var blocker := MeshInstance3D.new()
+	var wall_mesh := BoxMesh.new()
+	wall_mesh.size = Vector3(2.0, 2.0, 0.05)
+	blocker.mesh = wall_mesh
+	var wall_mat := YutrelMaterial.new()
+	wall_mat.base_color = Color(0.2, 0.2, 0.2, 1.0)
+	blocker.material_override = wall_mat
+	blocker.position = Vector3(0.0, 0.0, -0.2)
+	blocker.hide()
+	view.add_child(blocker)
+
+	# 1. Front-lit slab: transmission_strength=1.0 must match 0.0 (no front double-counting).
+	sun.show()
+	sun.shadow_enabled = false
+	sun.light_energy = 2.0
+	sun.look_at_from_position(Vector3(0.0, 0.0, 1.0), Vector3.ZERO, Vector3.UP)
+	profile.transmission_strength = 0.0
+	var front_off := (await snapshot()).get_pixelv(SIZE / 2)
+	profile.transmission_strength = 1.0
+	var front_on := (await snapshot()).get_pixelv(SIZE / 2)
+	print("SUBSURFACE transmission front_diff=%.6f" % rgb_error(front_on - front_off))
+	check(rgb_error(front_on - front_off) < 0.0005, "Front-lit skin has zero backlit transmission leak")
+
+	# 2. Backlit 8mm slab: strength=0 is dark; strength=1 transmits warm red glow.
+	sun.look_at_from_position(Vector3(0.0, 0.0, -1.0), Vector3.ZERO, Vector3.UP)
+	sun.shadow_enabled = true
+	profile.transmission_strength = 0.0
+	var back_off := (await snapshot()).get_pixelv(SIZE / 2)
+	profile.transmission_strength = 1.0
+	var back_8mm := (await snapshot()).get_pixelv(SIZE / 2)
+	print("SUBSURFACE transmission back_off=%s back_8mm=%s" % [back_off, back_8mm])
+	check(rgb_error(back_off) < 0.0005, "transmission_strength=0 disables backlit glow")
+	check(back_8mm.r > 0.015 and back_8mm.r > back_8mm.g * 2.5 and back_8mm.g > back_8mm.b * 1.5,
+			"Backlit 8mm slab transmits warm red-dominant Burley glow")
+
+	# 3. Thickness attenuation (24mm vs 8mm) & thick 150mm skull rejection.
+	slab_mesh.size = Vector3(0.6, 0.6, 0.024)
+	var back_24mm := (await snapshot()).get_pixelv(SIZE / 2)
+	slab_mesh.size = Vector3(0.6, 0.6, 0.15)
+	var back_150mm := (await snapshot()).get_pixelv(SIZE / 2)
+	print("SUBSURFACE transmission back_24mm=%s back_150mm=%s" % [back_24mm, back_150mm])
+	check(back_8mm.r > back_24mm.r * 2.5 and back_24mm.r > 0.001,
+			"Thicker 24mm slab attenuates transmission exponentially")
+	check(back_24mm.r / maxf(back_24mm.g, 1e-5) > back_8mm.r / maxf(back_8mm.g, 1e-5),
+			"Thicker slab shifts transmission further toward red")
+	check(rgb_error(back_150mm) < 0.0005, "Thick 150mm object rejects transmission with zero light leak")
+
+	# 4. External shadow blocker behind 8mm slab extinguishes directional backlit glow,
+	# and directional shadow_opacity=0.0 lets light pass cleanly (P1 #11).
+	slab_mesh.size = Vector3(0.6, 0.6, 0.008)
+	blocker.show()
+	sun.shadow_opacity = 1.0
+	var sun_blocked := (await snapshot()).get_pixelv(SIZE / 2)
+	sun.shadow_opacity = 0.0
+	var sun_zero_opacity := (await snapshot()).get_pixelv(SIZE / 2)
+	sun.shadow_opacity = 1.0
+	print("SUBSURFACE transmission sun_blocked=%s sun_zero_opacity=%s" % [sun_blocked, sun_zero_opacity])
+	check(rgb_error(sun_blocked) < 0.0005, "Opaque blocker behind thin slab shadows directional transmission")
+	check(rgb_error(sun_zero_opacity - back_8mm) < 0.0005, "Directional shadow_opacity=0 passes through blocker")
+
+	# 4b. Oblique backlit slab (mu = 0.5 -> 2x true ray thickness = 16mm vs 8mm perpendicular, P0 #2).
+	blocker.hide()
+	sun.look_at_from_position(Vector3(0.8660254, 0.0, -0.5), Vector3.ZERO, Vector3.UP)
+	var back_oblique := (await snapshot()).get_pixelv(SIZE / 2)
+	print("SUBSURFACE transmission back_oblique_60deg=%s (vs perp_8mm=%s)" % [back_oblique, back_8mm])
+	check(back_oblique.r > 0.001 and back_oblique.r < back_8mm.r * 0.25,
+			"Oblique backlit ray measures true path thickness h/mu along L")
+
+	# 5. Local SpotLight3D backlit transmission + blocker occlusion (Tifa RimLight case).
+	sun.hide()
+	blocker.hide()
+	var spot := SpotLight3D.new()
+	spot.light_energy = 6.0
+	spot.spot_range = 6.0
+	spot.spot_angle = 45.0
+	spot.shadow_enabled = true
+	view.add_child(spot)
+	spot.look_at_from_position(Vector3(0.0, 0.0, -1.2), Vector3.ZERO, Vector3.UP)
+	var spot_open := (await snapshot()).get_pixelv(SIZE / 2)
+	blocker.show()
+	var spot_blocked := (await snapshot()).get_pixelv(SIZE / 2)
+	print("SUBSURFACE transmission spot_open=%s spot_blocked=%s" % [spot_open, spot_blocked])
+	check(spot_open.r > 0.02 and spot_open.r > spot_open.g * 2.5,
+			"Local SpotLight3D drives backlit subsurface transmission")
+	check(rgb_error(spot_blocked) < 0.0005,
+			"Opaque blocker behind thin slab shadows local SpotLight3D transmission")
+
+	spot.free()
+	blocker.free()
+	slab.free()
+	plane.show()
+
+
 func run_test() -> void:
 	test_resource()
 	root.disable_3d = true
@@ -231,5 +352,6 @@ func run_test() -> void:
 	await test_uniform()
 	await test_terminator()
 	await test_lighting_paths()
+	await test_transmission(plane)
 	print("SUBSURFACE RUNTIME PASS" if failures == 0 else "SUBSURFACE RUNTIME FAIL")
 	quit(failures)

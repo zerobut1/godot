@@ -671,7 +671,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool opaque_local_rt = draw_lighting && light_snapshot.has_shadowed_local_lights && YutrelRayTracingScene::is_supported(LocalLightPass::RT_SAMPLED_IMAGES);
 	const bool transparent_local_rt = transparent_rt_supported && light_snapshot.has_shadowed_local_lights;
 	const bool needs_local_rt_shadow = opaque_local_rt || transparent_local_rt;
-	if (indirect_requirements.needs_rt_scene() || needs_rt_shadow || needs_local_rt_shadow || rt_surface_debug) {
+	const bool sss_transmission_rt = sss_active && (!lights.is_empty() || light_snapshot.get_local_count() > 0) &&
+			YutrelSubsurfaceProfileRegistry::has_transmission() && YutrelRayTracingScene::is_supported(SubsurfacePass::RT_SAMPLED_IMAGES);
+	if (indirect_requirements.needs_rt_scene() || needs_rt_shadow || needs_local_rt_shadow || sss_transmission_rt || rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel RT Scene Update");
 		rt_ready = rt_scene.update(*p_render_data, material_bridge);
 	} else {
@@ -753,7 +755,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	} else {
 		custom->rt_shadow_history.invalidate();
 	}
-	if (draw_local || draw_transparent) {
+	if (draw_local || draw_transparent || (sss_transmission_rt && rt_ready)) {
 		ERR_FAIL_COND(!local_light_pass.build_clusters(*p_render_data, targets.region, projection));
 	}
 	if (draw_local) {
@@ -761,7 +763,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 	active_provider->composite_opaque(*custom->indirect_history, indirect_inputs, indirect_outputs);
 	if (sss_active) {
-		subsurface_pass.render(targets, frame_buffer, active);
+		subsurface_pass.render(targets, frame_buffer, active, light_snapshot.directional_buffer, light_snapshot.get_directional_count(),
+				&local_light_pass, sss_transmission_rt && rt_ready ? &rt_scene : nullptr);
 	}
 	if (!rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel Skybox");

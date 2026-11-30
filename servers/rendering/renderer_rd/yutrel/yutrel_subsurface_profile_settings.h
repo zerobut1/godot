@@ -61,6 +61,7 @@ public:
 	static void free_slot(uint8_t p_slot);
 	static uint64_t copy_table(YutrelSubsurfaceProfileGPU p_out[SLOT_COUNT]);
 	static uint64_t get_revision() { return revision.get(); }
+	static bool has_transmission();
 
 private:
 	static inline Mutex mutex;

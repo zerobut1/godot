@@ -73,4 +73,14 @@ uint64_t YutrelSubsurfaceProfileRegistry::copy_table(YutrelSubsurfaceProfileGPU 
 	return revision.get();
 }
 
+bool YutrelSubsurfaceProfileRegistry::has_transmission() {
+	MutexLock lock(mutex);
+	for (int i = 0; i < SLOT_COUNT; i++) {
+		if (allocated[i] && profiles[i].transmission_strength > 0.0f) {
+			return true;
+		}
+	}
+	return false;
+}
+
 } // namespace RendererSceneRenderImplementation
