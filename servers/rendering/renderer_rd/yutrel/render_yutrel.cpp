@@ -659,6 +659,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->frame_history.clear();
 	}
 	if (needs_hzb) {
+		RENDER_TIMESTAMP("Yutrel HZB");
 		custom->indirect_frame_passes->hzb_pass.build(custom->hzb_history, targets.scene_depth, targets.region);
 		indirect_inputs.hzb = custom->hzb_history.get_view();
 	} else {
@@ -772,6 +773,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		if (needs_frame_history) {
 			// Opaque indirect lighting has finished all previous-frame reads. Overwrite the
 			// single capture before transparency and upscaling, which only consume current targets.
+			RENDER_TIMESTAMP("Yutrel Frame History");
 			indirect_inputs.frame_history = {};
 			custom->indirect_frame_passes->frame_history_pass.capture(custom->frame_history, targets);
 		}

@@ -145,7 +145,6 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	const BurleyParams burley_params = { region, p_temporal_jitter };
 	const Color label_color(0.95f, 0.45f, 0.35f);
 	const YutrelScopedLabel pass_label("Yutrel Subsurface", label_color);
-	RENDER_TIMESTAMP("Yutrel Subsurface");
 	const bool multi_batch = tile_rows > rows_per_batch;
 	if (transmission_ready && multi_batch) {
 		// Complete transmission writes across all batches before Burley reads cross-batch neighbors.
@@ -153,8 +152,10 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 			const ClassifyParams classify_params = { region, row };
 			const Size2i batch_size(region.size.x, MIN(rows_per_batch, tile_rows - row) * 8);
 			ERR_FAIL_COND(rd->buffer_update(indirect_args, 0, sizeof(initial_args), initial_args) != OK);
+			RENDER_TIMESTAMP("Yutrel SSS Classify");
 			ScreenSpaceCompute::dispatch("Subsurface Classify", classify.pipeline, classify_set, classify_params, batch_size, RID(), label_color);
 
+			RENDER_TIMESTAMP("Yutrel SSS Transmission");
 			const YutrelScopedLabel trans_label("Subsurface Transmission", label_color);
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, transmission.pipeline);
@@ -171,9 +172,11 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 		const ClassifyParams classify_params = { region, row };
 		const Size2i batch_size(region.size.x, MIN(rows_per_batch, tile_rows - row) * 8);
 		ERR_FAIL_COND(rd->buffer_update(indirect_args, 0, sizeof(initial_args), initial_args) != OK);
+		RENDER_TIMESTAMP("Yutrel SSS Classify");
 		ScreenSpaceCompute::dispatch("Subsurface Classify", classify.pipeline, classify_set, classify_params, batch_size, RID(), label_color);
 
 		if (transmission_ready && !multi_batch) {
+			RENDER_TIMESTAMP("Yutrel SSS Transmission");
 			const YutrelScopedLabel trans_label("Subsurface Transmission", label_color);
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, transmission.pipeline);
@@ -186,6 +189,7 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 		}
 
 		// Separate lists expose both the tile-list read and the indirect-command read to RD.
+		RENDER_TIMESTAMP("Yutrel SSS Burley");
 		const YutrelScopedLabel blur_label("Subsurface Burley", label_color);
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, burley.pipeline);

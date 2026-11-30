@@ -48,6 +48,7 @@
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 #ifdef DEV_ENABLED
 #include "core/os/os.h"
@@ -438,12 +439,15 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 		const bool reuse_world_update = resources.cache_ready && !is_new_view && bound_scenario.is_valid() && world_key == resources.last_world_update;
 		if (!reuse_world_update) {
 			resources.cache_ready = false;
+			RENDER_TIMESTAMP("Yutrel Lumen Surface Cache");
 			resources.lumen_scene.update(p_inputs, p_mesh_cards_cache, view_id);
 			resources.cache_ready = resources.surface_cache.update_and_capture(p_inputs, resources.lumen_scene);
 			if (resources.cache_ready) {
+				RENDER_TIMESTAMP("Yutrel Lumen Scene Lighting");
 				resources.cache_ready = (!radiosity_enabled || resources.radiosity.prepare(resources.surface_cache, resources.lumen_scene.get_atlas_size())) &&
 						resources.scene_lighting.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiosity_enabled, resources.radiosity.is_history_valid());
 				if (resources.cache_ready && radiosity_enabled) {
+					RENDER_TIMESTAMP("Yutrel Lumen Radiosity");
 					resources.cache_ready = resources.radiosity.render(p_inputs, resources.lumen_scene, resources.surface_cache, resources.scene_lighting);
 				}
 			}
@@ -461,6 +465,7 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 		if (gathered) {
 			gathered = gather.filter(p_inputs, resources.surface_cache);
 		} else if (radiance_cache_enabled && !gather.has_updated_radiance_cache()) {
+			RENDER_TIMESTAMP("Yutrel Lumen Radiance Cache");
 			const bool updated = radiance_cache.begin_mark(p_inputs, resources.lumen_scene, resources.surface_cache) && radiance_cache.mark_from_depth(p_inputs) &&
 					(!tv_prepared || translucency_volume.mark_radiance_probes(p_inputs, radiance_cache)) &&
 					radiance_cache.update_after_mark(p_inputs, resources.lumen_scene, resources.surface_cache);
@@ -470,8 +475,13 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 		}
 		if (gathered) {
 			RID raw_short_range_ao;
-			if (p_inputs.environment.lumen.short_range_ao_enabled && short_range_ao.compute(p_inputs, gather.get_outputs()->downsample_factor)) {
-				raw_short_range_ao = short_range_ao.get_raw_bent_normal();
+			if (p_inputs.environment.lumen.short_range_ao_enabled) {
+				RENDER_TIMESTAMP("Yutrel Lumen Short Range AO");
+				if (short_range_ao.compute(p_inputs, gather.get_outputs()->downsample_factor)) {
+					raw_short_range_ao = short_range_ao.get_raw_bent_normal();
+				} else {
+					short_range_ao.disable();
+				}
 			} else {
 				short_range_ao.disable();
 			}
@@ -487,8 +497,11 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 			reflections.disable();
 		}
 		const bool rc_ready = radiance_cache_enabled && radiance_cache.is_history_valid();
-		if (tv_prepared && translucency_volume.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiance_cache, rc_ready)) {
-			return translucency_volume.get_transparent_indirect(radiance_cache, rc_ready, resources.lumen_scene);
+		if (tv_prepared) {
+			RENDER_TIMESTAMP("Yutrel Lumen Translucency Volume");
+			if (translucency_volume.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiance_cache, rc_ready)) {
+				return translucency_volume.get_transparent_indirect(radiance_cache, rc_ready, resources.lumen_scene);
+			}
 		}
 	} else {
 		translucency_volume.disable();
@@ -543,6 +556,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, targets.gbuffer_d));
 	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
 	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length, use_spg, use_srao, use_refl };
+	RENDER_TIMESTAMP("Yutrel Lumen Composite");
 	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.get_lighting_framebuffer(), resources.composite[split].pipeline, set, &params, sizeof(params));
 }
 

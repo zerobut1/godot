@@ -11,6 +11,7 @@
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -299,6 +300,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	const RD::Uniform out_radiance = image(11, pool->trace_radiance), out_hit = image(12, pool->trace_hit);
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
 	const uint32_t setup_tiles = 1, setup_rays = 0;
+	RENDER_TIMESTAMP("Yutrel Lumen Refl Setup");
 	if (!pool->dispatch(CLASSIFY, { rf, z, c, args, buffer(9, pool->active_tiles), buffer(10, pool->clear_tiles) }, DIRECT) ||
 			!pool->dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_tiles, sizeof(setup_tiles)) ||
 			!pool->dispatch(CLEAR_TILES, { rf, buffer(5, pool->clear_tiles), counts, image(8, pool->ray_depth), image(9, pool->specular_and_second_moment[dst]), image(10, pool->num_frames_history[dst]), image(11, pool->final_specular), image(12, pool->resolved_radiance) }, CLEAR_LIST) ||
@@ -307,11 +309,14 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	}
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RD::Uniform depth = texture(8, pool->ray_depth), rays = texture(9, pool->ray_buffer);
-	if (params.screen_traces_enabled &&
-			!pool->dispatch(TRACE_SCREEN, { rf, frame, z, b, tiles, counts, depth, rays, texture(10, pool->ray_trace_distance), out_radiance, out_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, history.prev_scene_color), texture(17, history.prev_scene_depth), texture(18, targets.velocity), sampler(19, pool->hzb_sampler) }, ACTIVE_TILES)) {
-		return false;
+	if (params.screen_traces_enabled) {
+		RENDER_TIMESTAMP("Yutrel Lumen Refl Screen Trace");
+		if (!pool->dispatch(TRACE_SCREEN, { rf, frame, z, b, tiles, counts, depth, rays, texture(10, pool->ray_trace_distance), out_radiance, out_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, history.prev_scene_color), texture(17, history.prev_scene_depth), texture(18, targets.velocity), sampler(19, pool->hzb_sampler) }, ACTIVE_TILES)) {
+			return false;
+		}
 	}
 
+	RENDER_TIMESTAMP("Yutrel Lumen Refl Compact");
 	if (!pool->dispatch(COMPACT, { rf, tiles, counts, depth, texture(9, pool->trace_hit), buffer(10, pool->compact_data) }, ACTIVE_TILES) ||
 			!pool->dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_rays, sizeof(setup_rays))) {
 		return false;
@@ -345,14 +350,22 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		hwrt_uniforms.push_back(texture(14, p_inputs.dfg_lut));
 		hwrt_uniforms.push_back(p_inputs.light_snapshot.local_uniform(16));
 	}
+	RENDER_TIMESTAMP(hit_lighting ? "Yutrel Lumen Refl HWRT HitLight" : "Yutrel Lumen Refl HWRT");
 	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set, cache_set, rc_set) ||
 			(p_allow_feedback_submit && !feedback.submit(r_scene.get_card_mapping_generation()))) {
 		return false;
 	}
 
-	if (!pool->dispatch(RESOLVE, { rf, frame, z, b, tiles, counts, c, depth, rays, texture(10, pool->trace_hit), texture(11, pool->trace_radiance), image(12, pool->resolved_radiance), image(13, pool->resolved_hit_distance) }, ACTIVE_TILES) ||
-			!pool->dispatch(TEMPORAL, { rf, frame, z, b, tiles, counts, c, texture(8, pool->resolved_radiance), texture(9, pool->resolved_hit_distance), texture(10, targets.velocity), texture(11, history.valid ? history.prev_scene_depth : targets.scene_depth), texture(12, pool->specular_and_second_moment[src]), texture(13, pool->num_frames_history[src]), image(14, pool->specular_and_second_moment[dst]), image(15, pool->num_frames_history[dst]) }, ACTIVE_TILES) ||
-			!pool->dispatch(SPATIAL, { rf, frame, z, b, tiles, counts, c, texture(8, pool->specular_and_second_moment[dst]), texture(9, pool->num_frames_history[dst]), image(10, pool->final_specular) }, ACTIVE_TILES)) {
+	RENDER_TIMESTAMP("Yutrel Lumen Refl Resolve");
+	if (!pool->dispatch(RESOLVE, { rf, frame, z, b, tiles, counts, c, depth, rays, texture(10, pool->trace_hit), texture(11, pool->trace_radiance), image(12, pool->resolved_radiance), image(13, pool->resolved_hit_distance) }, ACTIVE_TILES)) {
+		return false;
+	}
+	RENDER_TIMESTAMP("Yutrel Lumen Refl Temporal");
+	if (!pool->dispatch(TEMPORAL, { rf, frame, z, b, tiles, counts, c, texture(8, pool->resolved_radiance), texture(9, pool->resolved_hit_distance), texture(10, targets.velocity), texture(11, history.valid ? history.prev_scene_depth : targets.scene_depth), texture(12, pool->specular_and_second_moment[src]), texture(13, pool->num_frames_history[src]), image(14, pool->specular_and_second_moment[dst]), image(15, pool->num_frames_history[dst]) }, ACTIVE_TILES)) {
+		return false;
+	}
+	RENDER_TIMESTAMP("Yutrel Lumen Refl Spatial");
+	if (!pool->dispatch(SPATIAL, { rf, frame, z, b, tiles, counts, c, texture(8, pool->specular_and_second_moment[dst]), texture(9, pool->num_frames_history[dst]), image(10, pool->final_specular) }, ACTIVE_TILES)) {
 		return false;
 	}
 	pool->temporal_slot ^= 1u;
