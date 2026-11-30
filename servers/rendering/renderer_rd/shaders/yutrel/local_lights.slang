@@ -151,8 +151,8 @@ public struct ClusteredLocalLights
 				}
 				else if (p.shading_model_id == SHADING_HAIR)
 				{
-					float vis = atten * shadows.local_visibility_two_sided(light, L, dist, world);
-					LightingContribution value = evaluate_hair_direct(p, L, light.radiance, vis);
+					float shadow_vis = shadows.local_visibility_two_sided(light, L, dist, world);
+					LightingContribution value = evaluate_hair_direct(p, L, light.radiance * atten, shadow_vis);
 					sum.scene_color += value.scene_color;
 				}
 				else if (NoL > 0)

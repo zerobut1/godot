@@ -152,6 +152,10 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 			if (neighbor_sclera <= 0.0)
 				continue;
 		}
+		else if (unpack_subsurface_profile(gbuffer_d.Load(nc)).profile_id != profile_id)
+		{
+			continue;
+		}
 
 		float3 neighbor_world = reconstruct_world_position(float2(neighbor) + 0.5, neighbor_depth, frame);
 		float r_3d = max(length(neighbor_world - world), center_radius);

@@ -147,6 +147,19 @@ func test_ibl_furnace_and_lumen() -> void:
 	sky.sky_intensity = 1.0
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 
+	# 0. Black conductor (F0 = 0) under white sky produces exact zero IBL specular (unified F90).
+	cloth_mat.set_shader_parameter("albedo", Vector3.ZERO)
+	cloth_mat.set_shader_parameter("metallic", 1.0)
+	cloth_mat.set_shader_parameter("roughness", 0.35)
+	cloth_mat.set_shader_parameter("cloth_weight", 0.0)
+	var img_black_metal := await snapshot()
+	var bm_c := img_black_metal.get_pixelv(CENTER)
+	var bm_r := img_black_metal.get_pixelv(RIM_RIGHT)
+	print("CLOTH black_metal_f90 center=%s rim=%s" % [bm_c, bm_r])
+	check(rgb_diff(bm_c, Color.BLACK) < 0.0005 and rgb_diff(bm_r, Color.BLACK) < 0.0005,
+			"Zero-F0 conductor produces zero grazing IBL reflection under unified F90")
+	cloth_mat.set_shader_parameter("metallic", 0.0)
+
 	# 1. White furnace energy conservation (base=1, specular=0, fuzz=1, cloth=1).
 	cloth_mat.set_shader_parameter("albedo", Vector3(1.0, 1.0, 1.0))
 	cloth_mat.set_shader_parameter("roughness", 0.65)

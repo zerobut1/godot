@@ -40,6 +40,11 @@ public float3 standard_f0(float3 base_color, float metallic, float specular)
 	return lerp(0.08 * specular, base_color, metallic);
 }
 
+public float standard_f90(float3 f0)
+{
+	return saturate(dot(f0, float3(16.5)));
+}
+
 public float3 energy_compensation(float3 f0, float dfg_visibility)
 {
 	return 1.0 + f0 * (rcp(max(dfg_visibility, 1e-4)) - 1.0);
@@ -47,7 +52,7 @@ public float3 energy_compensation(float3 f0, float dfg_visibility)
 
 public float3 evaluate_brdf(float3 diffuse, float3 f0, float roughness, float NoV, float NoL, float NoH, float LoH, float3 compensation)
 {
-	float f90 = saturate(dot(f0, float3(16.5)));
+	float f90 = standard_f90(f0);
 	float3 specular = D_GGX(roughness, NoH) * V_SmithGGXCorrelated(roughness, NoV, NoL) * F_Schlick(f0, f90, LoH);
 	return diffuse * Fd_Lambert() + specular * compensation;
 }

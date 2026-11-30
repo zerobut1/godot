@@ -1,5 +1,6 @@
 import lumen_spg_irradiance_common;
 import brdf;
+import shading_models;
 
 [[vk::binding(15)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(16)]] Texture2D<float> probe_moving;
@@ -11,6 +12,7 @@ import brdf;
 [[vk::binding(22)]] RWTexture2D<float4> out_rough_specular;
 [[vk::binding(23)]] RWTexture2D<float> out_light_is_moving;
 [[vk::binding(24)]] Texture2D<uint> raw_short_range_ao;
+[[vk::binding(25)]] Texture2D<float4> gbuffer_d;
 
 float2 full_res_jitter(uint2 pixel, ProbeMaterial m)
 {
@@ -96,7 +98,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	if (any(pixel >= sp.viewport_size))
 		return;
 	int3 p = int3(pixel + sp.viewport_origin, 0);
-	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(p), gbuffer_b.Load(p), gbuffer_c.Load(p));
+	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(p), gbuffer_b.Load(p), gbuffer_c.Load(p), gbuffer_d.Load(p));
 	ProbeMaterial m = make_probe_material((float2(pixel) + 0.5) / float2(sp.viewport_size), scene_depth.Load(p), surface);
 	if (!m.valid)
 	{
@@ -122,8 +124,24 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	float3 diffuse;
 	if (surface.shading_model_id == SHADING_HAIR)
 	{
-		// Spherical GI integration for thin hair fibers (aligns with UE SampleHairBxDF uniform sphere).
-		diffuse = 2.0 * PI * (evaluate_sh_irradiance(lighting_normal, ao, probe_sh) + evaluate_sh_irradiance(-lighting_normal, 1.0, probe_sh));
+		// Uniform spherical radiance average matching UE5 SampleHairBxDF (L0 band / Y00 eliminates L2 bias).
+		float3 sphere_avg = max(float3(probe_sh.channel[0].v0.x, probe_sh.channel[1].v0.x, probe_sh.channel[2].v0.x) / 0.282095, 0.0);
+		diffuse = sphere_avg * (PI * ao);
+	}
+	else if (surface.shading_model_id == SHADING_EYE)
+	{
+		EyeData eye = unpack_eye(surface.custom_data);
+		float3 sclera_irr = 4.0 * PI * evaluate_sh_irradiance(lighting_normal, ao, probe_sh);
+		float iris_mask = saturate(eye.iris_mask);
+		if (iris_mask > 0.0)
+		{
+			float3 iris_irr = 4.0 * PI * evaluate_sh_irradiance(eye.iris_normal_ws, ao, probe_sh);
+			diffuse = lerp(sclera_irr, iris_irr, iris_mask);
+		}
+		else
+		{
+			diffuse = sclera_irr;
+		}
 	}
 	else
 	{

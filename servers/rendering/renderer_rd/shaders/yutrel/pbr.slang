@@ -13,9 +13,13 @@ public struct ShadingData
 	public float perceptual_roughness;
 	public float roughness;
 	public float3 f0;
+	public float f90;
 	public float3 diffuse;
 	public float2 dfg;
 	public float3 compensation;
+	public float3 primary_response;
+	public float3 secondary_response;
+	public float3 specular_albedo;
 	public bool is_subsurface;
 	public uint shading_model_id;
 	public float secondary_perceptual_roughness;
@@ -39,6 +43,12 @@ public struct ShadingData
 	public float cloth_transmission;
 };
 
+public float3 specular_response(float2 dfg, float3 f0, float f90, float3 compensation)
+{
+	// DFG LUT stores R = int(Fc * W) in .x and G = int(W) in .y; Schlick linearity gives F0*G + (F90 - F0)*R.
+	return (f0 * dfg.y + (f90 - f0) * dfg.x) * compensation;
+}
+
 public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 world, Texture2D<float2> dfg_lut, SamplerState dfg_sampler, bool enable_subsurface = true)
 {
 	float3 N = surface.normal_ws;
@@ -48,12 +58,16 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 	float roughness = perceptual_roughness * perceptual_roughness;
 	float metallic = (surface.shading_model_id == SHADING_EYE || surface.shading_model_id == SHADING_HAIR) ? 0.0 : surface.metallic;
 	float3 f0 = standard_f0(surface.base_color, metallic, surface.specular);
+	float f90 = surface.shading_model_id == SHADING_EYE ? 1.0 : standard_f90(f0);
 	float3 diffuse = surface.base_color * (1.0 - metallic);
 	float2 dfg = dfg_lut.SampleLevel(dfg_sampler, float2(NoV, perceptual_roughness), 0.0);
 	float3 compensation = energy_compensation(f0, dfg.g);
+	float3 primary_response = specular_response(dfg, f0, f90, compensation);
 	bool is_sss = enable_subsurface && (surface.shading_model_id == SHADING_SUBSURFACE_PROFILE || surface.shading_model_id == SHADING_EYE);
-	ShadingData p = { N, V, NoV, perceptual_roughness, roughness, f0, diffuse, dfg, compensation,
-			is_sss, surface.shading_model_id, 0, 0, 0, 0, 0, N, N, 0, 1, float3(0, 1, 0), 0, 0, 0.35, 0.5,
+	ShadingData p = { N, V, NoV, perceptual_roughness, roughness, f0, f90, diffuse, dfg, compensation,
+			primary_response, primary_response, primary_response,
+			is_sss, surface.shading_model_id, perceptual_roughness, roughness, 0, dfg, compensation, N, N, 0, 1,
+			float3(0, 1, 0), 0, 0, 0.35, 0.5,
 			float3(0.0), 0.0, perceptual_roughness, 0.0, 1.0 };
 	if (enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
@@ -65,6 +79,8 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			p.secondary_roughness = p.secondary_perceptual_roughness * p.secondary_perceptual_roughness;
 			p.secondary_dfg = dfg_lut.SampleLevel(dfg_sampler, float2(NoV, p.secondary_perceptual_roughness), 0.0);
 			p.secondary_compensation = energy_compensation(f0, p.secondary_dfg.g);
+			p.secondary_response = specular_response(p.secondary_dfg, f0, f90, p.secondary_compensation);
+			p.specular_albedo = lerp(p.primary_response, p.secondary_response, p.dual_lobe_weight);
 		}
 	}
 	else if (surface.shading_model_id == SHADING_EYE)
@@ -139,14 +155,15 @@ public DirectLighting evaluate_direct_lighting(ShadingData p, float3 L, float No
 	float3 H = normalize_or(p.V + L, p.N);
 	float NoH = saturate(dot(p.N, H));
 	float LoH = saturate(dot(L, H));
-	float3 F = F_Schlick(p.f0, saturate(dot(p.f0, float3(16.5))), LoH);
+	float3 F = F_Schlick(p.f0, p.f90, LoH);
 	float3 specular = D_GGX(p.roughness, NoH) * V_SmithGGXCorrelated(p.roughness, p.NoV, NoL) * F * p.compensation;
 	if (p.dual_lobe_weight > 0.0)
 	{
 		float3 secondary = D_GGX(p.secondary_roughness, NoH) * V_SmithGGXCorrelated(p.secondary_roughness, p.NoV, NoL) * F * p.secondary_compensation;
 		specular = lerp(specular, secondary, p.dual_lobe_weight);
 	}
-	float3 diffuse = p.diffuse * Fd_Lambert();
+	// Energy preservation matching UE5 ComputeEnergyPreservation(1 - E_spec) and IBL/Lumen paths.
+	float3 diffuse = p.diffuse * saturate(1.0 - p.specular_albedo) * Fd_Lambert();
 	if (p.cloth_weight > 0.0)
 	{
 		float sheen = sheen_ltc_brdf(p.N, p.V, L, p.NoV, p.cloth_fuzz_roughness);
@@ -168,16 +185,11 @@ public LightingContribution direct_light_contribution(ShadingData p, float3 L, f
 	return { value.scene_color * radiance * attenuation, value.sss_diffuse * radiance * attenuation };
 }
 
-public float3 specular_response(float2 dfg, float3 f0, float3 compensation)
-{
-	return lerp(dfg.xxx, dfg.yyy, f0) * compensation;
-}
-
 public LightingContribution evaluate_eye_direct(ShadingData p, float3 L, float3 radiance, float visibility, bool split_diffuse)
 {
 	float NoL_c = saturate(dot(p.N, L));
 	float3 cornea_spec = NoL_c > 0.0 ? eye_cornea_specular(p.N, p.V, p.NoV, p.roughness, p.f0, p.compensation, L, NoL_c) : float3(0.0);
-	float3 transmittance = saturate(1.0 - specular_response(p.dfg, p.f0, p.compensation));
+	float3 transmittance = saturate(1.0 - p.primary_response);
 	float3 scale = radiance * visibility;
 	float iris_ndl = p.iris_mask > 0.0 ? eye_iris_ndl(p.iris_normal, p.caustic_normal, p.caustic_inv_z, L) : 0.0;
 	float3 iris_irradiance = scale * (iris_ndl * Fd_Lambert()) * transmittance;

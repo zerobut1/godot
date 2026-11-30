@@ -192,6 +192,32 @@ func test_two_sided_shadows_and_blocker() -> void:
 	local.free()
 	blocker.hide()
 
+	# 4. Local light distance attenuation must NOT shift Kajiya-Kay shadow saturation color (P0 #1).
+	hair_mat.set_shader_parameter("albedo", Vector3(0.8, 0.35, 0.12))
+	hair_mat.set_shader_parameter("roughness", 0.35)
+	hair_mat.set_shader_parameter("specular", 0.0)
+	hair_mat.set_shader_parameter("scatter", 0.85)
+	hair_mat.set_shader_parameter("backlit", 0.0)
+	var dist_light := OmniLight3D.new()
+	dist_light.omni_range = 20.0
+	dist_light.omni_attenuation = 2.0
+	dist_light.shadow_enabled = false
+	view.add_child(dist_light)
+	var d_near := 0.5
+	var d_far := 2.0
+	var att_near := pow(1.0 - pow(d_near / 20.0, 4.0), 2.0) / (d_near * d_near)
+	var att_far := pow(1.0 - pow(d_far / 20.0, 4.0), 2.0) / (d_far * d_far)
+	dist_light.position = Vector3(0.0, 0.0, d_near)
+	dist_light.light_energy = 1.0 / att_near
+	var near_col := center_pixel(await snapshot())
+	dist_light.position = Vector3(0.0, 0.0, d_far)
+	dist_light.light_energy = 1.0 / att_far
+	var far_col := center_pixel(await snapshot())
+	print("HAIR local_dist_invariance near=%s far=%s" % [near_col, far_col])
+	check(near_col.r > 0.05 and rgb_max(near_col - far_col) < 0.005,
+			"Matched-irradiance local lights at different distances produce identical hair scattering color")
+	dist_light.free()
+
 
 func test_indirect_and_lumen() -> void:
 	reset_hair()

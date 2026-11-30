@@ -76,6 +76,8 @@ func test_resource() -> void:
 	check(saved != null and saved.mean_free_path_color.is_equal_approx(profile.mean_free_path_color)
 			and saved.mean_free_path_distance == profile.mean_free_path_distance
 			and saved.get_profile_id() != profile.get_profile_id(), "Reloaded profile preserves parameters and receives its own live slot")
+	profile.transmission_strength = 0.0
+	profile.transmission_tint = Color(1.0, 0.46, 0.31, 1.0)
 
 
 func test_uniform() -> void:
@@ -149,13 +151,28 @@ func test_terminator() -> void:
 			"Dual-lobe GGX interpolates distinct primary and secondary responses")
 	profile.scatter_tint = Color.WHITE
 	var combined := await snapshot()
-	var error := 0.0
+	var outside_error := 0.0
 	for y in SIZE.y:
-		for x in SIZE.x:
+		for x in range(EDGE + 24, SIZE.x):
 			var response := combined.get_pixel(x, y) - scattered.get_pixel(x, y)
-			error = maxf(error, rgb_error(response - spec.get_pixel(x, y)))
-	print("SUBSURFACE separated highlight peak=%s max_rgb_error=%.7f" % [peak, error])
-	check(error < 0.003 and rgb_error(column(spec, EDGE - 1)) < 0.0001, "Scattering preserves the sharp specular stripe")
+			outside_error = maxf(outside_error, rgb_error(response - spec.get_pixel(x, y)))
+	var stripe_diff_loss := column(scattered, EDGE + 2).r - (column(combined, EDGE + 2).r - peak.r)
+	print("SUBSURFACE separated highlight peak=%s outside_error=%.7f stripe_energy_preservation=%.7f" % [peak, outside_error, stripe_diff_loss])
+	check(outside_error < 0.001 and stripe_diff_loss > 0.001 and stripe_diff_loss < 0.01 and rgb_error(column(spec, EDGE - 1)) < 0.0001,
+			"Scattering preserves the sharp specular stripe with direct diffuse energy preservation")
+
+	# Different SSS profile IDs across the terminator must not bleed into each other (P1 #12).
+	var profile_b := YutrelSubsurfaceProfile.new()
+	profile_b.mean_free_path_distance = 6.0
+	profile_b.scatter_tint = Color.WHITE
+	material.set_shader_parameter("highlight", 0.0)
+	material.set_shader_parameter("lobe_weight", 0.0)
+	material.set_shader_parameter("alt_profile_id", profile_b.get_profile_id())
+	material.set_shader_parameter("split_profile_test", true)
+	var cross_profile_bleed := column(await snapshot(), EDGE - 3)
+	print("SUBSURFACE cross_profile_isolation bleed=%s" % [cross_profile_bleed])
+	check(rgb_error(cross_profile_bleed) < 0.0001, "Burley SSS isolates distinct Skin subsurface profile IDs")
+	material.set_shader_parameter("split_profile_test", false)
 
 
 func test_lighting_paths() -> void:
@@ -165,6 +182,19 @@ func test_lighting_paths() -> void:
 	sky.sky_intensity = 0.5
 	var indirect := await snapshot()
 	check(column(indirect, EDGE).b > 0.1, "IBL lights the split receiver")
+
+	# Equal primary & secondary lobe roughness must be invariant to dual_lobe_weight (P1 #10).
+	material.set_shader_parameter("highlight", 0.5)
+	material.set_shader_parameter("secondary_roughness", 0.38)
+	material.set_shader_parameter("lobe_weight", 0.0)
+	var eq_w0 := column(await snapshot(), EDGE + 2)
+	material.set_shader_parameter("lobe_weight", 1.0)
+	var eq_w1 := column(await snapshot(), EDGE + 2)
+	print("SUBSURFACE dual_lobe_equal_roughness ibl w0=%s w1=%s diff=%.7f" % [eq_w0, eq_w1, rgb_error(eq_w0 - eq_w1)])
+	check(rgb_error(eq_w0 - eq_w1) < 0.0005, "Equal-roughness dual-lobe IBL is invariant to lobe_weight")
+	material.set_shader_parameter("secondary_roughness", 0.75)
+	material.set_shader_parameter("lobe_weight", 0.0)
+	material.set_shader_parameter("highlight", 0.0)
 	sky.sky_intensity = 0.0
 	var local := OmniLight3D.new()
 	local.position = Vector3(0.12, 0.0, 0.3)

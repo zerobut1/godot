@@ -93,7 +93,8 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		float3 f0 = standard_f0(surface.base_color, surface.metallic, surface.specular);
 		float2 dfg = dfg_lut.SampleLevel(rc_read.linear_clamp, float2(NoV, roughness), 0);
 		float3 comp = energy_compensation(f0, dfg.y);
-		float3 spec_response = lerp(dfg.xxx, dfg.yyy, f0) * comp;
+		float f90 = standard_f90(f0);
+		float3 spec_response = (f0 * dfg.y + (f90 - f0) * dfg.x) * comp;
 		float3 diffuse_albedo = surface.base_color * (1.0 - surface.metallic);
 		float3 diffuse_weight = saturate(1.0 - spec_response);
 

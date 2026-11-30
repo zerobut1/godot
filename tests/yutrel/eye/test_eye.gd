@@ -267,7 +267,7 @@ func test_lighting_paths() -> void:
 	check(column(await snapshot(), EDGE).b > 0.01, "RT-shadowed local light reaches split Eye sclera")
 	local.free()
 
-	# 2. Lumen GI + Reflections on both sclera and iris.
+	# 2. Lumen GI + Reflections on both sclera and iris (including directional SPG iris normal, P1 #9).
 	sky.sky_color = Color.WHITE
 	sky.sky_intensity = 1.0
 	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
@@ -279,6 +279,30 @@ func test_lighting_paths() -> void:
 	print("EYE lumen sclera=%s iris=%s" % [lumen_sclera, lumen_iris])
 	check(is_finite(lumen_sclera.r) and lumen_sclera.b > 0.01, "Lumen composite lights split Eye sclera")
 	check(is_finite(lumen_iris.r) and lumen_iris.b > 0.01, "Lumen composite lights Eye iris")
+
+	# Directional emissive wall on +X under dark sky: rotating iris_normal_dir toward +X vs -X changes Lumen SPG iris radiance.
+	sky.sky_intensity = 0.0
+	var emitter := MeshInstance3D.new()
+	var em_mesh := BoxMesh.new()
+	em_mesh.size = Vector3(0.2, 4.0, 4.0)
+	emitter.mesh = em_mesh
+	var em_mat := YutrelMaterial.new()
+	em_mat.base_color = Color.BLACK
+	em_mat.emissive_color = Color(1.0, 0.2, 0.1)
+	em_mat.emissive_strength = 12.0
+	emitter.material_override = em_mat
+	emitter.position = Vector3(1.5, 0.0, 1.0)
+	view.add_child(emitter)
+	eye_mat.set_shader_parameter("specular", 0.0)
+	eye_mat.set_shader_parameter("iris_mask", 1.0)
+	eye_mat.set_shader_parameter("iris_normal_dir", Vector3(0.85, 0.0, 0.52).normalized())
+	var iris_toward := column(await snapshot(16), EDGE)
+	eye_mat.set_shader_parameter("iris_normal_dir", Vector3(-0.85, 0.0, 0.52).normalized())
+	var iris_away := column(await snapshot(16), EDGE)
+	print("EYE lumen_spg_iris_normal toward=%s away=%s" % [iris_toward, iris_away])
+	check(iris_toward.r > iris_away.r * 1.4 and iris_toward.r > 0.02,
+			"Lumen SPG evaluates Eye iris diffuse along iris_normal_ws")
+	emitter.free()
 
 	# 3. Perspective + FSR2 Native AA on scattered sclera.
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF

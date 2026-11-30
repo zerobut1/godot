@@ -7,6 +7,9 @@ public struct MaterialParams
 	public float opacity = 1.0;
 	public float highlight = 0.0;
 	public float lobe_weight = 0.0;
+	public float secondary_roughness = 0.75;
+	public bool split_profile_test = false;
+	public uint alt_profile_id = 0;
 };
 
 public SurfaceData evaluate_material(SurfaceInput input, ParameterBlock<MaterialParams> params)
@@ -31,8 +34,10 @@ public SurfaceData evaluate_material(SurfaceInput input, ParameterBlock<Material
 	s.base_color = albedo;
 	s.specular = specular;
 	s.roughness = 0.38;
-	s.secondary_roughness = 0.75;
+	s.secondary_roughness = params.secondary_roughness;
 	s.dual_lobe_weight = params.lobe_weight;
 	s.subsurface_opacity = params.opacity;
+	if (params.split_profile_test && left)
+		s.subsurface_profile_id = params.alt_profile_id;
 	return s.to_surface_data();
 }

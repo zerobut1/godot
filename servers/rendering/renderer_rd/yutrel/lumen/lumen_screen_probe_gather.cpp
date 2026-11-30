@@ -553,7 +553,7 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	params.srao_neighborhood_clamp_scale = SRAO_NEIGHBORHOOD_CLAMP_SCALE;
 	constexpr uint32_t srao_offset = offsetof(ScreenProbeUniformsGPU, srao_enabled);
 	ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(o.uniform_buffer, srao_offset, sizeof(params) - srao_offset, &params.srao_enabled) != OK, false);
-	if (!dispatch(INTEGRATE, { sp, frame, texture(2, o.screen_probe_scene_depth), texture(3, o.screen_probe_world_position), buffer(7, o.adaptive_probe_data), z, c, b, texture(13, pool->sh_ambient), texture(14, pool->sh_directional), texture(15, targets.gbuffer_a), texture(16, pool->probe_moving), texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices), texture(19, pool->radiance_with_border), sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving), texture(24, raw_srao) }, groups)) {
+	if (!dispatch(INTEGRATE, { sp, frame, texture(2, o.screen_probe_scene_depth), texture(3, o.screen_probe_world_position), buffer(7, o.adaptive_probe_data), z, c, b, texture(13, pool->sh_ambient), texture(14, pool->sh_directional), texture(15, targets.gbuffer_a), texture(16, pool->probe_moving), texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices), texture(19, pool->radiance_with_border), sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving), texture(24, raw_srao), texture(25, targets.gbuffer_d) }, groups)) {
 		return false;
 	}
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;

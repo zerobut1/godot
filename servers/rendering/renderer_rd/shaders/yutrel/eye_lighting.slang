@@ -9,15 +9,16 @@ public float3 eye_caustic_normal(float3 cornea_normal, float3 iris_normal, float
 	return normalize_or((1.0 - k) * iris_normal - k * cornea_normal, iris_normal);
 }
 
-// Inverse of Z(u) = max(1, (1/pi) * int_{Ni.L > 0} I * Ck(L) dOmega), where u = dot(Ni, Nk).
-// Degree-4 Horner fit on [0.45, 1.0] verified against 64x128 Gauss-Legendre quadrature (max error < 2e-5).
+// Inverse of Z(u) = (1/pi) * int_{Ni.L > 0} (Ni.L) * Ck(L) dOmega, where u = dot(Ni, Nk) in [-1, 1].
+// For u <= -0.6, the caustic lobe lies outside the iris hemisphere so Z(u) = 0.8 (err < 7e-4).
+// Degree-6 Horner fit on [-0.6, 1.0] verified against 128x128 quadrature (max error < 7.2e-4).
 public float eye_caustic_inv_z(float u)
 {
-	if (u <= 0.45)
-		return 1.0;
-	float t = saturate((u - 0.45) / 0.55);
-	float j = (((0.01252036 * t - 0.01972829) * t - 0.07357986) * t + 0.12761489) * t + 0.99435454;
-	return rcp(max(1.0, j));
+	if (u <= -0.6)
+		return 1.25;
+	float t = saturate((u + 0.6) / 1.6);
+	float j = (((((-0.57895073 * t + 3.48304401) * t - 6.40699469) * t + 4.20245190) * t - 0.52174790) * t + 0.06386740) * t + 0.79994703;
+	return rcp(max(j, 0.8));
 }
 
 // Energy-normalized caustic iris irradiance factor: (Ni.L) * Ck(L) / Z(Ni.Nk).

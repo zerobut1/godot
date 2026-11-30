@@ -34,7 +34,7 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 		}
 		if (sky.indirect_only != 0)
 			return { lerp(gi_diffuse, iris_gi, p.iris_mask) * p.diffuse * material_ao, float3(0.0) };
-		float3 response = specular_response(p.dfg, p.f0, p.compensation);
+		float3 response = p.primary_response;
 		float3 fallback = float3(0.0);
 		if (need_fallback)
 		{
@@ -53,8 +53,6 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 				: p.diffuse;
 		return { gi_diffuse * albedo_weight * material_ao, 0 };
 	}
-	float3 primary_response = specular_response(p.dfg, p.f0, p.compensation);
-	float3 response = primary_response;
 	float3 fallback = float3(0);
 	if (need_fallback)
 	{
@@ -62,17 +60,21 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 		fallback = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.perceptual_roughness,
 				sky.sin_rot, sky.cos_rot, sky.max_mip) * sky.intensity * specular_ao * visibility;
 	}
-	float3 specular = lerp(fallback, rt_sample.rgb, rt_blend) * primary_response;
+	float3 specular = lerp(fallback, rt_sample.rgb, rt_blend) * p.primary_response;
 	if (p.dual_lobe_weight > 0.0)
 	{
-		float3 secondary_response = specular_response(p.secondary_dfg, p.f0, p.secondary_compensation);
-		float specular_ao = saturate(pow(p.NoV + material_ao, exp2(-16.0 * p.secondary_roughness - 1.0)) - 1.0 + material_ao);
-		float3 secondary = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.secondary_perceptual_roughness,
-				sky.sin_rot, sky.cos_rot, sky.max_mip) * sky.intensity * specular_ao * visibility;
-		specular = lerp(specular, secondary * secondary_response, p.dual_lobe_weight);
-		response = lerp(primary_response, secondary_response, p.dual_lobe_weight);
+		float sec_rt_blend = rt_sample.a * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.secondary_perceptual_roughness));
+		float3 sec_fallback = float3(0);
+		if (sec_rt_blend < 1.0 && sky.intensity > 0.0)
+		{
+			float sec_specular_ao = saturate(pow(p.NoV + material_ao, exp2(-16.0 * p.secondary_roughness - 1.0)) - 1.0 + material_ao);
+			sec_fallback = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.secondary_perceptual_roughness,
+					sky.sin_rot, sky.cos_rot, sky.max_mip) * sky.intensity * sec_specular_ao * visibility;
+		}
+		float3 secondary = lerp(sec_fallback, rt_sample.rgb, sec_rt_blend) * p.secondary_response;
+		specular = lerp(specular, secondary, p.dual_lobe_weight);
 	}
-	float3 diffuse = indirect * p.diffuse * saturate(1 - response) * material_ao;
+	float3 diffuse = indirect * p.diffuse * saturate(1 - p.specular_albedo) * material_ao;
 	if (p.cloth_weight > 0.0)
 	{
 		specular *= p.cloth_transmission;
