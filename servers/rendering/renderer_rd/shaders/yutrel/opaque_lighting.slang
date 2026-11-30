@@ -49,7 +49,7 @@ public struct SplitSSSLightingOutput : IOpaqueLightingOutput
 	public static ShadingData prepare(SurfaceData surface, FrameData frame, float3 world, Texture2D<float2> dfg_lut, SamplerState dfg_sampler)
 	{
 		ShadingData p = prepare_shading(surface, frame, world, dfg_lut, dfg_sampler, splits_subsurface());
-		if (p.is_subsurface)
+		if (p.is_subsurface && p.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 			p.diffuse = sqrt(max(p.diffuse, 0.0));
 		return p;
 	}

@@ -73,6 +73,7 @@ public:
 #endif
 		bool virtual_files_overlay = false;
 		String reflect_parameter_block;
+		String reflect_function;
 	};
 
 	struct SlangEntryPoint {
@@ -105,6 +106,7 @@ public:
 		uint32_t ubo_set = 1;
 		uint32_t ubo_binding = 0;
 		uint32_t ubo_size = 0;
+		String reflected_return_type;
 		Vector<ReflectedField> fields;
 		Vector<ReflectedTexture> textures;
 		Vector<ReflectedSampler> samplers;

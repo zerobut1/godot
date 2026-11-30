@@ -279,7 +279,7 @@ CaptureTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	CaptureView view = capture_views[draw.view_id];
 	MaterialData material = materials[v.material_id];
 	SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(view.view_projection[2].xyz, float3(0, 0, 1)),
-			view.frame_index, yutrel_material_sampler, g_material);
+			view.frame_index, yutrel_material_sampler, g_material, true);
 	if (scissor && s.alpha < material.alpha_scissor_threshold) discard;
 	%s
 }
@@ -304,6 +304,7 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	HashMap<String, String> files;
 	request.module_path = "yutrel_pass_wrapper.slang";
 	request.reflect_parameter_block = "g_material";
+	request.reflect_function = "evaluate_material";
 	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	request.virtual_files = &files;
 	request.virtual_files_overlay = true;

@@ -57,6 +57,7 @@ private:
 	String last_error;
 	uint64_t version = 0;
 	uint32_t ubo_size = 0;
+	uint32_t shading_model_mask = 0;
 	Vector<ParamDef> parameters;
 
 	void _reload_material(bool p_source_changed);
@@ -74,6 +75,7 @@ public:
 	void reload_from_file() override;
 	uint64_t get_version() const { return version; }
 	uint32_t get_ubo_size() const { return ubo_size; }
+	uint32_t get_shading_model_mask() const { return shading_model_mask; }
 	const Vector<ParamDef> &get_parameters() const { return parameters; }
 	~YutrelShader();
 };

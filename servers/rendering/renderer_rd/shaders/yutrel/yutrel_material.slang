@@ -14,6 +14,7 @@ public struct SurfaceInput
 	public uint frame_index;
 	public uint subsurface_profile_id;
 	public bool is_front_face;
+	public bool is_capture;
 	public SamplerState sampler;
 };
 
@@ -153,12 +154,14 @@ public struct EyeSurface : ISurfaceOutput
 	public float3 iris_normal_ws = float3(0);
 	public float iris_mask = 0.0;
 	public float iris_distance = 0.0;
+	public uint subsurface_profile_id = 0;
 
 	public SurfaceData to_surface_data()
 	{
 		SurfaceData s = make_lit_surface(SHADING_EYE, base_color, normal_ws, roughness,
 				0.0, specular, material_ao, emissive, alpha);
 		float3 iris = dot(iris_normal_ws, iris_normal_ws) > 1e-12 ? iris_normal_ws : s.normal_ws;
+		s.gbuffer_b_aux = pack_eye_profile_id(subsurface_profile_id);
 		s.custom_data = pack_eye(EyeData(iris, iris_mask, iris_distance));
 		return s;
 	}
@@ -166,7 +169,9 @@ public struct EyeSurface : ISurfaceOutput
 
 public EyeSurface default_eye(SurfaceInput input)
 {
-	return EyeSurface(input.normal_ws);
+	EyeSurface s = EyeSurface(input.normal_ws);
+	s.subsurface_profile_id = input.subsurface_profile_id;
+	return s;
 }
 
 public struct HairSurface : ISurfaceOutput

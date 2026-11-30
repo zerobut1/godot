@@ -87,6 +87,7 @@ Variant field_default(Variant::Type p_type, String p_value, uint32_t p_component
 
 void YutrelShader::_reflect(const Reflection &p_reflection) {
 	ubo_size = p_reflection.ubo_size;
+	shading_model_mask = RendererSceneRenderImplementation::YutrelMaterialBridge::shading_model_mask_from_return_type(p_reflection.reflected_return_type);
 	parameters.clear();
 	HashMap<String, ParamDef> fields;
 	static constexpr Variant::Type types[] = { Variant::FLOAT, Variant::VECTOR2, Variant::VECTOR3, Variant::VECTOR4, Variant::INT, Variant::INT, Variant::BOOL };

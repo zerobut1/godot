@@ -125,6 +125,7 @@ protected:
 	LocalVector<YutrelMaterialBridge::Bindings> material_bindings; // Rebuild offscreen sets after a shader change.
 	LocalVector<RID> material_albedos; // Depth-only descriptors use white for solid surfaces.
 	HashMap<RID, BatchMaterial> material_indices;
+	uint32_t visible_shading_models = 0;
 
 	explicit YutrelGeometryBatch(Pass p_pass) : pass(p_pass) {}
 	bool upload_geometry();
@@ -166,6 +167,7 @@ public:
 #endif
 	bool has_draws() const { return !draws.is_empty(); }
 	bool has_custom_materials() const { return !custom_materials.is_empty(); }
+	uint32_t get_visible_shading_models() const { return visible_shading_models; }
 	uint32_t get_max_material_textures() const {
 		uint32_t max_textures = YutrelMaterialBridge::TEXTURE_COUNT;
 		for (const KeyValue<RID, YutrelCustomMaterialData> &entry : custom_materials) {

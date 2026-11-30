@@ -320,6 +320,57 @@ bool reflect_material(slang::ProgramLayout *p_layout, const String &p_name, Slan
 	return false;
 }
 
+String reflect_function_return_type(slang::ISession *p_session, slang::ProgramLayout *p_layout, const String &p_name) {
+	const CharString name_utf8 = p_name.utf8();
+	auto extract = [](slang::FunctionReflection *p_func) -> String {
+		if (!p_func || p_func->isOverloaded()) {
+			return String();
+		}
+		if (slang::TypeReflection *ret = p_func->getReturnType()) {
+			if (const char *type_name = ret->getName()) {
+				return String::utf8(type_name);
+			}
+		}
+		return String();
+	};
+	if (slang::FunctionReflection *func = p_layout->findFunctionByName(name_utf8.get_data())) {
+		if (func->isOverloaded()) {
+			return String();
+		}
+		const String ret = extract(func);
+		if (!ret.is_empty()) {
+			return ret;
+		}
+	}
+	String found;
+	for (SlangInt m = 0; m < p_session->getLoadedModuleCount(); ++m) {
+		slang::IModule *loaded = p_session->getLoadedModule(m);
+		slang::DeclReflection *root = loaded ? loaded->getModuleReflection() : nullptr;
+		if (!root) {
+			continue;
+		}
+		for (unsigned i = 0; i < root->getChildrenCount(); ++i) {
+			slang::DeclReflection *child = root->getChild(i);
+			if (!child || child->getKind() != slang::DeclReflection::Kind::Func) {
+				continue;
+			}
+			const char *decl_name = child->getName();
+			if (!decl_name || String::utf8(decl_name) != p_name) {
+				continue;
+			}
+			const String ret = extract(child->asFunction());
+			if (ret.is_empty()) {
+				return String();
+			}
+			if (!found.is_empty() && found != ret) {
+				return String();
+			}
+			found = ret;
+		}
+	}
+	return found;
+}
+
 Mutex slang_service_mutex;
 
 } // namespace
@@ -471,6 +522,9 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 	const bool reflect = !p_request.reflect_parameter_block.is_empty();
 	if (reflect && !reflect_material(layout, p_request.reflect_parameter_block, r_result)) {
 		return ERR_INVALID_DATA;
+	}
+	if (!p_request.reflect_function.is_empty()) {
+		r_result.reflection.reflected_return_type = reflect_function_return_type(session.get(), layout, p_request.reflect_function);
 	}
 	Vector<SlangEntryPoint> compiled_entry_points;
 	for (uint32_t i = 0; i < entry_points.size(); ++i) {

@@ -93,12 +93,53 @@ struct YutrelCustomMaterialData {
 	RID custom_shader_rid;
 	uint64_t custom_shader_version = 0;
 	uint64_t revision = 0;
+	uint32_t possible_shading_models = 0;
 	PackedByteArray custom_ubo_bytes;
 	Vector<CustomTextureBinding> custom_textures;
 };
 
 class YutrelMaterialBridge {
 public:
+	enum ShadingModel : uint32_t {
+		SHADING_UNLIT = 0,
+		SHADING_STANDARD = 1,
+		SHADING_SUBSURFACE_PROFILE = 2,
+		SHADING_EYE = 3,
+		SHADING_HAIR = 4,
+		SHADING_CLOTH = 5,
+		SHADING_CLEAR_COAT = 6,
+		SHADING_MODEL_COUNT = 7,
+	};
+
+	static constexpr uint32_t shading_model_bit(ShadingModel p_model) { return 1u << uint32_t(p_model); }
+	static constexpr uint32_t SHADING_ALL_MODELS = (1u << SHADING_MODEL_COUNT) - 1u;
+	static constexpr uint32_t SHADING_SSS_MODELS = (1u << uint32_t(SHADING_SUBSURFACE_PROFILE)) | (1u << uint32_t(SHADING_EYE));
+
+	static uint32_t shading_model_mask_from_return_type(const String &p_type) {
+		if (p_type == "UnlitSurface") {
+			return shading_model_bit(SHADING_UNLIT);
+		}
+		if (p_type == "StandardSurface") {
+			return shading_model_bit(SHADING_STANDARD);
+		}
+		if (p_type == "SubsurfaceProfileSurface") {
+			return shading_model_bit(SHADING_SUBSURFACE_PROFILE);
+		}
+		if (p_type == "EyeSurface") {
+			return shading_model_bit(SHADING_EYE);
+		}
+		if (p_type == "HairSurface") {
+			return shading_model_bit(SHADING_HAIR);
+		}
+		if (p_type == "ClothSurface") {
+			return shading_model_bit(SHADING_CLOTH);
+		}
+		if (p_type == "ClearCoatSurface") {
+			return shading_model_bit(SHADING_CLEAR_COAT);
+		}
+		return SHADING_ALL_MODELS;
+	}
+
 	enum BlendMode {
 		BLEND_MIX,
 		BLEND_ADD,

@@ -1,5 +1,6 @@
 import brdf;
 import common;
+import eye_lighting;
 import shading_models;
 
 public struct ShadingData
@@ -14,11 +15,16 @@ public struct ShadingData
 	public float2 dfg;
 	public float3 compensation;
 	public bool is_subsurface;
+	public uint shading_model_id;
 	public float secondary_perceptual_roughness;
 	public float secondary_roughness;
 	public float dual_lobe_weight;
 	public float2 secondary_dfg;
 	public float3 secondary_compensation;
+	public float3 iris_normal;
+	public float3 caustic_normal;
+	public float iris_mask;
+	public float caustic_inv_z;
 };
 
 public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 world, Texture2D<float2> dfg_lut, SamplerState dfg_sampler, bool enable_subsurface = true)
@@ -28,13 +34,15 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 	float NoV = max(saturate(dot(N, V)), MIN_N_DOT_V);
 	float perceptual_roughness = max(surface.roughness, MIN_PERCEPTUAL_ROUGHNESS);
 	float roughness = perceptual_roughness * perceptual_roughness;
-	float3 f0 = standard_f0(surface.base_color, surface.metallic, surface.specular);
-	float3 diffuse = surface.base_color * (1.0 - surface.metallic);
+	float metallic = surface.shading_model_id == SHADING_EYE ? 0.0 : surface.metallic;
+	float3 f0 = standard_f0(surface.base_color, metallic, surface.specular);
+	float3 diffuse = surface.base_color * (1.0 - metallic);
 	float2 dfg = dfg_lut.SampleLevel(dfg_sampler, float2(NoV, perceptual_roughness), 0.0);
 	float3 compensation = energy_compensation(f0, dfg.g);
+	bool is_sss = enable_subsurface && (surface.shading_model_id == SHADING_SUBSURFACE_PROFILE || surface.shading_model_id == SHADING_EYE);
 	ShadingData p = { N, V, NoV, perceptual_roughness, roughness, f0, diffuse, dfg, compensation,
-			enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE, 0, 0, 0, 0, 0 };
-	if (p.is_subsurface)
+			is_sss, surface.shading_model_id, 0, 0, 0, 0, 0, N, N, 0, 1 };
+	if (enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
 		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
 		p.dual_lobe_weight = sss.dual_lobe_weight;
@@ -45,6 +53,14 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			p.secondary_dfg = dfg_lut.SampleLevel(dfg_sampler, float2(NoV, p.secondary_perceptual_roughness), 0.0);
 			p.secondary_compensation = energy_compensation(f0, p.secondary_dfg.g);
 		}
+	}
+	else if (surface.shading_model_id == SHADING_EYE)
+	{
+		EyeData eye = unpack_eye(surface.custom_data);
+		p.iris_normal = eye.iris_normal_ws;
+		p.iris_mask = saturate(eye.iris_mask);
+		p.caustic_normal = eye_caustic_normal(N, p.iris_normal, p.iris_mask, saturate(eye.iris_distance));
+		p.caustic_inv_z = eye_caustic_inv_z(clamp(dot(p.iris_normal, p.caustic_normal), -1.0, 1.0));
 	}
 	return p;
 }
@@ -66,6 +82,21 @@ public LightingContribution route_lighting(DirectLighting lighting, bool split_d
 	if (split_diffuse)
 		return { lighting.specular, lighting.diffuse };
 	return { lighting.diffuse + lighting.specular, 0 };
+}
+
+public LightingContribution route_eye_lighting(float3 cornea_specular, float3 iris_irradiance,
+		float3 sclera_irradiance, float3 base_color, float iris_mask, bool split_diffuse)
+{
+	float m = saturate(iris_mask);
+	float s = 1.0 - m;
+	float3 iris_contrib = m * base_color * iris_irradiance;
+	if (split_diffuse)
+	{
+		float3 sclera_contrib = s * sqrt(max(base_color, 0.0)) * sclera_irradiance;
+		return { cornea_specular + iris_contrib, sclera_contrib };
+	}
+	float3 sclera_contrib = s * base_color * sclera_irradiance;
+	return { cornea_specular + iris_contrib + sclera_contrib, float3(0.0) };
 }
 
 public DirectLighting evaluate_direct_lighting(ShadingData p, float3 L, float NoL)
@@ -98,4 +129,16 @@ public LightingContribution direct_light_contribution(ShadingData p, float3 L, f
 public float3 specular_response(float2 dfg, float3 f0, float3 compensation)
 {
 	return lerp(dfg.xxx, dfg.yyy, f0) * compensation;
+}
+
+public LightingContribution evaluate_eye_direct(ShadingData p, float3 L, float3 radiance, float visibility, bool split_diffuse)
+{
+	float NoL_c = saturate(dot(p.N, L));
+	float3 cornea_spec = NoL_c > 0.0 ? eye_cornea_specular(p.N, p.V, p.NoV, p.roughness, p.f0, p.compensation, L, NoL_c) : float3(0.0);
+	float3 transmittance = saturate(1.0 - specular_response(p.dfg, p.f0, p.compensation));
+	float3 scale = radiance * visibility;
+	float iris_ndl = p.iris_mask > 0.0 ? eye_iris_ndl(p.iris_normal, p.caustic_normal, p.caustic_inv_z, L) : 0.0;
+	float3 iris_irradiance = scale * (iris_ndl * Fd_Lambert()) * transmittance;
+	float3 sclera_irradiance = scale * (NoL_c * Fd_Lambert()) * transmittance;
+	return route_eye_lighting(cornea_spec * scale, iris_irradiance, sclera_irradiance, p.diffuse, p.iris_mask, split_diffuse);
 }

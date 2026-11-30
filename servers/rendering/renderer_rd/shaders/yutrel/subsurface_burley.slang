@@ -20,6 +20,7 @@ struct SubsurfaceProfileGPU
 [[vk::binding(6, 0)]] StructuredBuffer<uint2> tile_list;
 [[vk::binding(7, 0)]] StructuredBuffer<SubsurfaceProfileGPU> profiles;
 [[vk::binding(8, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> scene_color;
+[[vk::binding(9, 0)]] Texture2D<float4> gbuffer_b;
 
 struct BurleyParams
 {
@@ -66,21 +67,42 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	int3 coord = int3(px, 0);
 	float depth = scene_depth.Load(coord);
 	float4 c = gbuffer_c.Load(coord);
-	if (depth <= 0.0 || decode_shading_model_id(c.a) != SHADING_SUBSURFACE_PROFILE)
+	uint model = decode_shading_model_id(c.a);
+	if (depth <= 0.0 || (model != SHADING_SUBSURFACE_PROFILE && model != SHADING_EYE))
 		return;
 
-	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(coord), float4(0), c, gbuffer_d.Load(coord));
-	SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
-	SubsurfaceProfileGPU profile = profiles[min(sss.profile_id, 255u)];
-	float3 diffuse_albedo = surface.base_color * (1.0 - surface.metallic);
+	bool is_eye = model == SHADING_EYE;
+	float4 b = is_eye ? gbuffer_b.Load(coord) : float4(0.0);
+	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(coord), b, c, gbuffer_d.Load(coord));
+	uint profile_id;
+	float sss_opacity;
+	float center_sclera = 1.0;
+	if (is_eye)
+	{
+		EyeData eye = unpack_eye(surface.custom_data);
+		center_sclera = 1.0 - saturate(eye.iris_mask);
+		if (center_sclera <= 0.0)
+			return;
+		profile_id = unpack_eye_profile_id(surface.gbuffer_b_aux);
+		sss_opacity = 1.0;
+	}
+	else
+	{
+		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
+		profile_id = sss.profile_id;
+		sss_opacity = sss.opacity;
+	}
+
+	SubsurfaceProfileGPU profile = profiles[min(profile_id, 255u)];
+	float3 diffuse_albedo = is_eye ? surface.base_color : surface.base_color * (1.0 - surface.metallic);
 	float3 post_albedo = sqrt(max(diffuse_albedo, 0.0)) * profile.scatter_tint;
 	float3 center = sss_diffuse.Load(coord).rgb;
 	float3 A = clamp(diffuse_albedo, 0.001, 0.999);
 	float3 s = max(1.9 - A + 3.5 * (A - 0.8) * (A - 0.8), 0.1);
 	float3 mfp = max(profile.mean_free_path_color * profile.mean_free_path_distance * 0.01 * profile.world_unit_scale, 1e-6);
-	float3 d = (mfp / s) * saturate(sss.opacity);
+	float3 d = (mfp / s) * saturate(sss_opacity);
 	float d_max = max(d.r, max(d.g, d.b));
-	if (sss.opacity <= 0.001 || d_max <= 1e-6)
+	if (sss_opacity <= 0.001 || d_max <= 1e-6)
 	{
 		recombine(px, center, post_albedo);
 		return;
@@ -104,9 +126,10 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	float u_max = disk_cdf(max_radius / d_max).x;
 	float mass_per_sample = (u_max - u_min) / float(SAMPLE_COUNT);
 	float angle_offset = 6.28318531 * interleaved_gradient_noise(px, params.temporal_jitter != 0 ? frame.frame_index : 0u);
-	float3 weight_sum = disk_cdf(center_radius / d);
-	// Center-relative accumulation is algebraically identical to the normalized
-	// weighted sum and reproduces constant incident light exactly in floating point.
+	float3 center_unit = is_eye ? center / center_sclera : center;
+	float3 weight_sum = disk_cdf(center_radius / d) * center_sclera;
+	// Center-relative accumulation reproduces constant incident light exactly, including
+	// across a varying sclera mask at the iris limbus where q_j = s_j * sqrt(A) * I_s.
 	float3 delta_sum = 0;
 	for (uint i = 0; i < SAMPLE_COUNT; ++i)
 	{
@@ -118,8 +141,17 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 			continue;
 		int3 nc = int3(neighbor, 0);
 		float neighbor_depth = scene_depth.Load(nc);
-		if (neighbor_depth <= 0.0 || decode_shading_model_id(gbuffer_c.Load(nc).a) != SHADING_SUBSURFACE_PROFILE)
+		if (neighbor_depth <= 0.0 || decode_shading_model_id(gbuffer_c.Load(nc).a) != model)
 			continue;
+		float neighbor_sclera = 1.0;
+		if (is_eye)
+		{
+			if (unpack_eye_profile_id(gbuffer_b.Load(nc).a) != profile_id)
+				continue;
+			neighbor_sclera = 1.0 - saturate(gbuffer_d.Load(nc).b);
+			if (neighbor_sclera <= 0.0)
+				continue;
+		}
 
 		float3 neighbor_world = reconstruct_world_position(float2(neighbor) + 0.5, neighbor_depth, frame);
 		float r_3d = max(length(neighbor_world - world), center_radius);
@@ -127,8 +159,8 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 		// R_rgb(r_3d) / p(r_2d); the common 1/(8*pi) cancels.
 		float3 weight = mass_per_sample * (d_max / d) * (r_2d / r_3d)
 				* kernel_e * (1.0 + kernel_e * kernel_e) / (e * (1.0 + e * e));
-		weight_sum += weight;
-		delta_sum += weight * (sss_diffuse.Load(nc).rgb - center);
+		weight_sum += weight * neighbor_sclera;
+		delta_sum += weight * (sss_diffuse.Load(nc).rgb - neighbor_sclera * center_unit);
 	}
-	recombine(px, center + delta_sum / max(weight_sum, 1e-6), post_albedo);
+	recombine(px, center + center_sclera * (delta_sum / max(weight_sum, 1e-6)), post_albedo);
 }

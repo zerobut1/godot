@@ -11,6 +11,29 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 	float visibility;
 	float3 gi_diffuse;
 	float3 indirect = sample_world_indirect(world, p.N, p.N, -p.V, 1e20, sky, sh, gi_data, gi_res, visibility, gi_diffuse, need_fallback || p.dual_lobe_weight > 0.0);
+	if (p.shading_model_id == SHADING_EYE)
+	{
+		float3 iris_gi = float3(0.0);
+		float3 iris_indirect = float3(0.0);
+		if (p.iris_mask > 0.0)
+		{
+			float iris_vis;
+			iris_indirect = sample_world_indirect(world, p.N, p.iris_normal, -p.V, 1e20, sky, sh, gi_data, gi_res, iris_vis, iris_gi, false);
+		}
+		if (sky.indirect_only != 0)
+			return { lerp(gi_diffuse, iris_gi, p.iris_mask) * p.diffuse * material_ao, float3(0.0) };
+		float3 response = specular_response(p.dfg, p.f0, p.compensation);
+		float3 fallback = float3(0.0);
+		if (need_fallback)
+		{
+			float specular_ao = saturate(pow(p.NoV + material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + material_ao);
+			fallback = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.N, p.V, p.perceptual_roughness,
+					sky.sin_rot, sky.cos_rot, sky.max_mip) * sky.intensity * specular_ao * visibility;
+		}
+		float3 cornea_spec = lerp(fallback, rt_sample.rgb, rt_blend) * response;
+		float3 transmittance = saturate(1.0 - response) * material_ao;
+		return route_eye_lighting(cornea_spec, iris_indirect * transmittance, indirect * transmittance, p.diffuse, p.iris_mask, split_diffuse);
+	}
 	if (sky.indirect_only != 0)
 		return { gi_diffuse * p.diffuse * material_ao, 0 };
 	float3 primary_response = specular_response(p.dfg, p.f0, p.compensation);

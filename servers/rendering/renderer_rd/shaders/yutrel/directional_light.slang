@@ -44,7 +44,15 @@ Output::Targets evaluate_directional_light<Output : IOpaqueLightingOutput>(float
 	LightingContribution lighting = {};
 	float3 L = light.direction.xyz;
 	float NoL = saturate(dot(p.N, L));
-	if (NoL > 0.0)
+	if (p.shading_model_id == SHADING_EYE)
+	{
+		if (NoL > 0.0 || (p.iris_mask > 0.0 && dot(p.iris_normal, L) > 0.0))
+		{
+			float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
+			lighting = evaluate_eye_direct(p, L, light.radiance, visibility, p.is_subsurface);
+		}
+	}
+	else if (NoL > 0.0)
 	{
 		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
 		lighting = direct_light_contribution(p, L, NoL, light.radiance, NoL * visibility, p.is_subsurface);

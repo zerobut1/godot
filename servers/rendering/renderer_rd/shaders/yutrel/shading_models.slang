@@ -38,6 +38,16 @@ public EyeData unpack_eye(float4 raw)
 	return { unpack_octahedral_normal(raw.rg), raw.b, raw.a };
 }
 
+public float pack_eye_profile_id(uint profile_id)
+{
+	return float(min(profile_id, 255u)) / 255.0;
+}
+
+public uint unpack_eye_profile_id(float encoded)
+{
+	return uint(round(saturate(encoded) * 255.0));
+}
+
 public struct HairData
 {
 	public float3 tangent_ws;

@@ -348,6 +348,7 @@ void YutrelShaderMaterial::_publish() {
 		settings.custom_shader_rid = shader->get_rid();
 		settings.custom_shader_version = shader->get_version();
 		settings.revision = ++revision;
+		settings.possible_shading_models = shader->get_shading_model_mask();
 		settings.custom_ubo_bytes.resize_initialized(shader->get_ubo_size());
 		bool srgb_albedo = false;
 		for (const auto &field : shader->get_parameters()) {

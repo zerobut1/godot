@@ -91,13 +91,14 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	auto *cache = UniformSetCacheRD::get_singleton();
 	const RID classify_set = cache->get_cache(classify.shader.get_shader(), 0,
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.gbuffer_c), Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.scene_depth),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, tile_list), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, indirect_args));
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, tile_list), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, indirect_args),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_d));
 	const RID burley_set = cache->get_cache(burley.shader.get_shader(), 0,
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer), Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_c), Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.gbuffer_d),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth), Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.sss_diffuse),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, tile_list), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, profile_table),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, p_targets.scene_color));
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, p_targets.scene_color), Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, p_targets.gbuffer_b));
 	ERR_FAIL_COND(classify_set.is_null() || burley_set.is_null());
 
 	struct ClassifyParams {

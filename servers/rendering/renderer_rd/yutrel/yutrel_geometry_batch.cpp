@@ -108,6 +108,7 @@ void YutrelGeometryBatch::clear() {
 	material_bindings.clear();
 	material_albedos.clear();
 	material_indices.clear();
+	visible_shading_models = 0;
 }
 
 YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, YutrelGeometryBatch *p_transparent) {
@@ -119,6 +120,7 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 	YutrelMaterialBridge::Material material;
 	if (p_bridge.get_material(p_material, material) && (!material.transparent || p_transparent)) {
 		YutrelGeometryBatch &batch = material.transparent ? *p_transparent : *this;
+		batch.visible_shading_models |= material.possible_shading_models;
 		entry.rid = p_material;
 		entry.custom_shader = material.custom_shader_rid;
 		entry.revision = material.revision;

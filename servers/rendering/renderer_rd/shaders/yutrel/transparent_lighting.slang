@@ -67,7 +67,15 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 			TransparentDirectionalLight light = directional_lights[i];
 			float3 L = light.direction;
 			float NoL = saturate(dot(p.N, L));
-			if (NoL > 0.0)
+			if (p.shading_model_id == SHADING_EYE)
+			{
+				if (NoL > 0.0 || (p.iris_mask > 0.0 && dot(p.iris_normal, L) > 0.0))
+				{
+					float visibility = shadows.visibility(light, world, p.N);
+					color += evaluate_eye_direct(p, L, light.radiance, visibility, false).scene_color;
+				}
+			}
+			else if (NoL > 0.0)
 			{
 				float visibility = shadows.visibility(light, world, p.N);
 				color += direct_brdf(p, L, NoL) * light.radiance * (NoL * visibility);

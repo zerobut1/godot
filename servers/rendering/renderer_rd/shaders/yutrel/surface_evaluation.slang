@@ -40,7 +40,7 @@ public SurfaceData evaluate_surface<M : ISurfaceMaps>(MaterialData material, M m
 		normal = normalize_or(tangent * xy.x + b * xy.y + normal * z, normal);
 	}
 
-	SurfaceData surface;
+	SurfaceData surface = {};
 	surface.normal_ws = !is_front_face && (material.flags & (DOUBLE_SIDED | CULL_FRONT)) != 0 ? -normal : normal;
 	surface.base_color = saturate(base.rgb);
 	surface.alpha = saturate(base.a);

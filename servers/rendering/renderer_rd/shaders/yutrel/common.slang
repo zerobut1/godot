@@ -102,6 +102,7 @@ public struct SurfaceData
 	public float3 emissive;
 	public float alpha;
 	public uint shading_model_id;
+	public float gbuffer_b_aux;
 	public float4 custom_data;
 
 	public float3 self_illumination()

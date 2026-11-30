@@ -1,3 +1,4 @@
+import common;
 import pbr;
 
 public struct LocalLightData
@@ -124,12 +125,25 @@ public struct ClusteredLocalLights
 			float dist;
 			float atten = evaluate_local_light_attenuation(light, world, L, dist);
 			float NoL = saturate(dot(p.N, L));
-			if (atten > 0 && NoL > 0)
+			if (atten > 0)
 			{
-				float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
-				LightingContribution value = direct_light_contribution(p, L, NoL, light.radiance, attenuation, split_diffuse);
-				sum.scene_color += value.scene_color;
-				sum.sss_diffuse += value.sss_diffuse;
+				if (p.shading_model_id == SHADING_EYE)
+				{
+					if (NoL > 0 || (p.iris_mask > 0 && dot(p.iris_normal, L) > 0))
+					{
+						float vis = atten * shadows.local_visibility(light, L, dist);
+						LightingContribution value = evaluate_eye_direct(p, L, light.radiance, vis, split_diffuse);
+						sum.scene_color += value.scene_color;
+						sum.sss_diffuse += value.sss_diffuse;
+					}
+				}
+				else if (NoL > 0)
+				{
+					float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
+					LightingContribution value = direct_light_contribution(p, L, NoL, light.radiance, attenuation, split_diffuse);
+					sum.scene_color += value.scene_color;
+					sum.sss_diffuse += value.sss_diffuse;
+				}
 			}
 		}
 		return sum;

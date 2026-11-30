@@ -263,6 +263,7 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 		r_material.textures[i] = i == NORMAL ? flat_normal_texture : white_texture;
 	}
 	if (p_material.is_null()) {
+		r_material.possible_shading_models = shading_model_bit(SHADING_STANDARD);
 		return true;
 	}
 	YutrelMaterialSettings native;
@@ -270,6 +271,9 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 		auto *textures = TextureStorage::get_singleton();
 		static_cast<YutrelCustomMaterialData &>(r_material) = native;
 		r_material.data = native.data;
+		if (r_material.custom_shader_rid.is_null() || r_material.possible_shading_models == 0) {
+			r_material.possible_shading_models = (r_material.data.flags & YutrelMaterialData::UNLIT) ? shading_model_bit(SHADING_UNLIT) : shading_model_bit(SHADING_STANDARD);
+		}
 		r_material.transparent = (native.data.flags & YutrelMaterialData::TRANSPARENT) != 0;
 		r_material.blend_mode = BlendMode(native.data.blend_mode);
 		r_material.render_priority = native.render_priority;
@@ -400,6 +404,7 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 		data.uv_transform[2] = uv.x;
 		data.uv_transform[3] = uv.y;
 	}
+	r_material.possible_shading_models = (data.flags & YutrelMaterialData::UNLIT) ? shading_model_bit(SHADING_UNLIT) : shading_model_bit(SHADING_STANDARD);
 	return true;
 }
 
