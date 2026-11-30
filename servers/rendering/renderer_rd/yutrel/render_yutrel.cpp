@@ -225,6 +225,11 @@ void RenderYutrel::GeometryInstanceYutrel::set_transform(const Transform3D &p_tr
 	}
 	prev_transform_change_frame = frame;
 	has_transform = true;
+	cached_determinant = p_transform.basis.determinant();
+	has_valid_normal_basis = Math::is_finite(cached_determinant) && cached_determinant != 0;
+	if (has_valid_normal_basis) {
+		cached_normal_basis = p_transform.basis.inverse().transposed();
+	}
 	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
 }
 
@@ -258,7 +263,15 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 			continue;
 		}
 #endif
-		base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, instance.get_prev_transform(frame));
+		if (instance.has_cached_transform()) {
+			if (!instance.has_cached_valid_normal_basis()) {
+				continue;
+			}
+			const real_t det = instance.get_cached_determinant();
+			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, instance.get_prev_transform(frame), &instance.get_cached_normal_basis(), &det);
+		} else {
+			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, instance.get_prev_transform(frame));
+		}
 	}
 }
 
@@ -861,6 +874,24 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 #endif
 	custom->has_prev_camera = true;
 	RendererRD::TextureStorage::get_singleton()->render_target_disable_clear_request(targets.render_target);
+}
+
+bool RenderYutrel::is_directional_shadow_culling_needed(RID p_environment, const Ref<RenderSceneBuffers> &p_render_buffers) const {
+	const RenderSceneBuffersRD *buffers_rd = Object::cast_to<RenderSceneBuffersRD>(p_render_buffers.ptr());
+	const RID target = buffers_rd ? buffers_rd->get_render_target() : RID();
+	const YutrelViewportSettings settings = YutrelViewportSettings::get(target, runtime_path_tracing ? DebugViewMode::PATH_TRACER : DebugViewMode::FINAL);
+	if (settings.debug_view == DebugViewMode::PATH_TRACER || is_rt_surface_debug_view(settings.debug_view)) {
+		return false;
+	}
+	if (settings.debug_view == DebugViewMode::CSM_CASCADES) {
+		return true;
+	}
+	const YutrelEnvironmentSettings environment = YutrelEnvironmentSettings::get(p_environment);
+	if (environment.shadow_mode != ShadowMode::RAY_TRACED) {
+		return true;
+	}
+	// If RT shadows are supported even with worst-case transparent RT textures, CSM will not execute.
+	return !YutrelRayTracingScene::is_supported(TransparentPass::get_rt_sampled_images(8, 16));
 }
 
 RenderGeometryInstance *RenderYutrel::geometry_instance_create(RID p_base) {

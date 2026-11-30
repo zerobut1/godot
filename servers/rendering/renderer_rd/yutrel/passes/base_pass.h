@@ -59,8 +59,9 @@ public:
 	bool has_sss_candidates() const { return (get_visible_shading_models() & YutrelMaterialBridge::SHADING_SSS_MODELS) != 0; }
 	bool prepare();
 	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
-			YutrelGeometryBatch &p_transparent, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform) {
-		add_geometry(p_instance, p_camera_mirrored, p_material_bridge, &p_transparent, p_camera_position, p_camera_forward, &p_prev_transform);
+			YutrelGeometryBatch &p_transparent, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform,
+			const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr) {
+		add_geometry(p_instance, p_camera_mirrored, p_material_bridge, &p_transparent, p_camera_position, p_camera_forward, &p_prev_transform, 0, p_normal_basis, p_determinant);
 	}
 	bool render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_material_sampler, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 };

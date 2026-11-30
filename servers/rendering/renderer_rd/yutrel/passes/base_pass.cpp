@@ -65,10 +65,22 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 	const RID depth_set = _get_frame_set(depth_shader.get_shader(), p_frame_buffer);
 	ERR_FAIL_COND_V(depth_set.is_null(), false);
 	LocalVector<RID> depth_material_sets;
+	depth_material_sets.reserve(material_albedos.size());
+	RID cached_first_albedo;
+	RID cached_first_set;
 	for (RID albedo : material_albedos) {
-		const RID set = UniformSetCacheRD::get_singleton()->get_cache(depth_shader.get_shader(), 1,
-				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, albedo), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, p_material_sampler));
-		ERR_FAIL_COND_V(set.is_null(), false);
+		RID set;
+		if (albedo == cached_first_albedo && cached_first_set.is_valid()) {
+			set = cached_first_set;
+		} else {
+			set = UniformSetCacheRD::get_singleton()->get_cache(depth_shader.get_shader(), 1,
+					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, albedo), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, p_material_sampler));
+			ERR_FAIL_COND_V(set.is_null(), false);
+			if (cached_first_set.is_null()) {
+				cached_first_albedo = albedo;
+				cached_first_set = set;
+			}
+		}
 		depth_material_sets.push_back(set);
 	}
 

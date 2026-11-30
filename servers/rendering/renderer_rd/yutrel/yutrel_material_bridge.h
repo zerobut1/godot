@@ -198,6 +198,7 @@ public:
 	~YutrelMaterialBridge();
 
 	static RID get_surface_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh, int p_surface_index);
+	uint64_t get_change_revision() const;
 	RID get_white_texture();
 	RID get_flat_normal_texture() const { return flat_normal_texture; }
 	void set_sampler_state(float p_mip_lod_bias, float p_anisotropy_max);

@@ -143,8 +143,8 @@ float LumenCard::distance_to(const Vector3 &p_camera) const {
 	return (world.rotate_local_to_card(p_camera - world.origin).abs() - world.extent).max(Vector3()).length();
 }
 
-int LumenCard::desired_locked_level(const Vector3 &p_camera, float p_max_distance, uint32_t p_min_resolution) const {
-	const float distance = MAX(1.0f, distance_to(p_camera));
+int LumenCard::desired_locked_level_from_distance(float p_distance, float p_max_distance, uint32_t p_min_resolution) const {
+	const float distance = MAX(1.0f, p_distance);
 	const float extent = float(MAX(world.extent.x, world.extent.y));
 	const float projected = MIN(100.0f * extent / distance, 20.0f * extent);
 	const uint32_t snapped = Math::next_power_of_2(uint32_t(MIN(projected, float(CARD_MAX_RESOLUTION))));
@@ -152,6 +152,10 @@ int LumenCard::desired_locked_level(const Vector3 &p_camera, float p_max_distanc
 		return -1;
 	}
 	return CLAMP(Math::get_shift_from_power_of_2(MAX(snapped, MIN_CARD_RESOLUTION)), MIN_LEVEL, MAX_LEVEL);
+}
+
+int LumenCard::desired_locked_level(const Vector3 &p_camera, float p_max_distance, uint32_t p_min_resolution) const {
+	return desired_locked_level_from_distance(distance_to(p_camera), p_max_distance, p_min_resolution);
 }
 
 uint32_t LumenScene::SpanPool::allocate(uint32_t p_count) {
@@ -230,6 +234,9 @@ void LumenScene::free_mip(LumenCard &r_card, int p_level) {
 }
 
 void LumenScene::update_card_mip_map_hierarchy(LumenCard &r_card) {
+	const int prev_min = r_card.min_allocated_res_level;
+	const int prev_max = r_card.max_allocated_res_level;
+	bool changed = false;
 	r_card.min_allocated_res_level = INT32_MAX;
 	r_card.max_allocated_res_level = -1;
 	const LumenSurfaceMipMap *parent = nullptr;
@@ -243,6 +250,7 @@ void LumenScene::update_card_mip_map_hierarchy(LumenCard &r_card) {
 			const uint32_t index = mip.page_table_offset + i;
 			LumenVirtualPage &page = pages[index];
 			mapped |= page.allocation.phys_page_coord.x >= 0;
+			const LumenVirtualPage::Sample prev_sample = page.sample;
 			if (page.captured) {
 				page.sample = { index, page.allocation.phys_atlas_rect.position / int(MIN_CARD_RESOLUTION), mip.desc.res_level_xy };
 			} else if (parent) {
@@ -253,16 +261,22 @@ void LumenScene::update_card_mip_map_hierarchy(LumenCard &r_card) {
 				// A recycled physical slot is invisible until its copy has been submitted.
 				page.sample = {};
 			}
+			if (page.sample != prev_sample) {
+				changed = true;
+			}
 		}
 		if (!mapped) {
 			free_mip(r_card, level);
+			changed = true;
 			continue;
 		}
 		r_card.min_allocated_res_level = MIN(r_card.min_allocated_res_level, level);
 		r_card.max_allocated_res_level = level;
 		parent = &mip;
 	}
-	gpu_dirty = true;
+	if (changed || r_card.min_allocated_res_level != prev_min || r_card.max_allocated_res_level != prev_max) {
+		gpu_dirty = true;
+	}
 }
 
 LumenSurfaceMipMap &LumenScene::allocate_mip(uint32_t p_card, int p_level, bool p_lock) {
@@ -629,9 +643,17 @@ void LumenScene::process_requests(Requests &r_requests) {
 	LumenSurfaceCacheAllocator capture;
 	constexpr int side = CAPTURE_SIZE / PHYSICAL_PAGE_SIZE;
 	capture.init(Size2i(side, side));
+	last_process_had_unsatisfied_locked = false;
 	const uint32_t budget = captures_this_frame < CARD_CAPTURES_PER_FRAME ? CARD_CAPTURES_PER_FRAME - captures_this_frame : 0;
-	for (const auto &request : sorted) {
+	for (uint32_t req_idx = 0; req_idx < sorted.size(); ++req_idx) {
+		const auto &request = sorted[req_idx];
 		if (card_pages_to_render.size() + hi_res.size() >= budget) {
+			for (uint32_t rem = req_idx; rem < sorted.size(); ++rem) {
+				if (sorted[rem].local_page < 0) {
+					last_process_had_unsatisfied_locked = true;
+					break;
+				}
+			}
 			break;
 		}
 		LumenCard &card = cards[request.card];
@@ -649,6 +671,7 @@ void LumenScene::process_requests(Requests &r_requests) {
 		const uint32_t page_count = desc.size_in_pages.x * desc.size_in_pages.y;
 		if (!allocator.is_space_available(desc, false) || !capture.is_space_available(desc, false) ||
 				page_count > budget - card_pages_to_render.size()) {
+			last_process_had_unsatisfied_locked = true;
 			continue;
 		}
 
@@ -861,6 +884,8 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		card_spans = SpanPool();
 		page_spans = SpanPool();
 		revision = UINT64_MAX;
+		last_locked_eval_views.clear();
+		locked_levels_converged = false;
 		gpu_dirty = true;
 	}
 	const uint32_t old_size = meshes.size();
@@ -893,6 +918,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			}
 		}
 		revision = delta.revision;
+		locked_levels_converged = false;
 		gpu_dirty = true;
 	}
 	const bool cards_changed = completion_revision != mesh_cards_completion_revision;
@@ -917,46 +943,73 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		}
 		for (uint32_t slot : slots) {
 			sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge, p_inputs.rt_scene);
+			locked_levels_converged = false;
 			gpu_dirty = true;
 		}
 	}
 	mesh_cards_completion_revision = completion_revision;
+	bool views_changed = active_views.size() != last_locked_eval_views.size();
+	if (!views_changed) {
+		for (uint32_t v = 0; v < active_views.size(); ++v) {
+			const ActiveView &av = active_views[v];
+			const LockedEvalView cur = { av.origin, av.max_trace_distance, av.ortho };
+			if (cur != last_locked_eval_views[v]) {
+				views_changed = true;
+				break;
+			}
+		}
+	}
+	if (views_changed) {
+		locked_levels_converged = false;
+	}
 	Requests requests;
-	for (uint32_t i = 0; i < card_spans.end; ++i) {
-		LumenCard &card = cards[i];
-		if (card.instance_slot == UINT32_MAX) {
-			continue;
-		}
-		// Match UE 5.8.4 (FLumenSurfaceCacheUpdateMeshCardsTask): evaluate every card against
-		// the closest active view so multiple viewports never fight over locked mip levels.
-		int level = -1;
-		float min_distance = FLT_MAX;
-		for (const ActiveView &view : active_views) {
-			const uint32_t min_resolution = (view.ortho || meshes[card.instance_slot].emissive) ? 1u : 4u;
-			level = MAX(level, card.desired_locked_level(view.origin, view.max_trace_distance, min_resolution));
-			min_distance = MIN(min_distance, card.distance_to(view.origin));
-		}
-		if (level == card.last_requested_level) {
-			continue;
-		}
-		if (level < 0) {
-			for (int mip = MIN_LEVEL; mip <= MAX_LEVEL; ++mip) {
-				free_mip(card, mip);
+	const bool evaluated_locked_cards = !locked_levels_converged;
+	if (evaluated_locked_cards) {
+		for (uint32_t i = 0; i < card_spans.end; ++i) {
+			LumenCard &card = cards[i];
+			if (card.instance_slot == UINT32_MAX) {
+				continue;
 			}
-			card.min_allocated_res_level = INT32_MAX;
-			card.max_allocated_res_level = -1;
-			card.last_requested_level = -1;
-		} else {
-			float distance = MAX(1.0f, min_distance);
-			if (card.last_requested_level >= 0) {
-				const int delta_level = Math::abs(level - card.last_requested_level);
-				distance += (1.0f - MIN((delta_level + 1.0f) / 3.0f, 1.0f)) * 25.0f;
+			// Match UE 5.8.4 (FLumenSurfaceCacheUpdateMeshCardsTask): evaluate every card against
+			// the closest active view so multiple viewports never fight over locked mip levels.
+			int level = -1;
+			float min_distance = FLT_MAX;
+			const bool is_emissive_mesh = meshes[card.instance_slot].emissive;
+			for (const ActiveView &view : active_views) {
+				const uint32_t min_resolution = (view.ortho || is_emissive_mesh) ? 1u : 4u;
+				const float dist = card.distance_to(view.origin);
+				level = MAX(level, card.desired_locked_level_from_distance(dist, view.max_trace_distance, min_resolution));
+				min_distance = MIN(min_distance, dist);
 			}
-			requests.add(i, level, -1, distance);
+			if (level == card.last_requested_level) {
+				continue;
+			}
+			if (level < 0) {
+				for (int mip = MIN_LEVEL; mip <= MAX_LEVEL; ++mip) {
+					free_mip(card, mip);
+				}
+				card.min_allocated_res_level = INT32_MAX;
+				card.max_allocated_res_level = -1;
+				card.last_requested_level = -1;
+			} else {
+				float distance = MAX(1.0f, min_distance);
+				if (card.last_requested_level >= 0) {
+					const int delta_level = Math::abs(level - card.last_requested_level);
+					distance += (1.0f - MIN((delta_level + 1.0f) / 3.0f, 1.0f)) * 25.0f;
+				}
+				requests.add(i, level, -1, distance);
+			}
+		}
+		last_locked_eval_views.resize(active_views.size());
+		for (uint32_t v = 0; v < active_views.size(); ++v) {
+			last_locked_eval_views[v] = { active_views[v].origin, active_views[v].max_trace_distance, active_views[v].ortho };
 		}
 	}
 	update_surface_cache_feedback(requests);
 	process_requests(requests);
+	if (evaluated_locked_cards && !last_process_had_unsatisfied_locked) {
+		locked_levels_converged = true;
+	}
 	uniforms.num_cards = card_spans.end;
 	uniforms.num_mesh_cards = meshes.size();
 	uniforms.num_card_pages = page_spans.end;
@@ -971,8 +1024,12 @@ void LumenScene::mark_captured(uint32_t p_page) {
 	LumenVirtualPage &page = pages[p_page];
 	ERR_FAIL_COND(page.allocation.phys_page_coord.x < 0);
 	lighting_state_resets.push_back(p_page);
-	page.captured = true;
-	dirty_cards.insert(page.card_index);
+	if (!page.captured) {
+		page.captured = true;
+		dirty_cards.insert(page.card_index);
+	} else {
+		update_sharing_readiness(page.card_index);
+	}
 }
 
 bool LumenScene::upload_tables() {

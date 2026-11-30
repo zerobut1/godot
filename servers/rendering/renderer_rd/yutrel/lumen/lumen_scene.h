@@ -76,6 +76,7 @@ struct LumenCard {
 	void set_transform(const Transform3D &p_transform, const Vector3 &p_scale);
 	LumenMipMapDesc get_mip_map_desc(int p_level) const;
 	float distance_to(const Vector3 &p_camera) const;
+	int desired_locked_level_from_distance(float p_distance, float p_max_distance, uint32_t p_min_resolution) const;
 	int desired_locked_level(const Vector3 &p_camera, float p_max_distance, uint32_t p_min_resolution) const;
 };
 
@@ -89,6 +90,11 @@ struct LumenVirtualPage {
 		uint32_t page_index = UINT32_MAX;
 		Point2i atlas_bias;
 		Size2i card_res_level;
+
+		bool operator==(const Sample &p_other) const {
+			return page_index == p_other.page_index && atlas_bias == p_other.atlas_bias && card_res_level == p_other.card_res_level;
+		}
+		bool operator!=(const Sample &p_other) const { return !(*this == p_other); }
 	} sample;
 };
 
@@ -184,7 +190,21 @@ private:
 	SpanPool card_spans, page_spans;
 	LocalVector<LumenCard> cards;
 	LocalVector<LumenVirtualPage> pages;
+	struct LockedEvalView {
+		Vector3 origin;
+		float max_trace_distance = 0.0f;
+		bool ortho = false;
+
+		bool operator==(const LockedEvalView &p_other) const {
+			return origin == p_other.origin && max_trace_distance == p_other.max_trace_distance && ortho == p_other.ortho;
+		}
+		bool operator!=(const LockedEvalView &p_other) const { return !(*this == p_other); }
+	};
+
 	LocalVector<ActiveView> active_views;
+	LocalVector<LockedEvalView> last_locked_eval_views;
+	bool locked_levels_converged = false;
+	bool last_process_had_unsatisfied_locked = false;
 	LumenSurfaceCacheAllocator allocator;
 	LumenBinaryHeap unlocked_allocation_heap, last_captured_page_heap, pages_to_recapture_heap;
 	std::unique_ptr<LumenSurfaceCacheFeedback> feedback;

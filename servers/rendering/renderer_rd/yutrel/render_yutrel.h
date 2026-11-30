@@ -66,8 +66,11 @@ class RenderYutrel : public RendererSceneRenderRD {
 	class GeometryInstanceYutrel : public RenderGeometryInstanceBase {
 		Data instance_data;
 		Transform3D prev_transform;
+		Basis cached_normal_basis;
+		real_t cached_determinant = 1.0;
 		uint64_t prev_transform_change_frame = 0;
 		bool has_transform = false;
+		bool has_valid_normal_basis = true;
 		bool teleported = false;
 
 	public:
@@ -82,6 +85,10 @@ class RenderYutrel : public RendererSceneRenderRD {
 		const Transform3D &get_prev_transform(uint64_t p_current_frame) const {
 			return has_transform && prev_transform_change_frame == p_current_frame ? prev_transform : transform;
 		}
+		real_t get_cached_determinant() const { return cached_determinant; }
+		const Basis &get_cached_normal_basis() const { return cached_normal_basis; }
+		bool has_cached_transform() const { return has_transform; }
+		bool has_cached_valid_normal_basis() const { return has_valid_normal_basis; }
 
 		void _mark_dirty() override {}
 		void set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) override {}
@@ -165,6 +172,8 @@ public:
 	bool is_volumetric_supported() const override { return false; }
 	bool is_vrs_supported() const override { return false; }
 	bool _render_buffers_can_be_storage() override { return false; }
+	bool is_positional_shadow_culling_needed() const override { return false; }
+	bool is_directional_shadow_culling_needed(RID p_environment, const Ref<RenderSceneBuffers> &p_render_buffers) const override;
 
 	void enable_features(BitField<FeatureBits> p_feature_bits) override {}
 	String get_name() const override { return "Yutrel"; }

@@ -161,19 +161,19 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 	return entry;
 }
 
-void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge, YutrelGeometryBatch *p_transparent, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D *p_prev_transform, uint32_t p_view_id) {
+void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge, YutrelGeometryBatch *p_transparent, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D *p_prev_transform, uint32_t p_view_id, const Basis *p_normal_basis, const real_t *p_determinant) {
 	const auto &data = *p_instance.data;
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	if (data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid() || meshes->mesh_get_blend_shape_count(data.base) != 0) {
 		return;
 	}
-	const real_t determinant = p_instance.transform.basis.determinant();
+	const real_t determinant = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
 	if (!Math::is_finite(determinant) || determinant == 0) {
 		return;
 	}
 
 	YutrelInstanceData gpu_instance;
-	gpu_instance.set_transform(p_instance.transform, p_instance.transform.basis.inverse().transposed());
+	gpu_instance.set_transform(p_instance.transform, p_normal_basis ? *p_normal_basis : p_instance.transform.basis.inverse().transposed());
 	if (p_prev_transform) {
 		RendererRD::MaterialStorage::store_transform_transposed_3x4(*p_prev_transform, &gpu_instance.prev_model[0][0]);
 	}

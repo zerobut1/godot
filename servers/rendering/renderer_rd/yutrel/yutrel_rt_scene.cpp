@@ -189,12 +189,22 @@ struct YutrelRayTracingScene::MeshEntry {
 		owner = p_owner;
 		dependency.userdata = this;
 		dependency.changed_callback = [](Dependency::DependencyChangedNotification p_change, DependencyTracker *p_tracker) {
+			MeshEntry *entry = static_cast<MeshEntry *>(p_tracker->userdata);
 			if (p_change == Dependency::DEPENDENCY_CHANGED_MESH) {
-				MeshEntry *entry = static_cast<MeshEntry *>(p_tracker->userdata);
 				entry->dirty = true;
 				if (entry->owner) {
 					entry->owner->_invalidate_all_scenarios();
 				}
+			} else if (p_change == Dependency::DEPENDENCY_CHANGED_MATERIAL) {
+				if (entry->owner) {
+					entry->owner->_invalidate_all_scenarios();
+				}
+			}
+		};
+		dependency.deleted_callback = [](const RID &p_rid, DependencyTracker *p_tracker) {
+			MeshEntry *entry = static_cast<MeshEntry *>(p_tracker->userdata);
+			if (entry->owner) {
+				entry->owner->_mark_mesh_deleted(p_rid);
 			}
 		};
 		dependency.update_dependency(storage->mesh_get_dependency(p_mesh));
@@ -456,7 +466,13 @@ YutrelRayTracingScene::ScenarioState &YutrelRayTracingScene::_get_or_create_scen
 void YutrelRayTracingScene::_invalidate_all_scenarios() {
 	for (const KeyValue<WorldKey, ScenarioState *> &entry : scenarios) {
 		entry.value->scene_invalidated = true;
+		entry.value->fast_check_valid = false;
 	}
+}
+
+void YutrelRayTracingScene::_mark_mesh_deleted(RID p_mesh) {
+	deleted_meshes.push_back(p_mesh);
+	_invalidate_all_scenarios();
 }
 
 void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry) {
@@ -465,6 +481,7 @@ void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBa
 		if (const uint32_t *slot = state.geometry_to_slot.getptr(p_geometry)) {
 			// Retire the old slot even if the allocator reuses this geometry's address.
 			state.scene_invalidated = true;
+			state.fast_check_valid = false;
 			state.snapshot.instances[*slot].geometry = nullptr;
 			state.geometry_to_slot.erase(p_geometry);
 		}
@@ -476,6 +493,7 @@ void YutrelRayTracingScene::_free_mesh(RID p_mesh) {
 	for (const KeyValue<WorldKey, ScenarioState *> &entry : scenarios) {
 		ScenarioState &state = *entry.value;
 		state.scene_invalidated = true;
+		state.fast_check_valid = false;
 		if (state.arena_blas.has(mesh->blas)) {
 			state.tables_valid = false;
 			state.snapshot.tlas = RID();
@@ -493,7 +511,7 @@ YutrelRayTracingScene::WorldKey YutrelRayTracingScene::get_world_key(const Rende
 }
 
 void YutrelRayTracingScene::prune_destroyed(const WorldKey *p_keep) {
-	if (scenarios.is_empty() && meshes.is_empty()) {
+	if (scenarios.is_empty() && deleted_meshes.is_empty()) {
 		return;
 	}
 	const uint64_t current_frame = RendererCompositor::get_singleton()->get_frame_number();
@@ -514,17 +532,116 @@ void YutrelRayTracingScene::prune_destroyed(const WorldKey *p_keep) {
 			scenarios.remove(entry);
 		}
 	}
-	auto *storage = RendererRD::MeshStorage::get_singleton();
-	Vector<RID> stale;
-	for (const KeyValue<RID, MeshEntry *> &entry : meshes) {
-		if (!storage->owns_mesh(entry.key)) {
-			stale.push_back(entry.key);
+	if (!deleted_meshes.is_empty()) {
+		for (RID rid : deleted_meshes) {
+			if (meshes.has(rid)) {
+				_free_mesh(rid);
+				mesh_versions.erase(rid);
+			}
+		}
+		deleted_meshes.clear();
+	}
+}
+
+bool YutrelRayTracingScene::_try_fast_unchanged(ScenarioState &r_state, RID p_scenario, uint32_t p_layer_mask, uint64_t p_material_revision) const {
+	if (!r_state.tables_valid || !r_state.fast_check_valid || r_state.scene_invalidated ||
+			p_scenario.is_null() || p_layer_mask != r_state.last_layer_mask || p_material_revision != r_state.last_material_revision) {
+		return false;
+	}
+	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(p_scenario);
+	if (!scenario || scenario->instance_data.size() != r_state.fast_check_scenario_size) {
+		return false;
+	}
+	RD *rd = RD::get_singleton();
+	for (RID tex : r_state.textures) {
+		if (!rd->texture_is_valid(tex)) {
+			return false;
 		}
 	}
-	for (RID rid : stale) {
-		_free_mesh(rid);
-		mesh_versions.erase(rid);
+	using InstanceData = RendererSceneCull::InstanceData;
+	uint32_t check_idx = 0;
+	const uint32_t check_count = r_state.fast_check.size();
+	const ScenarioState::FastCheckEntry *entries = r_state.fast_check.ptr();
+	const RID *surf_mats = r_state.fast_check_surface_materials.ptr();
+	for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
+		const InstanceData &data = scenario->instance_data[i];
+		if ((data.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH || !(data.layer_mask & p_layer_mask) || !data.instance->visible) {
+			continue;
+		}
+		const uint32_t visibility = data.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
+		if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
+			continue;
+		}
+		if (check_idx >= check_count) {
+			return false;
+		}
+		const ScenarioState::FastCheckEntry &expected = entries[check_idx++];
+		const auto *geom = static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry);
+		const uint32_t flags = data.flags & (InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS);
+		if (geom != expected.geometry || flags != expected.flags || geom->layer_mask != expected.layer_mask) {
+			return false;
+		}
+		const auto &gdata = *geom->data;
+		if (gdata.base != expected.base || gdata.skeleton != expected.skeleton || gdata.material_override != expected.material_override ||
+				uint32_t(gdata.surface_materials.size()) != expected.surface_materials_count || geom->transform != expected.transform) {
+			return false;
+		}
+		if (expected.surface_materials_count > 0) {
+			const RID *cur_mats = gdata.surface_materials.ptr();
+			const RID *exp_mats = surf_mats + expected.surface_materials_offset;
+			for (uint32_t k = 0; k < expected.surface_materials_count; ++k) {
+				if (cur_mats[k] != exp_mats[k]) {
+					return false;
+				}
+			}
+		}
 	}
+	return check_idx == check_count;
+}
+
+void YutrelRayTracingScene::_record_fast_check(ScenarioState &r_state, RID p_scenario, uint64_t p_material_revision) const {
+	r_state.fast_check.clear();
+	r_state.fast_check_surface_materials.clear();
+	r_state.fast_check_valid = false;
+	r_state.last_material_revision = p_material_revision;
+	if (p_scenario.is_null()) {
+		return;
+	}
+	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(p_scenario);
+	if (!scenario) {
+		return;
+	}
+	using InstanceData = RendererSceneCull::InstanceData;
+	const uint32_t layers = r_state.last_layer_mask;
+	r_state.fast_check_scenario_size = scenario->instance_data.size();
+	r_state.fast_check.reserve(scenario->instance_data.size());
+	for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
+		const InstanceData &data = scenario->instance_data[i];
+		if ((data.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH || !(data.layer_mask & layers) || !data.instance->visible) {
+			continue;
+		}
+		const uint32_t visibility = data.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
+		if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
+			continue;
+		}
+		const auto *geom = static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry);
+		const auto &gdata = *geom->data;
+		ScenarioState::FastCheckEntry entry;
+		entry.geometry = geom;
+		entry.base = gdata.base;
+		entry.skeleton = gdata.skeleton;
+		entry.material_override = gdata.material_override;
+		entry.surface_materials_offset = r_state.fast_check_surface_materials.size();
+		entry.surface_materials_count = uint32_t(gdata.surface_materials.size());
+		for (int k = 0; k < gdata.surface_materials.size(); ++k) {
+			r_state.fast_check_surface_materials.push_back(gdata.surface_materials[k]);
+		}
+		entry.layer_mask = geom->layer_mask;
+		entry.flags = data.flags & (InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS);
+		entry.transform = geom->transform;
+		r_state.fast_check.push_back(entry);
+	}
+	r_state.fast_check_valid = true;
 }
 
 bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge) {
@@ -538,6 +655,12 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 	const uint32_t layer_mask = world_key.second;
 	if (state.tables_valid && !state.scene_invalidated && scenario.is_valid() &&
 			layer_mask == state.last_layer_mask && state.last_update_frame == current_frame) {
+		return true;
+	}
+	const uint64_t material_revision = p_bridge.get_change_revision();
+	if (_try_fast_unchanged(state, scenario, layer_mask, material_revision)) {
+		state.snapshot.delta.clear_events();
+		state.last_update_frame = current_frame;
 		return true;
 	}
 
@@ -693,6 +816,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		state.last_layer_mask = layer_mask;
 		state.last_update_frame = current_frame;
 		state.scene_invalidated = false;
+		_record_fast_check(state, scenario, material_revision);
 		return true;
 	}
 
@@ -740,6 +864,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 	state.last_update_frame = current_frame;
 	state.scene_invalidated = false;
 	state.tables_valid = true;
+	_record_fast_check(state, scenario, material_revision);
 	return true;
 }
 

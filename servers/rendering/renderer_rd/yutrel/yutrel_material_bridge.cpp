@@ -37,6 +37,8 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
+#include <atomic>
+
 namespace RendererSceneRenderImplementation {
 
 namespace {
@@ -44,8 +46,11 @@ namespace {
 using MaterialStorage = RendererRD::MaterialStorage;
 using TextureStorage = RendererRD::TextureStorage;
 
+std::atomic<uint64_t> g_bridge_material_revision{ 1 };
+
 struct BridgeShaderData : MaterialStorage::ShaderData {
 	using Bridge = YutrelMaterialBridge;
+	uint64_t revision = 0;
 	Bridge::BlendMode blend_mode = Bridge::BLEND_MIX;
 	bool standard = false;
 	bool orm = false;
@@ -148,6 +153,8 @@ struct BridgeShaderData : MaterialStorage::ShaderData {
 			gizmo.supported = false;
 		}
 #endif
+		++revision;
+		g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	bool is_animated() const override { return false; }
@@ -159,12 +166,37 @@ struct BridgeShaderData : MaterialStorage::ShaderData {
 struct BridgeMaterialData : MaterialStorage::MaterialData {
 	const BridgeShaderData *shader;
 	int32_t priority = 0;
+	uint64_t revision = 1;
+
+	mutable uint64_t cached_shader_revision = 0;
+	mutable uint64_t cached_material_revision = 0;
+	mutable bool cached_valid = false;
+	mutable YutrelMaterialData cached_data;
+	mutable RID cached_raw_textures[YutrelMaterialBridge::TEXTURE_COUNT];
+	mutable bool cached_transparent = false;
+	mutable YutrelMaterialBridge::BlendMode cached_blend_mode = YutrelMaterialBridge::BLEND_MIX;
+	mutable int32_t cached_render_priority = 0;
+	mutable uint32_t cached_possible_shading_models = 0;
 
 	explicit BridgeMaterialData(MaterialStorage::ShaderData *p_shader) :
-			shader(static_cast<const BridgeShaderData *>(p_shader)) {}
-	void set_render_priority(int p_priority) override { priority = p_priority; }
+			shader(static_cast<const BridgeShaderData *>(p_shader)) {
+		g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+	}
+	void set_render_priority(int p_priority) override {
+		if (priority != p_priority) {
+			priority = p_priority;
+			++revision;
+			g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+		}
+	}
 	void set_next_pass(RID p_pass) override {}
-	bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) override { return false; }
+	bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) override {
+		if (p_uniform_dirty || p_textures_dirty) {
+			++revision;
+			g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+		}
+		return false;
+	}
 };
 
 const BridgeMaterialData *get_bridge_data(RID p_material) {
@@ -232,6 +264,10 @@ RID YutrelMaterialBridge::get_surface_material(const RenderGeometryInstanceBase 
 		return overrides.surface_materials[p_surface_index];
 	}
 	return RendererRD::MeshStorage::get_singleton()->mesh_surface_get_material(p_mesh, p_surface_index);
+}
+
+uint64_t YutrelMaterialBridge::get_change_revision() const {
+	return g_bridge_material_revision.load(std::memory_order_relaxed) + YutrelMaterialSettings::get_change_revision();
 }
 
 #ifdef TOOLS_ENABLED
@@ -311,100 +347,132 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 		return false;
 	}
 
-	auto *materials = MaterialStorage::get_singleton();
 	auto *textures = TextureStorage::get_singleton();
 	const BridgeShaderData &shader = *source->shader;
-	YutrelMaterialData &data = r_material.data;
-	r_material.transparent = shader.transparent;
-	r_material.blend_mode = shader.blend_mode;
-	r_material.render_priority = source->priority;
-	data.flags = shader.flags;
-	if (shader.transparent) {
-		data.flags |= YutrelMaterialData::TRANSPARENT;
-	}
-	data.blend_mode = shader.blend_mode;
-	const auto param = [&](const StringName &p_name) { return materials->material_get_param(p_material, p_name); };
-	const auto scalar = [&](const StringName &p_name, float p_default) {
-		const Variant value = param(p_name);
-		return value.is_num() ? float(value) : p_default;
-	};
-	const auto texture = [&](TextureSlot p_slot, const StringName &p_name, bool p_srgb = false) {
-		const RID rd_texture = textures->texture_get_rd_texture(param(p_name), p_srgb);
-		if (rd_texture.is_valid()) {
-			r_material.textures[p_slot] = rd_texture;
+	if (!source->cached_valid || source->cached_shader_revision != shader.revision || source->cached_material_revision != source->revision) {
+		auto *materials = MaterialStorage::get_singleton();
+		YutrelMaterialData data;
+		data.flags = shader.flags;
+		if (shader.transparent) {
+			data.flags |= YutrelMaterialData::TRANSPARENT;
 		}
-		return rd_texture.is_valid();
-	};
+		data.blend_mode = shader.blend_mode;
+		const auto param = [&](const StringName &p_name) { return materials->material_get_param(p_material, p_name); };
+		const auto scalar = [&](const StringName &p_name, float p_default) {
+			const Variant value = param(p_name);
+			return value.is_num() ? float(value) : p_default;
+		};
+		const auto raw_tex = [&](const StringName &p_name) -> RID {
+			const Variant value = param(p_name);
+			return value.get_type() == Variant::RID ? RID(value) : RID();
+		};
+		for (int i = 0; i < TEXTURE_COUNT; ++i) {
+			source->cached_raw_textures[i] = RID();
+		}
 
-	const Variant albedo = param(SNAME("albedo"));
-	if (albedo.get_type() == Variant::COLOR) {
-		const Color linear = Color(albedo).srgb_to_linear();
-		for (int i = 0; i < 4; ++i) {
-			data.albedo[i] = linear[i];
+		const Variant albedo = param(SNAME("albedo"));
+		if (albedo.get_type() == Variant::COLOR) {
+			const Color linear = Color(albedo).srgb_to_linear();
+			for (int i = 0; i < 4; ++i) {
+				data.albedo[i] = linear[i];
+			}
+		}
+		source->cached_raw_textures[ALBEDO] = raw_tex(SNAME("texture_albedo"));
+		if (shader.normal_enabled) {
+			source->cached_raw_textures[NORMAL] = raw_tex(SNAME("texture_normal"));
+		}
+		data.normal_scale = scalar(SNAME("normal_scale"), 1.0f);
+		data.specular = scalar(SNAME("specular"), 0.5f);
+		data.alpha_scissor_threshold = scalar(SNAME("alpha_scissor_threshold"), 0.5f);
+		if (shader.orm) {
+			source->cached_raw_textures[ROUGHNESS] = raw_tex(SNAME("texture_orm"));
+		} else {
+			data.roughness = scalar(SNAME("roughness"), 1.0f);
+			data.metallic = scalar(SNAME("metallic"), 0.0f);
+			source->cached_raw_textures[ROUGHNESS] = raw_tex(SNAME("texture_roughness"));
+			source->cached_raw_textures[METALLIC] = raw_tex(SNAME("texture_metallic"));
+			store_mask(data.roughness_channel, shader.roughness_channel);
+			const Variant metallic_channel = param(SNAME("metallic_texture_channel"));
+			if (metallic_channel.get_type() == Variant::VECTOR4) {
+				store_mask(data.metallic_channel, metallic_channel);
+			}
+			if (shader.ao_enabled) {
+				source->cached_raw_textures[AO] = raw_tex(SNAME("texture_ambient_occlusion"));
+				const Variant ao_channel = param(SNAME("ao_texture_channel"));
+				if (ao_channel.get_type() == Variant::VECTOR4) {
+					store_mask(data.ao_channel, ao_channel);
+				}
+			}
+		}
+
+		if (shader.emission_enabled) {
+			const Variant emission = param(SNAME("emission"));
+			if (emission.get_type() == Variant::COLOR) {
+				const Color linear = Color(emission).srgb_to_linear();
+				for (int i = 0; i < 3; ++i) {
+					data.emission[i] = linear[i];
+				}
+			}
+			data.emission_energy = scalar(SNAME("emission_energy"), 1.0f);
+			source->cached_raw_textures[EMISSION] = raw_tex(SNAME("texture_emission"));
+		}
+		const Variant uv_scale = param(SNAME("uv1_scale"));
+		const Variant uv_offset = param(SNAME("uv1_offset"));
+		if (uv_scale.get_type() == Variant::VECTOR3) {
+			const Vector3 uv = uv_scale;
+			data.uv_transform[0] = uv.x;
+			data.uv_transform[1] = uv.y;
+		}
+		if (uv_offset.get_type() == Variant::VECTOR3) {
+			const Vector3 uv = uv_offset;
+			data.uv_transform[2] = uv.x;
+			data.uv_transform[3] = uv.y;
+		}
+		source->cached_data = data;
+		source->cached_transparent = shader.transparent;
+		source->cached_blend_mode = shader.blend_mode;
+		source->cached_render_priority = source->priority;
+		source->cached_possible_shading_models = (data.flags & YutrelMaterialData::UNLIT) ? shading_model_bit(SHADING_UNLIT) : shading_model_bit(SHADING_STANDARD);
+		source->cached_shader_revision = shader.revision;
+		source->cached_material_revision = source->revision;
+		source->cached_valid = true;
+	}
+
+	r_material.transparent = source->cached_transparent;
+	r_material.blend_mode = source->cached_blend_mode;
+	r_material.render_priority = source->cached_render_priority;
+	r_material.possible_shading_models = source->cached_possible_shading_models;
+	r_material.data = source->cached_data;
+	YutrelMaterialData &data = r_material.data;
+	bool has_rd[TEXTURE_COUNT] = {};
+	for (int i = 0; i < TEXTURE_COUNT; ++i) {
+		if (source->cached_raw_textures[i].is_valid()) {
+			const bool srgb = (i == ALBEDO) || (i == EMISSION);
+			const RID rd_texture = textures->texture_get_rd_texture(source->cached_raw_textures[i], srgb);
+			if (rd_texture.is_valid()) {
+				r_material.textures[i] = rd_texture;
+				has_rd[i] = true;
+			}
 		}
 	}
-	texture(ALBEDO, SNAME("texture_albedo"), true);
-	if (shader.normal_enabled && texture(NORMAL, SNAME("texture_normal"))) {
+	if (shader.normal_enabled && has_rd[NORMAL]) {
 		data.flags |= YutrelMaterialData::HAS_NORMAL_MAP;
 	}
-	data.normal_scale = scalar(SNAME("normal_scale"), 1.0f);
-	data.specular = scalar(SNAME("specular"), 0.5f);
-	data.alpha_scissor_threshold = scalar(SNAME("alpha_scissor_threshold"), 0.5f);
-	if (shader.orm) {
-		// ORM's channels replace the separate metallic and roughness parameters.
-		if (texture(ROUGHNESS, SNAME("texture_orm"))) {
-			r_material.textures[METALLIC] = r_material.textures[ROUGHNESS];
-			if (shader.ao_enabled) {
-				r_material.textures[AO] = r_material.textures[ROUGHNESS];
-			}
-			data.metallic = 1;
-			store_mask(data.roughness_channel, Vector4(0, 1, 0, 0));
-			store_mask(data.metallic_channel, Vector4(0, 0, 1, 0));
+	if (shader.orm && has_rd[ROUGHNESS]) {
+		r_material.textures[METALLIC] = r_material.textures[ROUGHNESS];
+		if (shader.ao_enabled) {
+			r_material.textures[AO] = r_material.textures[ROUGHNESS];
 		}
-	} else {
-		data.roughness = scalar(SNAME("roughness"), 1.0f);
-		data.metallic = scalar(SNAME("metallic"), 0.0f);
-		texture(ROUGHNESS, SNAME("texture_roughness"));
-		texture(METALLIC, SNAME("texture_metallic"));
-		store_mask(data.roughness_channel, shader.roughness_channel);
-		const Variant metallic_channel = param(SNAME("metallic_texture_channel"));
-		if (metallic_channel.get_type() == Variant::VECTOR4) {
-			store_mask(data.metallic_channel, metallic_channel);
-		}
-		if (shader.ao_enabled && texture(AO, SNAME("texture_ambient_occlusion"))) {
-			const Variant ao_channel = param(SNAME("ao_texture_channel"));
-			if (ao_channel.get_type() == Variant::VECTOR4) {
-				store_mask(data.ao_channel, ao_channel);
-			}
-		}
+		data.metallic = 1;
+		store_mask(data.roughness_channel, Vector4(0, 1, 0, 0));
+		store_mask(data.metallic_channel, Vector4(0, 0, 1, 0));
 	}
-
-	if (shader.emission_enabled) {
-		const Variant emission = param(SNAME("emission"));
-		if (emission.get_type() == Variant::COLOR) {
-			const Color linear = Color(emission).srgb_to_linear();
-			for (int i = 0; i < 3; ++i) {
-				data.emission[i] = linear[i];
-			}
-		}
-		data.emission_energy = scalar(SNAME("emission_energy"), 1.0f);
-		if (texture(EMISSION, SNAME("texture_emission"), true)) {
-			data.flags |= YutrelMaterialData::HAS_EMISSION_TEXTURE;
-		}
+	if (!shader.orm && shader.ao_enabled && !has_rd[AO]) {
+		store_mask(data.ao_channel, Vector4(1, 0, 0, 0));
 	}
-	const Variant uv_scale = param(SNAME("uv1_scale"));
-	const Variant uv_offset = param(SNAME("uv1_offset"));
-	if (uv_scale.get_type() == Variant::VECTOR3) {
-		const Vector3 uv = uv_scale;
-		data.uv_transform[0] = uv.x;
-		data.uv_transform[1] = uv.y;
+	if (shader.emission_enabled && has_rd[EMISSION]) {
+		data.flags |= YutrelMaterialData::HAS_EMISSION_TEXTURE;
 	}
-	if (uv_offset.get_type() == Variant::VECTOR3) {
-		const Vector3 uv = uv_offset;
-		data.uv_transform[2] = uv.x;
-		data.uv_transform[3] = uv.y;
-	}
-	r_material.possible_shading_models = (data.flags & YutrelMaterialData::UNLIT) ? shading_model_bit(SHADING_UNLIT) : shading_model_bit(SHADING_STANDARD);
 	return true;
 }
 

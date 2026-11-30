@@ -100,6 +100,7 @@ class YutrelRayTracingScene {
 	struct InstanceUpdate;
 	HashMap<RID, MeshEntry *> meshes;
 	HashMap<RID, uint64_t> mesh_versions;
+	LocalVector<RID> deleted_meshes;
 	struct ShaderSet {
 		RID shader;
 		uint32_t set_index;
@@ -111,12 +112,28 @@ class YutrelRayTracingScene {
 			uint32_t vertex = 0;
 			uint32_t index = 0;
 		};
+		struct FastCheckEntry {
+			const RenderGeometryInstanceBase *geometry = nullptr;
+			RID base;
+			RID skeleton;
+			RID material_override;
+			uint32_t surface_materials_offset = 0;
+			uint32_t surface_materials_count = 0;
+			uint32_t layer_mask = 0;
+			uint32_t flags = 0;
+			Transform3D transform;
+		};
 
 		HashMap<const RenderGeometryInstanceBase *, uint32_t> geometry_to_slot;
 		LocalVector<uint32_t> free_slots;
 		YutrelSceneSnapshot snapshot;
 		uint32_t last_layer_mask = 0;
 		uint64_t last_update_frame = UINT64_MAX;
+		uint64_t last_material_revision = 0;
+		uint32_t fast_check_scenario_size = 0;
+		bool fast_check_valid = false;
+		LocalVector<FastCheckEntry> fast_check;
+		LocalVector<RID> fast_check_surface_materials;
 		uint32_t reset_generation = 0;
 		bool initialized = false;
 		bool scene_invalidated = true;
@@ -143,6 +160,9 @@ private:
 
 	ScenarioState &_get_or_create_scenario(const WorldKey &p_key, RID p_scenario);
 	void _invalidate_all_scenarios();
+	void _mark_mesh_deleted(RID p_mesh);
+	bool _try_fast_unchanged(ScenarioState &r_state, RID p_scenario, uint32_t p_layer_mask, uint64_t p_material_revision) const;
+	void _record_fast_check(ScenarioState &r_state, RID p_scenario, uint64_t p_material_revision) const;
 	bool _update_arena(ScenarioState &r_state, const Vector<RID> &p_meshes);
 	void _free_mesh(RID p_mesh);
 

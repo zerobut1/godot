@@ -353,6 +353,9 @@ public:
 	virtual void lightmaps_set_bicubic_filter(bool p_enable) = 0;
 	virtual void material_set_use_debanding(bool p_enable) = 0;
 
+	virtual bool is_positional_shadow_culling_needed() const { return true; }
+	virtual bool is_directional_shadow_culling_needed(RID p_environment, const Ref<RenderSceneBuffers> &p_render_buffers) const { return true; }
+
 	virtual void update() = 0;
 	virtual ~RendererSceneRender() {}
 };

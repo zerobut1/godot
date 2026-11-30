@@ -56,16 +56,25 @@ struct YutrelMaterialSettings : YutrelCustomMaterialData {
 	static void set(RID p_rid, const YutrelMaterialSettings &p_settings) {
 		MutexLock lock(mutex);
 		materials.insert(p_rid, p_settings);
+		++change_revision;
 	}
 
 	static void erase(RID p_rid) {
 		MutexLock lock(mutex);
-		materials.erase(p_rid);
+		if (materials.erase(p_rid)) {
+			++change_revision;
+		}
+	}
+
+	static uint64_t get_change_revision() {
+		MutexLock lock(mutex);
+		return change_revision;
 	}
 
 private:
 	static inline Mutex mutex;
 	static inline HashMap<RID, YutrelMaterialSettings> materials;
+	static inline uint64_t change_revision = 1;
 };
 
 } // namespace RendererSceneRenderImplementation
