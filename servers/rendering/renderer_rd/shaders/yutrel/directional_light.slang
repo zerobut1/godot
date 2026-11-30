@@ -52,6 +52,11 @@ Output::Targets evaluate_directional_light<Output : IOpaqueLightingOutput>(float
 			lighting = evaluate_eye_direct(p, L, light.radiance, visibility, p.is_subsurface);
 		}
 	}
+	else if (p.shading_model_id == SHADING_HAIR)
+	{
+		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
+		lighting = evaluate_hair_direct(p, L, light.radiance, visibility);
+	}
 	else if (NoL > 0.0)
 	{
 		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;

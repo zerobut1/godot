@@ -171,7 +171,8 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 	const Uniform depth(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth);
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
 	const RID trace_set = sets->get_cache(trace.shader.get_shader(), 0, frame,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface), depth, Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_shadow));
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface), depth, Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_shadow),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_c));
 	ERR_FAIL_COND_V(scene_set.is_null() || trace_set.is_null(), false);
 	RID upsample_set;
 	if (resolve) {

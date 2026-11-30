@@ -1,6 +1,7 @@
 import brdf;
 import common;
 import eye_lighting;
+import hair_lighting;
 import shading_models;
 
 public struct ShadingData
@@ -25,6 +26,11 @@ public struct ShadingData
 	public float3 caustic_normal;
 	public float iris_mask;
 	public float caustic_inv_z;
+	public float3 hair_tangent;
+	public float hair_scatter;
+	public float hair_backlit;
+	public float hair_roughness;
+	public float hair_specular;
 };
 
 public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 world, Texture2D<float2> dfg_lut, SamplerState dfg_sampler, bool enable_subsurface = true)
@@ -34,14 +40,14 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 	float NoV = max(saturate(dot(N, V)), MIN_N_DOT_V);
 	float perceptual_roughness = max(surface.roughness, MIN_PERCEPTUAL_ROUGHNESS);
 	float roughness = perceptual_roughness * perceptual_roughness;
-	float metallic = surface.shading_model_id == SHADING_EYE ? 0.0 : surface.metallic;
+	float metallic = (surface.shading_model_id == SHADING_EYE || surface.shading_model_id == SHADING_HAIR) ? 0.0 : surface.metallic;
 	float3 f0 = standard_f0(surface.base_color, metallic, surface.specular);
 	float3 diffuse = surface.base_color * (1.0 - metallic);
 	float2 dfg = dfg_lut.SampleLevel(dfg_sampler, float2(NoV, perceptual_roughness), 0.0);
 	float3 compensation = energy_compensation(f0, dfg.g);
 	bool is_sss = enable_subsurface && (surface.shading_model_id == SHADING_SUBSURFACE_PROFILE || surface.shading_model_id == SHADING_EYE);
 	ShadingData p = { N, V, NoV, perceptual_roughness, roughness, f0, diffuse, dfg, compensation,
-			is_sss, surface.shading_model_id, 0, 0, 0, 0, 0, N, N, 0, 1 };
+			is_sss, surface.shading_model_id, 0, 0, 0, 0, 0, N, N, 0, 1, float3(0, 1, 0), 0, 0, 0.35, 0.5 };
 	if (enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
 		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
@@ -61,6 +67,15 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 		p.iris_mask = saturate(eye.iris_mask);
 		p.caustic_normal = eye_caustic_normal(N, p.iris_normal, p.iris_mask, saturate(eye.iris_distance));
 		p.caustic_inv_z = eye_caustic_inv_z(clamp(dot(p.iris_normal, p.caustic_normal), -1.0, 1.0));
+	}
+	else if (surface.shading_model_id == SHADING_HAIR)
+	{
+		HairData hair = unpack_hair(surface.custom_data);
+		p.hair_tangent = hair.tangent_ws;
+		p.hair_scatter = saturate(hair.scatter);
+		p.hair_backlit = saturate(hair.backlit);
+		p.hair_roughness = clamp(surface.roughness, 1.0 / 255.0, 1.0);
+		p.hair_specular = saturate(surface.specular);
 	}
 	return p;
 }
@@ -141,4 +156,11 @@ public LightingContribution evaluate_eye_direct(ShadingData p, float3 L, float3 
 	float3 iris_irradiance = scale * (iris_ndl * Fd_Lambert()) * transmittance;
 	float3 sclera_irradiance = scale * (NoL_c * Fd_Lambert()) * transmittance;
 	return route_eye_lighting(cornea_spec * scale, iris_irradiance, sclera_irradiance, p.diffuse, p.iris_mask, split_diffuse);
+}
+
+public LightingContribution evaluate_hair_direct(ShadingData p, float3 L, float3 radiance, float visibility)
+{
+	float3 bsdf = evaluate_hair_bsdf(p.diffuse, p.hair_roughness, p.hair_specular, p.hair_scatter, p.hair_backlit,
+			p.hair_tangent, p.N, p.V, L, visibility);
+	return { bsdf * radiance * visibility, float3(0.0) };
 }

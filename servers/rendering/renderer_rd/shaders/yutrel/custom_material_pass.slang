@@ -3,7 +3,8 @@ import yutrel_material;
 import yutrel_user_material;
 
 public SurfaceData evaluate_custom_surface(VertexOutput v, bool front, MaterialData material, float3 view_dir_ws,
-		uint frame_index, SamplerState material_sampler, ParameterBlock<MaterialParams> params, bool is_capture = false)
+		uint frame_index, SamplerState material_sampler, ParameterBlock<MaterialParams> params,
+		bool is_capture = false, bool has_temporal_aa = false)
 {
 	SurfaceInput input;
 	input.subsurface_profile_id = (material.flags & SUBSURFACE_PROFILE_MASK) >> SUBSURFACE_PROFILE_SHIFT;
@@ -21,6 +22,7 @@ public SurfaceData evaluate_custom_surface(VertexOutput v, bool front, MaterialD
 	input.screen_pos = v.position.xy;
 	input.is_front_face = front;
 	input.is_capture = is_capture;
+	input.has_temporal_aa = has_temporal_aa;
 	input.sampler = material_sampler;
 	return resolve_surface(evaluate_material(input, params));
 }

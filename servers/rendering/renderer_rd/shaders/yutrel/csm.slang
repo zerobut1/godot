@@ -68,6 +68,11 @@ public CascadeSelection select_cascade(CSMShadowData csm, float distance)
 	return { index, next, blend, strength };
 }
 
+public float3 csm_light_direction(CSMShadowData csm)
+{
+	return normalize_or(csm.vp[0].rows[2].xyz, float3(0.0, 1.0, 0.0));
+}
+
 public float evaluate_csm_shadow(CSMShadowData csm, Texture2DArray<float> csm_shadow_array, SamplerComparisonState comparison_sampler,
 		CascadeSelection cascade, float3 world, float3 normal, float2 pixel)
 {

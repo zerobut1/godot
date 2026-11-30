@@ -1,4 +1,5 @@
 import common;
+import hair_lighting;
 import ibl_common;
 import pbr;
 import world_gi;
@@ -6,6 +7,17 @@ import world_gi;
 public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLParams sky, TextureCube<float4> prefilter_cubemap,
 		SamplerState cube_sampler, StructuredBuffer<float4> sh, float3 world, WorldGIUniformData gi_data, WorldGIResources gi_res, float4 rt_sample, bool split_diffuse = false)
 {
+	if (p.shading_model_id == SHADING_HAIR)
+	{
+		float3 env_L;
+		float3 env_weight = evaluate_env_hair(p.diffuse, p.hair_roughness, p.hair_specular, p.hair_scatter, p.hair_tangent, p.N, p.V, env_L);
+		float hair_vis;
+		float3 hair_gi;
+		float3 hair_indirect = sample_world_indirect(world, p.N, env_L, -p.V, 1e20, sky, sh, gi_data, gi_res, hair_vis, hair_gi, false);
+		if (sky.indirect_only != 0)
+			return { hair_gi * env_weight * material_ao, float3(0.0) };
+		return { hair_indirect * env_weight * material_ao, float3(0.0) };
+	}
 	float rt_blend = rt_sample.a * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.perceptual_roughness));
 	bool need_fallback = sky.indirect_only == 0 && rt_blend < 1.0 && sky.intensity > 0.0;
 	float visibility;

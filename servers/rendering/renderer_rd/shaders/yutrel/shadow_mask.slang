@@ -39,5 +39,8 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 		float shade = 0.2 + 0.45 * saturate(dot(surface.normal_ws, normalize(float3(0.3, 1, 0.4))));
 		return float4(shade * lerp(float3(0.23), lerp(colors[cascade.index], colors[cascade.next], cascade.blend), cascade.strength * 0.8), 1);
 	}
-	return float4(evaluate_csm_shadow(csm, csm_shadow_array, comparison_sampler, cascade, world, surface.normal_ws, float2(pixel.xy)));
+	float3 bias_normal = surface.normal_ws;
+	if (surface.shading_model_id == SHADING_HAIR && dot(bias_normal, csm_light_direction(csm)) < 0.0)
+		bias_normal = -bias_normal;
+	return float4(evaluate_csm_shadow(csm, csm_shadow_array, comparison_sampler, cascade, world, bias_normal, float2(pixel.xy)));
 }

@@ -14,7 +14,7 @@ public struct TransparentDirectionalLight
 
 public interface ITransparentShadows : ILocalLightShadows
 {
-	float visibility(TransparentDirectionalLight light, float3 world, float3 normal);
+	float visibility(TransparentDirectionalLight light, float3 world, float3 normal, bool two_sided = false);
 }
 
 public interface ITransparentIndirect
@@ -74,6 +74,11 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 					float visibility = shadows.visibility(light, world, p.N);
 					color += evaluate_eye_direct(p, L, light.radiance, visibility, false).scene_color;
 				}
+			}
+			else if (p.shading_model_id == SHADING_HAIR)
+			{
+				float visibility = shadows.visibility(light, world, p.N, true);
+				color += evaluate_hair_direct(p, L, light.radiance, visibility).scene_color;
 			}
 			else if (NoL > 0.0)
 			{

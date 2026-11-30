@@ -30,6 +30,7 @@
 
 import common;
 import gbuffer;
+import hair_lighting;
 import ibl_common;
 import opaque_lighting;
 import pbr;
@@ -105,6 +106,14 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), ao);
 			specular_occlusion = calculate_specular_occlusion(p.N, p.perceptual_roughness, ao, p.V, bent_normal);
 		}
+		if (p.shading_model_id == SHADING_HAIR)
+		{
+			float3 env_L;
+			float3 env_weight = evaluate_env_hair(p.diffuse, p.hair_roughness, p.hair_specular, p.hair_scatter, p.hair_tangent, p.N, p.V, env_L);
+			float3 hair_indirect = diffuse_indirect.Load(local_px).rgb * diffuse_occlusion * env_weight;
+			LightingContribution value = { hair_indirect * params.indirect_intensity, float3(0.0) };
+			return Output::pack(value, 0.0);
+		}
 		// Screen probe integration already applied material AO to diffuse irradiance.
 		float3 raw_diffuse = diffuse_indirect.Load(local_px).rgb * saturate(1.0 - response) * diffuse_occlusion;
 		float3 rough_specular = rough_specular_indirect.Load(local_px).rgb * specular_occlusion;
@@ -129,6 +138,14 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			specular = lerp(specular, rough_specular * secondary_response, p.dual_lobe_weight);
 		DirectLighting lighting = { diffuse, specular * material_specular_ao };
 		return lumen_lighting_targets<Output>(lighting, p.is_subsurface, params.indirect_intensity);
+	}
+	if (p.shading_model_id == SHADING_HAIR)
+	{
+		float3 env_L;
+		float3 env_weight = evaluate_env_hair(p.diffuse, p.hair_roughness, p.hair_specular, p.hair_scatter, p.hair_tangent, p.N, p.V, env_L);
+		float3 sky_irr = evaluate_sh3(sky_sh, inverse_sky_rotation(env_L, params.sky.sin_rot, params.sky.cos_rot)) * surface.material_ao;
+		LightingContribution value = { sky_irr * env_weight * (params.sky.intensity * params.indirect_intensity), float3(0.0) };
+		return Output::pack(value, 0.0);
 	}
 	float3 n = inverse_sky_rotation(p.N, params.sky.sin_rot, params.sky.cos_rot);
 	float3 transmittance = saturate(1.0 - response) * surface.material_ao;

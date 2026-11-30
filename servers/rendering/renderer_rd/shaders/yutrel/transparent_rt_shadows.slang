@@ -25,14 +25,23 @@ public struct RayTracedShadows : ITransparentShadows
 		return ray.local_visibility(light, L, dist);
 	}
 
-	public float visibility(TransparentDirectionalLight light, float3 world, float3 normal)
+	public float local_visibility_two_sided(LocalLightData light, float3 L, float dist, float3 world)
+	{
+		return ray.local_visibility_two_sided(light, L, dist, world);
+	}
+
+	public float visibility(TransparentDirectionalLight light, float3 world, float3 normal, bool two_sided = false)
 	{
 		if (light.shadow_index != 0xffffffffu)
-			return cascades.visibility(light, world, normal);
+			return cascades.visibility(light, world, normal, two_sided);
 		if (light.shadow_opacity <= 0)
 			return 1;
 		// A single ray to the sun's center gives a stable shadow on forward-blended surfaces.
-		if (dot(ray.normal, light.direction) <= 0 || TransparentShadowRayTracer::trace_shadow(ray.origin, light.direction, ray.t_min, 1e20))
+		float ndl = dot(ray.normal, light.direction);
+		if (!two_sided && ndl <= 0)
+			return 1 - light.shadow_opacity;
+		float3 ray_origin = (two_sided && ndl < 0) ? (2.0 * world - ray.origin) : ray.origin;
+		if (TransparentShadowRayTracer::trace_shadow(ray_origin, light.direction, ray.t_min, 1e20))
 			return 1 - light.shadow_opacity;
 		return 1;
 	}

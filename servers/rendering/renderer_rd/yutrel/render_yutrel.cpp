@@ -173,7 +173,7 @@ void RenderYutrel::setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_b
 }
 
 static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Rect2i &p_region, const Projection &vp, const Projection &inv_vp,
-		const Projection &unjittered, Vector2 jitter_uv, float p_exposure, const YutrelRenderBufferData &p_previous, bool p_reset, bool p_history_valid) {
+		const Projection &unjittered, Vector2 jitter_uv, float p_exposure, const YutrelRenderBufferData &p_previous, bool p_reset, bool p_history_valid, bool p_has_temporal_aa) {
 	YutrelFrameData frame;
 	const Projection &prev_unjittered = p_reset ? unjittered : p_previous.prev_unjittered_vp;
 	const Vector2 prev_jitter_uv = p_reset ? jitter_uv : p_previous.prev_jitter_uv;
@@ -194,6 +194,7 @@ static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Re
 		frame.prev_camera_position[axis] = prev_camera_pos[axis];
 		frame.camera_forward[axis] = to_camera[axis];
 	}
+	frame.camera_position[3] = p_has_temporal_aa ? 1.0f : 0.0f;
 	frame.camera_forward[3] = scene.cam_orthogonal;
 	frame.jitter_uv[0] = jitter_uv.x;
 	frame.jitter_uv[1] = jitter_uv.y;
@@ -466,7 +467,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const Projection projection = correction * scene.cam_projection;
 	const Projection vp = projection * view;
 	const Projection inv_vp = vp.inverse();
-	const YutrelFrameData frame = build_frame_data(scene, targets.region, vp, inv_vp, unjittered, jitter_uv, environment.exposure, *custom.ptr(), reset, history_valid);
+	const YutrelFrameData frame = build_frame_data(scene, targets.region, vp, inv_vp, unjittered, jitter_uv, environment.exposure, *custom.ptr(), reset, history_valid, active);
 	const UpscalerPass::Camera camera = { scene.cam_projection, reset ? scene.cam_projection : custom->prev_cam_projection,
 		scene.cam_transform, reset ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, reset };
 #ifdef TOOLS_ENABLED

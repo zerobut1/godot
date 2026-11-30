@@ -118,7 +118,17 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		float3 unit_bent = ao > 1e-4 ? bent_normal / ao : m.normal;
 		lighting_normal = normalize_or(lerp(unit_bent, m.normal, ao), m.normal);
 	}
-	float3 diffuse = 4.0 * PI * evaluate_sh_irradiance(lighting_normal, ao, interpolate_probe_sh(probes));
+	ProbeLightingSH probe_sh = interpolate_probe_sh(probes);
+	float3 diffuse;
+	if (surface.shading_model_id == SHADING_HAIR)
+	{
+		// Spherical GI integration for thin hair fibers (aligns with UE SampleHairBxDF uniform sphere).
+		diffuse = 2.0 * PI * (evaluate_sh_irradiance(lighting_normal, ao, probe_sh) + evaluate_sh_irradiance(-lighting_normal, 1.0, probe_sh));
+	}
+	else
+	{
+		diffuse = 4.0 * PI * evaluate_sh_irradiance(lighting_normal, ao, probe_sh);
+	}
 	diffuse *= ao_multi_bounce(min(albedo, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), surface.material_ao);
 	diffuse /= PI;
 

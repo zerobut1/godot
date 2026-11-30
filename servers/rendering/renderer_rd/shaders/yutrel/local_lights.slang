@@ -67,6 +67,7 @@ public uint cluster_index_from_screen(float2 pixel_xy, float linear_z, ClusterPa
 public interface ILocalLightShadows
 {
 	float local_visibility(LocalLightData light, float3 L, float dist);
+	float local_visibility_two_sided(LocalLightData light, float3 L, float dist, float3 world);
 }
 
 public interface IShadowRayTracer
@@ -87,6 +88,16 @@ public struct LocalLightShadowRay<T : IShadowRayTracer> : ILocalLightShadows
 			return 1 - light.shadow_opacity;
 		return 1;
 	}
+
+	public float local_visibility_two_sided(LocalLightData light, float3 L, float dist, float3 world)
+	{
+		if ((light.flags & HAS_SHADOW) == 0 || light.shadow_opacity <= 0)
+			return 1;
+		float3 ray_origin = dot(normal, L) < 0 ? (2.0 * world - origin) : origin;
+		if (T::trace_shadow(ray_origin, L, t_min, max(t_min, dist - 0.01)))
+			return 1 - light.shadow_opacity;
+		return 1;
+	}
 	// Radiance times cosine at a secondary hit, independent of the camera grid.
 	public float3 incident_light(LocalLightData light, float3 world, float3 N, out float3 L, out float NoL)
 	{
@@ -102,6 +113,7 @@ public struct LocalLightShadowRay<T : IShadowRayTracer> : ILocalLightShadows
 public struct UnshadowedLocalLights : ILocalLightShadows
 {
 	public float local_visibility(LocalLightData light, float3 L, float dist) { return 1; }
+	public float local_visibility_two_sided(LocalLightData light, float3 L, float dist, float3 world) { return 1; }
 };
 
 public struct ClusteredLocalLights
@@ -136,6 +148,12 @@ public struct ClusteredLocalLights
 						sum.scene_color += value.scene_color;
 						sum.sss_diffuse += value.sss_diffuse;
 					}
+				}
+				else if (p.shading_model_id == SHADING_HAIR)
+				{
+					float vis = atten * shadows.local_visibility_two_sided(light, L, dist, world);
+					LightingContribution value = evaluate_hair_direct(p, L, light.radiance, vis);
+					sum.scene_color += value.scene_color;
 				}
 				else if (NoL > 0)
 				{

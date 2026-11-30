@@ -15,6 +15,7 @@ public struct SurfaceInput
 	public uint subsurface_profile_id;
 	public bool is_front_face;
 	public bool is_capture;
+	public bool has_temporal_aa;
 	public SamplerState sampler;
 };
 
@@ -275,4 +276,17 @@ public float interleaved_gradient_noise(float2 screen_pos, uint frame_index = 0)
 {
 	screen_pos += frame_index * (float2(47, 17) * 0.695);
 	return frac(52.9829189 * frac(dot(screen_pos, float2(0.06711056, 0.00583715))));
+}
+
+// Temporal dithered coverage for alpha-masked thin geometry (e.g. hair cards).
+// Uses unbiased lerp(cutoff, IGN, strength) only when temporal AA is active on a camera pass,
+// keeping depth prepass and equal-depth base pass identical while leaving shadows/captures deterministic.
+public float dither_alpha_mask(SurfaceInput input, float alpha, float cutoff, float strength = 1.0)
+{
+	float a = saturate(alpha);
+	if (!input.has_temporal_aa || input.is_capture || strength <= 0.0)
+		return a;
+	float noise = interleaved_gradient_noise(input.screen_pos, input.frame_index);
+	float threshold = lerp(cutoff, noise, saturate(strength));
+	return a > threshold ? 1.0 : 0.0;
 }

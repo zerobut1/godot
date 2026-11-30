@@ -161,7 +161,7 @@ SurfaceData camera_surface(VertexOutput v, bool front)
 {
 	float3 view_dir = frame.camera_forward.w != 0 ? frame.camera_forward.xyz : frame.camera_position.xyz - v.world_pos;
 	return evaluate_custom_surface(v, front, materials[v.material_id], normalize_or(view_dir, float3(0, 0, 1)),
-			frame.frame_index, yutrel_material_sampler, g_material);
+			frame.frame_index, yutrel_material_sampler, g_material, false, frame.camera_position.w != 0.0);
 }
 )";
 
