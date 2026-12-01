@@ -3,16 +3,17 @@ public struct FrameData
 {
 	public float4 view_projection[4];
 	public float4 inv_view_projection[4];
+	public float4 projection[4];
+	public float4 unjittered_view_projection[4];
+	public float4 prev_unjittered_view_projection[4];
+	public float4 prev_inv_view_projection[4];
 	public float4 camera_position;
+	public float4 prev_camera_position;
 	public float4 camera_forward;
 	public float2 viewport_origin;
 	public float2 inv_viewport_size;
-	public float4 unjittered_view_projection[4];
-	public float4 prev_unjittered_view_projection[4];
 	public float2 jitter_uv;
 	public float2 prev_jitter_uv;
-	public float4 prev_inv_view_projection[4];
-	public float4 prev_camera_position;
 	public uint frame_index;
 	public uint history_valid;
 	public float z_near;
@@ -21,18 +22,22 @@ public struct FrameData
 	public float prev_pre_exposure;
 	public float exposure;
 	public float prev_exposure;
+	public float time;
+	public float delta_time;
+	public float _frame_pad0;
+	public float _frame_pad1;
 };
 
 public struct InstanceData
 {
 	public float4 model[3];
 	public float4 normal[3];
+	public float4 prev_model[3];
 	public float3 aabb_position;
 	public uint flags;
 	public float3 aabb_size;
 	public uint material_id;
 	public float4 uv_scale;
-	public float4 prev_model[3];
 };
 
 public struct MaterialData

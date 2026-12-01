@@ -34,12 +34,14 @@
 #include "core/io/resource_saver.h"
 
 #include "modules/slang/slang_compiler.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_material_bridge.h"
 
 class YutrelShader : public Resource {
 	GDCLASS(YutrelShader, Resource);
 
 public:
 	using Reflection = SlangCompilerService::SlangMaterialReflection;
+	using RenderConfig = RendererSceneRenderImplementation::YutrelShaderRenderConfig;
 	struct ParamDef {
 		PropertyInfo property;
 		String group;
@@ -58,8 +60,10 @@ private:
 	uint64_t version = 0;
 	uint32_t ubo_size = 0;
 	uint32_t shading_model_mask = 0;
+	RenderConfig render_config;
 	Vector<ParamDef> parameters;
 
+	static RenderConfig _parse_render_config(const String &p_code);
 	void _reload_material(bool p_source_changed);
 	void _reflect(const Reflection &p_reflection);
 
@@ -76,6 +80,7 @@ public:
 	uint64_t get_version() const { return version; }
 	uint32_t get_ubo_size() const { return ubo_size; }
 	uint32_t get_shading_model_mask() const { return shading_model_mask; }
+	const RenderConfig &get_render_config() const { return render_config; }
 	const Vector<ParamDef> &get_parameters() const { return parameters; }
 	~YutrelShader();
 };

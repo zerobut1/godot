@@ -83,7 +83,260 @@ Variant field_default(Variant::Type p_type, String p_value, uint32_t p_component
 			return Variant();
 	}
 }
+
+using RendererSceneRenderImplementation::YutrelCompareOp;
+using RendererSceneRenderImplementation::YutrelCullMode;
+using RendererSceneRenderImplementation::YutrelDepthCompare;
+using RendererSceneRenderImplementation::YutrelForwardBlendMode;
+using RendererSceneRenderImplementation::YutrelForwardQueue;
+using RendererSceneRenderImplementation::YutrelPassRenderState;
+using RendererSceneRenderImplementation::YutrelShaderDomain;
+using RendererSceneRenderImplementation::YutrelShaderRenderConfig;
+using RendererSceneRenderImplementation::YutrelStencilOp;
+
+bool parse_bool_val(const String &p_v, bool p_default) {
+	const String v = p_v.strip_edges().to_lower();
+	if (v == "true" || v == "1" || v == "on" || v == "yes") {
+		return true;
+	}
+	if (v == "false" || v == "0" || v == "off" || v == "no") {
+		return false;
+	}
+	return p_default;
+}
+
+YutrelCullMode parse_cull(const String &p_v, YutrelCullMode p_default) {
+	const String v = p_v.strip_edges().to_lower();
+	if (v == "back") {
+		return YutrelCullMode::BACK;
+	}
+	if (v == "front") {
+		return YutrelCullMode::FRONT;
+	}
+	if (v == "off" || v == "disabled" || v == "none") {
+		return YutrelCullMode::DISABLED;
+	}
+	return p_default;
+}
+
+YutrelDepthCompare parse_depth_compare(const String &p_v, YutrelDepthCompare p_default) {
+	const String v = p_v.strip_edges().to_lower();
+	if (v == "less_equal" || v == "lequal") {
+		return YutrelDepthCompare::LESS_EQUAL;
+	}
+	if (v == "equal") {
+		return YutrelDepthCompare::EQUAL;
+	}
+	if (v == "less") {
+		return YutrelDepthCompare::LESS;
+	}
+	if (v == "always") {
+		return YutrelDepthCompare::ALWAYS;
+	}
+	if (v == "greater_equal" || v == "gequal") {
+		return YutrelDepthCompare::GREATER_EQUAL;
+	}
+	if (v == "greater") {
+		return YutrelDepthCompare::GREATER;
+	}
+	return p_default;
+}
+
+YutrelForwardBlendMode parse_blend(const String &p_v, YutrelForwardBlendMode p_default) {
+	const String v = p_v.strip_edges().to_lower();
+	if (v == "opaque" || v == "off") {
+		return YutrelForwardBlendMode::OPAQUE;
+	}
+	if (v == "alpha" || v == "mix") {
+		return YutrelForwardBlendMode::ALPHA;
+	}
+	if (v == "premultiplied" || v == "premul") {
+		return YutrelForwardBlendMode::PREMULTIPLIED;
+	}
+	if (v == "multiply" || v == "mul") {
+		return YutrelForwardBlendMode::MULTIPLY;
+	}
+	if (v == "add") {
+		return YutrelForwardBlendMode::ADD;
+	}
+	if (v == "sub") {
+		return YutrelForwardBlendMode::SUB;
+	}
+	if (v == "none" || v == "keep") {
+		return YutrelForwardBlendMode::NONE;
+	}
+	return p_default;
+}
+
+YutrelCompareOp parse_compare_op(const String &p_v, YutrelCompareOp p_default) {
+	const String v = p_v.strip_edges().to_lower();
+	if (v == "always") {
+		return YutrelCompareOp::ALWAYS;
+	}
+	if (v == "never") {
+		return YutrelCompareOp::NEVER;
+	}
+	if (v == "equal") {
+		return YutrelCompareOp::EQUAL;
+	}
+	if (v == "not_equal" || v == "notequal") {
+		return YutrelCompareOp::NOT_EQUAL;
+	}
+	if (v == "less") {
+		return YutrelCompareOp::LESS;
+	}
+	if (v == "less_equal" || v == "lequal") {
+		return YutrelCompareOp::LESS_EQUAL;
+	}
+	if (v == "greater") {
+		return YutrelCompareOp::GREATER;
+	}
+	if (v == "greater_equal" || v == "gequal") {
+		return YutrelCompareOp::GREATER_EQUAL;
+	}
+	return p_default;
+}
+
+YutrelStencilOp parse_stencil_op(const String &p_v, YutrelStencilOp p_default) {
+	const String v = p_v.strip_edges().to_lower();
+	if (v == "keep") {
+		return YutrelStencilOp::KEEP;
+	}
+	if (v == "zero") {
+		return YutrelStencilOp::ZERO;
+	}
+	if (v == "replace") {
+		return YutrelStencilOp::REPLACE;
+	}
+	if (v == "inc_clamp" || v == "increment_clamp") {
+		return YutrelStencilOp::INCREMENT_CLAMP;
+	}
+	if (v == "dec_clamp" || v == "decrement_clamp") {
+		return YutrelStencilOp::DECREMENT_CLAMP;
+	}
+	if (v == "invert") {
+		return YutrelStencilOp::INVERT;
+	}
+	if (v == "inc_wrap" || v == "increment_wrap") {
+		return YutrelStencilOp::INCREMENT_WRAP;
+	}
+	if (v == "dec_wrap" || v == "decrement_wrap") {
+		return YutrelStencilOp::DECREMENT_WRAP;
+	}
+	return p_default;
+}
+
+void parse_pass_state_args(const String &p_args, YutrelPassRenderState &r_state) {
+	r_state.enabled = true;
+	const Vector<String> parts = p_args.split(",", false);
+	for (const String &raw : parts) {
+		const int eq = raw.find("=");
+		if (eq < 0) {
+			continue;
+		}
+		const String key = raw.substr(0, eq).strip_edges().to_lower();
+		const String val = raw.substr(eq + 1).strip_edges();
+		if (key == "enabled") {
+			r_state.enabled = parse_bool_val(val, r_state.enabled);
+		} else if (key == "cull") {
+			r_state.cull = parse_cull(val, r_state.cull);
+		} else if (key == "depth_test" || key == "ztest") {
+			r_state.depth_test = parse_depth_compare(val, r_state.depth_test);
+		} else if (key == "depth_write" || key == "zwrite") {
+			r_state.depth_write = parse_bool_val(val, r_state.depth_write);
+		} else if (key == "color_write" || key == "color_mask") {
+			r_state.color_write = parse_bool_val(val, r_state.color_write);
+		} else if (key == "blend") {
+			r_state.blend = parse_blend(val, r_state.blend);
+		} else if (key == "stencil") {
+			r_state.stencil.enabled = parse_bool_val(val, r_state.stencil.enabled);
+		} else if (key == "stencil_ref") {
+			r_state.stencil.enabled = true;
+			r_state.stencil.reference = uint8_t(CLAMP(val.to_int(), 0, 255));
+		} else if (key == "stencil_read_mask") {
+			r_state.stencil.enabled = true;
+			r_state.stencil.read_mask = uint8_t(CLAMP(val.to_int(), 0, 255));
+		} else if (key == "stencil_write_mask") {
+			r_state.stencil.enabled = true;
+			r_state.stencil.write_mask = uint8_t(CLAMP(val.to_int(), 0, 255));
+		} else if (key == "stencil_comp" || key == "stencil_compare") {
+			r_state.stencil.enabled = true;
+			r_state.stencil.compare_op = parse_compare_op(val, r_state.stencil.compare_op);
+		} else if (key == "stencil_pass") {
+			r_state.stencil.enabled = true;
+			r_state.stencil.pass_op = parse_stencil_op(val, r_state.stencil.pass_op);
+		} else if (key == "stencil_fail") {
+			r_state.stencil.enabled = true;
+			r_state.stencil.fail_op = parse_stencil_op(val, r_state.stencil.fail_op);
+		} else if (key == "stencil_zfail" || key == "stencil_depth_fail") {
+			r_state.stencil.enabled = true;
+			r_state.stencil.depth_fail_op = parse_stencil_op(val, r_state.stencil.depth_fail_op);
+		}
+	}
+}
 } // namespace
+
+YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_code) {
+	RenderConfig cfg;
+	cfg.forward.enabled = true;
+	bool cast_shadow_explicit = false;
+
+	const Vector<String> lines = p_code.split("\n");
+	auto tag_re = RegEx::create_from_string(R"(^\s*//\s*@(\w+)\s*\(([^)]*)\))");
+	for (const String &line : lines) {
+		Ref<RegExMatch> m = tag_re->search(line);
+		if (m.is_null()) {
+			continue;
+		}
+		const String tag = m->get_string(1).to_lower();
+		const String arg = m->get_string(2).strip_edges();
+		if (tag == "domain") {
+			if (arg.to_lower() == "forward") {
+				cfg.domain = YutrelShaderDomain::FORWARD;
+			} else if (arg.to_lower() == "deferred") {
+				cfg.domain = YutrelShaderDomain::DEFERRED;
+			}
+		} else if (tag == "queue") {
+			if (arg.to_lower() == "transparent") {
+				cfg.queue = YutrelForwardQueue::TRANSPARENT;
+			} else {
+				cfg.queue = YutrelForwardQueue::OPAQUE;
+			}
+		} else if (tag == "prepass") {
+			parse_pass_state_args(arg, cfg.prepass);
+		} else if (tag == "forward") {
+			parse_pass_state_args(arg, cfg.forward);
+		} else if (tag == "cast_shadow") {
+			cfg.cast_shadow = parse_bool_val(arg, cfg.cast_shadow);
+			cast_shadow_explicit = true;
+		} else if (tag == "vertex") {
+			cfg.has_custom_vertex = parse_bool_val(arg, true);
+		}
+	}
+
+	// Strip line comments before checking for user entry-point definitions.
+	String stripped;
+	for (const String &line : lines) {
+		const int comment = line.find("//");
+		stripped += (comment >= 0 ? line.substr(0, comment) : line) + "\n";
+	}
+	if (RegEx::create_from_string(R"(\bevaluate_forward\s*\()")->search(stripped).is_valid()) {
+		cfg.domain = YutrelShaderDomain::FORWARD;
+	}
+	if (RegEx::create_from_string(R"(\bevaluate_prepass\s*\()")->search(stripped).is_valid()) {
+		cfg.has_custom_prepass = true;
+		if (!cfg.prepass.enabled) {
+			cfg.prepass.enabled = true;
+		}
+	}
+	if (RegEx::create_from_string(R"(\bevaluate_vertex\s*\()")->search(stripped).is_valid()) {
+		cfg.has_custom_vertex = true;
+	}
+	if (!cast_shadow_explicit) {
+		cfg.cast_shadow = (cfg.queue == YutrelForwardQueue::OPAQUE);
+	}
+	return cfg;
+}
 
 void YutrelShader::_reflect(const Reflection &p_reflection) {
 	ubo_size = p_reflection.ubo_size;
@@ -157,13 +410,23 @@ void YutrelShader::_compile(const String &p_code, const String &p_path) {
 	code = p_code;
 	source_path = p_path;
 	const String &path = source_path;
-	YutrelShaderSource source = { code, path, version + 1 };
+	const RenderConfig parsed = _parse_render_config(code);
+	YutrelShaderSource source = { code, path, version + 1, parsed };
+	const CustomPass initial_pass = parsed.domain == YutrelShaderDomain::FORWARD
+			? ((!parsed.forward.enabled && parsed.prepass.enabled)
+							? CustomPass::FORWARD_PREPASS
+							: (parsed.queue == YutrelForwardQueue::TRANSPARENT ? CustomPass::FORWARD_TRANSPARENT : CustomPass::FORWARD))
+			: CustomPass::BASE;
 	SlangCompilerService::SlangCompileResult result;
-	Error error = compile_custom_material(source, CustomPass::BASE, result);
+	Error error = compile_custom_material(source, initial_pass, result);
 	if (error == OK) {
+		render_config = parsed;
 		_reflect(result.reflection);
+		if (render_config.domain == YutrelShaderDomain::FORWARD) {
+			shading_model_mask = RendererSceneRenderImplementation::YutrelMaterialBridge::shading_model_bit(RendererSceneRenderImplementation::YutrelMaterialBridge::SHADING_UNLIT);
+		}
 		version = source.version;
-		YutrelShaderRegistry::publish(get_rid(), source, result);
+		YutrelShaderRegistry::publish(get_rid(), source, result, initial_pass);
 		last_error.clear();
 	} else {
 		last_error = result.diagnostics;

@@ -59,6 +59,13 @@ public:
 		CULL_MODE_DISABLED,
 	};
 
+	enum CullOverride {
+		CULL_OVERRIDE_INHERIT,
+		CULL_OVERRIDE_BACK,
+		CULL_OVERRIDE_FRONT,
+		CULL_OVERRIDE_DISABLED,
+	};
+
 private:
 	Ref<YutrelShader> shader;
 	Ref<YutrelSubsurfaceProfile> subsurface_profile;
@@ -71,6 +78,8 @@ private:
 	float alpha_cutoff = 0.5f;
 	BlendMode blend_mode = BLEND_MODE_MIX;
 	CullMode cull_mode = CULL_MODE_BACK;
+	CullOverride cull_mode_override = CULL_OVERRIDE_INHERIT;
+	int stencil_ref_override = -1;
 
 	const YutrelShader::ParamDef *_find(const StringName &p_name) const;
 	void _shader_changed();
@@ -85,7 +94,7 @@ protected:
 	bool _property_get_revert(const StringName &p_name, Variant &r_value) const;
 	static void _bind_methods();
 	bool _can_use_render_priority() const override { return true; }
-	bool _can_do_next_pass() const override { return false; }
+	bool _can_do_next_pass() const override { return true; }
 
 public:
 	Shader::Mode get_shader_mode() const override { return Shader::MODE_SPATIAL; }
@@ -100,6 +109,10 @@ public:
 	BlendMode get_blend_mode() const { return blend_mode; }
 	void set_cull_mode(CullMode p_value);
 	CullMode get_cull_mode() const { return cull_mode; }
+	void set_cull_mode_override(CullOverride p_value);
+	CullOverride get_cull_mode_override() const { return cull_mode_override; }
+	void set_stencil_ref_override(int p_value);
+	int get_stencil_ref_override() const { return stencil_ref_override; }
 
 	void set_shader(const Ref<YutrelShader> &p_shader);
 	Ref<YutrelShader> get_shader() const { return shader; }
@@ -120,3 +133,4 @@ public:
 VARIANT_ENUM_CAST(YutrelShaderMaterial::AlphaMode);
 VARIANT_ENUM_CAST(YutrelShaderMaterial::BlendMode);
 VARIANT_ENUM_CAST(YutrelShaderMaterial::CullMode);
+VARIANT_ENUM_CAST(YutrelShaderMaterial::CullOverride);

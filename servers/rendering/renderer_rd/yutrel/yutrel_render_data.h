@@ -38,18 +38,23 @@
 namespace RendererSceneRenderImplementation {
 
 struct YutrelFrameData {
+	// Matrices (384 bytes = 6 x 64-byte cachelines)
 	float view_projection[4][4] = {};
 	float inv_view_projection[4][4] = {};
-	float camera_position[4] = {};
-	float camera_forward[4] = {};
-	float viewport_origin[2] = {};
-	float inv_viewport_size[2] = {};
+	float projection[4][4] = {};
 	float unjittered_view_projection[4][4] = {};
 	float prev_unjittered_view_projection[4][4] = {};
+	float prev_inv_view_projection[4][4] = {};
+	// Camera vectors (48 bytes)
+	float camera_position[4] = {};
+	float prev_camera_position[4] = {};
+	float camera_forward[4] = {};
+	// Viewport & TAA jitter pairs (32 bytes)
+	float viewport_origin[2] = {};
+	float inv_viewport_size[2] = {};
 	float jitter_uv[2] = {};
 	float prev_jitter_uv[2] = {};
-	float prev_inv_view_projection[4][4] = {};
-	float prev_camera_position[4] = {};
+	// Scalars packed in 16-byte groups (48 bytes)
 	uint32_t frame_index = 0;
 	uint32_t history_valid = 0;
 	float z_near = 0.0f;
@@ -58,29 +63,36 @@ struct YutrelFrameData {
 	float prev_pre_exposure = 1.0f;
 	float exposure = 1.0f;
 	float prev_exposure = 1.0f;
+	float time = 0.0f;
+	float delta_time = 0.0f;
+	float _frame_pad0 = 0.0f;
+	float _frame_pad1 = 0.0f;
 };
 
-static_assert(sizeof(YutrelFrameData) == 432);
+static_assert(sizeof(YutrelFrameData) == 512);
 static_assert(offsetof(YutrelFrameData, view_projection) == 0);
 static_assert(offsetof(YutrelFrameData, inv_view_projection) == 64);
-static_assert(offsetof(YutrelFrameData, camera_position) == 128);
-static_assert(offsetof(YutrelFrameData, camera_forward) == 144);
-static_assert(offsetof(YutrelFrameData, viewport_origin) == 160);
-static_assert(offsetof(YutrelFrameData, inv_viewport_size) == 168);
-static_assert(offsetof(YutrelFrameData, unjittered_view_projection) == 176);
-static_assert(offsetof(YutrelFrameData, prev_unjittered_view_projection) == 240);
-static_assert(offsetof(YutrelFrameData, jitter_uv) == 304);
-static_assert(offsetof(YutrelFrameData, prev_jitter_uv) == 312);
+static_assert(offsetof(YutrelFrameData, projection) == 128);
+static_assert(offsetof(YutrelFrameData, unjittered_view_projection) == 192);
+static_assert(offsetof(YutrelFrameData, prev_unjittered_view_projection) == 256);
 static_assert(offsetof(YutrelFrameData, prev_inv_view_projection) == 320);
-static_assert(offsetof(YutrelFrameData, prev_camera_position) == 384);
-static_assert(offsetof(YutrelFrameData, frame_index) == 400);
-static_assert(offsetof(YutrelFrameData, history_valid) == 404);
-static_assert(offsetof(YutrelFrameData, z_near) == 408);
-static_assert(offsetof(YutrelFrameData, z_far) == 412);
-static_assert(offsetof(YutrelFrameData, pre_exposure) == 416);
-static_assert(offsetof(YutrelFrameData, prev_pre_exposure) == 420);
-static_assert(offsetof(YutrelFrameData, exposure) == 424);
-static_assert(offsetof(YutrelFrameData, prev_exposure) == 428);
+static_assert(offsetof(YutrelFrameData, camera_position) == 384);
+static_assert(offsetof(YutrelFrameData, prev_camera_position) == 400);
+static_assert(offsetof(YutrelFrameData, camera_forward) == 416);
+static_assert(offsetof(YutrelFrameData, viewport_origin) == 432);
+static_assert(offsetof(YutrelFrameData, inv_viewport_size) == 440);
+static_assert(offsetof(YutrelFrameData, jitter_uv) == 448);
+static_assert(offsetof(YutrelFrameData, prev_jitter_uv) == 456);
+static_assert(offsetof(YutrelFrameData, frame_index) == 464);
+static_assert(offsetof(YutrelFrameData, history_valid) == 468);
+static_assert(offsetof(YutrelFrameData, z_near) == 472);
+static_assert(offsetof(YutrelFrameData, z_far) == 476);
+static_assert(offsetof(YutrelFrameData, pre_exposure) == 480);
+static_assert(offsetof(YutrelFrameData, prev_pre_exposure) == 484);
+static_assert(offsetof(YutrelFrameData, exposure) == 488);
+static_assert(offsetof(YutrelFrameData, prev_exposure) == 492);
+static_assert(offsetof(YutrelFrameData, time) == 496);
+static_assert(offsetof(YutrelFrameData, delta_time) == 500);
 
 struct alignas(16) YutrelInstanceData {
 	enum Flags : uint32_t {
@@ -92,12 +104,12 @@ struct alignas(16) YutrelInstanceData {
 
 	float model[3][4] = {};
 	float normal[3][4] = {};
+	float prev_model[3][4] = {};
 	float aabb_position[3] = {};
 	uint32_t flags = 0;
 	float aabb_size[3] = {};
 	uint32_t material_id = 0;
 	float uv_scale[4] = {};
-	float prev_model[3][4] = {};
 
 	void set_transform(const Transform3D &p_transform, const Basis &p_normal) {
 		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_transform, &model[0][0]);
@@ -121,24 +133,26 @@ static_assert(sizeof(YutrelInstanceData) == 192);
 static_assert(alignof(YutrelInstanceData) == 16);
 static_assert(offsetof(YutrelInstanceData, model) == 0);
 static_assert(offsetof(YutrelInstanceData, normal) == 48);
-static_assert(offsetof(YutrelInstanceData, aabb_position) == 96);
-static_assert(offsetof(YutrelInstanceData, flags) == 108);
-static_assert(offsetof(YutrelInstanceData, aabb_size) == 112);
-static_assert(offsetof(YutrelInstanceData, material_id) == 124);
-static_assert(offsetof(YutrelInstanceData, uv_scale) == 128);
-static_assert(offsetof(YutrelInstanceData, prev_model) == 144);
+static_assert(offsetof(YutrelInstanceData, prev_model) == 96);
+static_assert(offsetof(YutrelInstanceData, aabb_position) == 144);
+static_assert(offsetof(YutrelInstanceData, flags) == 156);
+static_assert(offsetof(YutrelInstanceData, aabb_size) == 160);
+static_assert(offsetof(YutrelInstanceData, material_id) == 172);
+static_assert(offsetof(YutrelInstanceData, uv_scale) == 176);
 
 struct YutrelPipelineTargets {
 	RID render_target;
 	RID scene_color;
 	RID sss_diffuse;
 	RID scene_depth;
+	RID scene_depth_copy;
 	RID path_tracer_accum;
 	RID gbuffer_a;
 	RID gbuffer_b;
 	RID gbuffer_c;
 	RID gbuffer_d;
 	RID shadow_mask;
+	RID primary_shadow_mask;
 	RID ao_texture;
 	RID rt_reflection_texture;
 	RID velocity;
@@ -148,6 +162,7 @@ struct YutrelPipelineTargets {
 	RID output_color;
 	RID depth_framebuffer;
 	RID base_framebuffer;
+	RID forward_framebuffer;
 	RID lighting_framebuffer;
 	RID sss_lighting_framebuffer;
 	RID output_framebuffer;

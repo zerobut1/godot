@@ -96,11 +96,140 @@ struct CustomTextureBinding {
 	bool is_normal_hint = false;
 };
 
+enum class YutrelShaderDomain : uint8_t {
+	DEFERRED = 0,
+	FORWARD = 1,
+};
+
+enum class YutrelForwardQueue : uint8_t {
+	OPAQUE = 0,
+	TRANSPARENT = 1,
+};
+
+enum class YutrelCullMode : uint8_t {
+	BACK = 0,
+	FRONT = 1,
+	DISABLED = 2,
+};
+
+enum class YutrelDepthCompare : uint8_t {
+	LESS_EQUAL = 0,
+	EQUAL = 1,
+	LESS = 2,
+	ALWAYS = 3,
+	GREATER_EQUAL = 4,
+	GREATER = 5,
+};
+
+enum class YutrelForwardBlendMode : uint8_t {
+	OPAQUE = 0,
+	ALPHA = 1,
+	PREMULTIPLIED = 2,
+	MULTIPLY = 3,
+	ADD = 4,
+	SUB = 5,
+	NONE = 6,
+};
+
+enum class YutrelCompareOp : uint8_t {
+	ALWAYS = 0,
+	NEVER = 1,
+	EQUAL = 2,
+	NOT_EQUAL = 3,
+	LESS = 4,
+	LESS_EQUAL = 5,
+	GREATER = 6,
+	GREATER_EQUAL = 7,
+};
+
+enum class YutrelStencilOp : uint8_t {
+	KEEP = 0,
+	ZERO = 1,
+	REPLACE = 2,
+	INCREMENT_CLAMP = 3,
+	DECREMENT_CLAMP = 4,
+	INVERT = 5,
+	INCREMENT_WRAP = 6,
+	DECREMENT_WRAP = 7,
+};
+
+struct YutrelStencilState {
+	bool enabled = false;
+	uint8_t reference = 0;
+	uint8_t read_mask = 255;
+	uint8_t write_mask = 255;
+	YutrelCompareOp compare_op = YutrelCompareOp::ALWAYS;
+	YutrelStencilOp pass_op = YutrelStencilOp::KEEP;
+	YutrelStencilOp fail_op = YutrelStencilOp::KEEP;
+	YutrelStencilOp depth_fail_op = YutrelStencilOp::KEEP;
+
+	bool operator==(const YutrelStencilState &p_other) const {
+		return enabled == p_other.enabled && reference == p_other.reference &&
+				read_mask == p_other.read_mask && write_mask == p_other.write_mask &&
+				compare_op == p_other.compare_op && pass_op == p_other.pass_op &&
+				fail_op == p_other.fail_op && depth_fail_op == p_other.depth_fail_op;
+	}
+};
+
+struct YutrelPassRenderState {
+	bool enabled = false;
+	YutrelCullMode cull = YutrelCullMode::BACK;
+	YutrelDepthCompare depth_test = YutrelDepthCompare::LESS_EQUAL;
+	bool depth_write = true;
+	bool color_write = true;
+	YutrelForwardBlendMode blend = YutrelForwardBlendMode::OPAQUE;
+	YutrelStencilState stencil;
+
+	uint64_t hash(bool p_mirrored) const {
+		uint64_t h = 1469598103934665603ull;
+		auto mix = [&](uint64_t p_v) {
+			h ^= p_v;
+			h *= 1099511628211ull;
+		};
+		mix(uint64_t(enabled));
+		mix(uint64_t(cull));
+		mix(uint64_t(p_mirrored));
+		mix(uint64_t(depth_test));
+		mix(uint64_t(depth_write));
+		mix(uint64_t(color_write));
+		mix(uint64_t(blend));
+		mix(uint64_t(stencil.enabled));
+		if (stencil.enabled) {
+			mix(uint64_t(stencil.reference));
+			mix(uint64_t(stencil.read_mask));
+			mix(uint64_t(stencil.write_mask));
+			mix(uint64_t(stencil.compare_op));
+			mix(uint64_t(stencil.pass_op));
+			mix(uint64_t(stencil.fail_op));
+			mix(uint64_t(stencil.depth_fail_op));
+		}
+		return h;
+	}
+
+	bool operator==(const YutrelPassRenderState &p_other) const {
+		return enabled == p_other.enabled && cull == p_other.cull &&
+				depth_test == p_other.depth_test && depth_write == p_other.depth_write &&
+				color_write == p_other.color_write && blend == p_other.blend &&
+				stencil == p_other.stencil;
+	}
+};
+
+struct YutrelShaderRenderConfig {
+	YutrelShaderDomain domain = YutrelShaderDomain::DEFERRED;
+	YutrelForwardQueue queue = YutrelForwardQueue::OPAQUE;
+	bool has_custom_vertex = false;
+	bool has_custom_prepass = false;
+	bool cast_shadow = true;
+	YutrelPassRenderState prepass;
+	YutrelPassRenderState forward;
+};
+
 struct YutrelCustomMaterialData {
 	RID custom_shader_rid;
 	uint64_t custom_shader_version = 0;
 	uint64_t revision = 0;
 	uint32_t possible_shading_models = 0;
+	YutrelShaderRenderConfig render_config;
 	PackedByteArray custom_ubo_bytes;
 	Vector<CustomTextureBinding> custom_textures;
 };
@@ -170,8 +299,11 @@ public:
 		bool transparent = false;
 		BlendMode blend_mode = BLEND_MIX;
 		int32_t render_priority = 0;
+		RID next_pass;
 		YutrelMaterialData data;
 		RID textures[TEXTURE_COUNT];
+
+		bool is_forward() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::FORWARD; }
 	};
 
 	struct Bindings {
@@ -211,6 +343,8 @@ public:
 	RID get_flat_normal_texture() const { return flat_normal_texture; }
 	void set_sampler_state(float p_mip_lod_bias, float p_anisotropy_max);
 	RID get_material_sampler() const;
+	RID get_linear_clamp_sampler();
+	RID get_point_clamp_sampler();
 	void warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const String &p_slot_name);
 	bool get_material(RID p_material, Material &r_material);
 	Bindings get_bindings(const Material &p_material) const;
@@ -222,6 +356,8 @@ private:
 	HashSet<RID> checked_mipmap_textures;
 	uint32_t missing_mipmap_warning_count = 0;
 	RID active_sampler;
+	RID linear_clamp_sampler;
+	RID point_clamp_sampler;
 	RID white_texture;
 	RID flat_normal_texture;
 };

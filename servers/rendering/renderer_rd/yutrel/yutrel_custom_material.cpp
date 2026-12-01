@@ -55,12 +55,12 @@ static uint64_t shader_mtime(const String &p_path) {
 	return error ? 0 : uint64_t(stamp.time_since_epoch().count());
 }
 
-void YutrelShaderRegistry::publish(RID p_id, const YutrelShaderSource &p_source, const CompileResult &p_base) {
+void YutrelShaderRegistry::publish(RID p_id, const YutrelShaderSource &p_source, const CompileResult &p_initial, CustomPass p_initial_pass) {
 	MutexLock lock(mutex);
 	Entry &entry = sources[p_id];
 	entry.source = p_source;
 	entry.passes.clear();
-	entry.passes.insert(CustomPass::BASE, p_base);
+	entry.passes.insert(p_initial_pass, p_initial);
 	watched.erase(p_id);
 }
 
@@ -302,6 +302,205 @@ CaptureTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	}
 	ERR_FAIL_V_MSG(String(), "Unknown custom material pass.");
 }
+
+bool is_forward_pass(CustomPass p_pass) {
+	return p_pass == CustomPass::FORWARD_PREPASS || p_pass == CustomPass::FORWARD ||
+			p_pass == CustomPass::FORWARD_TRANSPARENT || p_pass == CustomPass::FORWARD_SHADOW;
+}
+
+String forward_pass_source(CustomPass p_pass, const YutrelShaderRenderConfig &p_cfg) {
+	const String vertex_call = p_cfg.has_custom_vertex ? "evaluate_vertex(vin, g_material)" : "default_vertex_transform(vin)";
+	const String vertex_helper = vformat(R"(
+VertexOutput forward_transform_vertex(VertexInput input, uint draw_id)
+{
+	InstanceData instance = yutrel_instances[draw_id];
+	MaterialData material = yutrel_materials[instance.material_id];
+	VertexTransformInput vin = make_vertex_transform_input(input, instance, material, yutrel_frame);
+	VertexTransformOutput vout = %s;
+	return pack_vertex_transform_output(vout, instance, yutrel_frame);
+}
+)", vertex_call);
+
+	switch (p_pass) {
+		case CustomPass::FORWARD_PREPASS: {
+			const String prepass_call = p_cfg.has_custom_prepass ? "evaluate_prepass(s_in, g_material)" : "default_forward_prepass(s_in)";
+			return String("import gbuffer;\n") + vertex_helper + vformat(R"(
+struct CustomDraw { uint draw_id; };
+[[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
+
+[shader("vertex")]
+VertexOutput vertex_main(VertexInput input)
+{
+	return forward_transform_vertex(input, draw.draw_id);
+}
+
+[shader("fragment")]
+GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
+{
+	float3 view_dir = yutrel_frame.camera_forward.w != 0.0 ? yutrel_frame.camera_forward.xyz : yutrel_frame.camera_position.xyz - v.world_pos;
+	float3 n = normalize_or(v.normal, float3(0, 1, 0));
+	float3 t = normalize_or(v.tangent - n * dot(n, v.tangent), float3(0));
+	SurfaceInput s_in;
+	s_in.subsurface_profile_id = 0;
+	s_in.world_pos = v.world_pos;
+	s_in.view_dir_ws = normalize_or(view_dir, float3(0, 0, 1));
+	s_in.normal_ws = n;
+	s_in.tangent_ws = t;
+	s_in.binormal_ws = cross(n, t) * (dot(cross(n, t), v.binormal) < 0.0 ? -1.0 : 1.0);
+	s_in.uv0 = v.raw_uv;
+	s_in.uv1 = v.uv2;
+	s_in.vertex_color = v.raw_color;
+	s_in.screen_pos = v.position.xy;
+	s_in.frame_index = yutrel_frame.frame_index;
+	s_in.is_front_face = front;
+	s_in.is_capture = false;
+	s_in.has_temporal_aa = yutrel_frame.camera_position.w != 0.0;
+	s_in.sampler = yutrel_linear_repeat;
+
+	ForwardPrepassOutput p = %s;
+	if (p.discard_pixel)
+	{
+		discard;
+	}
+	GBufferTargets out_gb;
+	out_gb.scene_color = float4(0.0, 0.0, 0.0, 1.0);
+	out_gb.gbuffer_a = float4(0.0, 0.0, 0.0, 1.0);
+	out_gb.gbuffer_b = float4(normalize_or(p.normal_ws, float3(0, 1, 0)) * 0.5 + 0.5, 0.0);
+	out_gb.gbuffer_c = float4(0.5, 0.0, 0.5, 0.0);
+	out_gb.gbuffer_d = saturate(p.aux);
+	out_gb.velocity = float4(motion_vector_3d(v.curr_clip, v.prev_clip), 0.0);
+	return out_gb;
+}
+)", prepass_call);
+		}
+		case CustomPass::FORWARD:
+		case CustomPass::FORWARD_TRANSPARENT: {
+			const bool is_transparent = p_pass == CustomPass::FORWARD_TRANSPARENT;
+			return vertex_helper + vformat(R"(
+[[vk::push_constant]] ConstantBuffer<ForwardDrawData> draw;
+
+[shader("vertex")]
+VertexOutput vertex_main(VertexInput input)
+{
+	return forward_transform_vertex(input, draw.draw_id);
+}
+
+ForwardInput make_forward_input(VertexOutput v, bool front)
+{
+	float3 view_dir = yutrel_frame.camera_forward.w != 0.0 ? yutrel_frame.camera_forward.xyz : yutrel_frame.camera_position.xyz - v.world_pos;
+	float3 n = normalize_or(v.normal, float3(0, 1, 0));
+	float3 t = normalize_or(v.tangent - n * dot(n, v.tangent), float3(0));
+	ForwardInput fin;
+	fin.world_pos = v.world_pos;
+	fin.view_dir_ws = normalize_or(view_dir, float3(0, 0, 1));
+	fin.normal_ws = n;
+	fin.tangent_ws = t;
+	fin.binormal_ws = cross(n, t) * (dot(cross(n, t), v.binormal) < 0.0 ? -1.0 : 1.0);
+	fin.uv0 = v.raw_uv;
+	fin.uv1 = v.uv2;
+	fin.vertex_color = v.raw_color;
+	fin.frag_coord = v.position;
+	fin.curr_clip = v.curr_clip;
+	fin.prev_clip = v.prev_clip;
+	fin.frame_index = yutrel_frame.frame_index;
+	fin.is_front_face = front;
+	fin.has_temporal_aa = yutrel_frame.camera_position.w != 0.0;
+	fin.instance = yutrel_instances[draw.draw_id];
+	fin.frame = yutrel_frame;
+	fin.light_count = draw.light_count;
+	fin.main_light = {};
+	if (draw.light_count > 0)
+	{
+		fin.main_light = yutrel_directional_lights[0];
+	}
+	fin.main_light_shadow = draw.has_primary_shadow != 0 ? yutrel_load_shadow_mask(int2(v.position.xy)) : 1.0;
+	fin.has_ibl = draw.has_ibl != 0;
+	fin.sky_intensity = draw.sky_intensity;
+	fin.sky_sin_rot = draw.sky_sin_rot;
+	fin.sky_cos_rot = draw.sky_cos_rot;
+	fin.prefilter_max_mip = draw.prefilter_max_mip;
+	fin.sampler = yutrel_linear_repeat;
+	fin.linear_clamp = yutrel_linear_clamp;
+	fin.point_clamp = yutrel_point_clamp;
+	return fin;
+}
+
+%s
+)", is_transparent ? R"(struct ForwardTransparentTargets
+{
+	float4 color : SV_Target0;
+	float reactive : SV_Target1;
+};
+
+[shader("fragment")]
+ForwardTransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
+{
+	float4 color = evaluate_forward(make_forward_input(v, front), g_material);
+	color.rgb = clamp(sanitize_finite(color.rgb), 0.0, 65504.0);
+	color.a = saturate(color.a);
+	ForwardTransparentTargets out_t;
+	out_t.color = color;
+	out_t.reactive = saturate(color.a * 0.9);
+	return out_t;
+})" : R"([shader("fragment")]
+float4 fragment_main(VertexOutput v, bool front : SV_IsFrontFace) : SV_Target0
+{
+	float4 color = evaluate_forward(make_forward_input(v, front), g_material);
+	color.rgb = clamp(sanitize_finite(color.rgb), 0.0, 65504.0);
+	color.a = saturate(color.a);
+	return color;
+})");
+		}
+		case CustomPass::FORWARD_SHADOW: {
+			const String prepass_check = p_cfg.has_custom_prepass ? R"(
+	float3 n = normalize_or(v.normal, float3(0, 1, 0));
+	float3 t = normalize_or(v.tangent - n * dot(n, v.tangent), float3(0));
+	SurfaceInput s_in;
+	s_in.subsurface_profile_id = 0;
+	s_in.world_pos = v.world_pos;
+	s_in.view_dir_ws = normalize_or(draw.vp[2].xyz, float3(0, 0, 1));
+	s_in.normal_ws = n;
+	s_in.tangent_ws = t;
+	s_in.binormal_ws = cross(n, t) * (dot(cross(n, t), v.binormal) < 0.0 ? -1.0 : 1.0);
+	s_in.uv0 = v.raw_uv;
+	s_in.uv1 = v.uv2;
+	s_in.vertex_color = v.raw_color;
+	s_in.screen_pos = v.position.xy;
+	s_in.frame_index = draw.frame_index;
+	s_in.is_front_face = front;
+	s_in.is_capture = false;
+	s_in.has_temporal_aa = false;
+	s_in.sampler = yutrel_linear_repeat;
+	ForwardPrepassOutput p = evaluate_prepass(s_in, g_material);
+	if (p.discard_pixel)
+	{
+		discard;
+	}
+)" : "";
+			return vertex_helper + vformat(R"(
+struct CustomDraw { float4 vp[4]; uint draw_id; uint frame_index; };
+[[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
+
+[shader("vertex")]
+VertexOutput vertex_main(VertexInput input)
+{
+	VertexOutput v = forward_transform_vertex(input, draw.draw_id);
+	v.position = mul_4x4(draw.vp, float4(v.world_pos, 1.0));
+	v.position.z = min(v.position.z, v.position.w);
+	return v;
+}
+
+[shader("fragment")]
+void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
+{
+%s
+}
+)", prepass_check);
+		}
+		default:
+			ERR_FAIL_V_MSG(String(), "Unknown custom forward pass.");
+	}
+}
 } // namespace
 #endif
 
@@ -310,9 +509,10 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	using Service = SlangCompilerService;
 	Service::SlangCompileRequest request;
 	HashMap<String, String> files;
+	const bool forward = is_forward_pass(p_pass);
 	request.module_path = "yutrel_pass_wrapper.slang";
 	request.reflect_parameter_block = "g_material";
-	request.reflect_function = "evaluate_material";
+	request.reflect_function = forward ? "" : "evaluate_material";
 	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	request.virtual_files = &files;
 	request.virtual_files_overlay = true;
@@ -343,12 +543,21 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 		request.search_paths.push_back("lumen");
 	}
 
-	const String wrapper = R"(import common;
+	if (forward) {
+		const String wrapper = R"(import common;
+import yutrel_forward;
+import yutrel_user_material;
+[[vk::binding(0, 1)]] ParameterBlock<MaterialParams> g_material;
+)";
+		files.insert(request.module_path, wrapper + forward_pass_source(p_pass, p_source.render_config));
+	} else {
+		const String wrapper = R"(import common;
 import yutrel_user_material;
 import custom_material_pass;
 [[vk::binding(0, 1)]] ParameterBlock<MaterialParams> g_material;
 )";
-	files.insert(request.module_path, wrapper + custom_pass_source(p_pass));
+		files.insert(request.module_path, wrapper + custom_pass_source(p_pass));
+	}
 	return Service::compile_slang_to_spirv(request, r_result);
 #else
 	r_result.diagnostics = "Custom materials require the Slang compiler.";
@@ -404,6 +613,209 @@ bool YutrelCustomProgram::compile(const YutrelShaderSource &p_source, CustomPass
 	return shader.is_valid();
 }
 
+namespace {
+RD::CompareOperator to_rd_depth_compare(YutrelDepthCompare p_cmp) {
+	// Yutrel uses reversed-Z (near = 1.0, far = 0.0).
+	switch (p_cmp) {
+		case YutrelDepthCompare::LESS_EQUAL:
+			return RD::COMPARE_OP_GREATER_OR_EQUAL;
+		case YutrelDepthCompare::EQUAL:
+			return RD::COMPARE_OP_EQUAL;
+		case YutrelDepthCompare::LESS:
+			return RD::COMPARE_OP_GREATER;
+		case YutrelDepthCompare::ALWAYS:
+			return RD::COMPARE_OP_ALWAYS;
+		case YutrelDepthCompare::GREATER_EQUAL:
+			return RD::COMPARE_OP_LESS_OR_EQUAL;
+		case YutrelDepthCompare::GREATER:
+			return RD::COMPARE_OP_LESS;
+	}
+	return RD::COMPARE_OP_GREATER_OR_EQUAL;
+}
+
+RD::CompareOperator to_rd_compare(YutrelCompareOp p_cmp) {
+	switch (p_cmp) {
+		case YutrelCompareOp::ALWAYS:
+			return RD::COMPARE_OP_ALWAYS;
+		case YutrelCompareOp::NEVER:
+			return RD::COMPARE_OP_NEVER;
+		case YutrelCompareOp::EQUAL:
+			return RD::COMPARE_OP_EQUAL;
+		case YutrelCompareOp::NOT_EQUAL:
+			return RD::COMPARE_OP_NOT_EQUAL;
+		case YutrelCompareOp::LESS:
+			return RD::COMPARE_OP_LESS;
+		case YutrelCompareOp::LESS_EQUAL:
+			return RD::COMPARE_OP_LESS_OR_EQUAL;
+		case YutrelCompareOp::GREATER:
+			return RD::COMPARE_OP_GREATER;
+		case YutrelCompareOp::GREATER_EQUAL:
+			return RD::COMPARE_OP_GREATER_OR_EQUAL;
+	}
+	return RD::COMPARE_OP_ALWAYS;
+}
+
+RD::StencilOperation to_rd_stencil_op(YutrelStencilOp p_op) {
+	switch (p_op) {
+		case YutrelStencilOp::KEEP:
+			return RD::STENCIL_OP_KEEP;
+		case YutrelStencilOp::ZERO:
+			return RD::STENCIL_OP_ZERO;
+		case YutrelStencilOp::REPLACE:
+			return RD::STENCIL_OP_REPLACE;
+		case YutrelStencilOp::INCREMENT_CLAMP:
+			return RD::STENCIL_OP_INCREMENT_AND_CLAMP;
+		case YutrelStencilOp::DECREMENT_CLAMP:
+			return RD::STENCIL_OP_DECREMENT_AND_CLAMP;
+		case YutrelStencilOp::INVERT:
+			return RD::STENCIL_OP_INVERT;
+		case YutrelStencilOp::INCREMENT_WRAP:
+			return RD::STENCIL_OP_INCREMENT_AND_WRAP;
+		case YutrelStencilOp::DECREMENT_WRAP:
+			return RD::STENCIL_OP_DECREMENT_AND_WRAP;
+	}
+	return RD::STENCIL_OP_KEEP;
+}
+
+RD::PipelineColorBlendState::Attachment to_rd_blend_attachment(const YutrelPassRenderState &p_state) {
+	RD::PipelineColorBlendState::Attachment a;
+	a.write_r = a.write_g = a.write_b = a.write_a = p_state.color_write;
+	switch (p_state.blend) {
+		case YutrelForwardBlendMode::OPAQUE:
+			a.enable_blend = false;
+			break;
+		case YutrelForwardBlendMode::ALPHA:
+			a.enable_blend = true;
+			a.src_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
+			a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			a.color_blend_op = RD::BLEND_OP_ADD;
+			a.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			a.alpha_blend_op = RD::BLEND_OP_ADD;
+			break;
+		case YutrelForwardBlendMode::PREMULTIPLIED:
+			a.enable_blend = true;
+			a.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			a.color_blend_op = RD::BLEND_OP_ADD;
+			a.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			a.alpha_blend_op = RD::BLEND_OP_ADD;
+			break;
+		case YutrelForwardBlendMode::MULTIPLY:
+			a.enable_blend = true;
+			a.src_color_blend_factor = RD::BLEND_FACTOR_ZERO;
+			a.dst_color_blend_factor = RD::BLEND_FACTOR_SRC_COLOR;
+			a.color_blend_op = RD::BLEND_OP_ADD;
+			a.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.alpha_blend_op = RD::BLEND_OP_ADD;
+			break;
+		case YutrelForwardBlendMode::ADD:
+			a.enable_blend = true;
+			a.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.color_blend_op = RD::BLEND_OP_ADD;
+			a.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.alpha_blend_op = RD::BLEND_OP_ADD;
+			break;
+		case YutrelForwardBlendMode::SUB:
+			a.enable_blend = true;
+			a.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.color_blend_op = RD::BLEND_OP_REVERSE_SUBTRACT;
+			a.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.alpha_blend_op = RD::BLEND_OP_ADD;
+			break;
+		case YutrelForwardBlendMode::NONE:
+			a.enable_blend = true;
+			a.src_color_blend_factor = RD::BLEND_FACTOR_ZERO;
+			a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.color_blend_op = RD::BLEND_OP_ADD;
+			a.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+			a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.alpha_blend_op = RD::BLEND_OP_ADD;
+			break;
+	}
+	return a;
+}
+} // namespace
+
+RID YutrelCustomProgram::get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,
+		const YutrelPassRenderState &p_state, bool p_mirrored, uint32_t p_color_attachment_count, bool p_transparent_reactive) {
+	if (shader.is_null()) {
+		return RID();
+	}
+	uint64_t key = p_state.hash(p_mirrored);
+	key ^= uint64_t(p_vertex_format) * 1099511628211ull;
+	key ^= uint64_t(p_fb_format) * 0x9e3779b97f4a7c15ull;
+	key ^= (uint64_t(p_color_attachment_count) << 56) ^ (uint64_t(p_transparent_reactive) << 63);
+	if (const RID *cached = state_pipelines.getptr(key); cached && cached->is_valid()) {
+		return *cached;
+	}
+
+	RD::PipelineRasterizationState raster;
+	raster.front_face = p_mirrored ? RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE : RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	switch (p_state.cull) {
+		case YutrelCullMode::BACK:
+			raster.cull_mode = RD::POLYGON_CULL_BACK;
+			break;
+		case YutrelCullMode::FRONT:
+			raster.cull_mode = RD::POLYGON_CULL_FRONT;
+			break;
+		case YutrelCullMode::DISABLED:
+			raster.cull_mode = RD::POLYGON_CULL_DISABLED;
+			break;
+	}
+
+	RD::PipelineDepthStencilState depth;
+	depth.enable_depth_write = p_state.depth_write;
+	depth.depth_compare_operator = to_rd_depth_compare(p_state.depth_test);
+	depth.enable_depth_test = (p_state.depth_test != YutrelDepthCompare::ALWAYS) || p_state.depth_write;
+	if (p_state.stencil.enabled) {
+		depth.enable_stencil = true;
+		RD::PipelineDepthStencilState::StencilOperationState op;
+		op.compare = to_rd_compare(p_state.stencil.compare_op);
+		op.pass = to_rd_stencil_op(p_state.stencil.pass_op);
+		op.fail = to_rd_stencil_op(p_state.stencil.fail_op);
+		op.depth_fail = to_rd_stencil_op(p_state.stencil.depth_fail_op);
+		op.compare_mask = p_state.stencil.read_mask;
+		op.write_mask = p_state.stencil.write_mask;
+		op.reference = p_state.stencil.reference;
+		depth.front_op = op;
+		depth.back_op = op;
+	}
+
+	RD::PipelineColorBlendState blend;
+	if (p_color_attachment_count > 0) {
+		blend.attachments.resize(p_color_attachment_count);
+		if (p_transparent_reactive && p_color_attachment_count == 2) {
+			blend.attachments.write[0] = to_rd_blend_attachment(p_state);
+			auto &reactive = blend.attachments.write[1];
+			reactive.enable_blend = true;
+			reactive.color_blend_op = reactive.alpha_blend_op = RD::BLEND_OP_MAXIMUM;
+			reactive.src_color_blend_factor = reactive.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			reactive.src_alpha_blend_factor = reactive.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			reactive.write_r = reactive.write_g = reactive.write_b = reactive.write_a = p_state.color_write;
+		} else if (p_color_attachment_count == 1) {
+			blend.attachments.write[0] = to_rd_blend_attachment(p_state);
+		} else {
+			for (uint32_t i = 0; i < p_color_attachment_count; ++i) {
+				auto &a = blend.attachments.write[i];
+				a.enable_blend = false;
+				a.write_r = a.write_g = a.write_b = a.write_a = p_state.color_write;
+			}
+		}
+	}
+
+	const RID pipeline = RD::get_singleton()->render_pipeline_create(shader, p_fb_format, p_vertex_format, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, depth, blend, 0, 0);
+	ERR_FAIL_COND_V(pipeline.is_null(), RID());
+	state_pipelines.insert(key, pipeline);
+	return pipeline;
+}
+
 RID YutrelCustomProgram::uniform_set(uint32_t p_set, const LocalVector<RD::Uniform> &p_uniforms) const {
 	LocalVector<RD::Uniform> active;
 	for (const auto &uniform : p_uniforms) {
@@ -445,15 +857,29 @@ RID YutrelCustomProgram::material_set(RID p_id, const YutrelCustomMaterialData &
 	}
 	for (const auto &sampler : reflection.samplers) {
 		if (reflection.uses(1, sampler.binding)) {
-			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, sampler.binding, p_bridge.get_material_sampler()));
+			RID s = p_bridge.get_material_sampler();
+			if (sampler.name.containsn("point")) {
+				s = p_bridge.get_point_clamp_sampler();
+			} else if (sampler.name.containsn("clamp")) {
+				s = p_bridge.get_linear_clamp_sampler();
+			}
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, sampler.binding, s));
 		}
 	}
 	return uniforms.is_empty() ? RID() : UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 1, uniforms);
 }
 
 YutrelCustomProgram::~YutrelCustomProgram() {
-	if (shader.is_valid()) {
-		RD::get_singleton()->free_rid(shader);
+	if (RD *rd = RD::get_singleton()) {
+		for (const KeyValue<uint64_t, RID> &E : state_pipelines) {
+			if (E.value.is_valid()) {
+				rd->free_rid(E.value);
+			}
+		}
+		state_pipelines.clear();
+		if (shader.is_valid()) {
+			rd->free_rid(shader);
+		}
 	}
 }
 

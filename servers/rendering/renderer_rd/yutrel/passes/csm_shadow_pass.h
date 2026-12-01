@@ -46,7 +46,7 @@ class CSMShadowPass : private YutrelGeometryBatch {
 public:
 	CSMShadowPass() : YutrelGeometryBatch(SHADOW) {}
 	using YutrelGeometryBatch::prepare;
-	bool render(const RenderDataRD &p_data, LocalVector<DirectionalLightItem> &r_lights, uint32_t p_resolution, uint32_t p_frame_index, YutrelMaterialBridge &p_bridge);
+	bool render(const RenderDataRD &p_data, LocalVector<DirectionalLightItem> &r_lights, uint32_t p_resolution, uint32_t p_frame_index, YutrelMaterialBridge &p_bridge, RID p_frame_buffer = RID());
 	RID get_depth_array() const { return depth_array; }
 	~CSMShadowPass();
 };

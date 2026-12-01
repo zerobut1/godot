@@ -54,6 +54,7 @@ protected:
 		uint64_t revision = 0;
 		bool transparent = false;
 		bool alpha_scissor = false;
+		bool forward_shadow = false;
 		int32_t priority = 0;
 		YutrelMaterialBridge::BlendMode blend = YutrelMaterialBridge::BLEND_MIX;
 	};

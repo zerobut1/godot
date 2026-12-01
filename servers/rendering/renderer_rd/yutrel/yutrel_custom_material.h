@@ -48,13 +48,18 @@ enum class CustomPass {
 	TRANSPARENT_LUMEN,
 	TRANSPARENT_LUMEN_RT,
 	CAPTURE,
-	CARD
+	CARD,
+	FORWARD_PREPASS,
+	FORWARD,
+	FORWARD_TRANSPARENT,
+	FORWARD_SHADOW
 };
 
 struct YutrelShaderSource {
 	String code;
 	String path;
 	uint64_t version = 0;
+	YutrelShaderRenderConfig render_config;
 };
 
 class YutrelShaderRegistry {
@@ -68,7 +73,7 @@ class YutrelShaderRegistry {
 	static inline HashMap<RID, HashMap<String, uint64_t>> watched;
 
 public:
-	static void publish(RID p_id, const YutrelShaderSource &p_source, const CompileResult &p_base);
+	static void publish(RID p_id, const YutrelShaderSource &p_source, const CompileResult &p_initial, CustomPass p_initial_pass = CustomPass::BASE);
 	static Error compile_pass(RID p_id, const YutrelShaderSource &p_source, CustomPass p_pass, CompileResult &r_result);
 	static bool get(RID p_id, YutrelShaderSource &r_source);
 	static void erase(RID p_id);
@@ -83,7 +88,10 @@ struct YutrelCustomProgram {
 	uint64_t version = 0;
 	SlangCompilerService::SlangMaterialReflection reflection;
 	PipelineCacheRD pipelines[YutrelMaterialBridge::BLEND_MODE_COUNT][2][2];
+	HashMap<uint64_t, RID> state_pipelines;
 	bool compile(const YutrelShaderSource &p_source, CustomPass p_pass, RID p_id);
+	RID get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,
+			const YutrelPassRenderState &p_state, bool p_mirrored, uint32_t p_color_attachment_count, bool p_transparent_reactive = false);
 	RID material_set(RID p_id, const YutrelCustomMaterialData &p_data, YutrelMaterialBridge &p_bridge) const;
 	RID uniform_set(uint32_t p_set, const LocalVector<RD::Uniform> &p_uniforms) const;
 	~YutrelCustomProgram();

@@ -189,7 +189,10 @@ struct BridgeMaterialData : MaterialStorage::MaterialData {
 			g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
-	void set_next_pass(RID p_pass) override {}
+	void set_next_pass(RID p_pass) override {
+		++revision;
+		g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+	}
 	bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) override {
 		if (p_uniform_dirty || p_textures_dirty) {
 			++revision;
@@ -292,6 +295,12 @@ YutrelMaterialBridge::~YutrelMaterialBridge() {
 	checked_mipmap_textures.clear();
 	missing_mipmap_warning_count = 0;
 	active_sampler = RID();
+	if (linear_clamp_sampler.is_valid()) {
+		rd->free_rid(linear_clamp_sampler);
+	}
+	if (point_clamp_sampler.is_valid()) {
+		rd->free_rid(point_clamp_sampler);
+	}
 	if (white_texture.is_valid()) {
 		rd->free_rid(white_texture);
 	}
@@ -380,17 +389,24 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 	}
 	if (p_material.is_null()) {
 		r_material.possible_shading_models = shading_model_bit(SHADING_STANDARD);
+		r_material.next_pass = RID();
 		return true;
 	}
+	r_material.next_pass = MaterialStorage::get_singleton()->material_get_next_pass(p_material);
 	YutrelMaterialSettings native;
 	if (YutrelMaterialSettings::get(p_material, native)) {
 		auto *textures = TextureStorage::get_singleton();
 		static_cast<YutrelCustomMaterialData &>(r_material) = native;
 		r_material.data = native.data;
-		if (r_material.custom_shader_rid.is_null() || r_material.possible_shading_models == 0) {
-			r_material.possible_shading_models = (r_material.data.flags & YutrelMaterialData::UNLIT) ? shading_model_bit(SHADING_UNLIT) : shading_model_bit(SHADING_STANDARD);
+		if (r_material.is_forward()) {
+			r_material.possible_shading_models = shading_model_bit(SHADING_UNLIT);
+			r_material.transparent = r_material.render_config.queue == YutrelForwardQueue::TRANSPARENT;
+		} else {
+			if (r_material.custom_shader_rid.is_null() || r_material.possible_shading_models == 0) {
+				r_material.possible_shading_models = (r_material.data.flags & YutrelMaterialData::UNLIT) ? shading_model_bit(SHADING_UNLIT) : shading_model_bit(SHADING_STANDARD);
+			}
+			r_material.transparent = (native.data.flags & YutrelMaterialData::TRANSPARENT) != 0;
 		}
-		r_material.transparent = (native.data.flags & YutrelMaterialData::TRANSPARENT) != 0;
 		r_material.blend_mode = BlendMode(native.data.blend_mode);
 		r_material.render_priority = native.render_priority;
 		for (int i = 0; i < TEXTURE_COUNT; i++) {
@@ -587,6 +603,26 @@ void YutrelMaterialBridge::set_sampler_state(float p_mip_lod_bias, float p_aniso
 
 RID YutrelMaterialBridge::get_material_sampler() const {
 	return active_sampler.is_valid() ? active_sampler : MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
+}
+
+RID YutrelMaterialBridge::get_linear_clamp_sampler() {
+	if (linear_clamp_sampler.is_null()) {
+		RD::SamplerState state;
+		state.mag_filter = state.min_filter = state.mip_filter = RD::SAMPLER_FILTER_LINEAR;
+		state.repeat_u = state.repeat_v = state.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		linear_clamp_sampler = RD::get_singleton()->sampler_create(state);
+	}
+	return linear_clamp_sampler;
+}
+
+RID YutrelMaterialBridge::get_point_clamp_sampler() {
+	if (point_clamp_sampler.is_null()) {
+		RD::SamplerState state;
+		state.mag_filter = state.min_filter = state.mip_filter = RD::SAMPLER_FILTER_NEAREST;
+		state.repeat_u = state.repeat_v = state.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		point_clamp_sampler = RD::get_singleton()->sampler_create(state);
+	}
+	return point_clamp_sampler;
 }
 
 YutrelMaterialBridge::Bindings YutrelMaterialBridge::get_bindings(const Material &p_material) const {

@@ -37,6 +37,7 @@
 #include "passes/csm_shadow_pass.h"
 #include "passes/debug_view_pass.h"
 #include "passes/directional_light_pass.h"
+#include "passes/forward_pass.h"
 #include "passes/frame_history_pass.h"
 #include "passes/hzb_pass.h"
 #include "passes/ibl_pass.h"
@@ -104,6 +105,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	YutrelMaterialBridge material_bridge;
 	RID frame_buffer;
 	BasePass base_pass;
+	ForwardPass forward_pass;
 	ObjectID indirect_frame_passes_id;
 	CSMShadowPass csm_shadow_pass;
 	ShadowMaskPass shadow_mask_pass;
@@ -119,6 +121,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	UpscalerPass upscaler_pass;
 	YutrelShaderProgram depth_copy_shader;
 	PipelineCacheRD depth_copy_pipeline;
+	YutrelComputeShader scene_depth_copy_shader;
 	DebugViewPass debug_view_pass;
 	YutrelRayTracingScene rt_scene;
 	PathTracerPass path_tracer_pass;
@@ -134,6 +137,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	IndirectLightingProvider *_select_indirect_provider(YutrelEnvironmentSettings &r_environment);
 	bool _is_provider_debug_view(DebugViewMode p_mode) const;
 	void _copy_output_depth(const YutrelPipelineTargets &p_targets, Vector2 p_jitter_px);
+	bool _copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, YutrelPipelineTargets &r_targets);
 	void _collect_geometry(const RenderDataRD &p_data);
 	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerQuality p_quality, YutrelPipelineTargets &r_targets) const;
 	bool _prepare_passes();

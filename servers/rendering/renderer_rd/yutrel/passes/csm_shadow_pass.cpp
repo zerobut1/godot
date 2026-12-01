@@ -79,7 +79,7 @@ bool CSMShadowPass::_ensure_array(uint32_t p_resolution, uint32_t p_layers) {
 	return true;
 }
 
-bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLightItem> &r_lights, uint32_t p_resolution, uint32_t p_frame_index, YutrelMaterialBridge &p_bridge) {
+bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLightItem> &r_lights, uint32_t p_resolution, uint32_t p_frame_index, YutrelMaterialBridge &p_bridge, RID p_frame_buffer) {
 	auto *storage = RendererRD::LightStorage::get_singleton();
 	uint32_t layers = 0;
 	clear();
@@ -157,7 +157,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
 				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()));
 		ERR_FAIL_COND_V(set.is_null(), false);
-		resolve_pass(rd->framebuffer_get_format(framebuffers[0]), CustomPass::SHADOW, pipelines, geometry_bindings(shader.get_shader(), set), material_sets);
+		resolve_pass(rd->framebuffer_get_format(framebuffers[0]), CustomPass::SHADOW, pipelines, geometry_bindings(shader.get_shader(), set, p_frame_buffer), material_sets);
 		uint32_t begin = 0;
 		for (const uint32_t end : draw_ends) {
 			if (end > begin) {

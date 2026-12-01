@@ -26,7 +26,7 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
 	float4 c = gbuffer_c.Load(pixel);
-	if (depth <= 0.0 || c.a == 0.0)
+	if (depth <= 0.0)
 		return display.cascades != 0 ? float4(0, 0, 0, 1) : float4(1);
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);

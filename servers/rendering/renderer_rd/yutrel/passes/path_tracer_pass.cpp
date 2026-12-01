@@ -53,7 +53,12 @@ bool PathTracerPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	}
 	ERR_FAIL_COND_V(pipeline.is_null(), false);
 
-	uint64_t hash = rt_hash_bytes(p_scene.get_scene_hash(), &p_frame, offsetof(YutrelFrameData, unjittered_view_projection));
+	uint64_t hash = rt_hash_bytes(p_scene.get_scene_hash(), &p_frame.view_projection, sizeof(p_frame.view_projection));
+	hash = rt_hash_bytes(hash, &p_frame.inv_view_projection, sizeof(p_frame.inv_view_projection));
+	hash = rt_hash_bytes(hash, &p_frame.camera_position, sizeof(p_frame.camera_position));
+	hash = rt_hash_bytes(hash, &p_frame.camera_forward, sizeof(p_frame.camera_forward));
+	hash = rt_hash_bytes(hash, &p_frame.viewport_origin, sizeof(p_frame.viewport_origin));
+	hash = rt_hash_bytes(hash, &p_frame.inv_viewport_size, sizeof(p_frame.inv_viewport_size));
 	hash = hash_djb2_one_64(p_lights.combined_hash, hash);
 	hash = hash_djb2_one_64(shader.get_version(), hash);
 	hash = hash_djb2_one_64(p_ibl.get_bake_input_hash(), hash);

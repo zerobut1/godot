@@ -161,8 +161,9 @@ bool prepare_opaque_framebuffers(YutrelPipelineTargets &r_targets) {
 			"Yutrel requires at least 6 framebuffer color attachments.");
 	auto *framebuffers = FramebufferCacheRD::get_singleton();
 	r_targets.base_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.gbuffer_a, r_targets.gbuffer_b, r_targets.gbuffer_c, r_targets.gbuffer_d, r_targets.velocity, r_targets.scene_depth);
+	r_targets.forward_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.scene_depth);
 	r_targets.lighting_framebuffer = framebuffers->get_cache(r_targets.scene_color);
-	return r_targets.base_framebuffer.is_valid() && r_targets.lighting_framebuffer.is_valid();
+	return r_targets.base_framebuffer.is_valid() && r_targets.forward_framebuffer.is_valid() && r_targets.lighting_framebuffer.is_valid();
 }
 
 } // namespace
@@ -171,7 +172,7 @@ void RenderYutrel::setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_b
 	p_render_buffers->set_custom_data(SNAME("Yutrel"), Ref<YutrelRenderBufferData>(memnew(YutrelRenderBufferData)));
 }
 
-static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Rect2i &p_region, const Projection &vp, const Projection &inv_vp,
+static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Rect2i &p_region, const Projection &p_projection, const Projection &vp, const Projection &inv_vp,
 		const Projection &unjittered, Vector2 jitter_uv, float p_exposure, const YutrelRenderBufferData &p_previous, bool p_reset, bool p_history_valid, bool p_has_temporal_aa) {
 	YutrelFrameData frame;
 	const Projection &prev_unjittered = p_reset ? unjittered : p_previous.prev_unjittered_vp;
@@ -185,6 +186,7 @@ static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Re
 			frame.view_projection[row][column] = vp.columns[column][row];
 			frame.inv_view_projection[row][column] = inv_vp.columns[column][row];
 			frame.prev_inv_view_projection[row][column] = prev_inv_vp.columns[column][row];
+			frame.projection[row][column] = p_projection.columns[column][row];
 		}
 	}
 	const Vector3 to_camera = scene.cam_transform.basis.get_column(2).normalized();
@@ -210,6 +212,8 @@ static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Re
 	// Scene color is physical linear HDR, so both pre-exposures retain their 1.0 defaults.
 	frame.exposure = MAX(p_exposure, 1e-4f);
 	frame.prev_exposure = p_history_valid ? p_previous.prev_exposure : frame.exposure;
+	frame.time = scene.time;
+	frame.delta_time = scene.time_step;
 
 	return frame;
 }
@@ -240,6 +244,7 @@ void RenderYutrel::GeometryInstanceYutrel::reset_motion_vectors() {
 
 void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	base_pass.clear();
+	forward_pass.clear();
 	transparent_pass.clear();
 #ifdef TOOLS_ENABLED
 	editor_gizmos.clear();
@@ -268,8 +273,10 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 			}
 			const real_t det = instance.get_cached_determinant();
 			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, instance.get_prev_transform(frame), &instance.get_cached_normal_basis(), &det);
+			forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, instance.get_prev_transform(frame), &instance.get_cached_normal_basis(), &det);
 		} else {
 			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, instance.get_prev_transform(frame));
+			forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, instance.get_prev_transform(frame));
 		}
 	}
 }
@@ -325,13 +332,23 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 	r_targets.gbuffer_d = texture(SNAME("GBuffer_D"), RD::DATA_FORMAT_R8G8B8A8_UNORM, usage);
 	r_targets.velocity = texture(SNAME("Velocity"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
 	r_targets.reactive_mask = texture(SNAME("ReactiveMask"), RD::DATA_FORMAT_R8_UNORM, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
-	r_targets.shadow_mask = texture(SNAME("ShadowMask"), RD::DATA_FORMAT_R16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT);
+	r_targets.shadow_mask = texture(SNAME("ShadowMask"), RD::DATA_FORMAT_R16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT);
 	r_targets.output_depth = buffers->get_depth_texture();
 	r_targets.scene_depth = r_targets.output_depth;
 	r_targets.scene_color = buffers->get_internal_texture();
+	const auto has_stencil = [](RD::DataFormat p_fmt) {
+		return p_fmt == RD::DATA_FORMAT_D32_SFLOAT_S8_UINT || p_fmt == RD::DATA_FORMAT_D24_UNORM_S8_UINT || p_fmt == RD::DATA_FORMAT_D16_UNORM_S8_UINT;
+	};
+	const bool depth_missing_stencil = r_targets.scene_depth.is_valid() && !has_stencil(RD::get_singleton()->texture_get_format(r_targets.scene_depth).format);
 	if (size != render_size) {
 		r_targets.scene_color = texture(SNAME("SceneColor"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT);
-		r_targets.scene_depth = texture(SNAME("SceneDepth"), RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT);
+	}
+	if (size != render_size || depth_missing_stencil) {
+		constexpr uint32_t depth_usage = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		const RD::DataFormat depth_format = RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D32_SFLOAT_S8_UINT, depth_usage)
+				? RD::DATA_FORMAT_D32_SFLOAT_S8_UINT
+				: RD::DATA_FORMAT_D24_UNORM_S8_UINT;
+		r_targets.scene_depth = texture(SNAME("SceneDepth"), depth_format, depth_usage);
 	}
 	if (active) {
 		r_targets.upscaled_color = buffers->create_texture(SNAME("YutrelDisplay"), SNAME("UpscaledColor"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT);
@@ -371,6 +388,35 @@ void RenderYutrel::_copy_output_depth(const YutrelPipelineTargets &p_targets, Ve
 	const Vector2 scale = Vector2(p_targets.region.size) / Vector2(p_targets.output_region.size);
 	const float params[] = { float(scale.x), float(scale.y), float(p_jitter_px.x), float(p_jitter_px.y) };
 	draw_fullscreen("Yutrel Display Depth Copy", Color(0.3, 0.4, 0.7), p_targets.output_region, fb, depth_copy_pipeline, set, params, sizeof(params));
+}
+
+bool RenderYutrel::_copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, YutrelPipelineTargets &r_targets) {
+	ERR_FAIL_COND_V(!scene_depth_copy_shader.prepare("scene_depth_copy.slang"), false);
+	const Size2i render_size = RD::get_singleton()->texture_get_format(r_targets.scene_depth).width > 0
+			? Size2i(RD::get_singleton()->texture_get_format(r_targets.scene_depth).width, RD::get_singleton()->texture_get_format(r_targets.scene_depth).height)
+			: r_targets.region.size;
+	r_targets.scene_depth_copy = p_buffers->create_texture(SNAME("Yutrel"), SNAME("SceneDepthCopy"), RD::DATA_FORMAT_R32_SFLOAT,
+			RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT, RD::TEXTURE_SAMPLES_1, render_size);
+	ERR_FAIL_COND_V(r_targets.scene_depth_copy.is_null(), false);
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(scene_depth_copy_shader.shader.get_shader(), 0,
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, r_targets.scene_depth),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, r_targets.scene_depth_copy));
+	ERR_FAIL_COND_V(set.is_null(), false);
+	const uint32_t params[4] = {
+		uint32_t(r_targets.region.position.x),
+		uint32_t(r_targets.region.position.y),
+		uint32_t(r_targets.region.size.x),
+		uint32_t(r_targets.region.size.y),
+	};
+	RD *rd = RD::get_singleton();
+	const YutrelScopedLabel label("Yutrel Scene Depth Copy", Color(0.3, 0.45, 0.7));
+	const RD::ComputeListID list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, scene_depth_copy_shader.pipeline);
+	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_set_push_constant(list, params, sizeof(params));
+	rd->compute_list_dispatch(list, (r_targets.region.size.x + 7) / 8, (r_targets.region.size.y + 7) / 8, 1);
+	rd->compute_list_end();
+	return true;
 }
 
 bool RenderYutrel::_prepare_passes() {
@@ -479,7 +525,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const Projection projection = correction * scene.cam_projection;
 	const Projection vp = projection * view;
 	const Projection inv_vp = vp.inverse();
-	const YutrelFrameData frame = build_frame_data(scene, targets.region, vp, inv_vp, unjittered, jitter_uv, environment.exposure, *custom.ptr(), reset, history_valid, active);
+	const YutrelFrameData frame = build_frame_data(scene, targets.region, projection, vp, inv_vp, unjittered, jitter_uv, environment.exposure, *custom.ptr(), reset, history_valid, active);
 	const UpscalerPass::Camera camera = { scene.cam_projection, reset ? scene.cam_projection : custom->prev_cam_projection,
 		scene.cam_transform, reset ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, reset };
 #ifdef TOOLS_ENABLED
@@ -568,6 +614,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!base_pass.prepare() || !transparent_pass.prepare());
 			_collect_geometry(*p_render_data);
 			ERR_FAIL_COND(!base_pass.render(targets, frame_buffer, material_bridge.get_material_sampler(), p_default_color.srgb_to_linear(), p_render_data->render_info));
+			if (forward_pass.has_prepass_draws()) {
+				ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, material_bridge, p_render_data->render_info));
+			}
 		}
 #endif
 		if (custom->path_tracer_accum.is_null()) {
@@ -601,7 +650,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool indirect_only = settings.debug_view == DebugViewMode::DDGI_INDIRECT;
 	const bool final = settings.debug_view == DebugViewMode::FINAL || probes;
 	const bool lighting_only = settings.debug_view == DebugViewMode::LIGHTING;
-	indirect_inputs.has_opaque_draws = base_pass.has_draws();
+	const bool draw_forward_opaque = indirect_inputs.is_lighting_view() && forward_pass.has_opaque_draws() &&
+			settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
+	const bool draw_forward_transparent = indirect_inputs.is_lighting_view() && forward_pass.has_transparent_draws() &&
+			settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
+	indirect_inputs.has_opaque_draws = base_pass.has_draws() || forward_pass.has_prepass_draws() || forward_pass.has_opaque_draws();
 	indirect_inputs.has_transparent_draws = transparent_pass.has_draws() && settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
 	indirect_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
 	const bool provider_debug = active_provider->handles_debug_view(settings.debug_view);
@@ -648,11 +701,15 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 	if (!want_rt_shadow && !rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel CSM Shadows");
-		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, frame.frame_index, material_bridge));
+		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, frame.frame_index, material_bridge, frame_buffer));
 	}
 	ERR_FAIL_COND(!upload_directional_lights());
 	if (!base_pass.render(targets, frame_buffer, material_bridge.get_material_sampler(), p_default_color.srgb_to_linear(), p_render_data->render_info)) {
 		return;
+	}
+	if (forward_pass.has_prepass_draws()) {
+		RENDER_TIMESTAMP("Yutrel Forward Prepass");
+		ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, material_bridge, p_render_data->render_info));
 	}
 
 	const bool draw_sky = (final || provider_debug) && !p_render_data->transparent_bg;
@@ -677,7 +734,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	} else {
 		custom->hzb_history.clear();
 	}
-	const bool ibl_ready = (indirect_requirements.needs_sky() || draw_lighting || draw_sky || draw_transparent) && ibl_pass.prepare_environment(environment);
+	const bool ibl_ready = (indirect_requirements.needs_sky() || draw_lighting || draw_sky || draw_transparent || draw_forward_opaque || draw_forward_transparent) && ibl_pass.prepare_environment(environment);
 	indirect_inputs.ibl_ready = ibl_ready;
 	bool rt_ready = false;
 	const bool needs_rt_shadow = want_rt_shadow && has_shadow_light && (draw_lighting || draw_transparent || debug_mask);
@@ -734,6 +791,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		rd->draw_list_begin(targets.lighting_framebuffer, RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, indirect_only ? 1 : 0) }, 0.0f, 0, targets.region);
 		rd->draw_list_end();
 	}
+	targets.primary_shadow_mask = material_bridge.get_white_texture();
 	if (draw_lighting || debug_mask || debug_cascades) {
 		for (uint32_t i = 0; i < lights.size(); i++) {
 			DirectionalLightItem &light = lights[i];
@@ -753,6 +811,29 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 				primary_shadow = true;
 				if (debug_mask || debug_cascades) {
 					break;
+				}
+			}
+			if (i == 0) {
+				if (light.params.has_shadow) {
+					if (lights.size() > 1) {
+						const Size2i mask_size = RD::get_singleton()->texture_get_format(targets.shadow_mask).width > 0
+								? Size2i(RD::get_singleton()->texture_get_format(targets.shadow_mask).width, RD::get_singleton()->texture_get_format(targets.shadow_mask).height)
+								: targets.region.size;
+						const RID saved = p_render_data->render_buffers->create_texture(SNAME("Yutrel"), SNAME("PrimaryShadowMask"),
+								RD::DATA_FORMAT_R16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, mask_size);
+						if (saved.is_valid()) {
+							const Vector3i pos(targets.region.position.x, targets.region.position.y, 0);
+							const Vector3i sz(targets.region.size.x, targets.region.size.y, 1);
+							rd->texture_copy(targets.shadow_mask, saved, pos, pos, sz, 0, 0, 0, 0);
+							targets.primary_shadow_mask = saved;
+						} else {
+							targets.primary_shadow_mask = targets.shadow_mask;
+						}
+					} else {
+						targets.primary_shadow_mask = targets.shadow_mask;
+					}
+				} else {
+					targets.primary_shadow_mask = material_bridge.get_white_texture();
 				}
 			}
 			if (draw_lighting) {
@@ -779,6 +860,12 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		subsurface_pass.render(targets, frame_buffer, active, light_snapshot.directional_buffer, light_snapshot.get_directional_count(),
 				&local_light_pass, sss_transmission_rt && rt_ready ? &rt_scene : nullptr);
 	}
+	if (draw_forward_opaque) {
+		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
+		ERR_FAIL_COND(!_copy_scene_depth(p_render_data->render_buffers, targets));
+		RENDER_TIMESTAMP("Yutrel Forward Opaque");
+		ERR_FAIL_COND(!forward_pass.render_opaque(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, p_render_data->render_info));
+	}
 	if (!rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel Skybox");
 		skybox_pass.render(targets, frame_buffer, draw_sky && ibl_ready ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), sky_params);
@@ -797,10 +884,16 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		transparent_pass.render(targets, frame_buffer, lights, local_light_pass, (needs_rt_shadow || transparent_local_rt) && rt_ready ? &rt_scene : nullptr, csm_shadow_pass.get_depth_array(), shadow_mask_pass.get_comparison_sampler(),
 				directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, indirect_outputs.world_gi, indirect_outputs.transparent_indirect, p_render_data->render_info);
 	}
+	if (draw_forward_transparent) {
+		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
+		ERR_FAIL_COND(!_copy_scene_depth(p_render_data->render_buffers, targets));
+		RENDER_TIMESTAMP("Yutrel Forward Transparent");
+		ERR_FAIL_COND(!forward_pass.render_transparent(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, !draw_transparent, p_render_data->render_info));
+	}
 
 	if (active) {
 		RENDER_TIMESTAMP("Yutrel Temporal Upscale");
-		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, camera, environment, draw_transparent, custom->auto_exposure_history.get_exposure_texture()));
+		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, camera, environment, draw_transparent || draw_forward_transparent, custom->auto_exposure_history.get_exposure_texture()));
 	}
 #ifdef TOOLS_ENABLED
 	if ((active || (final && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {
@@ -811,6 +904,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			hash = hash_djb2_one_64(rt_scene.get_scene_hash(), hash);
 		}
 		hash = base_pass.get_render_hash(hash);
+		hash = forward_pass.get_render_hash(hash);
 		if (sss_active) {
 			hash = hash_djb2_one_64(YutrelSubsurfaceProfileRegistry::get_revision(), hash);
 		}

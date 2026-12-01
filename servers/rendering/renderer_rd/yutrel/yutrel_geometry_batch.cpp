@@ -118,19 +118,35 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 	}
 	BatchMaterial entry;
 	YutrelMaterialBridge::Material material;
-	if (p_bridge.get_material(p_material, material) && (!material.transparent || p_transparent)) {
-		YutrelGeometryBatch &batch = material.transparent ? *p_transparent : *this;
+	if (p_bridge.get_material(p_material, material)) {
+		if (material.is_forward()) {
+			if (pass != SHADOW || !material.render_config.cast_shadow) {
+				material_indices.insert(p_material, entry);
+				return entry;
+			}
+		} else if (material.transparent && !p_transparent) {
+			if (pass == OFFSCREEN) {
+				// A later capture view may explicitly include this material.
+				return entry;
+			}
+			material_indices.insert(p_material, entry);
+			return entry;
+		}
+		const bool to_transparent = !material.is_forward() && material.transparent;
+		YutrelGeometryBatch &batch = to_transparent ? *p_transparent : *this;
 		batch.visible_shading_models |= material.possible_shading_models;
 		entry.rid = p_material;
-		entry.custom_shader = material.custom_shader_rid;
+		const bool use_forward_shadow = material.is_forward() && (material.render_config.has_custom_vertex || material.render_config.has_custom_prepass);
+		entry.forward_shadow = use_forward_shadow;
+		entry.custom_shader = material.is_forward() ? (use_forward_shadow ? material.custom_shader_rid : RID()) : material.custom_shader_rid;
 		entry.revision = material.revision;
 		if (entry.custom_shader.is_valid()) {
 			batch.custom_materials.insert(p_material, material);
 		}
 		batch.material_bridge = &p_bridge;
 		entry.id = batch.materials.size();
-		entry.transparent = material.transparent;
-		entry.alpha_scissor = (material.data.flags & YutrelMaterialData::ALPHA_SCISSOR) != 0;
+		entry.transparent = to_transparent;
+		entry.alpha_scissor = use_forward_shadow || (material.data.flags & YutrelMaterialData::ALPHA_SCISSOR) != 0;
 		entry.priority = material.render_priority;
 		entry.blend = material.blend_mode;
 		batch.materials.push_back(material.data);
@@ -153,9 +169,6 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 				batch.material_albedos.push_back(entry.alpha_scissor ? material.textures[YutrelMaterialBridge::ALBEDO] : p_bridge.get_white_texture());
 			}
 		}
-	} else if (pass == OFFSCREEN && material.transparent) {
-		// A later capture view may explicitly include this material.
-		return entry;
 	}
 	material_indices.insert(p_material, entry);
 	return entry;
@@ -331,7 +344,8 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 		item.sets = p_bindings.builtin;
 		const bool masked_only = p_pass == CustomPass::DEPTH || p_pass == CustomPass::SHADOW;
 		if (item.material.custom_shader.is_valid() && (!masked_only || item.material.alpha_scissor)) {
-			YutrelCustomProgram *program = get_program(item.material, p_pass, p_pipelines);
+			const CustomPass effective_pass = (p_pass == CustomPass::SHADOW && item.material.forward_shadow) ? CustomPass::FORWARD_SHADOW : p_pass;
+			YutrelCustomProgram *program = get_program(item.material, effective_pass, p_pipelines);
 			if (!program) {
 				item.pipeline = RID();
 				continue;
@@ -342,7 +356,13 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 				DrawSets custom;
 				custom.shader = program->shader;
 				LocalVector<RD::Uniform> frame(p_bindings.frame);
-				frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, pass == TRANSPARENT ? 31 : 3, material_bridge->get_material_sampler()));
+				if (effective_pass == CustomPass::FORWARD_SHADOW) {
+					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, material_bridge->get_linear_clamp_sampler()));
+					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, material_bridge->get_material_sampler()));
+					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, material_bridge->get_point_clamp_sampler()));
+				} else {
+					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, pass == TRANSPARENT ? 31 : 3, material_bridge->get_material_sampler()));
+				}
 				custom.frame = program->uniform_set(0, frame);
 				custom.shadows = program->uniform_set(3, p_bindings.shadows);
 				custom.clustered = program->uniform_set(4, p_bindings.clustered);

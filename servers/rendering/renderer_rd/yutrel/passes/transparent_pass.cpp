@@ -38,19 +38,11 @@
 namespace RendererSceneRenderImplementation {
 
 bool TransparentPass::_upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene) {
-	struct TransparentDirectionalLight {
-		float direction[3] = {};
-		float shadow_opacity = 0;
-		float radiance[3] = {};
-		uint32_t shadow_index = UINT32_MAX;
-	};
-	static_assert(sizeof(TransparentDirectionalLight) == 32);
-
-	LocalVector<TransparentDirectionalLight> lights;
+	LocalVector<YutrelForwardDirectionalLight> lights;
 	LocalVector<CSMShadowData> shadows;
 	const bool trace_shadows = p_rt_scene && p_rt_scene->has_tlas();
 	for (const DirectionalLightItem &item : p_lights) {
-		TransparentDirectionalLight light;
+		YutrelForwardDirectionalLight light;
 		memcpy(light.direction, item.params.direction, sizeof(light.direction));
 		memcpy(light.radiance, item.params.radiance, sizeof(light.radiance));
 		light.shadow_opacity = trace_shadows && item.shadow_enabled ? item.shadow_opacity : 0;

@@ -44,6 +44,14 @@ struct DirectionalLightParams {
 };
 static_assert(sizeof(DirectionalLightParams) == 32);
 
+struct YutrelForwardDirectionalLight {
+	float direction[3] = {};
+	float shadow_opacity = 0.0f;
+	float radiance[3] = {};
+	uint32_t shadow_index = UINT32_MAX;
+};
+static_assert(sizeof(YutrelForwardDirectionalLight) == 32);
+
 struct DirectionalLightItem {
 	RID instance;
 	DirectionalLightParams params;

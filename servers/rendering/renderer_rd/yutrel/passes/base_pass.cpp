@@ -87,7 +87,7 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 	draws.sort_custom<FrontToBack>();
 	const RD::FramebufferFormatID format = rd->framebuffer_get_format(p_targets.depth_framebuffer);
 	resolve_pass(format, CustomPass::DEPTH, depth_pipelines, geometry_bindings(depth_shader.get_shader(), depth_set, p_frame_buffer), depth_material_sets);
-	const RD::DrawListID list = rd->draw_list_begin(p_targets.depth_framebuffer, RD::DRAW_CLEAR_DEPTH, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
+	const RD::DrawListID list = rd->draw_list_begin(p_targets.depth_framebuffer, RD::DRAW_CLEAR_DEPTH | RD::DRAW_CLEAR_STENCIL, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
 	BasePassDraw draw;
 	draw_range(list, 0, draws.size(), draw);
 	rd->draw_list_end();
@@ -111,6 +111,7 @@ bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer
 		draws.sort_custom<ByPipelineAndMaterial>();
 	} else {
 		clear.set_flag(RD::DRAW_CLEAR_DEPTH);
+		clear.set_flag(RD::DRAW_CLEAR_STENCIL);
 	}
 	const Color zero(0, 0, 0, 0);
 	const RD::DrawListID list = rd->draw_list_begin(p_targets.base_framebuffer, clear, Vector<Color>{ p_clear_color, zero, zero, zero, zero, zero }, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);

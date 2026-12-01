@@ -51,6 +51,10 @@ void YutrelShaderMaterial::_bind_methods() {
 	BIND_ENUM_CONSTANT(CULL_MODE_BACK);
 	BIND_ENUM_CONSTANT(CULL_MODE_FRONT);
 	BIND_ENUM_CONSTANT(CULL_MODE_DISABLED);
+	BIND_ENUM_CONSTANT(CULL_OVERRIDE_INHERIT);
+	BIND_ENUM_CONSTANT(CULL_OVERRIDE_BACK);
+	BIND_ENUM_CONSTANT(CULL_OVERRIDE_FRONT);
+	BIND_ENUM_CONSTANT(CULL_OVERRIDE_DISABLED);
 
 	ClassDB::bind_method(D_METHOD("set_alpha_mode", "value"), &YutrelShaderMaterial::set_alpha_mode);
 	ClassDB::bind_method(D_METHOD("get_alpha_mode"), &YutrelShaderMaterial::get_alpha_mode);
@@ -60,6 +64,10 @@ void YutrelShaderMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_blend_mode"), &YutrelShaderMaterial::get_blend_mode);
 	ClassDB::bind_method(D_METHOD("set_cull_mode", "value"), &YutrelShaderMaterial::set_cull_mode);
 	ClassDB::bind_method(D_METHOD("get_cull_mode"), &YutrelShaderMaterial::get_cull_mode);
+	ClassDB::bind_method(D_METHOD("set_cull_mode_override", "value"), &YutrelShaderMaterial::set_cull_mode_override);
+	ClassDB::bind_method(D_METHOD("get_cull_mode_override"), &YutrelShaderMaterial::get_cull_mode_override);
+	ClassDB::bind_method(D_METHOD("set_stencil_ref_override", "value"), &YutrelShaderMaterial::set_stencil_ref_override);
+	ClassDB::bind_method(D_METHOD("get_stencil_ref_override"), &YutrelShaderMaterial::get_stencil_ref_override);
 	ClassDB::bind_method(D_METHOD("set_shader", "shader"), &YutrelShaderMaterial::set_shader);
 	ClassDB::bind_method(D_METHOD("get_shader"), &YutrelShaderMaterial::get_shader);
 	ClassDB::bind_method(D_METHOD("set_subsurface_profile", "profile"), &YutrelShaderMaterial::set_subsurface_profile);
@@ -73,6 +81,9 @@ void YutrelShaderMaterial::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "alpha_cutoff", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_alpha_cutoff", "get_alpha_cutoff");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "blend_mode", PROPERTY_HINT_ENUM, "Mix,Add,Subtract,Multiply"), "set_blend_mode", "get_blend_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "cull_mode", PROPERTY_HINT_ENUM, "Back,Front,Disabled"), "set_cull_mode", "get_cull_mode");
+	ADD_GROUP("Forward Overrides", "");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "cull_mode_override", PROPERTY_HINT_ENUM, "Inherit,Back,Front,Disabled"), "set_cull_mode_override", "get_cull_mode_override");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "stencil_ref_override", PROPERTY_HINT_RANGE, "-1,255,1"), "set_stencil_ref_override", "get_stencil_ref_override");
 
 	ADD_GROUP("RT Fallback", "rt_");
 	ClassDB::bind_method(D_METHOD("set_rt_base_color", "value"), &YutrelShaderMaterial::set_rt_base_color);
@@ -112,6 +123,17 @@ void YutrelShaderMaterial::set_blend_mode(BlendMode p_value) {
 void YutrelShaderMaterial::set_cull_mode(CullMode p_value) {
 	ERR_FAIL_COND(p_value < CULL_MODE_BACK || p_value > CULL_MODE_DISABLED);
 	cull_mode = p_value;
+	_publish();
+}
+
+void YutrelShaderMaterial::set_cull_mode_override(CullOverride p_value) {
+	ERR_FAIL_COND(p_value < CULL_OVERRIDE_INHERIT || p_value > CULL_OVERRIDE_DISABLED);
+	cull_mode_override = p_value;
+	_publish();
+}
+
+void YutrelShaderMaterial::set_stencil_ref_override(int p_value) {
+	stencil_ref_override = p_value < 0 ? -1 : CLAMP(p_value, 0, 255);
 	_publish();
 }
 
@@ -349,6 +371,22 @@ void YutrelShaderMaterial::_publish() {
 		settings.custom_shader_version = shader->get_version();
 		settings.revision = ++revision;
 		settings.possible_shading_models = shader->get_shading_model_mask();
+		settings.render_config = shader->get_render_config();
+		if (cull_mode_override != CULL_OVERRIDE_INHERIT) {
+			using Cull = RendererSceneRenderImplementation::YutrelCullMode;
+			const Cull cull = cull_mode_override == CULL_OVERRIDE_FRONT ? Cull::FRONT : (cull_mode_override == CULL_OVERRIDE_DISABLED ? Cull::DISABLED : Cull::BACK);
+			settings.render_config.prepass.cull = cull;
+			settings.render_config.forward.cull = cull;
+		}
+		if (stencil_ref_override >= 0) {
+			const uint8_t ref = uint8_t(CLAMP(stencil_ref_override, 0, 255));
+			if (settings.render_config.prepass.stencil.enabled) {
+				settings.render_config.prepass.stencil.reference = ref;
+			}
+			if (settings.render_config.forward.stencil.enabled) {
+				settings.render_config.forward.stencil.reference = ref;
+			}
+		}
 		settings.custom_ubo_bytes.resize_initialized(shader->get_ubo_size());
 		bool srgb_albedo = false;
 		for (const auto &field : shader->get_parameters()) {

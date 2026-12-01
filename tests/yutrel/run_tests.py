@@ -1,8 +1,8 @@
-"""Consolidated single-process test runner for all 16 Yutrel Vulkan rendering suites.
+"""Consolidated single-process test runner for all 17 Yutrel Vulkan rendering suites.
 
 Default mode (daily development unit tests):
   python tests/yutrel/run_tests.py
-  Runs ALL 16 rendering suites sequentially inside ONE single Godot runtime process
+  Runs ALL 17 rendering suites sequentially inside ONE single Godot runtime process
   with full Vulkan Validation Layer (VK_LAYER_KHRONOS_validation), sharing a single
   Vulkan device, validation setup, and in-process SPIR-V cache. Target: < 60s.
 
@@ -182,6 +182,10 @@ SUITES = {
         "reload_deps": {},
     },
     "cloth": {
+        "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
+        "reload_deps": {},
+    },
+    "custom_forward": {
         "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {},
     },
@@ -806,7 +810,7 @@ def main() -> None:
     parser.add_argument("--full", action="store_true",
                         help="Run full regression (runtime disk+hotreload, runtime embedded, editor disk, editor embedded, spirv-val)")
     parser.add_argument("--suites", type=str, default="",
-                        help="Comma-separated subset of suites (default: all 16)")
+                        help="Comma-separated subset of suites (default: all 17)")
     parser.add_argument("--no-validation", action="store_true",
                         help="Skip --gpu-validation for ultra-fast local smoke runs")
     args = parser.parse_args()

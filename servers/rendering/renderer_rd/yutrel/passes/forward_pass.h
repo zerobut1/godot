@@ -1,0 +1,150 @@
+/**************************************************************************/
+/*  forward_pass.h                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "directional_light_pass.h"
+#include "ibl_pass.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+
+namespace RendererSceneRenderImplementation {
+
+class ForwardPass {
+	struct DrawItem {
+		RID material_rid;
+		RID custom_shader;
+		uint64_t revision = 0;
+		int32_t priority = 0;
+		uint32_t instance_id = 0;
+		uint32_t primitive_count = 0;
+		float distance = 0.0f;
+		bool mirrored = false;
+		void *surface = nullptr;
+		RID vertex_array;
+		RID index_array;
+		RID shader;
+		RID pipeline;
+		RID frame_set;
+		RID material_set;
+	};
+
+	struct PrepassOrder {
+		bool operator()(const DrawItem &a, const DrawItem &b) const {
+			if (a.priority != b.priority) {
+				return a.priority < b.priority;
+			}
+			if (a.distance != b.distance) {
+				return a.distance < b.distance;
+			}
+			return a.instance_id < b.instance_id;
+		}
+	};
+
+	struct OpaqueOrder {
+		bool operator()(const DrawItem &a, const DrawItem &b) const {
+			if (a.priority != b.priority) {
+				return a.priority < b.priority;
+			}
+			if (a.shader != b.shader) {
+				return a.shader < b.shader;
+			}
+			if (a.pipeline != b.pipeline) {
+				return a.pipeline.get_id() < b.pipeline.get_id();
+			}
+			if (a.material_set != b.material_set) {
+				return a.material_set < b.material_set;
+			}
+			return a.instance_id < b.instance_id;
+		}
+	};
+
+	struct TransparentOrder {
+		bool operator()(const DrawItem &a, const DrawItem &b) const {
+			if (a.priority != b.priority) {
+				return a.priority < b.priority;
+			}
+			if (a.distance != b.distance) {
+				return a.distance > b.distance;
+			}
+			return a.instance_id < b.instance_id;
+		}
+	};
+
+	LocalVector<DrawItem> prepass_draws;
+	LocalVector<DrawItem> opaque_draws;
+	LocalVector<DrawItem> transparent_draws;
+	LocalVector<YutrelInstanceData> instances;
+	LocalVector<YutrelMaterialData> materials;
+	HashMap<RID, int> material_ids;
+	HashMap<RID, YutrelCustomMaterialData> custom_materials;
+	HashMap<Pair<RID, int>, YutrelCustomProgram *> custom_programs;
+	YutrelStorageBuffer instance_buffer;
+	YutrelStorageBuffer material_buffer;
+	YutrelStorageBuffer light_buffer;
+	RID fallback_sh;
+	bool geometry_uploaded = false;
+	bool lights_uploaded = false;
+
+	YutrelCustomProgram *_get_program(RID p_shader_rid, RID p_material_rid, CustomPass p_pass);
+	bool _ensure_geometry_uploaded();
+	bool _ensure_lights_uploaded(const LocalVector<DirectionalLightItem> &p_lights);
+	void _resolve_draws(LocalVector<DrawItem> &r_draws, RD::FramebufferFormatID p_fb_format, CustomPass p_pass,
+			const LocalVector<RD::Uniform> &p_frame_uniforms, YutrelMaterialBridge &p_bridge,
+			bool p_is_prepass, uint32_t p_color_attachments, bool p_transparent_reactive);
+
+public:
+	~ForwardPass();
+
+	void clear();
+	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
+			const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform,
+			const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr);
+
+	bool has_prepass_draws() const { return !prepass_draws.is_empty(); }
+	bool has_opaque_draws() const { return !opaque_draws.is_empty(); }
+	bool has_transparent_draws() const { return !transparent_draws.is_empty(); }
+	bool has_any_draws() const { return has_prepass_draws() || has_opaque_draws() || has_transparent_draws(); }
+
+	bool render_prepass(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelMaterialBridge &p_bridge,
+			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+	bool render_opaque(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
+			RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
+			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+	bool render_transparent(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
+			RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
+			bool p_clear_reactive, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+
+#ifdef TOOLS_ENABLED
+	uint64_t get_render_hash(uint64_t p_hash) const;
+#endif
+};
+
+} // namespace RendererSceneRenderImplementation

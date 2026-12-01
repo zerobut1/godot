@@ -126,7 +126,7 @@ struct RTMaterials {
 		}
 		YutrelMaterialBridge::Material mat;
 		int id = -1;
-		if (p_bridge.get_material(p_material, mat)) {
+		if (p_bridge.get_material(p_material, mat) && (!mat.is_forward() || mat.render_config.cast_shadow)) {
 			id = material_records.size();
 			material_records.push_back(mat.data);
 			uint64_t hash = rt_hash_bytes(5381, &mat.data, sizeof(mat.data));
@@ -710,7 +710,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 			bool has_material = false;
 			YutrelMaterialBridge::Material material;
 			for (int j = 0; j < storage->mesh_get_surface_count(rid); j++) {
-				if (p_bridge.get_material(YutrelMaterialBridge::get_surface_material(instance, rid, j), material)) {
+				if (p_bridge.get_material(YutrelMaterialBridge::get_surface_material(instance, rid, j), material) && (!material.is_forward() || material.render_config.cast_shadow)) {
 					has_material = true;
 					break;
 				}
