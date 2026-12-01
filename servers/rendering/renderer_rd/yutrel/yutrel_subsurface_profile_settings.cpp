@@ -30,6 +30,10 @@
 
 #include "yutrel_subsurface_profile_settings.h"
 
+#include "core/error/error_macros.h"
+
+#include <cstring>
+
 namespace RendererSceneRenderImplementation {
 
 uint8_t YutrelSubsurfaceProfileRegistry::allocate() {

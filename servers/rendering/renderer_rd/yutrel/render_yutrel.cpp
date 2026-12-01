@@ -31,6 +31,7 @@
 #include "render_yutrel.h"
 
 #include "yutrel_render_data.h"
+#include "yutrel_subsurface_profile_settings.h"
 #include "yutrel_viewport_settings.h"
 
 #include "core/config/engine.h"
@@ -40,8 +41,6 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #ifdef TOOLS_ENABLED
-#include "yutrel_subsurface_profile_settings.h"
-
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_server_default.h"
 #endif
