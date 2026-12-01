@@ -134,6 +134,7 @@ constexpr float SPG_TEMPORAL_MAX_FAST_UPDATE = 0.9f;
 constexpr float SPG_ROUGH_SPECULAR_MIN_ROUGHNESS = 0.2f;
 
 // Short-range ambient occlusion
+constexpr uint32_t SRAO_DOWNSAMPLE_FACTOR = 2;
 constexpr uint32_t SRAO_NUM_SLICES = 2;
 constexpr uint32_t SRAO_STEPS_PER_SLICE = 3;
 constexpr float SRAO_NEIGHBORHOOD_CLAMP_SCALE = 1.0f;

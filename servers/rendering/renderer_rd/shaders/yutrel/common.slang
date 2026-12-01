@@ -70,6 +70,12 @@ public static const uint UNLIT = 128;
 
 public static const uint CULL_FRONT = 256;
 public static const uint TRANSPARENT = 512;
+public static const uint HAS_ALBEDO_TEXTURE = 1024;
+public static const uint HAS_ROUGHNESS_TEXTURE = 2048;
+public static const uint HAS_METALLIC_TEXTURE = 4096;
+public static const uint HAS_OCCLUSION_TEXTURE = 8192;
+public static const uint METALLIC_SHARES_ROUGHNESS = 16384;
+public static const uint OCCLUSION_SHARES_ROUGHNESS = 32768;
 public static const uint SUBSURFACE_PROFILE_SHIFT = 16;
 public static const uint SUBSURFACE_PROFILE_MASK = 0xFFu << SUBSURFACE_PROFILE_SHIFT;
 

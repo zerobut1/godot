@@ -32,28 +32,36 @@ public struct ClusterParams
 	public float2 viewport_origin, inv_viewport_size;
 };
 
-public float evaluate_local_light_attenuation(LocalLightData light, float3 world, out float3 L, out float dist)
+public float evaluate_local_light_attenuation_from_delta(LocalLightData light, float3 to_light, float dist_sq, out float3 L, out float dist)
 {
-	float3 to_light = light.position - world;
-	dist = length(to_light);
-	L = 0;
-	if (dist >= light.range || dist <= 1e-5)
-		return 0;
-	L = to_light / dist;
-	float nd = dist * light.inv_range;
-	nd *= nd;
-	nd *= nd;
-	nd = max(1.0 - nd, 0.0);
-	float atten = nd * nd * pow(max(dist, 0.0001), -light.attenuation);
+	float inv_dist = rsqrt(dist_sq);
+	dist = dist_sq * inv_dist;
+	L = to_light * inv_dist;
+	float spot_factor = 1.0;
 	if ((light.flags & IS_SPOT) != 0)
 	{
 		float scos = dot(-L, light.direction);
 		if (scos <= light.spot_cos_outer)
 			return 0;
 		float rim = max(1e-4, (1.0 - scos) / max(1.0 - light.spot_cos_outer, 1e-4));
-		atten *= saturate(1.0 - pow(rim, light.spot_attenuation));
+		spot_factor = saturate(1.0 - pow(rim, light.spot_attenuation));
+		if (spot_factor <= 0.0)
+			return 0;
 	}
-	return atten;
+	float nd2 = dist_sq * (light.inv_range * light.inv_range);
+	float nd = max(1.0 - nd2 * nd2, 0.0);
+	return nd * nd * pow(max(dist, 0.0001), -light.attenuation) * spot_factor;
+}
+
+public float evaluate_local_light_attenuation(LocalLightData light, float3 world, out float3 L, out float dist)
+{
+	float3 to_light = light.position - world;
+	float dist_sq = dot(to_light, to_light);
+	L = 0;
+	dist = 0;
+	if (dist_sq >= light.range * light.range || dist_sq <= 1e-10)
+		return 0;
+	return evaluate_local_light_attenuation_from_delta(light, to_light, dist_sq, L, dist);
 }
 
 public uint cluster_id(uint3 cell, uint3 size)
@@ -106,11 +114,27 @@ public struct LocalLightShadowRay<T : IShadowRayTracer> : ILocalLightShadows
 	// Radiance times cosine at a secondary hit, independent of the camera grid.
 	public float3 incident_light(LocalLightData light, float3 world, float3 N, out float3 L, out float NoL)
 	{
-		float dist;
-		float atten = evaluate_local_light_attenuation(light, world, L, dist);
-		NoL = saturate(dot(N, L));
-		if (atten <= 0 || NoL <= 0)
+		L = 0;
+		NoL = 0;
+		float3 to_light = light.position - world;
+		float dist_sq = dot(to_light, to_light);
+		if (dist_sq >= light.range * light.range || dist_sq <= 1e-10)
 			return 0;
+		if (dot(N, to_light) <= 0.0)
+			return 0;
+		float dist;
+		float atten = evaluate_local_light_attenuation_from_delta(light, to_light, dist_sq, L, dist);
+		if (atten <= 0)
+			return 0;
+		NoL = saturate(dot(N, L));
+		if (NoL <= 0)
+			return 0;
+		if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
+		{
+			float max_rad = max(abs(light.radiance.x), max(abs(light.radiance.y), abs(light.radiance.z)));
+			if (max_rad * atten * NoL < 1e-3)
+				return 0;
+		}
 		return light.radiance * (NoL * atten * local_visibility(light, L, dist));
 	}
 };
@@ -140,38 +164,50 @@ public struct ClusteredLocalLights
 	{
 		LightingContribution sum = {};
 		uint count = cluster_light_count(list);
+		bool two_sided_model = p.shading_model_id == SHADING_HAIR || p.shading_model_id == SHADING_EYE;
 		for (uint i = 0; i < count; ++i)
 		{
 			LocalLightData light = lights[indices[list.x + i]];
+			float3 to_light = light.position - world;
+			float dist_sq = dot(to_light, to_light);
+			if (dist_sq >= light.range * light.range || dist_sq <= 1e-10)
+				continue;
+			if (!two_sided_model && dot(p.N, to_light) <= 0.0)
+				continue;
 			float3 L;
 			float dist;
-			float atten = evaluate_local_light_attenuation(light, world, L, dist);
+			float atten = evaluate_local_light_attenuation_from_delta(light, to_light, dist_sq, L, dist);
+			if (atten <= 0)
+				continue;
 			float NoL = saturate(dot(p.N, L));
-			if (atten > 0)
+			if (p.shading_model_id == SHADING_EYE)
 			{
-				if (p.shading_model_id == SHADING_EYE)
+				if (NoL > 0 || (p.iris_mask > 0 && dot(p.iris_normal, L) > 0))
 				{
-					if (NoL > 0 || (p.iris_mask > 0 && dot(p.iris_normal, L) > 0))
-					{
-						float vis = atten * shadows.local_visibility(light, L, dist);
-						LightingContribution value = evaluate_eye_direct(p, L, light.radiance, vis, split_diffuse);
-						sum.scene_color += value.scene_color;
-						sum.sss_diffuse += value.sss_diffuse;
-					}
-				}
-				else if (p.shading_model_id == SHADING_HAIR)
-				{
-					float shadow_vis = shadows.local_visibility_two_sided(light, L, dist, world);
-					LightingContribution value = evaluate_hair_direct(p, L, light.radiance * atten, shadow_vis);
-					sum.scene_color += value.scene_color;
-				}
-				else if (NoL > 0)
-				{
-					float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
-					LightingContribution value = direct_light_contribution(p, L, NoL, light.radiance, attenuation, split_diffuse);
+					float vis = atten * shadows.local_visibility(light, L, dist);
+					LightingContribution value = evaluate_eye_direct(p, L, light.radiance, vis, split_diffuse);
 					sum.scene_color += value.scene_color;
 					sum.sss_diffuse += value.sss_diffuse;
 				}
+			}
+			else if (p.shading_model_id == SHADING_HAIR)
+			{
+				float shadow_vis = shadows.local_visibility_two_sided(light, L, dist, world);
+				LightingContribution value = evaluate_hair_direct(p, L, light.radiance * atten, shadow_vis);
+				sum.scene_color += value.scene_color;
+			}
+			else if (NoL > 0)
+			{
+				if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
+				{
+					float max_rad = max(abs(light.radiance.x), max(abs(light.radiance.y), abs(light.radiance.z)));
+					if (max_rad * atten * NoL < 5e-4)
+						continue;
+				}
+				float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
+				LightingContribution value = direct_light_contribution(p, L, NoL, light.radiance, attenuation, split_diffuse);
+				sum.scene_color += value.scene_color;
+				sum.sss_diffuse += value.sss_diffuse;
 			}
 		}
 		return sum;

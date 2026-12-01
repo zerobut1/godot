@@ -146,8 +146,12 @@ public struct RTScene
 			return false;
 		if ((mat.flags & ALPHA_SCISSOR) == 0)
 			return true;
-		uint albedo = material_textures[s.material_id].slots[uint(SurfaceTexture::Albedo)];
-		float alpha = mat.albedo.a * textures[NonUniformResourceIndex(albedo)].SampleLevel(sampler, tri.uv(mat), 0.0).a;
+		float alpha = mat.albedo.a;
+		if ((mat.flags & HAS_ALBEDO_TEXTURE) != 0)
+		{
+			uint albedo = material_textures[s.material_id].slots[uint(SurfaceTexture::Albedo)];
+			alpha *= textures[NonUniformResourceIndex(albedo)].SampleLevel(sampler, tri.uv(mat), 0.0).a;
+		}
 		if ((mat.flags & VERTEX_COLOR) != 0)
 			alpha *= dot(tri.weights, float3(tri.a.color.a, tri.b.color.a, tri.c.color.a));
 		return alpha >= mat.alpha_scissor_threshold;
@@ -216,7 +220,8 @@ public struct RTScene
 		float4 color = 1;
 		if ((mat.flags & VERTEX_COLOR) != 0)
 			color = linear_vertex_color(mat, a.color) * w.x + linear_vertex_color(mat, b.color) * w.y + linear_vertex_color(mat, c.color) * w.z;
-		float4 base = evaluate_base(mat, maps.sample_texture(SurfaceTexture::Albedo), color);
+		float4 albedo = (mat.flags & HAS_ALBEDO_TEXTURE) != 0 ? maps.sample_texture(SurfaceTexture::Albedo) : float4(1.0);
+		float4 base = evaluate_base(mat, albedo, color);
 		return evaluate_surface(mat, maps, base, n, t, binormal, front_face);
 	}
 

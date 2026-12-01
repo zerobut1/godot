@@ -223,6 +223,37 @@ void store_mask(float (&r_mask)[4], const Vector4 &p_mask) {
 	}
 }
 
+void finalize_texture_flags(YutrelMaterialBridge::Material &r_material, RID p_white_texture) {
+	constexpr uint32_t mask = YutrelMaterialData::HAS_ALBEDO_TEXTURE | YutrelMaterialData::HAS_ROUGHNESS_TEXTURE |
+			YutrelMaterialData::HAS_METALLIC_TEXTURE | YutrelMaterialData::HAS_OCCLUSION_TEXTURE |
+			YutrelMaterialData::METALLIC_SHARES_ROUGHNESS | YutrelMaterialData::OCCLUSION_SHARES_ROUGHNESS;
+	uint32_t &flags = r_material.data.flags;
+	flags &= ~mask;
+	const RID albedo = r_material.textures[YutrelMaterialBridge::ALBEDO];
+	const RID roughness = r_material.textures[YutrelMaterialBridge::ROUGHNESS];
+	const RID metallic = r_material.textures[YutrelMaterialBridge::METALLIC];
+	const RID ao = r_material.textures[YutrelMaterialBridge::AO];
+	if (albedo.is_valid() && albedo != p_white_texture) {
+		flags |= YutrelMaterialData::HAS_ALBEDO_TEXTURE;
+	}
+	const bool has_roughness = roughness.is_valid() && roughness != p_white_texture;
+	if (has_roughness) {
+		flags |= YutrelMaterialData::HAS_ROUGHNESS_TEXTURE;
+	}
+	if (metallic.is_valid() && metallic != p_white_texture) {
+		flags |= YutrelMaterialData::HAS_METALLIC_TEXTURE;
+		if (has_roughness && metallic == roughness) {
+			flags |= YutrelMaterialData::METALLIC_SHARES_ROUGHNESS;
+		}
+	}
+	if (ao.is_valid() && ao != p_white_texture) {
+		flags |= YutrelMaterialData::HAS_OCCLUSION_TEXTURE;
+		if (has_roughness && ao == roughness) {
+			flags |= YutrelMaterialData::OCCLUSION_SHARES_ROUGHNESS;
+		}
+	}
+}
+
 } // namespace
 
 YutrelMaterialBridge::YutrelMaterialBridge() {
@@ -340,6 +371,7 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 			textures->texture_trigger_detect_roughness(native.textures[ROUGHNESS], native.textures[NORMAL], channel);
 		}
 #endif
+		finalize_texture_flags(r_material, white_texture);
 		return true;
 	}
 	const BridgeMaterialData *source = get_bridge_data(p_material);
@@ -473,6 +505,7 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 	if (shader.emission_enabled && has_rd[EMISSION]) {
 		data.flags |= YutrelMaterialData::HAS_EMISSION_TEXTURE;
 	}
+	finalize_texture_flags(r_material, white_texture);
 	return true;
 }
 

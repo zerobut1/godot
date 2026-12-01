@@ -18,25 +18,82 @@ import lumen_screen_probe_common;
 [[vk::binding(28)]] SamplerState point_clamp;
 [[vk::binding(29)]] SamplerState linear_clamp;
 
-// One-texel border around the 8x8 workgroup for the 3x3 variance clamp.
-groupshared float4 shared_srao[10][10];
+// Half-res SRAO (4x4 tile + 1-texel border = 6x6 = 36 texels) for bilateral upsample & 3x3 variance clamp.
+groupshared float4 shared_srao[6][6];
+groupshared float shared_srao_z[6][6];
+groupshared float3 shared_srao_n[6][6];
 
-float4 clamp_srao_history(float4 history, uint2 lane)
+float4 clamp_srao_history_half(float4 history, uint2 lane)
 {
+	uint2 base = lane >> 1;
 	float4 m1 = 0, m2 = 0;
 	[unroll] for (uint x = 0; x < 3; ++x)
 	{
 		[unroll] for (uint y = 0; y < 3; ++y)
 		{
-			float4 sample_ao = shared_srao[lane.x + x][lane.y + y];
+			float4 sample_ao = shared_srao[base.x + x][base.y + y];
 			m1 += sample_ao;
 			m2 += sample_ao * sample_ao;
 		}
 	}
-	m1 /= 9.0;
-	m2 /= 9.0;
+	m1 *= (1.0 / 9.0);
+	m2 *= (1.0 / 9.0);
 	float4 extent = sp.srao_neighborhood_clamp_scale * sqrt(max(m2 - m1 * m1, 0.0));
 	return clamp(history, m1 - extent, m1 + extent);
+}
+
+float4 clamp_srao_history_full(float4 history, uint2 pixel)
+{
+	int2 max_coord = int2(sp.srao_size) - 1;
+	float4 m1 = 0, m2 = 0;
+	[unroll] for (int x = -1; x <= 1; ++x)
+	{
+		[unroll] for (int y = -1; y <= 1; ++y)
+		{
+			int2 p = clamp(int2(pixel) + int2(x, y), int2(0), max_coord);
+			float4 sample_ao = unpack_shared_short_range_ao(in_short_range_ao.Load(int3(p, 0)));
+			m1 += sample_ao;
+			m2 += sample_ao * sample_ao;
+		}
+	}
+	m1 *= (1.0 / 9.0);
+	m2 *= (1.0 / 9.0);
+	float4 extent = sp.srao_neighborhood_clamp_scale * sqrt(max(m2 - m1 * m1, 0.0));
+	return clamp(history, m1 - extent, m1 + extent);
+}
+
+float4 upsample_half_res_srao(uint2 lane, float scene_z, float3 normal)
+{
+	uint2 base_sh = (lane + 1u) >> 1;
+	float2 wx = (lane.x & 1u) != 0u ? float2(0.75, 0.25) : float2(0.25, 0.75);
+	float2 wy = (lane.y & 1u) != 0u ? float2(0.75, 0.25) : float2(0.25, 0.75);
+	float inv_z = rcp(max(abs(scene_z), 0.01));
+	float4 sum = 0;
+	float w_sum = 0;
+	[unroll] for (uint oy = 0; oy < 2; ++oy)
+	{
+		[unroll] for (uint ox = 0; ox < 2; ++ox)
+		{
+			uint sx = base_sh.x + ox;
+			uint sy = base_sh.y + oy;
+			float sz = shared_srao_z[sx][sy];
+			if (sz > 0.0)
+			{
+				float rel_z = abs(sz - scene_z) * inv_z;
+				float dw = exp2(-100.0 * rel_z * rel_z);
+				float nd = saturate(dot(shared_srao_n[sx][sy], normal));
+				float nd2 = nd * nd;
+				float nd4 = nd2 * nd2;
+				float nw = nd4 * nd4;
+				float w = wx[ox] * wy[oy] * dw * nw;
+				sum += shared_srao[sx][sy] * w;
+				w_sum += w;
+			}
+		}
+	}
+	if (w_sum > 1e-4)
+		return sum * rcp(w_sum);
+	return shared_srao[(lane.x >> 1) + 1u][(lane.y >> 1) + 1u];
 }
 
 // High nibble rounds motion upward so that only a stationary sample encodes zero.
@@ -131,15 +188,31 @@ bool validate_history_taps(uint2 pixel, ProbeMaterial m, float random_scalar,
 [numthreads(8, 8, 1)]
 void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 {
-	bool need_srao_shared = sp.srao_enabled != 0 && sp.srao_history_valid != 0 && sp.srao_neighborhood_clamp_scale > 0.0;
-	if (need_srao_shared)
+	bool srao_half = sp.srao_enabled != 0 && sp.srao_downsample_factor > 1u;
+	if (srao_half)
 	{
-		for (uint y = lane.y; y < 10; y += 8)
+		uint flat = lane.y * 8u + lane.x;
+		if (flat < 36u)
 		{
-			for (uint x = lane.x; x < 10; x += 8)
+			uint sx = flat % 6u;
+			uint sy = flat / 6u;
+			int2 ds_p = clamp(int2(group.xy * 4u) + int2(sx, sy) - 1, int2(0), int2(sp.srao_size) - 1);
+			shared_srao[sx][sy] = unpack_shared_short_range_ao(in_short_range_ao.Load(int3(ds_p, 0)));
+			uint2 full_p = min(uint2(ds_p) * 2u + get_srao_downsample_jitter(uint2(ds_p), sp.state_frame_index), sp.viewport_size - 1u);
+			int3 gbuf_p = int3(int2(full_p + sp.viewport_origin), 0);
+			float dz = scene_depth.Load(gbuf_p);
+			float4 sc = gbuffer_c.Load(gbuf_p);
+			if (dz > 0.0 && sc.a != 0.0)
 			{
-				int2 p = clamp(int2(group.xy * 8) + int2(x, y) - 1, int2(0), int2(sp.viewport_size) - 1);
-				shared_srao[x][y] = unpack_shared_short_range_ao(in_short_range_ao.Load(int3(p, 0)));
+				float2 s_uv = (float2(full_p) + 0.5) / float2(sp.viewport_size);
+				float4 clip = float4(s_uv * 2.0 - 1.0, dz, 1.0);
+				shared_srao_z[sx][sy] = dot(depth_plane_coeffs(frame), clip) / dot(frame.inv_view_projection[3], clip);
+				shared_srao_n[sx][sy] = decode_gbuffer(float4(0), gbuffer_b.Load(gbuf_p), sc).normal_ws;
+			}
+			else
+			{
+				shared_srao_z[sx][sy] = -1.0;
+				shared_srao_n[sx][sy] = 0;
 			}
 		}
 		GroupMemoryBarrierWithGroupSync();
@@ -159,6 +232,13 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint3 gr
 		return;
 	}
 	out_normal_history[pixel] = float4(saturate(m.normal * 0.5 + 0.5), 1.0);
+	uint raw_srao_packed = 0;
+	if (sp.srao_enabled != 0)
+	{
+		raw_srao_packed = srao_half
+				? pack_shared_short_range_ao(upsample_half_res_srao(lane.xy, m.scene_z, m.normal))
+				: in_short_range_ao.Load(int3(pixel, 0));
+	}
 	float random_scalar = float(rand3d_pcg16(uint3(pixel, sp.state_frame_index)).x) / 65536.0;
 
 	// Phase 1: Validate previous-frame taps before loading current lighting buffers
@@ -235,20 +315,22 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint3 gr
 	// Phase 4: Short-range AO blend and write-out.
 	if (sp.srao_enabled != 0)
 	{
-		float4 srao = need_srao_shared
-				? shared_srao[lane.x + 1][lane.y + 1]
-				: unpack_shared_short_range_ao(in_short_range_ao.Load(int3(pixel, 0)));
 		if (has_history && sp.srao_history_valid != 0)
 		{
+			float4 srao = unpack_shared_short_range_ao(raw_srao_packed);
 			uint4 srao4 = history_short_range_ao.GatherRed(point_clamp, gather_uv).wzxy;
 			float4 hist_srao = unpack_shared_short_range_ao(srao4.x) * nw4.x;
 			hist_srao += unpack_shared_short_range_ao(srao4.y) * nw4.y;
 			hist_srao += unpack_shared_short_range_ao(srao4.z) * nw4.z;
 			hist_srao += unpack_shared_short_range_ao(srao4.w) * nw4.w;
-			if (need_srao_shared)
-				hist_srao = clamp_srao_history(hist_srao, lane.xy);
+			if (sp.srao_neighborhood_clamp_scale > 0.0)
+				hist_srao = srao_half ? clamp_srao_history_half(hist_srao, lane.xy) : clamp_srao_history_full(hist_srao, pixel);
 			srao = lerp(hist_srao, srao, alpha);
+			out_short_range_ao[pixel] = pack_shared_short_range_ao(srao);
 		}
-		out_short_range_ao[pixel] = pack_shared_short_range_ao(srao);
+		else
+		{
+			out_short_range_ao[pixel] = raw_srao_packed;
+		}
 	}
 }

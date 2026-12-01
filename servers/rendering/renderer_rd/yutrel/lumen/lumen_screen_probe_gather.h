@@ -25,9 +25,10 @@ struct alignas(16) ScreenProbeUniformsGPU {
 	float prev_camera_forward[3], max_fast_update_amount;
 	uint32_t srao_enabled, srao_history_valid, srao_apply_during_integration;
 	float srao_neighborhood_clamp_scale;
+	uint32_t srao_size[2], srao_downsample_factor, padding3;
 };
 static_assert(alignof(ScreenProbeUniformsGPU) == 16);
-static_assert(sizeof(ScreenProbeUniformsGPU) == 224);
+static_assert(sizeof(ScreenProbeUniformsGPU) == 240);
 static_assert(offsetof(ScreenProbeUniformsGPU, downsample_factor) == 32);
 static_assert(offsetof(ScreenProbeUniformsGPU, num_uniform) == 48);
 static_assert(offsetof(ScreenProbeUniformsGPU, max_trace_distance) == 64);
@@ -45,6 +46,8 @@ static_assert(offsetof(ScreenProbeUniformsGPU, srao_enabled) == 208);
 static_assert(offsetof(ScreenProbeUniformsGPU, srao_history_valid) == 212);
 static_assert(offsetof(ScreenProbeUniformsGPU, srao_apply_during_integration) == 216);
 static_assert(offsetof(ScreenProbeUniformsGPU, srao_neighborhood_clamp_scale) == 220);
+static_assert(offsetof(ScreenProbeUniformsGPU, srao_size) == 224);
+static_assert(offsetof(ScreenProbeUniformsGPU, srao_downsample_factor) == 232);
 
 class LumenScreenProbeGather {
 public:
@@ -83,7 +86,7 @@ public:
 	bool trace(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
 			LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, LumenTranslucencyVolume *p_translucency_volume);
 	bool filter(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache);
-	bool integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao = RID(), bool p_apply_during_integration = false);
+	bool integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao = RID(), bool p_apply_during_integration = false, Size2i p_raw_srao_size = Size2i(), uint32_t p_raw_srao_downsample = 1);
 	bool has_indirect_lighting() const { return diffuse_indirect.is_valid(); }
 	RID get_diffuse_indirect() const { return diffuse_indirect; }
 	RID get_rough_specular_indirect() const { return rough_specular_indirect; }

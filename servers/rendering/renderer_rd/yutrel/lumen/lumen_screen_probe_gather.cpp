@@ -539,7 +539,7 @@ bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, cons
 	return true;
 }
 
-bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao, bool p_apply_during_integration) {
+bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao, bool p_apply_during_integration, Size2i p_raw_srao_size, uint32_t p_raw_srao_downsample) {
 	ERR_FAIL_COND_V(!filter_ready || has_indirect_lighting(), false);
 	const YutrelScopedLabel label("Lumen Screen Probe Integration and Temporal Reprojection");
 	if (!shaders[INTEGRATE].prepare("lumen/lumen_spg_integrate.slang") ||
@@ -555,11 +555,16 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	const bool use_srao = p_raw_short_range_ao.is_valid();
 	const RID raw_srao = use_srao ? p_raw_short_range_ao : get_inactive_short_range_ao();
 	ERR_FAIL_COND_V(raw_srao.is_null(), false);
+	const uint32_t srao_ds = (use_srao && p_raw_srao_downsample >= 2) ? 2u : 1u;
+	const Size2i srao_sz = (use_srao && p_raw_srao_size.x > 0 && p_raw_srao_size.y > 0) ? p_raw_srao_size : o.viewport_size;
 	ScreenProbeUniformsGPU params = {};
 	params.srao_enabled = use_srao;
 	params.srao_history_valid = use_srao && pool->can_reproject_temporal(p_inputs) && pool->srao_history_valid && pool->last_srao_frame + 1 == p_inputs.frame.frame_index;
 	params.srao_apply_during_integration = use_srao && p_apply_during_integration;
 	params.srao_neighborhood_clamp_scale = SRAO_NEIGHBORHOOD_CLAMP_SCALE;
+	params.srao_size[0] = uint32_t(srao_sz.x);
+	params.srao_size[1] = uint32_t(srao_sz.y);
+	params.srao_downsample_factor = srao_ds;
 	constexpr uint32_t srao_offset = offsetof(ScreenProbeUniformsGPU, srao_enabled);
 	ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(o.uniform_buffer, srao_offset, sizeof(params) - srao_offset, &params.srao_enabled) != OK, false);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG Integrate");

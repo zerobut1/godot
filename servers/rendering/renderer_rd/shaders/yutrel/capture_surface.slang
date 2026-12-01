@@ -95,7 +95,7 @@ public SurfaceData sample_capture_surface(CaptureVertexOutput input, bool is_fro
 {
 	MaterialData material = materials[input.material_id];
 	CaptureSurfaceMaps maps = { input.uv };
-	float4 albedo = maps.sample_texture(SurfaceTexture::Albedo);
+	float4 albedo = (material.flags & HAS_ALBEDO_TEXTURE) != 0 ? maps.sample_texture(SurfaceTexture::Albedo) : float4(1.0);
 	float4 base = evaluate_base(material, albedo, input.raw_color);
 	if (scissor)
 	{

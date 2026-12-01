@@ -44,10 +44,25 @@ public SurfaceData evaluate_surface<M : ISurfaceMaps>(MaterialData material, M m
 	surface.normal_ws = !is_front_face && (material.flags & (DOUBLE_SIDED | CULL_FRONT)) != 0 ? -normal : normal;
 	surface.base_color = saturate(base.rgb);
 	surface.alpha = saturate(base.a);
-	surface.roughness = saturate(material.roughness * dot(maps.sample_texture(SurfaceTexture::Roughness), material.roughness_channel));
-	surface.metallic = saturate(material.metallic * dot(maps.sample_texture(SurfaceTexture::Metallic), material.metallic_channel));
+
+	bool has_roughness_tex = (material.flags & HAS_ROUGHNESS_TEXTURE) != 0;
+	bool need_metallic_tex = (material.flags & HAS_METALLIC_TEXTURE) != 0 && material.metallic > 0.0;
+	bool need_ao_tex = (material.flags & HAS_OCCLUSION_TEXTURE) != 0 && material.ao_strength > 0.0;
+	bool metallic_shares_r = (material.flags & METALLIC_SHARES_ROUGHNESS) != 0;
+	bool ao_shares_r = (material.flags & OCCLUSION_SHARES_ROUGHNESS) != 0;
+
+	float4 roughness_sample = float4(1.0);
+	if (has_roughness_tex && (material.roughness > 0.0 || (need_metallic_tex && metallic_shares_r) || (need_ao_tex && ao_shares_r)))
+	{
+		roughness_sample = maps.sample_texture(SurfaceTexture::Roughness);
+	}
+	float4 metallic_sample = need_metallic_tex ? (metallic_shares_r ? roughness_sample : maps.sample_texture(SurfaceTexture::Metallic)) : float4(1.0);
+	float4 ao_sample = need_ao_tex ? (ao_shares_r ? roughness_sample : maps.sample_texture(SurfaceTexture::Occlusion)) : float4(1.0);
+
+	surface.roughness = saturate(material.roughness * dot(roughness_sample, material.roughness_channel));
+	surface.metallic = saturate(material.metallic * dot(metallic_sample, material.metallic_channel));
 	surface.specular = saturate(material.specular);
-	surface.material_ao = lerp(1.0, saturate(dot(maps.sample_texture(SurfaceTexture::Occlusion), material.ao_channel)), material.ao_strength);
+	surface.material_ao = lerp(1.0, saturate(dot(ao_sample, material.ao_channel)), material.ao_strength);
 	surface.emissive = material.emission;
 	if ((material.flags & HAS_EMISSION_TEXTURE) != 0)
 	{

@@ -475,17 +475,21 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 		}
 		if (gathered) {
 			RID raw_short_range_ao;
+			Size2i raw_srao_size;
+			uint32_t raw_srao_downsample = 1;
 			if (p_inputs.environment.lumen.short_range_ao_enabled) {
 				RENDER_TIMESTAMP("Yutrel Lumen Short Range AO");
-				if (short_range_ao.compute(p_inputs, gather.get_outputs()->downsample_factor)) {
+				if (short_range_ao.compute(p_inputs, gather.get_outputs()->downsample_factor, LumenConstants::SRAO_DOWNSAMPLE_FACTOR)) {
 					raw_short_range_ao = short_range_ao.get_raw_bent_normal();
+					raw_srao_size = short_range_ao.get_raw_size();
+					raw_srao_downsample = short_range_ao.get_downsample_factor();
 				} else {
 					short_range_ao.disable();
 				}
 			} else {
 				short_range_ao.disable();
 			}
-			gathered = gather.integrate_and_temporal(p_inputs, resources.surface_cache, raw_short_range_ao, false);
+			gathered = gather.integrate_and_temporal(p_inputs, resources.surface_cache, raw_short_range_ao, false, raw_srao_size, raw_srao_downsample);
 		}
 		if (!gathered) {
 			disable_gather();

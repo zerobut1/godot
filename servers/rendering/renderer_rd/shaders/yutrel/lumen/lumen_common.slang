@@ -275,6 +275,21 @@ public float3 quantize_for_float_render_target(float3 color, uint3 seed, float3 
 	return quantize_for_float_render_target(color, float(rand3d_pcg16(seed).x) / 65536.0, quantization_error);
 }
 
+// UE5 StochasticLightingUpsample.ush:16 4-rooks 2x2 downsample jitter pattern.
+public uint2 get_srao_downsample_jitter(uint2 downsampled_coord, uint frame_index)
+{
+	uint linear_index = (downsampled_coord.x & 1u) + downsampled_coord.y * 2u + frame_index;
+	return uint2((linear_index & 2u) != 0u ? 1u : 0u, (linear_index & 1u) != 0u ? 0u : 1u);
+}
+
+// UE5 FastMathThirdParty.ush:108 Eberly degree-1 acos approximation (max err 9e-3).
+public float acos_fast(float in_x)
+{
+	float x = abs(in_x);
+	float res = (-0.156583 * x + 1.57079632679) * sqrt(max(1.0 - x, 0.0));
+	return in_x >= 0.0 ? res : 3.14159265359 - res;
+}
+
 // RGB111110 stores world-space direction and visibility together as a scaled vector.
 public uint pack_screen_bent_normal(float3 bent_normal)
 {

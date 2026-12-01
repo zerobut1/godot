@@ -143,10 +143,39 @@ public uint hash_pixel(uint v)
 
 public float3 geometric_normal(Texture2D<float> scene_depth, FrameData frame, int2 pixel, int2 full_size, float depth, float3 world, float3 N)
 {
-	float3 dx = derivative(scene_depth, frame, pixel, int2(1, 0), full_size, world);
-	float3 dy = derivative(scene_depth, frame, pixel, int2(0, 1), full_size, world);
-	float3 footprint = reconstruct_world_position(pixel + 1.5, depth, frame) - world;
-	float limit_sq = max(0.0004, 256 * dot(footprint, footprint));
+	int2 origin = int2(frame.viewport_origin);
+	int2 local = pixel - origin;
+	bool has_l = local.x > 0;
+	bool has_r = local.x + 1 < full_size.x;
+	bool has_u = local.y > 0;
+	bool has_d = local.y + 1 < full_size.y;
+
+	// Issue all 4 neighbor depth fetches together, then reconstruct only the closer side per axis.
+	float z_l = has_l ? scene_depth.Load(int3(pixel + int2(-1, 0), 0)) : 0.0;
+	float z_r = has_r ? scene_depth.Load(int3(pixel + int2(1, 0), 0)) : 0.0;
+	float z_u = has_u ? scene_depth.Load(int3(pixel + int2(0, -1), 0)) : 0.0;
+	float z_d = has_d ? scene_depth.Load(int3(pixel + int2(0, 1), 0)) : 0.0;
+
+	float dl = z_l > 0.0 ? abs(z_l - depth) : 1e30;
+	float dr = z_r > 0.0 ? abs(z_r - depth) : 1e30;
+	float du = z_u > 0.0 ? abs(z_u - depth) : 1e30;
+	float dd = z_d > 0.0 ? abs(z_d - depth) : 1e30;
+	if (min(dl, dr) >= 1e29 || min(du, dd) >= 1e29)
+		return N;
+
+	bool use_l = dl < dr;
+	bool use_u = du < dd;
+	int2 px_x = pixel + int2(use_l ? -1 : 1, 0);
+	int2 px_y = pixel + int2(0, use_u ? -1 : 1);
+	float3 dx = reconstruct_world_position(float2(px_x) + 0.5, use_l ? z_l : z_r, frame) - world;
+	if (use_l)
+		dx = -dx;
+	float3 dy = reconstruct_world_position(float2(px_y) + 0.5, use_u ? z_u : z_d, frame) - world;
+	if (use_u)
+		dy = -dy;
+
+	float3 footprint = reconstruct_world_position(float2(pixel) + 1.5, depth, frame) - world;
+	float limit_sq = max(0.0004, 256.0 * dot(footprint, footprint));
 	float3 Ng = N;
 	if (max(dot(dx, dx), dot(dy, dy)) < limit_sq)
 	{

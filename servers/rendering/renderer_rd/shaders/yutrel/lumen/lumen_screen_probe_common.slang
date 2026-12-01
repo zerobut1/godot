@@ -27,6 +27,8 @@ public struct LumenScreenProbeUniforms
 	public float max_fast_update_amount;
 	public uint srao_enabled, srao_history_valid, srao_apply_during_integration;
 	public float srao_neighborhood_clamp_scale;
+	public uint2 srao_size;
+	public uint srao_downsample_factor, padding3;
 };
 
 [[vk::binding(0)]] public ConstantBuffer<LumenScreenProbeUniforms> sp;
@@ -135,12 +137,6 @@ public float2 get_probe_texel_center(uint2 tile)
 {
 	return hammersley16(sp.ray_dir_frame_index, 8, rand3d_pcg16(uint3(tile, 0)).xy);
 }
-public float acos_fast(float x)
-{
-	float a = abs(x);
-	float angle = (1.57079632679 - 0.156583 * a) * sqrt(1.0 - a);
-	return x >= 0 ? angle : 3.14159265359 - angle;
-}
 public float2 get_probe_tracing_uv(uint ray_info, float2 center, out float cone_half_angle)
 {
 	uint2 coord;
@@ -241,11 +237,7 @@ public ProbeSample calculate_uniform_upsample_interpolation_weights(float2 pixel
 		float2 w = 0;
 		float depth = get_screen_probe_depth(coord, probe_depth);
 		if (depth > 0)
-		{
-			uint2 probe_px = min(coord * sp.downsample_factor + get_screen_tile_jitter(sp.frame_index_mod8), sp.viewport_size - 1u);
-			float2 uv = (float2(probe_px) + 0.5) / float2(sp.viewport_size);
-			w = plane_weights(world_from_view_depth(uv, depth), m, foliage) * bilinear[i];
-		}
+			w = plane_weights(probe_position.Load(int3(coord, 0)).xyz, m, foliage) * bilinear[i];
 		result.weights[i] = w.x;
 		result.fallback[i] = w.y;
 	}
