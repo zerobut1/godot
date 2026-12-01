@@ -1,25 +1,27 @@
 """Shared fixtures for the Vulkan renderer verification scripts."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
 import shutil
 import subprocess
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
 
-def wait_for(process, log, marker, offset=0):
-    deadline = time.monotonic() + 60
+def wait_for(process, log, marker, offset=0, timeout=60):
+    deadline = time.monotonic() + timeout
+    text = ""
     while time.monotonic() < deadline:
-        text = log.read_bytes()[offset:].decode(errors="replace")
-        if marker in text:
-            return
+        if log.exists():
+            text = log.read_bytes()[offset:].decode(errors="replace")
+            if marker in text:
+                return
         if process.poll() is not None:
             break
-        time.sleep(0.1)
+        time.sleep(0.025)
     raise RuntimeError(f"Missing {marker!r} in {log}\n{text[-3000:]}")
 
 
@@ -41,44 +43,44 @@ def prepare_project(fixture, work):
     return project, appdata
 
 
-@contextmanager
-def embedded_only(shaders, work):
-    backup = work / "shader-source-hold"
-    backup.mkdir(exist_ok=True)
-    if any(p.is_file() for p in backup.rglob("*")):
-        raise RuntimeError(f"Restore the shader sources from {backup} before rerunning")
-    moved = []
-    try:
-        for original in shaders.rglob("*.slang"):
-            path = backup / original.relative_to(shaders)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            original.rename(path)
-            moved.append((path, original))
-        yield
-    finally:
-        for path, original in reversed(moved):
-            path.rename(original)
-        for directory in sorted(backup.rglob("*"), reverse=True):
-            if directory.is_dir():
-                directory.rmdir()
-
-
-def run(exe, project, appdata, shaders, label, suite, dependencies):
+def run(exe, project, appdata, shaders, label, suite, dependencies, *, fast=False):
     work = project.parent
     prefix = suite.upper()
     reload_env = f"YUTREL_{prefix}_RELOAD_MARKER"
     editor = label in ("editor", "editor-embedded")
+    embedded = label in ("embedded", "editor-embedded")
+    do_reload = (label == "disk") and bool(dependencies) and not fast
     log = work / f"{label}.log"
-    marker = work / "reload-done"
+    marker = work / f"reload-done-{label}"
     marker.unlink(missing_ok=True)
-    env = dict(os.environ, APPDATA=str(appdata), LOCALAPPDATA=str(appdata), VK_LOADER_DEBUG="layer")
+    label_appdata = appdata / label if editor else appdata
+    if editor:
+        src_settings = appdata / "Godot/editor_settings-4.7.tres"
+        dst_settings = label_appdata / "Godot/editor_settings-4.7.tres"
+        dst_settings.parent.mkdir(parents=True, exist_ok=True)
+        port_base = 26400 if embedded else 26300
+        dst_settings.write_text(
+            src_settings.read_text(encoding="utf-8")
+            + f"network/language_server/remote_port = {port_base + 5}\n"
+            + f"network/debug_adapter/remote_port = {port_base + 6}\n"
+            + f"network/debug/remote_port = {port_base + 7}\n",
+            encoding="utf-8",
+        )
+    env = dict(os.environ, APPDATA=str(label_appdata), LOCALAPPDATA=str(label_appdata), VK_LOADER_DEBUG="layer")
     env.pop(reload_env, None)
+    env.pop("YUTREL_FORCE_EMBEDDED_SHADERS", None)
+    env.pop("YUTREL_DISABLE_HOT_RELOAD", None)
     if "VULKAN_SDK" in env:
         env["VK_LAYER_PATH"] = str(Path(env["VULKAN_SDK"]) / "Bin")
-    if label == "disk":
+    if embedded:
+        env["YUTREL_FORCE_EMBEDDED_SHADERS"] = "1"
+    if do_reload:
         env[reload_env] = str(marker)
+        env["YUTREL_HOT_RELOAD_POLL_MS"] = "15"
+    else:
+        env["YUTREL_DISABLE_HOT_RELOAD"] = "1"
     args = [exe, "--path", project, "--rendering-method", "yutrel", "--rendering-driver", "vulkan",
-            "--gpu-validation", "--verbose", "--single-window", "--max-fps", "60"]
+            "--gpu-validation", "--verbose", "--single-window"]
     if not editor:
         args.extend(["--fixed-fps", "60"])
     args.extend(["--editor", "res://editor_scene.tscn"] if editor else ["--script", f"res://test_{suite}.gd"])
@@ -87,12 +89,13 @@ def run(exe, project, appdata, shaders, label, suite, dependencies):
         process = subprocess.Popen(args, stdout=stream, stderr=subprocess.STDOUT, env=env,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
-            if label == "disk":
+            if do_reload:
                 wait_for(process, log, f"{prefix} READY FOR RELOAD")
                 for module, dependents in dependencies.items():
                     path = shaders / module
                     stat = path.stat()
-                    timestamps[path] = (stat.st_atime_ns, stat.st_mtime_ns)
+                    if path not in timestamps:
+                        timestamps[path] = (stat.st_atime_ns, stat.st_mtime_ns)
                     offset = log.stat().st_size
                     os.utime(path, ns=(stat.st_atime_ns, max(time.time_ns(), stat.st_mtime_ns) + 3_000_000_000))
                     for dependent in dependents:
@@ -110,7 +113,7 @@ def run(exe, project, appdata, shaders, label, suite, dependencies):
     success = f"{prefix} EDITOR PASS" if editor else f"{prefix} RUNTIME PASS"
     if status or errors or success not in text or 'Insert instance layer "VK_LAYER_KHRONOS_validation"' not in text:
         raise RuntimeError(f"{label} failed ({status}): {errors[:12]}. See {log}")
-    if label in ("embedded", "editor-embedded"):
+    if embedded:
         for module in {name for modules in dependencies.values() for name in modules}:
             if f"loaded {module} from embedded sources." not in text:
                 raise RuntimeError(f"{module} did not load from the executable")
@@ -126,18 +129,31 @@ def verify_fixture(fixture, description, dependencies, *, embedded_editor=False,
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("exe", nargs="?", type=Path,
                         default=root / "bin/godot.windows.editor.dev.x86_64.yutrel.console.exe")
-    exe = parser.parse_args().exe.resolve()
+    parser.add_argument("--fast", action="store_true",
+                        help="Run only runtime disk test with Vulkan validation (skip editor, embedded, and hot reload)")
+    args = parser.parse_args()
+    exe = args.exe.resolve()
     project, appdata = prepare_project(fixture, work)
-    disk = run(exe, project, appdata, shaders, "disk", suite, dependencies)
-    editor = run(exe, project, appdata, shaders, "editor", suite, dependencies)
-    with embedded_only(shaders, work):
-        embedded = run(exe, project, appdata, shaders, "embedded", suite, dependencies)
-        if embedded_editor:
-            embedded_view = run(exe, project, appdata, shaders, "editor-embedded", suite, dependencies)
-            if compare_editor_image:
-                if len(editor) != 1 or editor != embedded_view:
-                    raise RuntimeError("Disk and embedded editor images differ")
-                print(f"{suite.upper()} editor image matches on disk and embedded: {editor[0]}")
-    if len(disk) != 1 or disk != embedded:
+    if args.fast:
+        run(exe, project, appdata, shaders, "disk", suite, dependencies, fast=True)
+        return
+
+    labels = ["disk", "editor", "embedded"]
+    if embedded_editor:
+        labels.append("editor-embedded")
+    results = {}
+    with ThreadPoolExecutor(max_workers=len(labels)) as pool:
+        futures = {
+            label: pool.submit(run, exe, project, appdata, shaders, label, suite, dependencies)
+            for label in labels
+        }
+        for label, fut in futures.items():
+            results[label] = fut.result()
+
+    if compare_editor_image and embedded_editor:
+        if len(results["editor"]) != 1 or results["editor"] != results["editor-embedded"]:
+            raise RuntimeError("Disk and embedded editor images differ")
+        print(f"{suite.upper()} editor image matches on disk and embedded: {results['editor'][0]}")
+    if len(results["disk"]) != 1 or results["disk"] != results["embedded"]:
         raise RuntimeError("Disk and embedded HDR images differ")
-    print(f"{suite.upper()} HDR image matches on disk and embedded: {disk[0]}")
+    print(f"{suite.upper()} HDR image matches on disk and embedded: {results['disk'][0]}")

@@ -410,7 +410,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	ERR_FAIL_NULL(p_render_data->scene_data);
 	RD *rd = RD::get_singleton();
 	const RID target = p_render_data->render_buffers->get_render_target();
-	YutrelViewportSettings settings = YutrelViewportSettings::get(target, runtime_path_tracing ? DebugViewMode::PATH_TRACER : DebugViewMode::FINAL);
+	YutrelViewportSettings settings = YutrelViewportSettings::get(target, _is_runtime_path_tracing() ? DebugViewMode::PATH_TRACER : DebugViewMode::FINAL);
 	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS) {
 		settings.debug_view = DebugViewMode::MOTION_VECTORS;
 	}
@@ -876,10 +876,20 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	RendererRD::TextureStorage::get_singleton()->render_target_disable_clear_request(targets.render_target);
 }
 
+bool RenderYutrel::_is_runtime_path_tracing() const {
+	if (Engine::get_singleton()->is_editor_hint()) {
+		return false;
+	}
+	if (ProjectSettings::get_singleton()) {
+		return bool(ProjectSettings::get_singleton()->get_setting(SNAME("rendering/yutrel/path_tracer/enabled"), runtime_path_tracing));
+	}
+	return runtime_path_tracing;
+}
+
 bool RenderYutrel::is_directional_shadow_culling_needed(RID p_environment, const Ref<RenderSceneBuffers> &p_render_buffers) const {
 	const RenderSceneBuffersRD *buffers_rd = Object::cast_to<RenderSceneBuffersRD>(p_render_buffers.ptr());
 	const RID target = buffers_rd ? buffers_rd->get_render_target() : RID();
-	const YutrelViewportSettings settings = YutrelViewportSettings::get(target, runtime_path_tracing ? DebugViewMode::PATH_TRACER : DebugViewMode::FINAL);
+	const YutrelViewportSettings settings = YutrelViewportSettings::get(target, _is_runtime_path_tracing() ? DebugViewMode::PATH_TRACER : DebugViewMode::FINAL);
 	if (settings.debug_view == DebugViewMode::PATH_TRACER || is_rt_surface_debug_view(settings.debug_view)) {
 		return false;
 	}

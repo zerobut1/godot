@@ -119,9 +119,17 @@ void YutrelShaderRegistry::watch(RID p_id, const Vector<String> &p_paths, uint64
 }
 
 void YutrelShaderRegistry::poll() {
+	static const bool disabled = OS::get_singleton()->get_environment("YUTREL_DISABLE_HOT_RELOAD") == "1";
+	if (disabled) {
+		return;
+	}
+	static const uint64_t poll_interval_ms = []() -> uint64_t {
+		const String env = OS::get_singleton()->get_environment("YUTREL_HOT_RELOAD_POLL_MS");
+		return env.is_valid_int() ? uint64_t(MAX(int64_t(1), env.to_int())) : uint64_t(300);
+	}();
 	static uint64_t last_poll = 0;
 	const uint64_t now = OS::get_singleton()->get_ticks_msec();
-	if (now - last_poll < 300) {
+	if (now - last_poll < poll_interval_ms) {
 		return;
 	}
 	last_poll = now;
@@ -320,8 +328,9 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	request.search_paths.push_back(dir);
 
 #ifdef YUTREL_SHADER_SOURCE_DIR
+	static const bool force_embedded = OS::get_singleton()->get_environment("YUTREL_FORCE_EMBEDDED_SHADERS") == "1";
 	const String engine_dir = String::utf8(YUTREL_SHADER_SOURCE_DIR);
-	if (FileAccess::exists(engine_dir.path_join("custom_material_pass.slang"))) {
+	if (!force_embedded && FileAccess::exists(engine_dir.path_join("custom_material_pass.slang"))) {
 		request.search_paths.push_back(engine_dir);
 		request.search_paths.push_back(engine_dir.path_join("lumen"));
 	} else

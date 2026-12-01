@@ -1,19 +1,18 @@
 """Run from any directory with Python, slangc, spirv-val, and the Vulkan SDK.
 
 Build the editor first, then run this script with its console executable as an
-optional argument. Run it with no builds or shader edits in progress because
-the embedded-source test temporarily moves the on-disk shaders.
+optional argument. Uses YUTREL_FORCE_EMBEDDED_SHADERS=1 so on-disk shaders are
+never moved or modified during embedded verification.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
-import tempfile
 import time
 
 
@@ -34,39 +33,43 @@ RELOAD_ORDER = [
 BAKE = "Yutrel: baked IBL."
 
 
+def _validate_one_shader(source, source_dir, output_dir):
+    stages = re.findall(r'^\[shader\("(\w+)"\)\]', source.read_text(encoding="utf-8"), re.M)
+    if not stages:
+        return 0
+    binary = output_dir / f"{source.stem}.spv"
+    subprocess.run(["slangc", source, "-I", source_dir,
+                    "-target", "spirv", "-profile", "spirv_1_5", "-emit-spirv-directly",
+                    "-o", binary], check=True)
+    subprocess.run(["spirv-val", "--target-env", "vulkan1.2", binary], check=True)
+    return len(stages)
+
+
 def validate_spirv(source_dir, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
-    count = 0
-    for source in sorted(source_dir.glob("*.slang")):
-        stages = re.findall(r'^\[shader\("(\w+)"\)\]', source.read_text(encoding="utf-8"), re.M)
-        if not stages:
-            continue
-        binary = output_dir / f"{source.stem}.spv"
-        subprocess.run(["slangc", source, "-I", source_dir,
-                        "-target", "spirv", "-profile", "spirv_1_5", "-emit-spirv-directly",
-                        "-o", binary], check=True)
-        subprocess.run(["spirv-val", "--target-env", "vulkan1.2", binary], check=True)
-        count += len(stages)
+    sources = sorted(source_dir.glob("*.slang"))
+    with ThreadPoolExecutor(max_workers=min(12, max(1, len(sources)))) as pool:
+        counts = list(pool.map(lambda s: _validate_one_shader(s, source_dir, output_dir), sources))
+    count = sum(counts)
     if count < 17:
         raise RuntimeError(f"Expected the Yutrel stages in {source_dir}, got {count}")
     print(f"{output_dir.name}: spirv-val passed for {count} stages", flush=True)
 
 
-def extract_embedded(header, destination):
-    destination.mkdir(parents=True, exist_ok=True)
+def verify_embedded_matches_disk(header):
     text = header.read_text(encoding="utf-8")
     sources = dict(re.findall(r"source_(\d+)\[\] = \{([^}]*)\}", text))
+    checked = 0
     for filename, index in re.findall(r'\{ "([^"]+)", source_(\d+),', text):
         data = bytes.fromhex(" ".join(re.findall(r"0x([\da-f]{2})", sources[index])))
         if data[-1:] != b"\0" or data[:-1] != (SHADERS / filename).read_bytes():
             raise RuntimeError(f"Embedded shader {filename} differs from the disk source")
-        out = destination / filename
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(data[:-1])
+        checked += 1
+    print(f"embedded-header: verified {checked} embedded shaders match disk byte-for-byte", flush=True)
 
 
 def read_log(path):
-    return path.read_text(encoding="utf-8", errors="replace")
+    return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
 
 def wait_for(process, log, predicate, description, timeout=40):
@@ -77,7 +80,7 @@ def wait_for(process, log, predicate, description, timeout=40):
             return lines
         if process.poll() is not None:
             break
-        time.sleep(0.10)
+        time.sleep(0.025)
     raise RuntimeError(f"Did not observe {description} in {log}\n{read_log(log)[-5000:]}")
 
 
@@ -86,14 +89,15 @@ def check_hot_reload(process, log, originals):
     for filename, modules, expected_bakes in RELOAD_ORDER:
         source = SHADERS / filename
         stat = source.stat()
-        originals[source] = (stat.st_atime_ns, stat.st_mtime_ns)
+        if source not in originals:
+            originals[source] = (stat.st_atime_ns, stat.st_mtime_ns)
         offset = len(read_log(log))
         os.utime(source, ns=(stat.st_atime_ns, max(stat.st_mtime_ns, time.time_ns()) + 3_000_000_000))
         if expected_bakes:
             wait_for(process, log, lambda text: BAKE in text[offset:], f"the bake after saving {filename}")
         wait_for(process, log, lambda text: all(f"hot-reloaded {module}." in text[offset:] for module in modules),
                  f"reload of {filename}")
-        time.sleep(0.4)
+        time.sleep(0.15)
         bakes = read_log(log)[offset:].count(BAKE)
         if bakes != expected_bakes:
             raise RuntimeError(f"{filename}: expected {expected_bakes} bakes, got {bakes}")
@@ -102,29 +106,42 @@ def check_hot_reload(process, log, originals):
 
 def run_godot(exe, project, label, *, editor=False, hot_reload=False, embedded=False):
     log = WORK / f"{label}.log"
-    appdata = WORK / "appdata"
-    appdata.mkdir(exist_ok=True)
+    appdata = WORK / f"appdata-{label}"
+    appdata.mkdir(parents=True, exist_ok=True)
     if editor:
         settings = appdata / "Godot/editor_settings-4.7.tres"
-        settings.parent.mkdir(exist_ok=True)
+        settings.parent.mkdir(parents=True, exist_ok=True)
         cert_path = json.dumps((project / "ca-bundle.crt").as_posix())
+        port_base = 26600 if embedded else 26500
         settings.write_text(
             '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'
             'interface/editor/localization/editor_language = "en"\n'
             'network/connection/check_for_updates = 0\n'
+            f'network/language_server/remote_port = {port_base + 5}\n'
+            f'network/debug_adapter/remote_port = {port_base + 6}\n'
+            f'network/debug/remote_port = {port_base + 7}\n'
             f'network/tls/editor_tls_certificates = {cert_path}\n',
             encoding="utf-8",
         )
-    marker = WORK / "reload-done"
+    marker = WORK / f"reload-done-{label}"
     marker.unlink(missing_ok=True)
     env = dict(os.environ, APPDATA=str(appdata), LOCALAPPDATA=str(appdata), VK_LOADER_DEBUG="layer")
     env.pop("YUTREL_IBL_RELOAD_MARKER", None)
+    env.pop("YUTREL_FORCE_EMBEDDED_SHADERS", None)
+    env.pop("YUTREL_DISABLE_HOT_RELOAD", None)
     if "VULKAN_SDK" in env:
         env["VK_LAYER_PATH"] = str(Path(env["VULKAN_SDK"]) / "Bin")
+    if embedded:
+        env["YUTREL_FORCE_EMBEDDED_SHADERS"] = "1"
     if hot_reload:
         env["YUTREL_IBL_RELOAD_MARKER"] = str(marker)
+        env["YUTREL_HOT_RELOAD_POLL_MS"] = "15"
+    else:
+        env["YUTREL_DISABLE_HOT_RELOAD"] = "1"
     args = [exe, "--path", project, "--rendering-method", "yutrel", "--rendering-driver", "vulkan",
-            "--gpu-validation", "--verbose", "--single-window", "--max-fps", "60"]
+            "--gpu-validation", "--verbose", "--single-window"]
+    if not editor:
+        args.extend(["--fixed-fps", "60"])
     args.extend(["--editor", "res://editor_scene.tscn"] if editor else ["--script", "res://test_ibl.gd"])
     originals = {}
     with log.open("wb") as stream:
@@ -164,13 +181,12 @@ def run_godot(exe, project, label, *, editor=False, hot_reload=False, embedded=F
 
 
 def main():
-    sys.path.insert(0, str(FIXTURE.parent))
-    from validation import embedded_only
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", nargs="?", type=Path,
                         default=ROOT / "bin/godot.windows.editor.dev.x86_64.yutrel.console.exe")
     parser.add_argument("--embedded-header", type=Path, default=SHADERS / "yutrel_embedded_shaders.gen.h")
+    parser.add_argument("--fast", action="store_true",
+                        help="Run only runtime disk test with Vulkan validation")
     args = parser.parse_args()
     project = WORK / "project"
     shutil.copytree(FIXTURE, project, dirs_exist_ok=True,
@@ -180,16 +196,23 @@ def main():
         config.write('\n[network]\ntls/certificate_bundle_override="res://ca-bundle.crt"\n')
 
     exe = args.exe.resolve()
-    validate_spirv(SHADERS, WORK / "disk-spirv")
-    with tempfile.TemporaryDirectory(dir=WORK) as source_dir:
-        embedded_source = Path(source_dir)
-        extract_embedded(args.embedded_header, embedded_source)
-        validate_spirv(embedded_source, WORK / "embedded-spirv")
-    disk = run_godot(exe, project, "runtime-hot-reload", hot_reload=True)
-    run_godot(exe, project, "editor", editor=True)
-    with embedded_only(SHADERS, WORK):
-        embedded = run_godot(exe, project, "runtime-embedded", embedded=True)
-        run_godot(exe, project, "editor-embedded", editor=True, embedded=True)
+    if args.fast:
+        run_godot(exe, project, "runtime-fast")
+        return
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_spirv = pool.submit(validate_spirv, SHADERS, WORK / "disk-spirv")
+        f_emb_hdr = pool.submit(verify_embedded_matches_disk, args.embedded_header)
+        f_disk = pool.submit(run_godot, exe, project, "runtime-hot-reload", hot_reload=True)
+        f_ed = pool.submit(run_godot, exe, project, "editor", editor=True)
+        f_emb = pool.submit(run_godot, exe, project, "runtime-embedded", embedded=True)
+        f_ed_emb = pool.submit(run_godot, exe, project, "editor-embedded", editor=True, embedded=True)
+        f_spirv.result()
+        f_emb_hdr.result()
+        disk = f_disk.result()
+        f_ed.result()
+        embedded = f_emb.result()
+        f_ed_emb.result()
     if len(disk) != 3 or disk != embedded:
         raise RuntimeError("Disk and embedded shader renders differ")
     print("Disk and embedded shader renders have identical HDR image hashes.", flush=True)

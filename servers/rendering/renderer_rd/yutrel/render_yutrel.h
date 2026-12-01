@@ -137,6 +137,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	void _collect_geometry(const RenderDataRD &p_data);
 	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerQuality p_quality, YutrelPipelineTargets &r_targets) const;
 	bool _prepare_passes();
+	bool _is_runtime_path_tracing() const;
 
 protected:
 	void setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) override;

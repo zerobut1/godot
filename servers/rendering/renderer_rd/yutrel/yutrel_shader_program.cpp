@@ -240,9 +240,12 @@ void YutrelShaderProgram::load(const String &p_module_path, const Vector<String>
 	entry_points = p_entry_points;
 	bool from_disk = false;
 #ifdef YUTREL_SHADER_SOURCE_DIR
-	disk_path = String::utf8(YUTREL_SHADER_SOURCE_DIR).path_join(module_path).simplify_path();
-	observed_mtimes.insert(disk_path, shader_file_mtime(disk_path));
-	from_disk = FileAccess::exists(disk_path);
+	static const bool force_embedded = OS::get_singleton()->get_environment("YUTREL_FORCE_EMBEDDED_SHADERS") == "1";
+	if (!force_embedded) {
+		disk_path = String::utf8(YUTREL_SHADER_SOURCE_DIR).path_join(module_path).simplify_path();
+		observed_mtimes.insert(disk_path, shader_file_mtime(disk_path));
+		from_disk = FileAccess::exists(disk_path);
+	}
 #endif
 	if (_compile(from_disk)) {
 		print_verbose(vformat("Yutrel: loaded %s from %s.", module_path, from_disk ? disk_path : String("embedded sources")));
@@ -253,8 +256,16 @@ void YutrelShaderProgram::poll_hot_reload() {
 	if (observed_mtimes.is_empty()) {
 		return;
 	}
+	static const bool disabled = OS::get_singleton()->get_environment("YUTREL_DISABLE_HOT_RELOAD") == "1";
+	if (disabled) {
+		return;
+	}
+	static const uint64_t poll_interval_ms = []() -> uint64_t {
+		const String env = OS::get_singleton()->get_environment("YUTREL_HOT_RELOAD_POLL_MS");
+		return env.is_valid_int() ? uint64_t(MAX(int64_t(1), env.to_int())) : uint64_t(300);
+	}();
 	const uint64_t now = OS::get_singleton()->get_ticks_msec();
-	if (now - last_poll_msec < 300) {
+	if (now - last_poll_msec < poll_interval_ms) {
 		return;
 	}
 	last_poll_msec = now;
