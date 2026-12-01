@@ -123,7 +123,6 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 	uint32_t height = ktx_texture->baseHeight;
 	uint32_t mipmaps = ktx_texture->numLevels;
 	Image::Format format;
-	bool srgb = false;
 
 	switch (ktx_texture->classId) {
 		case ktxTexture1_c:
@@ -136,11 +135,9 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 					break;
 				case GL_SRGB8:
 					format = Image::FORMAT_RGB8;
-					srgb = true;
 					break;
 				case GL_SRGB8_ALPHA8:
 					format = Image::FORMAT_RGBA8;
-					srgb = true;
 					break;
 				case GL_R8:
 				case GL_R8UI:
@@ -308,9 +305,7 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 						break;
 					}
 					case 3: {
-						if (ktxTexture2_GetOETF_e(ktx_texture2) == KHR_DF_TRANSFER_SRGB) { // TODO: srgb native support
-							ktxfmt = KTX_TTF_RGBA32;
-						} else if (RS::get_singleton()->has_os_feature("bptc")) {
+						if (RS::get_singleton()->has_os_feature("bptc")) {
 							ktxfmt = KTX_TTF_BC7_RGBA;
 						} else if (RS::get_singleton()->has_os_feature("s3tc")) {
 							ktxfmt = KTX_TTF_BC1_RGB;
@@ -322,9 +317,7 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 						break;
 					}
 					case 4: {
-						if (ktxTexture2_GetOETF_e(ktx_texture2) == KHR_DF_TRANSFER_SRGB) { // TODO srgb native support
-							ktxfmt = KTX_TTF_RGBA32;
-						} else if (RS::get_singleton()->has_os_feature("astc")) {
+						if (RS::get_singleton()->has_os_feature("astc")) {
 							ktxfmt = KTX_TTF_ASTC_4x4_RGBA;
 						} else if (RS::get_singleton()->has_os_feature("bptc")) {
 							ktxfmt = KTX_TTF_BC7_RGBA;
@@ -355,13 +348,13 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 				case VK_FORMAT_R8G8_UNORM:
 					format = Image::FORMAT_LA8;
 					break;
+				case VK_FORMAT_R8G8B8_UNORM:
 				case VK_FORMAT_R8G8B8_SRGB:
 					format = Image::FORMAT_RGB8;
-					srgb = true;
 					break;
+				case VK_FORMAT_R8G8B8A8_UNORM:
 				case VK_FORMAT_R8G8B8A8_SRGB:
 					format = Image::FORMAT_RGBA8;
-					srgb = true;
 					break;
 				case VK_FORMAT_R8_UINT:
 					format = Image::FORMAT_R8;
@@ -433,13 +426,17 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 					format = Image::FORMAT_RGBA16I;
 					break;
 				case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+				case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
 				case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+				case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
 					format = Image::FORMAT_DXT1;
 					break;
 				case VK_FORMAT_BC2_UNORM_BLOCK:
+				case VK_FORMAT_BC2_SRGB_BLOCK:
 					format = Image::FORMAT_DXT3;
 					break;
 				case VK_FORMAT_BC3_UNORM_BLOCK:
+				case VK_FORMAT_BC3_SRGB_BLOCK:
 					format = Image::FORMAT_DXT5;
 					break;
 				case VK_FORMAT_BC4_UNORM_BLOCK:
@@ -455,6 +452,7 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 					format = Image::FORMAT_BPTC_RGBF;
 					break;
 				case VK_FORMAT_BC7_UNORM_BLOCK:
+				case VK_FORMAT_BC7_SRGB_BLOCK:
 					format = Image::FORMAT_BPTC_RGBA;
 					break;
 				case VK_FORMAT_EAC_R11_UNORM_BLOCK:
@@ -472,9 +470,11 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 					format = Image::FORMAT_ETC2_RG11S;
 					break;*/
 				case VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK:
+				case VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK:
 					format = Image::FORMAT_ETC2_RGB8;
 					break;
 				case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK:
+				case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK:
 					format = Image::FORMAT_ETC2_RGBA8;
 					break;
 				// Decompression is not supported for this format.
@@ -507,6 +507,12 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 	}
 
 	Vector<uint8_t> src_data;
+
+	const uint32_t full_mipmaps = uint32_t(Image::get_image_required_mipmaps(width, height, format)) + 1;
+	if (mipmaps > 1 && mipmaps != full_mipmaps) {
+		WARN_PRINT(vformat("KTX texture (%dx%d) has partial mipmap chain (%d levels, expected %d); loading base level only.", width, height, mipmaps, full_mipmaps));
+		mipmaps = 1;
+	}
 
 	// KTX use 4-bytes padding, don't use mipmaps if padding is effective
 	// TODO: unpad dynamically
@@ -548,10 +554,7 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 		memcpy(src_data.ptrw() + prev_size, ktxTexture_GetData(ktx_texture) + offset, mip_size);
 	}
 
-	Ref<Image> img = memnew(Image(width, height, mipmaps - 1, format, src_data));
-	if (srgb) {
-		img->srgb_to_linear();
-	}
+	Ref<Image> img = memnew(Image(width, height, mipmaps > 1, format, src_data));
 
 	if (r_error) {
 		*r_error = OK;
