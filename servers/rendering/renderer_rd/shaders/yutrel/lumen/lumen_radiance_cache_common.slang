@@ -112,9 +112,17 @@ public void mark_probe_indirection_coord(RWTexture3D<uint> mark_indirection, int
 {
 	if (in_clipmap(coord) && clipmap < RC_NUM_CLIPMAPS)
 	{
-		uint prev;
-		InterlockedExchange(mark_indirection[indirection_coord(coord, clipmap)], USED_PROBE_INDEX, prev);
+		// Match UE5 LumenRadianceCacheMarkCommon.ush: every writer stores the same constant.
+		mark_indirection[indirection_coord(coord, clipmap)] = USED_PROBE_INDEX;
 	}
+}
+
+public void mark_corner_used_in_indirection(RWTexture3D<uint> mark_indirection, int3 corner, uint clipmap)
+{
+	if (clipmap >= RC_NUM_CLIPMAPS)
+		return;
+	[unroll] for (uint i = 0; i < 8; ++i)
+		mark_probe_indirection_coord(mark_indirection, corner + int3(i & 1, (i >> 1) & 1, i >> 2), clipmap);
 }
 
 public void mark_position_used_in_indirection(LumenRadianceCacheUniforms rc, RWTexture3D<uint> mark_indirection, float3 world_pos, uint clipmap)
@@ -122,8 +130,7 @@ public void mark_position_used_in_indirection(LumenRadianceCacheUniforms rc, RWT
 	if (clipmap >= RC_NUM_CLIPMAPS)
 		return;
 	int3 corner = int3(floor(probe_coord_float(rc, world_pos - rc.camera_position, clipmap) - 0.5));
-	[unroll] for (uint i = 0; i < 8; ++i)
-		mark_probe_indirection_coord(mark_indirection, corner + int3(i & 1, (i >> 1) & 1, i >> 2), clipmap);
+	mark_corner_used_in_indirection(mark_indirection, corner, clipmap);
 }
 
 public struct RadianceCacheCoverage

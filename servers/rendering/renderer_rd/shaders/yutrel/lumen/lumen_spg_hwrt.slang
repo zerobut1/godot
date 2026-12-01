@@ -64,8 +64,10 @@ void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint l
 	bool hit = false, moving = false;
 	if (ray.TMin < ray.TMax)
 	{
-		RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-		query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+		// Match UE5 AVOID_SELF_INTERSECTIONS_MODE_AHS: only force any-hit callbacks when TMin < 0.05m.
+		uint ray_flags = ray.TMin < 0.05 ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_NONE;
+		RayQuery<RAY_FLAG_NONE> query;
+		query.TraceRayInline(rt_scene.tlas, ray_flags, MASK_SURFACE, ray);
 		while (query.Proceed())
 		{
 			if (accept_probe_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),

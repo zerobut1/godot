@@ -170,7 +170,8 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	{
 		float z = -mul(clustered_lights.params.view_matrix, float4(world, 1.0)).z;
 		uint2 list = clustered_lights.grid[cluster_index_from_screen(pixel_center, z, clustered_lights.params)];
-		for (uint i = 0; i < list.y; ++i)
+		uint count = cluster_light_count(list);
+		for (uint i = 0; i < count; ++i)
 		{
 			LocalLightData light = clustered_lights.lights[clustered_lights.indices[list.x + i]];
 			float3 L;

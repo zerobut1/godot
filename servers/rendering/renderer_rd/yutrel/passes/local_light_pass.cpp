@@ -40,7 +40,7 @@ namespace RendererSceneRenderImplementation {
 
 namespace {
 
-constexpr uint32_t GRID_X = 16, GRID_Y = 9, GRID_Z = 24;
+constexpr uint32_t GRID_X = 32, GRID_Y = 18, GRID_Z = 24;
 constexpr uint32_t MAX_LIGHTS_PER_CLUSTER = 128;
 
 struct alignas(16) ClusterParams {

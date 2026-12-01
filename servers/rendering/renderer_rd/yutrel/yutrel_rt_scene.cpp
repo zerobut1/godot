@@ -176,6 +176,7 @@ void YutrelRTGeometryHash::add_position(const Vector3 &p_position) {
 
 struct YutrelRayTracingScene::MeshEntry {
 	LocalVector<MeshGeometryView::Surface> surfaces;
+	LocalVector<uint8_t> surface_default_opaque;
 	LocalVector<YutrelRTVertex> vertices;
 	LocalVector<uint32_t> indices;
 	AABB local_aabb;
@@ -184,7 +185,7 @@ struct YutrelRayTracingScene::MeshEntry {
 	DependencyTracker dependency;
 	bool dirty = false;
 
-	bool build(RID p_mesh, YutrelRayTracingScene *p_owner) {
+	bool build(RID p_mesh, YutrelRayTracingScene *p_owner, const RenderGeometryInstanceBase &p_seed_instance, YutrelMaterialBridge &p_bridge) {
 		auto *storage = RendererRD::MeshStorage::get_singleton();
 		owner = p_owner;
 		dependency.userdata = this;
@@ -276,6 +277,10 @@ struct YutrelRayTracingScene::MeshEntry {
 		rd->set_resource_name(vertex_buffer, "Yutrel BLAS Vertices");
 		rd->set_resource_name(index_buffer, "Yutrel BLAS Indices");
 		LocalVector<RD::AccelerationStructureGeometry> geometries;
+		geometries.reserve(surfaces.size());
+		surface_default_opaque.clear();
+		surface_default_opaque.reserve(surfaces.size());
+		YutrelMaterialBridge::Material surface_mat;
 		for (const MeshGeometryView::Surface &s : surfaces) {
 			RD::AccelerationStructureGeometry geometry;
 			geometry.vertex_buffer = vertex_buffer;
@@ -285,6 +290,15 @@ struct YutrelRayTracingScene::MeshEntry {
 			geometry.index_buffer = index_buffer;
 			geometry.index_offset = s.first_index * sizeof(uint32_t);
 			geometry.index_count = s.index_count;
+			bool default_opaque = false;
+			if (p_bridge.get_material(YutrelMaterialBridge::get_surface_material(p_seed_instance, p_mesh, s.mesh_surface), surface_mat)) {
+				const uint32_t mat_flags = surface_mat.data.flags;
+				default_opaque = (mat_flags & (YutrelMaterialData::TRANSPARENT | YutrelMaterialData::ALPHA_SCISSOR | YutrelMaterialData::CULL_FRONT)) == 0;
+			}
+			if (default_opaque) {
+				geometry.flags.set_flag(RD::ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT);
+			}
+			surface_default_opaque.push_back(default_opaque ? 1 : 0);
 			geometries.push_back(geometry);
 		}
 		blas = rd->blas_create(geometries, RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
@@ -705,7 +719,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 				continue;
 			}
 			MeshEntry *entry = memnew(MeshEntry);
-			if (!entry->build(rid, this)) {
+			if (!entry->build(rid, this, instance, p_bridge)) {
 				memdelete(entry);
 				return false;
 			}
@@ -719,23 +733,32 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		YutrelRTInstance record = {};
 		record.first_surface = surface_records.size();
 		record.surface_count = mesh.surfaces.size();
-		bool any_hit = candidate.shadows_only;
+		bool all_opaque = !candidate.shadows_only;
+		bool needs_force_no_opaque = candidate.shadows_only;
 		uint32_t mask = 0;
 		uint64_t material_hash = 5381;
-		for (const MeshGeometryView::Surface &s : mesh.surfaces) {
+		for (uint32_t si = 0; si < mesh.surfaces.size(); ++si) {
+			const MeshGeometryView::Surface &s = mesh.surfaces[si];
 			const int id = frame_materials.resolve(p_bridge, YutrelMaterialBridge::get_surface_material(instance, rid, s.mesh_surface));
 			material_hash = hash_djb2_one_64(id < 0 ? 0 : frame_materials.material_hashes[id], material_hash);
+			bool surface_any_hit = false;
 			if (id < 0) {
-				any_hit = true;
+				surface_any_hit = true;
 			} else {
 				const uint32_t flags = frame_materials.material_records[id].flags;
 				const bool transparent = (flags & YutrelMaterialData::TRANSPARENT) != 0;
-				any_hit |= transparent || (flags & (YutrelMaterialData::ALPHA_SCISSOR | YutrelMaterialData::CULL_FRONT));
+				surface_any_hit = transparent || ((flags & (YutrelMaterialData::ALPHA_SCISSOR | YutrelMaterialData::CULL_FRONT)) != 0);
 				if (!candidate.shadows_only) {
 					mask |= transparent ? MASK_TRANSLUCENT : MASK_SURFACE;
 				}
 				if (!transparent && candidate.casts_shadow) {
 					mask |= MASK_SHADOW;
+				}
+			}
+			if (surface_any_hit) {
+				all_opaque = false;
+				if (si < mesh.surface_default_opaque.size() && mesh.surface_default_opaque[si] != 0) {
+					needs_force_no_opaque = true;
 				}
 			}
 			surface_records.push_back({ 0, s.first_index, uint32_t(MAX(0, id)), uint32_t(id < 0) });
@@ -758,8 +781,13 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		build.blas = mesh.blas;
 		build.mask = mask;
 		build.hit_sbt_range = int64_t(1) << 32; // RD requires a nonempty range even for inline queries.
-		build.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT |
-				(any_hit ? RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT : RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT);
+		BitField<RD::AccelerationStructureInstanceFlagBits> inst_flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
+		if (all_opaque) {
+			inst_flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT);
+		} else if (needs_force_no_opaque) {
+			inst_flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
+		}
+		build.flags = inst_flags;
 		builds.push_back(build);
 		records.push_back(record);
 		used.insert(rid);

@@ -1,6 +1,7 @@
 import common;
 import local_light;
 import local_light_ray;
+import local_lights;
 import opaque_lighting;
 import rtao_common;
 
@@ -8,8 +9,10 @@ struct RTLocalLightShadowFactory : ILocalLightShadowFactory
 {
 	typealias Shadows = LocalLightRay;
 
-	static Shadows make(Texture2D<float> scene_depth, FrameData frame, int2 pixel, float depth, float3 world, float3 N)
+	static Shadows make(int2 pixel, float depth, float3 world, float3 N, bool has_shadowed)
 	{
+		if (!has_shadowed)
+			return { world, N, 0.002 };
 		float3 Ng = geometric_normal(scene_depth, frame, pixel, int2(round(1 / frame.inv_viewport_size)), depth, world, N);
 		return { offset_ray_origin(world, Ng), Ng, 0.002 };
 	}

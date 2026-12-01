@@ -100,14 +100,40 @@ bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform
 	return true;
 }
 
+bool dispatch_indirect(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform> &p_uniforms, RID p_indirect_args,
+		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader.shader.get_shader(), 0, p_uniforms);
+	ERR_FAIL_COND_V(set.is_null(), false);
+	RD *rd = RD::get_singleton();
+	const auto list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, p_shader.pipeline);
+	rd->compute_list_bind_uniform_set(list, set, 0);
+	if (p_rt_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
+	}
+	if (p_cache_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_cache_set, 2);
+	}
+	if (p_rc_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_rc_set, 3);
+	}
+	if (p_push_size) {
+		rd->compute_list_set_push_constant(list, p_push, p_push_size);
+	}
+	rd->compute_list_dispatch_indirect(list, p_indirect_args, 0);
+	rd->compute_list_end();
+	return true;
+}
+
 } // namespace
 
 struct LumenTranslucencyVolume::Pool {
 	Vector3i grid_size, prev_grid_size, froxel_groups, trace_groups;
 	bool packed = false;
 	RID uniform_buffer, sample_uniform_buffer, trace_radiance[2], sh_history0[2], sh_history1[2];
+	RID visible_count, visible_froxels, trace_indirect_args;
 	RID hzb_sampler;
-	YutrelComputeShader mark, hwrt, filter, integrate;
+	YutrelComputeShader mark, build_visible, indirect_args, hwrt, filter, integrate;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	bool temporal_history_valid = false;
 	float prev_camera_forward[3] = {};
@@ -149,6 +175,12 @@ struct LumenTranslucencyVolume::Pool {
 			format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 			sh_history1[i] = own(rd->texture_create(format, {}), "Lumen Translucency Directional SH");
 		}
+		const uint32_t max_froxels = MAX(1u, uint32_t(grid_size.x) * uint32_t(grid_size.y) * uint32_t(grid_size.z));
+		visible_count = own(rd->storage_buffer_create(sizeof(uint32_t)), "Lumen Translucency Visible Count");
+		visible_froxels = own(rd->storage_buffer_create(max_froxels * sizeof(uint32_t)), "Lumen Translucency Visible Froxels");
+		BitField<RD::StorageBufferUsage> indirect_usage = 0;
+		indirect_usage.set_flag(RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+		trace_indirect_args = own(rd->storage_buffer_create(sizeof(LumenDispatchIndirectArgs), {}, indirect_usage), "Lumen Translucency Trace Indirect Args");
 		hzb_sampler = own(rd->sampler_create(RD::SamplerState()), "Lumen Translucency Point Clamp");
 		return !allocation_failed;
 	}
@@ -185,7 +217,8 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 			return false;
 		}
 	}
-	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang") || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang") ||
+	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang") || !pool->build_visible.prepare("lumen/lumen_tv_build_visible.slang") ||
+			!pool->indirect_args.prepare("lumen/lumen_tv_indirect_args.slang") || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang") ||
 			!pool->filter.prepare("lumen/lumen_tv_spatial_filter.slang") || !pool->integrate.prepare("lumen/lumen_tv_integrate.slang")) {
 		return false;
 	}
@@ -272,7 +305,14 @@ bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, con
 	const RD::Uniform tv = ubo(0, pool->uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
 	const RD::Uniform hzb = texture(2, furthest_hzb(p_inputs)), point = sampler(3, pool->hzb_sampler);
 	const uint32_t rc_enabled = p_radiance_cache_enabled;
-	if (!dispatch(pool->hwrt, { tv, frame, hzb, point, texture(4, p_inputs.targets.scene_depth), image(5, pool->trace_radiance[0]), texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear) }, pool->trace_groups, &rc_enabled, sizeof(rc_enabled), rt_set, cache_set, rc_set)) {
+	ERR_FAIL_COND_V(RD::get_singleton()->buffer_clear(pool->visible_count, 0, sizeof(uint32_t)) != OK, false);
+	if (!dispatch(pool->build_visible, { tv, hzb, point, buffer(4, pool->visible_count), buffer(5, pool->visible_froxels) }, pool->froxel_groups)) {
+		return false;
+	}
+	if (!dispatch(pool->indirect_args, { buffer(0, pool->visible_count), buffer(1, pool->trace_indirect_args) }, Vector3i(1, 1, 1))) {
+		return false;
+	}
+	if (!dispatch_indirect(pool->hwrt, { tv, frame, hzb, point, texture(4, p_inputs.targets.scene_depth), image(5, pool->trace_radiance[0]), buffer(6, pool->visible_count), buffer(7, pool->visible_froxels), texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear) }, pool->trace_indirect_args, &rc_enabled, sizeof(rc_enabled), rt_set, cache_set, rc_set)) {
 		return false;
 	}
 	for (uint32_t pass = 0; pass < 3; ++pass) {

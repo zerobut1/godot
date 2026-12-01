@@ -17,7 +17,7 @@ import lumen_surface_cache;
 
 float3 trace_probe_ray(RayDesc ray, out ProbeDepth depth)
 {
-	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+	RayQuery<RAY_FLAG_NONE> query;
 	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
 	while (query.Proceed())
 	{

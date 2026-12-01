@@ -6,6 +6,8 @@ import lumen_surface_cache;
 
 [[vk::binding(4)]] Texture2D<float> scene_depth;
 [[vk::binding(5)]] RWTexture3D<float4> out_trace_radiance;
+[[vk::binding(6)]] StructuredBuffer<uint> visible_count;
+[[vk::binding(7)]] StructuredBuffer<uint> visible_froxels;
 [[vk::binding(26)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(27)]] SamplerState sky_sampler;
 [[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
@@ -36,7 +38,7 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 	}
 	float limit = coverage.valid ? min(tv.max_trace_distance, coverage.min_trace_distance_before_interpolation) : tv.max_trace_distance;
 	RayDesc ray = { world, 0.0, dir, limit };
-	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+	RayQuery<RAY_FLAG_NONE> query;
 	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
 	while (query.Proceed())
 	{
@@ -82,24 +84,26 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(64, 1, 1)]
 void TraceTranslucencyVolumeCS(uint3 tid : SV_DispatchThreadID)
 {
-	uint3 cell = uint3(tid.xy / TV_OCT_RESOLUTION, tid.z);
-	if (any(cell >= tv.grid_size))
+	uint idx = tid.x;
+	if (idx >= visible_count[0])
 		return;
-	float3 radiance = 0;
-	if (is_froxel_visible(cell))
-	{
-		float3 offset = tv.frame_jitter_offset;
-		apply_depth_constraints_to_offset(cell, offset, scene_depth);
-		float depth;
-		float3 world = compute_froxel_world_position(cell, offset, depth);
-		float2 jitter = float2(rand3d_pcg16(uint3(cell.xy, tv.direction_frame)).xy) / 65536.0;
-		float3 dir = equi_area_spherical_mapping((tid.xy % TV_OCT_RESOLUTION + jitter) / TV_OCT_RESOLUTION);
-		float cone = acos(1.0 - 1.0 / (TV_OCT_RESOLUTION * TV_OCT_RESOLUTION));
-		radiance = trace_volume_ray(world, dir, cone) * frame.pre_exposure;
-		radiance *= TV_MAX_RAY_INTENSITY / max(TV_MAX_RAY_INTENSITY, max(radiance.x, max(radiance.y, radiance.z)));
-	}
-	out_trace_radiance[tid] = float4(quantize_for_float_render_target(radiance, volume_noise_seed(tid, tid.z), tv.quantization_error), 0);
+	uint packed = visible_froxels[idx];
+	uint3 cell = uint3(packed & 1023u, (packed >> 10) & 1023u, packed >> 20);
+	uint dir_idx = tid.y;
+	uint2 oct = uint2(dir_idx % TV_OCT_RESOLUTION, dir_idx / TV_OCT_RESOLUTION);
+	uint3 write_coord = uint3(cell.xy * TV_OCT_RESOLUTION + oct, cell.z);
+
+	float3 offset = tv.frame_jitter_offset;
+	apply_depth_constraints_to_offset(cell, offset, scene_depth);
+	float depth;
+	float3 world = compute_froxel_world_position(cell, offset, depth);
+	float2 jitter = float2(rand3d_pcg16(uint3(cell.xy, tv.direction_frame)).xy) / 65536.0;
+	float3 dir = equi_area_spherical_mapping((oct + jitter) / TV_OCT_RESOLUTION);
+	float cone = acos(1.0 - 1.0 / (TV_OCT_RESOLUTION * TV_OCT_RESOLUTION));
+	float3 radiance = trace_volume_ray(world, dir, cone) * frame.pre_exposure;
+	radiance *= TV_MAX_RAY_INTENSITY / max(TV_MAX_RAY_INTENSITY, max(radiance.x, max(radiance.y, radiance.z)));
+	out_trace_radiance[write_coord] = float4(quantize_for_float_render_target(radiance, volume_noise_seed(write_coord, write_coord.z), tv.quantization_error), 0);
 }

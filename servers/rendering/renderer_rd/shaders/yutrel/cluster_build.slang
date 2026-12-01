@@ -42,6 +42,7 @@ void compute_main(uint3 cell : SV_DispatchThreadID)
 	uint id = cluster_id(cell, cp.grid_size);
 	uint base = id * MAX_LIGHTS_PER_CLUSTER;
 	uint count = 0;
+	uint has_shadow = 0;
 	for (uint i = 0; i < cp.light_count && count < MAX_LIGHTS_PER_CLUSTER; ++i)
 	{
 		LocalLightData light = local_lights[i];
@@ -63,7 +64,9 @@ void compute_main(uint3 cell : SV_DispatchThreadID)
 			if (axial < -radius || length(delta - axial * axis) * c - axial * sn > radius)
 				continue;
 		}
+		if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
+			has_shadow = CLUSTER_HAS_SHADOW_BIT;
 		indices[base + count++] = i;
 	}
-	grid[id] = uint2(base, count);
+	grid[id] = uint2(base, count | has_shadow);
 }

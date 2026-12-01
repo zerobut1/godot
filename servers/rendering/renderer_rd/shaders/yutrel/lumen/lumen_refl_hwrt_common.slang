@@ -77,8 +77,9 @@ public bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_
 	hit = {};
 	if (ray.TMin >= ray.TMax)
 		return false;
-	RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
+	uint ray_flags = ray.TMin < max(0.05, min_two_sided_t) ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_NONE;
+	RayQuery<RAY_FLAG_NONE> query;
+	query.TraceRayInline(rt_scene.tlas, ray_flags, MASK_SURFACE, ray);
 	while (query.Proceed())
 	{
 		if (accept_refl_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),

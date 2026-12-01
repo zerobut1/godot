@@ -4,11 +4,11 @@ import local_lights;
 import opaque_lighting;
 import pbr;
 
-[[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
+[[vk::binding(0, 0)]] public ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(2, 0)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(3, 0)]] Texture2D<float4> gbuffer_c;
-[[vk::binding(4, 0)]] Texture2D<float> scene_depth;
+[[vk::binding(4, 0)]] public Texture2D<float> scene_depth;
 [[vk::binding(5, 0)]] Texture2D<float2> dfg_lut;
 [[vk::binding(6, 0)]] SamplerState dfg_sampler;
 [[vk::binding(7, 0)]] Texture2D<float4> gbuffer_d;
@@ -17,14 +17,14 @@ import pbr;
 public interface ILocalLightShadowFactory
 {
 	associatedtype Shadows : ILocalLightShadows;
-	static Shadows make(Texture2D<float> scene_depth, FrameData frame, int2 pixel, float depth, float3 world, float3 N);
+	static Shadows make(int2 pixel, float depth, float3 world, float3 N, bool has_shadowed);
 }
 
 public struct UnshadowedLocalLightFactory : ILocalLightShadowFactory
 {
 	public typealias Shadows = UnshadowedLocalLights;
 
-	public static Shadows make(Texture2D<float> scene_depth, FrameData frame, int2 pixel, float depth, float3 world, float3 N)
+	public static Shadows make(int2 pixel, float depth, float3 world, float3 N, bool has_shadowed)
 	{
 		return UnshadowedLocalLights();
 	}
@@ -45,12 +45,17 @@ public Output::Targets evaluate_local_light_pass<Output : IOpaqueLightingOutput,
 	{
 		discard;
 	}
-	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
+	uint2 list = clustered_lights.cluster_list(position.xy, world);
+	if (cluster_light_count(list) == 0)
+	{
+		discard;
+	}
+	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	ShadingData p = Output::prepare(surface, frame, world, dfg_lut, dfg_sampler);
 
-	F::Shadows shadows = F::make(scene_depth, frame, pixel.xy, depth, world, p.N);
-	LightingContribution lighting = clustered_lights.shade(position.xy, world, p, shadows, p.is_subsurface);
+	F::Shadows shadows = F::make(pixel.xy, depth, world, p.N, cluster_has_shadowed_light(list));
+	LightingContribution lighting = clustered_lights.shade_list(list, world, p, shadows, p.is_subsurface);
 	return Output::pack(lighting, -65504.0);
 }
 

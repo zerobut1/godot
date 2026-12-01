@@ -15,6 +15,8 @@ import lumen_screen_probe_common;
 [[vk::binding(25)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_short_range_ao;
 [[vk::binding(26)]] Texture2D<float4> history_normal;
 [[vk::binding(27)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> out_normal_history;
+[[vk::binding(28)]] SamplerState point_clamp;
+[[vk::binding(29)]] SamplerState linear_clamp;
 
 // One-texel border around the 8x8 workgroup for the 3x3 variance clamp.
 groupshared float4 shared_srao[10][10];
@@ -45,94 +47,92 @@ float pack_fast_update_and_num_frames(float fast_update, float num_frames)
 	return (fast * 16.0 + count) / 255.0;
 }
 
-void unpack_fast_update_and_num_frames(float packed, out float fast_update, out float num_frames)
+float4 prev_depth_plane_coeffs()
 {
-	uint bits = uint(round(packed * 255.0));
-	fast_update = float(bits >> 4) / 15.0;
-	uint count = bits & 15u;
-	num_frames = count == 15u ? sp.max_frames_accumulated : float(count) / 15.0 * min(sp.max_frames_accumulated, 15.0);
+	float3 fwd = sp.prev_camera_forward;
+	return dot(frame.prev_camera_position.xyz, fwd) * frame.prev_inv_view_projection[3]
+			- fwd.x * frame.prev_inv_view_projection[0]
+			- fwd.y * frame.prev_inv_view_projection[1]
+			- fwd.z * frame.prev_inv_view_projection[2];
 }
 
-float previous_view_depth(float2 uv, float device_z)
+float previous_view_depth(float2 uv, float device_z, float4 depth_plane)
 {
-	float3 world = reconstruct_prev_world_position(uv, device_z, frame);
-	return dot(frame.prev_camera_position.xyz - world, sp.prev_camera_forward);
+	float4 clip = float4(uv * 2.0 - 1.0, device_z, 1.0);
+	return dot(depth_plane, clip) / dot(frame.prev_inv_view_projection[3], clip);
 }
 
-void reproject_history(uint2 pixel, uint2 lane, ProbeMaterial m, float encoded_moving, float random_scalar,
-		inout float3 diffuse, inout float3 specular, inout float4 srao, inout float out_fast, inout float new_frames)
+int2 clamped_history_tap(int2 base, uint corner, int2 max_coord)
 {
-	float2 uv = (float2(pixel) + 0.5) / float2(sp.viewport_size);
+	return clamp(base + int2(corner & 1u, corner >> 1), int2(0), max_coord);
+}
+
+bool validate_history_taps(uint2 pixel, ProbeMaterial m, float random_scalar,
+		out float2 reproj_uv, out int2 base, out float2 gather_uv, out bool4 valid, out float4 nw4)
+{
+	reproj_uv = 0;
+	base = 0;
+	gather_uv = 0;
+	valid = false;
+	nw4 = 0;
+	float2 inv_size = 1.0 / float2(sp.viewport_size);
+	float2 uv = (float2(pixel) + 0.5) * inv_size;
 	float3 motion = velocity.Load(int3(pixel + sp.viewport_origin, 0)).xyz;
 	LumenHistoryReprojection reproj = lumen_reproject_history_uvz(uv, m.device_z, m.device_z, motion,
 			float2(sp.viewport_origin), float2(sp.viewport_size), frame);
 	if (!reproj.valid || any(reproj.uv < 0.0) || any(reproj.uv > 1.0) || reproj.device_z <= 0.0)
-		return;
-	float2 coord = reproj.uv * float2(sp.viewport_size) - 0.5;
-	int2 base = int2(floor(coord));
+		return false;
+
+	reproj_uv = reproj.uv;
+	float2 coord = reproj_uv * float2(sp.viewport_size) - 0.5;
+	base = int2(floor(coord));
 	float2 f = coord - float2(base);
 	float4 weights = float4(1.0 - f.x, f.x, 1.0 - f.x, f.x) * float4(1.0 - f.y, 1.0 - f.y, f.y, f.y);
-	float depth = previous_view_depth(reproj.uv, reproj.device_z);
+	float4 depth_plane = prev_depth_plane_coeffs();
+	float depth = previous_view_depth(reproj_uv, reproj.device_z, depth_plane);
 	float3 v = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - m.position, m.normal);
 	float threshold = SPG_TEMPORAL_DISTANCE_THRESHOLD * lerp(0.5, 1.5, random_scalar);
 	threshold *= max(abs(depth), 0.01) / lerp(0.1, 1.0, saturate(dot(m.normal, v)));
 
-	float3 hist_diffuse = 0, hist_specular = 0;
-	float4 hist_srao = 0;
-	bool use_srao_history = sp.srao_enabled != 0 && sp.srao_history_valid != 0;
-	float hist_fast = 0, hist_count = 0, weight_sum = 0;
-	[unroll] for (uint t = 0; t < 4; ++t)
-	{
-		int2 tap = clamp(base + int2(t & 1u, t >> 1), int2(0), int2(sp.viewport_size) - 1);
-		float tap_z = prev_scene_depth.Load(int3(tap, 0));
-		if (tap_z <= 0.0)
-			continue;
-		if (abs(previous_view_depth((float2(tap) + 0.5) / float2(sp.viewport_size), tap_z) - depth) < threshold)
-		{
-			float4 encoded_normal = history_normal.Load(int3(tap, 0));
-			if (encoded_normal.a <= 0.5)
-				continue;
-			float3 hist_normal = normalize_or(encoded_normal.xyz * 2.0 - 1.0, float3(0.0));
-			if (dot(hist_normal, m.normal) < SPG_TEMPORAL_NORMAL_COS_THRESHOLD)
-				continue;
-			float w = weights[t];
-			hist_diffuse += history_diffuse.Load(int3(tap, 0)).rgb * w;
-			hist_specular += history_rough_specular.Load(int3(tap, 0)).rgb * w;
-			if (use_srao_history)
-				hist_srao += unpack_shared_short_range_ao(history_short_range_ao.Load(int3(tap, 0))) * w;
-			float fast, count;
-			unpack_fast_update_and_num_frames(history_fast_update_num_frames.Load(int3(tap, 0)), fast, count);
-			hist_fast += fast * w;
-			hist_count += (count + 1.0) * w;
-			weight_sum += w;
-		}
-	}
-	if (weight_sum <= 1e-5)
-		return;
+	int2 max_coord = int2(sp.viewport_size) - 1;
+	// All history textures match sp.viewport_size and point_clamp uses CLAMP_TO_EDGE,
+	// so GatherRed at (base + 1.0) * inv_size matches clamped 2x2 Loads on interior and border texels.
+	gather_uv = (float2(base) + 1.0) * inv_size;
+	float4 z4 = prev_scene_depth.GatherRed(point_clamp, gather_uv).wzxy;
 
-	float num_frames = min(hist_count / weight_sum, sp.max_frames_accumulated);
-	float fast = saturate(abs(encoded_moving) * sp.inv_fraction_moving);
-	out_fast = saturate(min((fast - 0.2) / 0.8, sp.max_fast_update_amount));
-	fast = max(out_fast, min(hist_fast / weight_sum, sp.max_fast_update_amount));
-	new_frames = min(num_frames, (1.0 - fast) * sp.max_frames_accumulated);
-	float alpha = encoded_moving <= 0.0 && new_frames >= 1.0 ? 1.0 / (1.0 + 4.0 * new_frames) : 1.0 / (1.0 + new_frames);
-	float exposure_corr = frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6);
-	diffuse = lerp(hist_diffuse / weight_sum * exposure_corr, diffuse, alpha);
-	specular = lerp(hist_specular / weight_sum * exposure_corr, specular, alpha);
-	if (use_srao_history)
-	{
-		hist_srao /= weight_sum;
-		if (sp.srao_neighborhood_clamp_scale > 0.0)
-			hist_srao = clamp_srao_history(hist_srao, lane);
-		srao = lerp(hist_srao, srao, alpha);
-	}
+	bool4 depth_ok = bool4(
+			z4.x > 0.0 && abs(previous_view_depth((float2(clamped_history_tap(base, 0, max_coord)) + 0.5) * inv_size, z4.x, depth_plane) - depth) < threshold,
+			z4.y > 0.0 && abs(previous_view_depth((float2(clamped_history_tap(base, 1, max_coord)) + 0.5) * inv_size, z4.y, depth_plane) - depth) < threshold,
+			z4.z > 0.0 && abs(previous_view_depth((float2(clamped_history_tap(base, 2, max_coord)) + 0.5) * inv_size, z4.z, depth_plane) - depth) < threshold,
+			z4.w > 0.0 && abs(previous_view_depth((float2(clamped_history_tap(base, 3, max_coord)) + 0.5) * inv_size, z4.w, depth_plane) - depth) < threshold);
+	if (!any(depth_ok))
+		return false;
+
+	// Issue normal history loads together instead of serializing per-tap.
+	float4 n0 = depth_ok.x ? history_normal.Load(int3(clamped_history_tap(base, 0, max_coord), 0)) : float4(0.0);
+	float4 n1 = depth_ok.y ? history_normal.Load(int3(clamped_history_tap(base, 1, max_coord), 0)) : float4(0.0);
+	float4 n2 = depth_ok.z ? history_normal.Load(int3(clamped_history_tap(base, 2, max_coord), 0)) : float4(0.0);
+	float4 n3 = depth_ok.w ? history_normal.Load(int3(clamped_history_tap(base, 3, max_coord), 0)) : float4(0.0);
+	valid = bool4(
+			depth_ok.x && n0.a > 0.5 && dot(normalize_or(n0.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
+			depth_ok.y && n1.a > 0.5 && dot(normalize_or(n1.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
+			depth_ok.z && n2.a > 0.5 && dot(normalize_or(n2.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
+			depth_ok.w && n3.a > 0.5 && dot(normalize_or(n3.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD);
+
+	float4 w4 = select(valid, weights, float4(0.0));
+	float weight_sum = dot(w4, float4(1.0));
+	if (weight_sum <= 1e-5)
+		return false;
+	nw4 = w4 * rcp(weight_sum);
+	return true;
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 {
-	if (sp.srao_enabled != 0)
+	bool need_srao_shared = sp.srao_enabled != 0 && sp.srao_history_valid != 0 && sp.srao_neighborhood_clamp_scale > 0.0;
+	if (need_srao_shared)
 	{
 		for (uint y = lane.y; y < 10; y += 8)
 		{
@@ -159,21 +159,96 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint3 gr
 		return;
 	}
 	out_normal_history[pixel] = float4(saturate(m.normal * 0.5 + 0.5), 1.0);
+	float random_scalar = float(rand3d_pcg16(uint3(pixel, sp.state_frame_index)).x) / 65536.0;
+
+	// Phase 1: Validate previous-frame taps before loading current lighting buffers
+	// to keep live register count low and avoid thread-private local-memory spills.
+	float2 reproj_uv = 0;
+	int2 base = 0;
+	float2 gather_uv = 0;
+	bool4 valid = false;
+	float4 nw4 = 0;
+	bool has_history = sp.temporal_history_valid != 0 &&
+			validate_history_taps(pixel, m, random_scalar, reproj_uv, base, gather_uv, valid, nw4);
+
+	// Phase 2: Fast-update / frame-count blend factor and write-out.
+	float alpha = 1.0;
+	if (has_history)
+	{
+		float4 packed_fn4 = history_fast_update_num_frames.GatherRed(point_clamp, gather_uv).wzxy;
+		uint4 bits = uint4(round(packed_fn4 * 255.0));
+		float4 fast4 = float4(bits >> 4) * (1.0 / 15.0);
+		uint4 raw_count4 = bits & 15u;
+		float capped_max = min(sp.max_frames_accumulated, 15.0);
+		float4 count4 = select(raw_count4 == 15u, float4(sp.max_frames_accumulated), float4(raw_count4) * (capped_max / 15.0));
+		float hist_fast = dot(fast4, nw4);
+		float hist_count = dot(count4 + 1.0, nw4);
+
+		float encoded_moving = in_light_is_moving.Load(int3(pixel, 0));
+		float num_frames = min(hist_count, sp.max_frames_accumulated);
+		float fast = saturate(abs(encoded_moving) * sp.inv_fraction_moving);
+		float out_fast = saturate(min((fast - 0.2) / 0.8, sp.max_fast_update_amount));
+		fast = max(out_fast, min(hist_fast, sp.max_fast_update_amount));
+		float new_frames = min(num_frames, (1.0 - fast) * sp.max_frames_accumulated);
+		alpha = encoded_moving <= 0.0 && new_frames >= 1.0 ? 1.0 / (1.0 + 4.0 * new_frames) : 1.0 / (1.0 + new_frames);
+		out_fast_update_num_frames[pixel] = pack_fast_update_and_num_frames(out_fast, new_frames);
+	}
+	else
+	{
+		out_fast_update_num_frames[pixel] = 0.0;
+	}
+
+	// Phase 3: Diffuse and rough-specular blend and write-out.
 	float3 diffuse = in_diffuse.Load(int3(pixel, 0)).rgb;
 	float3 specular = in_rough_specular.Load(int3(pixel, 0)).rgb;
-	float moving = in_light_is_moving.Load(int3(pixel, 0));
-	float random_scalar = float(rand3d_pcg16(uint3(pixel, sp.state_frame_index)).x) / 65536.0;
-	float fast = 0, count = 0;
-	float4 srao = float4(0, 1, 0, 1);
-	if (sp.srao_enabled != 0)
-		srao = shared_srao[lane.x + 1][lane.y + 1];
-	if (sp.temporal_history_valid != 0)
-		reproject_history(pixel, lane.xy, m, moving, random_scalar, diffuse, specular, srao, fast, count);
-	if (sp.srao_enabled != 0)
-		out_short_range_ao[pixel] = pack_shared_short_range_ao(srao);
+	if (has_history)
+	{
+		float3 hist_diffuse = 0, hist_specular = 0;
+		if (all(valid))
+		{
+			// Fast path (~85-95% of pixels): single hardware bilinear fetch per RGB history buffer.
+			hist_diffuse = history_diffuse.SampleLevel(linear_clamp, reproj_uv, 0).rgb;
+			hist_specular = history_rough_specular.SampleLevel(linear_clamp, reproj_uv, 0).rgb;
+		}
+		else
+		{
+			int2 max_coord = int2(sp.viewport_size) - 1;
+			[unroll] for (uint i = 0; i < 4; ++i)
+			{
+				if (valid[i])
+				{
+					int2 tap = clamped_history_tap(base, i, max_coord);
+					hist_diffuse += history_diffuse.Load(int3(tap, 0)).rgb * nw4[i];
+					hist_specular += history_rough_specular.Load(int3(tap, 0)).rgb * nw4[i];
+				}
+			}
+		}
+		float exposure_corr = frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6);
+		diffuse = lerp(hist_diffuse * exposure_corr, diffuse, alpha);
+		specular = lerp(hist_specular * exposure_corr, specular, alpha);
+	}
 	diffuse = max(sanitize_finite(diffuse), 0.0);
 	specular = max(sanitize_finite(specular), 0.0);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
 	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
-	out_fast_update_num_frames[pixel] = pack_fast_update_and_num_frames(fast, count);
+
+	// Phase 4: Short-range AO blend and write-out.
+	if (sp.srao_enabled != 0)
+	{
+		float4 srao = need_srao_shared
+				? shared_srao[lane.x + 1][lane.y + 1]
+				: unpack_shared_short_range_ao(in_short_range_ao.Load(int3(pixel, 0)));
+		if (has_history && sp.srao_history_valid != 0)
+		{
+			uint4 srao4 = history_short_range_ao.GatherRed(point_clamp, gather_uv).wzxy;
+			float4 hist_srao = unpack_shared_short_range_ao(srao4.x) * nw4.x;
+			hist_srao += unpack_shared_short_range_ao(srao4.y) * nw4.y;
+			hist_srao += unpack_shared_short_range_ao(srao4.z) * nw4.z;
+			hist_srao += unpack_shared_short_range_ao(srao4.w) * nw4.w;
+			if (need_srao_shared)
+				hist_srao = clamp_srao_history(hist_srao, lane.xy);
+			srao = lerp(hist_srao, srao, alpha);
+		}
+		out_short_range_ao[pixel] = pack_shared_short_range_ao(srao);
+	}
 }

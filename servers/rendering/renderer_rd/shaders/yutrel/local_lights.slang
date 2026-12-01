@@ -16,6 +16,11 @@ public struct LocalLightData
 public static const uint IS_SPOT = 1;
 public static const uint HAS_SHADOW = 2;
 public static const uint MAX_LIGHTS_PER_CLUSTER = 128;
+public static const uint CLUSTER_HAS_SHADOW_BIT = 0x80000000u;
+public static const uint CLUSTER_COUNT_MASK = 0x7fffffffu;
+
+public uint cluster_light_count(uint2 list) { return list.y & CLUSTER_COUNT_MASK; }
+public bool cluster_has_shadowed_light(uint2 list) { return (list.y & CLUSTER_HAS_SHADOW_BIT) != 0; }
 
 public struct ClusterParams
 {
@@ -123,14 +128,19 @@ public struct ClusteredLocalLights
 	public StructuredBuffer<uint> indices;
 	public ConstantBuffer<ClusterParams> params;
 
-	public LightingContribution shade<S : ILocalLightShadows>(float2 pixel, float3 world, ShadingData p, S shadows, bool split_diffuse = false)
+	public uint2 cluster_list(float2 pixel, float3 world)
+	{
+		if (params.light_count == 0)
+			return uint2(0, 0);
+		float z = -mul(params.view_matrix, float4(world, 1)).z;
+		return grid[cluster_index_from_screen(pixel, z, params)];
+	}
+
+	public LightingContribution shade_list<S : ILocalLightShadows>(uint2 list, float3 world, ShadingData p, S shadows, bool split_diffuse = false)
 	{
 		LightingContribution sum = {};
-		if (params.light_count == 0)
-			return sum;
-		float z = -mul(params.view_matrix, float4(world, 1)).z;
-		uint2 list = grid[cluster_index_from_screen(pixel, z, params)];
-		for (uint i = 0; i < list.y; ++i)
+		uint count = cluster_light_count(list);
+		for (uint i = 0; i < count; ++i)
 		{
 			LocalLightData light = lights[indices[list.x + i]];
 			float3 L;
@@ -165,5 +175,13 @@ public struct ClusteredLocalLights
 			}
 		}
 		return sum;
+	}
+
+	public LightingContribution shade<S : ILocalLightShadows>(float2 pixel, float3 world, ShadingData p, S shadows, bool split_diffuse = false)
+	{
+		uint2 list = cluster_list(pixel, world);
+		if (cluster_light_count(list) == 0)
+			return {};
+		return shade_list(list, world, p, shadows, split_diffuse);
 	}
 };
