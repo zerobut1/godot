@@ -223,6 +223,18 @@ void store_mask(float (&r_mask)[4], const Vector4 &p_mask) {
 	}
 }
 
+const char *texture_slot_name(int p_slot) {
+	static constexpr const char *NAMES[YutrelMaterialBridge::TEXTURE_COUNT] = {
+		"albedo",
+		"normal",
+		"roughness",
+		"metallic",
+		"ao",
+		"emission",
+	};
+	return (p_slot >= 0 && p_slot < YutrelMaterialBridge::TEXTURE_COUNT) ? NAMES[p_slot] : "unknown";
+}
+
 void finalize_texture_flags(YutrelMaterialBridge::Material &r_material, RID p_white_texture) {
 	constexpr uint32_t mask = YutrelMaterialData::HAS_ALBEDO_TEXTURE | YutrelMaterialData::HAS_ROUGHNESS_TEXTURE |
 			YutrelMaterialData::HAS_METALLIC_TEXTURE | YutrelMaterialData::HAS_OCCLUSION_TEXTURE |
@@ -277,6 +289,8 @@ YutrelMaterialBridge::~YutrelMaterialBridge() {
 		}
 	}
 	material_samplers.clear();
+	checked_mipmap_textures.clear();
+	missing_mipmap_warning_count = 0;
 	active_sampler = RID();
 	if (white_texture.is_valid()) {
 		rd->free_rid(white_texture);
@@ -319,6 +333,41 @@ RID YutrelMaterialBridge::get_white_texture() {
 	return white_texture;
 }
 
+void YutrelMaterialBridge::warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const String &p_slot_name) {
+	if (p_rd_texture.is_null() || p_rd_texture == white_texture || p_rd_texture == flat_normal_texture) {
+		return;
+	}
+	if (checked_mipmap_textures.has(p_rd_texture)) {
+		return;
+	}
+	checked_mipmap_textures.insert(p_rd_texture);
+
+	const RD::TextureFormat fmt = RD::get_singleton()->texture_get_format(p_rd_texture);
+	if (fmt.texture_type != RD::TEXTURE_TYPE_2D || fmt.mipmaps > 1 || fmt.width < 64 || fmt.height < 64) {
+		return;
+	}
+	constexpr uint32_t DYNAMIC_USAGE_MASK = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT |
+			RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+	if ((fmt.usage_bits & DYNAMIC_USAGE_MASK) != 0) {
+		return;
+	}
+
+	constexpr uint32_t MAX_WARNINGS = 8;
+	++missing_mipmap_warning_count;
+	if (missing_mipmap_warning_count <= MAX_WARNINGS) {
+		const String path = p_texture_rid.is_valid() ? TextureStorage::get_singleton()->texture_get_path(p_texture_rid) : String();
+		if (!path.is_empty()) {
+			WARN_PRINT(vformat("Yutrel: Material texture '%s' (slot '%s', %dx%d) has no mipmaps. Enable mipmaps in import settings or regenerate the KTX2 asset with mipmaps to avoid distant aliasing and L1 texture cache thrashing.",
+					path, p_slot_name, fmt.width, fmt.height));
+		} else {
+			WARN_PRINT(vformat("Yutrel: Material texture in slot '%s' (%dx%d) has no mipmaps. Enable mipmaps in import settings or regenerate the KTX2 asset with mipmaps to avoid distant aliasing and L1 texture cache thrashing.",
+					p_slot_name, fmt.width, fmt.height));
+		}
+	} else if (missing_mipmap_warning_count == MAX_WARNINGS + 1) {
+		WARN_PRINT("Yutrel: Additional material textures without mipmaps detected; suppressing further missing-mipmap warnings for this session.");
+	}
+}
+
 bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 	get_white_texture();
 	if (flat_normal_texture.is_null()) {
@@ -349,6 +398,7 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 				const RID texture = textures->texture_get_rd_texture(native.textures[i], (i == ALBEDO && native.albedo_srgb) || i == EMISSION);
 				if (texture.is_valid()) {
 					r_material.textures[i] = texture;
+					warn_if_missing_mipmaps(native.textures[i], texture, texture_slot_name(i));
 				}
 #ifdef TOOLS_ENABLED
 				textures->texture_trigger_detect_3d(native.textures[i]);
@@ -484,6 +534,7 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 			if (rd_texture.is_valid()) {
 				r_material.textures[i] = rd_texture;
 				has_rd[i] = true;
+				warn_if_missing_mipmaps(source->cached_raw_textures[i], rd_texture, texture_slot_name(i));
 			}
 		}
 	}

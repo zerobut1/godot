@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/hash_set.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 
 class RenderGeometryInstanceBase;
@@ -210,6 +211,7 @@ public:
 	RID get_flat_normal_texture() const { return flat_normal_texture; }
 	void set_sampler_state(float p_mip_lod_bias, float p_anisotropy_max);
 	RID get_material_sampler() const;
+	void warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const String &p_slot_name);
 	bool get_material(RID p_material, Material &r_material);
 	Bindings get_bindings(const Material &p_material) const;
 	static RID get_uniform_set(RID p_shader, const Bindings &p_bindings);
@@ -217,6 +219,8 @@ public:
 
 private:
 	HashMap<uint64_t, RID> material_samplers;
+	HashSet<RID> checked_mipmap_textures;
+	uint32_t missing_mipmap_warning_count = 0;
 	RID active_sampler;
 	RID white_texture;
 	RID flat_normal_texture;

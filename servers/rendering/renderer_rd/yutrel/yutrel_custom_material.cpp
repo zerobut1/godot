@@ -429,6 +429,9 @@ RID YutrelCustomProgram::material_set(RID p_id, const YutrelCustomMaterialData &
 		for (const CustomTextureBinding &binding : p_data.custom_textures) {
 			if (binding.name == texture.name && binding.texture_rid.is_valid()) {
 				rd_texture = storage->texture_get_rd_texture(binding.texture_rid, binding.srgb);
+				if (rd_texture.is_valid()) {
+					p_bridge.warn_if_missing_mipmaps(binding.texture_rid, rd_texture, texture.name);
+				}
 #ifdef TOOLS_ENABLED
 				storage->texture_trigger_detect_3d(binding.texture_rid);
 #endif
