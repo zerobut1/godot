@@ -12,6 +12,7 @@ import pbr;
 [[vk::binding(5, 0)]] Texture2D<float2> dfg_lut;
 [[vk::binding(6, 0)]] SamplerState dfg_sampler;
 [[vk::binding(7, 0)]] Texture2D<float4> gbuffer_d;
+[[vk::binding(8, 0)]] StructuredBuffer<uint> complex_tile_list;
 [[vk::binding(0, 2)]] ParameterBlock<ClusteredLocalLights> clustered_lights;
 
 public interface ILocalLightShadowFactory
@@ -30,10 +31,25 @@ public struct UnshadowedLocalLightFactory : ILocalLightShadowFactory
 	}
 };
 
+public float4 tile_quad_position(uint vertex_id, uint instance_id)
+{
+	uint packed = complex_tile_list[instance_id];
+	uint2 tile = uint2(packed & 0xFFFFu, packed >> 16);
+	uint corner = vertex_id < 3u ? vertex_id : (6u - vertex_id);
+	float2 px = float2((tile + uint2(corner & 1u, corner >> 1)) * 8u);
+	return float4(px * frame.inv_viewport_size * 2.0 - 1.0, 0.0, 1.0);
+}
+
 [shader("vertex")]
 float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 {
 	return fullscreen_position(vertex_id);
+}
+
+[shader("vertex")]
+float4 vertex_main_tile(uint vertex_id : SV_VulkanVertexID, uint instance_id : SV_VulkanInstanceID) : SV_Position
+{
+	return tile_quad_position(vertex_id, instance_id);
 }
 
 public SingleLightingTargets evaluate_local_light_standard<F : ILocalLightShadowFactory>(float4 position)
@@ -58,8 +74,17 @@ public SingleLightingTargets evaluate_local_light_standard<F : ILocalLightShadow
 	return SingleLightingOutput::pack({ lighting, float3(0.0) }, -65504.0);
 }
 
+bool is_helper_invocation()
+{
+	return spirv_asm { result:$$bool = OpLoad builtin(HelperInvocation:bool); };
+}
+
 public Output::Targets evaluate_local_light_complex<Output : IOpaqueLightingOutput, F : ILocalLightShadowFactory>(float4 position)
 {
+	if (is_helper_invocation())
+	{
+		return Output::pack({ float3(0.0), float3(0.0) }, 0.0);
+	}
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
 	float4 c = gbuffer_c.Load(pixel);

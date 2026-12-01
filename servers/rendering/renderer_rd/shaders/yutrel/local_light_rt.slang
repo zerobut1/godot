@@ -24,6 +24,12 @@ float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 	return fullscreen_position(vertex_id);
 }
 
+[shader("vertex")]
+float4 vertex_main_tile(uint vertex_id : SV_VulkanVertexID, uint instance_id : SV_VulkanInstanceID) : SV_Position
+{
+	return tile_quad_position(vertex_id, instance_id);
+}
+
 [shader("fragment")]
 SingleLightingTargets fragment_main_standard(float4 position : SV_Position)
 {

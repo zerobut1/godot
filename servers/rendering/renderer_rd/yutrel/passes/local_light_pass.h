@@ -42,9 +42,10 @@ class YutrelRayTracingScene;
 class LocalLightPass {
 	YutrelStorageBuffer local_light_buffer;
 	LocalVector<YutrelLocalLightData> collected_lights;
-	YutrelComputeShader cluster_build;
+	YutrelComputeShader cluster_build, complex_classify;
 	YutrelLightingPipeline standard_lighting[2], complex_lighting[2], rt_standard_lighting[2], rt_complex_lighting[2];
-	RID grid, indices, params_buffer;
+	RID grid, indices, params_buffer, complex_tile_list, complex_indirect_args;
+	uint32_t complex_tile_capacity = 0;
 	uint64_t light_hash = 0;
 	bool shadowed = false;
 

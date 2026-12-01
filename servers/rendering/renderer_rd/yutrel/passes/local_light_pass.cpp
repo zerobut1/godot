@@ -205,17 +205,61 @@ RID LocalLightPass::get_clustered_set(RID p_shader, uint32_t p_set_index) const 
 void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models) {
 	const bool draw_standard = (p_visible_shading_models & YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_STANDARD)) != 0;
 	const bool draw_complex = (p_visible_shading_models & YutrelMaterialBridge::SHADING_COMPLEX_MODELS) != 0;
+	RD *rd = RD::get_singleton();
 	if (!draw_standard && !draw_complex) {
 		if (p_clear) {
-			RD *rd = RD::get_singleton();
 			rd->draw_list_begin(p_targets.get_lighting_framebuffer(), RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, 0) }, 0.0f, 0, p_targets.region);
 			rd->draw_list_end();
 		}
 		return;
 	}
+	bool complex_tiled = false;
+	if (draw_complex && p_targets.region.has_area() && complex_classify.prepare("local_light_complex_classify.slang")) {
+		const uint32_t tile_columns = Math::division_round_up(p_targets.region.size.x, 8);
+		const uint32_t tile_rows = Math::division_round_up(p_targets.region.size.y, 8);
+		const uint64_t tiles = uint64_t(tile_columns) * tile_rows;
+		if (tiles > complex_tile_capacity && tiles <= UINT32_MAX / sizeof(uint32_t)) {
+			const RID next = rd->storage_buffer_create(uint32_t(tiles * sizeof(uint32_t)));
+			if (next.is_valid()) {
+				rd->set_resource_name(next, "Yutrel Local Light Complex Tiles");
+				if (complex_tile_list.is_valid()) {
+					rd->free_rid(complex_tile_list);
+				}
+				complex_tile_list = next;
+				complex_tile_capacity = uint32_t(tiles);
+			}
+		}
+		const uint32_t initial_args[] = { 6u, 0u, 0u, 0u };
+		if (complex_indirect_args.is_null()) {
+			complex_indirect_args = rd->storage_buffer_create(sizeof(initial_args), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+			if (complex_indirect_args.is_valid()) {
+				rd->set_resource_name(complex_indirect_args, "Yutrel Local Light Complex Draw Args");
+			}
+		}
+		if (complex_tile_list.is_valid() && complex_indirect_args.is_valid() &&
+				rd->buffer_update(complex_indirect_args, 0, sizeof(initial_args), initial_args) == OK) {
+			const RID classify_set = UniformSetCacheRD::get_singleton()->get_cache(complex_classify.shader.get_shader(), 0,
+					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.gbuffer_c),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, complex_tile_list),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, complex_indirect_args));
+			if (classify_set.is_valid()) {
+				const Rect2i region = p_targets.region;
+				const YutrelScopedLabel classify_label("Yutrel Local Lights Complex Classify", Color(1, 0.7, 0.3));
+				const RD::ComputeListID list = rd->compute_list_begin();
+				rd->compute_list_bind_compute_pipeline(list, complex_classify.pipeline);
+				rd->compute_list_bind_uniform_set(list, classify_set, 0);
+				rd->compute_list_set_push_constant(list, &region, sizeof(region));
+				rd->compute_list_dispatch(list, tile_columns, tile_rows, 1);
+				rd->compute_list_end();
+				complex_tiled = true;
+			}
+		}
+	}
 	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	auto run_pass = [&](bool p_complex, bool p_clear_pass) {
+		const bool tiled = p_complex && complex_tiled;
+		const char *vertex_entry = tiled ? "vertex_main_tile" : "vertex_main";
 		const char *entry = p_complex
 				? (split ? "fragment_main_complex_sss" : "fragment_main_complex")
 				: (split ? "fragment_main_standard_sss" : "fragment_main_standard");
@@ -225,13 +269,13 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 		YutrelRayTracingScene *scene = p_scene;
 		RID active;
 		if (scene) {
-			active = rt_pipe.prepare("local_light_rt.slang", split, entry, write_sss);
+			active = rt_pipe.prepare("local_light_rt.slang", split, entry, write_sss, vertex_entry);
 			if (active.is_null()) {
 				scene = nullptr;
 			}
 		}
 		if (!scene) {
-			active = base_pipe.prepare("local_light.slang", split, entry, write_sss);
+			active = base_pipe.prepare("local_light.slang", split, entry, write_sss, vertex_entry);
 			ERR_FAIL_COND(active.is_null());
 		}
 		LocalVector<RD::Uniform> uniforms = {
@@ -245,13 +289,34 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 		};
 		if (p_complex) {
 			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_d));
+			if (tiled) {
+				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, complex_tile_list));
+			}
 		}
 		const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(active, 0, uniforms);
 		const RID scene_set = scene ? scene->get_uniform_set(active) : RID();
 		const RID clustered_set = get_clustered_set(active, 2);
 		ERR_FAIL_COND(set.is_null() || clustered_set.is_null() || (scene && scene_set.is_null()));
-		const Span<char> label = p_complex ? Span<char>("Yutrel Local Lights Complex") : Span<char>("Yutrel Local Lights Standard");
-		draw_fullscreen(label, Color(1, 0.7, 0.3), p_targets.region, p_targets.get_lighting_framebuffer(), scene ? rt_pipe.pipeline : base_pipe.pipeline, set, nullptr, 0, p_clear_pass, scene_set, clustered_set, 2);
+		PipelineCacheRD &pipe = scene ? rt_pipe.pipeline : base_pipe.pipeline;
+		if (tiled) {
+			const RID fb = p_targets.get_lighting_framebuffer();
+			const RID pipeline = pipe.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(fb));
+			ERR_FAIL_COND(pipeline.is_null());
+			const YutrelScopedLabel label("Yutrel Local Lights Complex", Color(1, 0.7, 0.3));
+			const Vector<Color> clear_colors = p_clear_pass ? Vector<Color>{ Color(0, 0, 0, 0) } : Vector<Color>();
+			const RD::DrawListID list = rd->draw_list_begin(fb, p_clear_pass ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors, 0.0f, 0, p_targets.region);
+			rd->draw_list_bind_render_pipeline(list, pipeline);
+			rd->draw_list_bind_uniform_set(list, set, 0);
+			if (scene_set.is_valid()) {
+				rd->draw_list_bind_uniform_set(list, scene_set, 1);
+			}
+			rd->draw_list_bind_uniform_set(list, clustered_set, 2);
+			rd->draw_list_draw_indirect(list, false, complex_indirect_args, 0, 1, 0);
+			rd->draw_list_end();
+		} else {
+			const Span<char> label = p_complex ? Span<char>("Yutrel Local Lights Complex") : Span<char>("Yutrel Local Lights Standard");
+			draw_fullscreen(label, Color(1, 0.7, 0.3), p_targets.region, p_targets.get_lighting_framebuffer(), pipe, set, nullptr, 0, p_clear_pass, scene_set, clustered_set, 2);
+		}
 	};
 	RENDER_TIMESTAMP("Yutrel Local Lights");
 	if (draw_standard) {
@@ -263,7 +328,7 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 }
 
 LocalLightPass::~LocalLightPass() {
-	for (RID buffer : { grid, indices, params_buffer }) {
+	for (RID buffer : { grid, indices, params_buffer, complex_tile_list, complex_indirect_args }) {
 		if (buffer.is_valid()) {
 			RD::get_singleton()->free_rid(buffer);
 		}

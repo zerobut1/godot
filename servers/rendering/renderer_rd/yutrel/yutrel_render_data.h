@@ -216,9 +216,9 @@ struct YutrelLightingPipeline {
 	YutrelShaderProgram shader;
 	PipelineCacheRD pipeline;
 
-	RID prepare(const char *p_path, bool p_split, const char *p_fragment_entry = nullptr, bool p_write_sss = true) {
+	RID prepare(const char *p_path, bool p_split, const char *p_fragment_entry = nullptr, bool p_write_sss = true, const char *p_vertex_entry = "vertex_main") {
 		const Vector<String> entries = {
-			"vertex_main",
+			String(p_vertex_entry ? p_vertex_entry : "vertex_main"),
 			p_fragment_entry ? String(p_fragment_entry) : String(p_split ? "fragment_main_sss" : "fragment_main")
 		};
 		if (refresh_shader(shader, p_path, true, entries)) {
