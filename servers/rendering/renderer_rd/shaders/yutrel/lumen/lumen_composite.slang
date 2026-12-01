@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+import brdf;
 import common;
 import gbuffer;
 import hair_lighting;
@@ -84,11 +85,58 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
 	float4 c = gbuffer_c.Load(pixel);
-	if (depth <= 0.0 || c.a == 0.0)
+	uint shading_model_id = decode_shading_model_id(c.a);
+	if (depth <= 0.0 || shading_model_id == SHADING_UNLIT)
 		discard;
 
-	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	float3 world = reconstruct_world_position(position.xy, depth, frame);
+	if (shading_model_id == SHADING_STANDARD)
+	{
+		SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c);
+		float3 N = surface.normal_ws;
+		float3 V = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - world, N);
+		float NoV = max(saturate(dot(N, V)), MIN_N_DOT_V);
+		float perceptual_roughness = max(surface.roughness, MIN_PERCEPTUAL_ROUGHNESS);
+		float roughness = perceptual_roughness * perceptual_roughness;
+		float3 f0 = standard_f0(surface.base_color, surface.metallic, surface.specular);
+		float f90 = standard_f90(f0);
+		float3 base_diffuse = surface.base_color * (1.0 - surface.metallic);
+		float2 dfg = dfg_lut.SampleLevel(linear_clamp, float2(NoV, perceptual_roughness), 0.0);
+		float3 compensation = energy_compensation(f0, dfg.g);
+		float3 response = specular_response(dfg, f0, f90, compensation);
+		float material_specular_ao = saturate(pow(NoV + surface.material_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + surface.material_ao);
+		if (params.use_screen_probe_gather != 0)
+		{
+			int3 local_px = int3(pixel.xy - int2(frame.viewport_origin), 0);
+			float3 diffuse_occlusion = float3(1.0);
+			float specular_occlusion = 1.0;
+			if (params.use_short_range_ao != 0)
+			{
+				float3 bent_normal = unpack_screen_bent_normal(short_range_ao.Load(local_px));
+				float ao = saturate(length(bent_normal));
+				diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), ao);
+				specular_occlusion = calculate_specular_occlusion(N, perceptual_roughness, ao, V, bent_normal);
+			}
+			float3 diffuse = diffuse_indirect.Load(local_px).rgb * saturate(1.0 - response) * diffuse_occlusion * base_diffuse;
+			float fade_alpha = params.use_lumen_reflections != 0
+					? lumen_combine_reflections_alpha(perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
+					: 0.0;
+			float3 specular_lighting = float3(0.0);
+			if (fade_alpha < 1.0)
+				specular_lighting = rough_specular_indirect.Load(local_px).rgb * (specular_occlusion * (1.0 - fade_alpha));
+			if (fade_alpha > 0.0)
+				specular_lighting += lumen_reflections.Load(local_px).rgb * fade_alpha;
+			float3 specular = specular_lighting * response * material_specular_ao;
+			return Output::pack({ (diffuse + specular) * params.indirect_intensity, float3(0.0) }, 0.0);
+		}
+		float3 n = inverse_sky_rotation(N, params.sky.sin_rot, params.sky.cos_rot);
+		float3 diffuse = evaluate_sh3(sky_sh, n) * (saturate(1.0 - response) * surface.material_ao) * base_diffuse;
+		float3 specular = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, N, V, perceptual_roughness,
+				params.sky.sin_rot, params.sky.cos_rot, params.prefilter_max_mip) * response * material_specular_ao;
+		return Output::pack({ (diffuse + specular) * (params.sky.intensity * params.indirect_intensity), float3(0.0) }, 0.0);
+	}
+
+	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c, gbuffer_d.Load(pixel));
 	ShadingData p = Output::prepare(surface, frame, world, dfg_lut, linear_clamp);
 	float3 primary_response = p.primary_response;
 	float3 secondary_response = p.secondary_response;
@@ -115,16 +163,21 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			return Output::pack(value, 0.0);
 		}
 		// Screen probe integration already applied material AO to diffuse irradiance.
-		float3 raw_diffuse = diffuse_indirect.Load(local_px).rgb * saturate(1.0 - response) * diffuse_occlusion;
-		float3 rough_specular = rough_specular_indirect.Load(local_px).rgb * specular_occlusion;
-		float3 specular_lighting = rough_specular;
-		if (params.use_lumen_reflections != 0)
-		{
-			float fade_alpha = lumen_combine_reflections_alpha(p.perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length);
-			specular_lighting = rough_specular * (1.0 - fade_alpha);
-			if (fade_alpha > 0.0)
-				specular_lighting += lumen_reflections.Load(local_px).rgb * fade_alpha;
-		}
+		float3 diffuse_tex = diffuse_indirect.Load(local_px).rgb;
+		float3 raw_diffuse = diffuse_tex * saturate(1.0 - response) * diffuse_occlusion;
+		float fade_alpha = params.use_lumen_reflections != 0
+				? lumen_combine_reflections_alpha(p.perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
+				: 0.0;
+		float sec_fade = (params.use_lumen_reflections != 0 && p.dual_lobe_weight > 0.0)
+				? lumen_combine_reflections_alpha(p.secondary_perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
+				: 0.0;
+		float3 rough_specular = (fade_alpha < 1.0 || (p.dual_lobe_weight > 0.0 && sec_fade < 1.0))
+				? rough_specular_indirect.Load(local_px).rgb * specular_occlusion
+				: float3(0.0);
+		float3 reflection = (fade_alpha > 0.0 || (p.dual_lobe_weight > 0.0 && sec_fade > 0.0))
+				? lumen_reflections.Load(local_px).rgb
+				: float3(0.0);
+		float3 specular_lighting = rough_specular * (1.0 - fade_alpha) + reflection * fade_alpha;
 		float3 specular = specular_lighting * primary_response * material_specular_ao;
 		if (p.shading_model_id == SHADING_EYE)
 		{
@@ -136,20 +189,13 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		float3 diffuse = raw_diffuse * p.diffuse;
 		if (p.dual_lobe_weight > 0.0)
 		{
-			float3 secondary_lighting = rough_specular;
-			if (params.use_lumen_reflections != 0)
-			{
-				float sec_fade = lumen_combine_reflections_alpha(p.secondary_perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length);
-				secondary_lighting = rough_specular * (1.0 - sec_fade);
-				if (sec_fade > 0.0)
-					secondary_lighting += lumen_reflections.Load(local_px).rgb * sec_fade;
-			}
+			float3 secondary_lighting = rough_specular * (1.0 - sec_fade) + reflection * sec_fade;
 			float sec_spec_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.secondary_roughness - 1.0)) - 1.0 + surface.material_ao);
 			specular = lerp(specular, secondary_lighting * secondary_response * sec_spec_ao, p.dual_lobe_weight);
 		}
 		if (p.cloth_weight > 0.0)
 		{
-			float3 cloth_irradiance = diffuse_indirect.Load(local_px).rgb * diffuse_occlusion;
+			float3 cloth_irradiance = diffuse_tex * diffuse_occlusion;
 			specular *= p.cloth_transmission;
 			diffuse = diffuse * p.cloth_transmission + cloth_irradiance * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight);
 		}

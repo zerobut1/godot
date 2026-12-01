@@ -216,10 +216,12 @@ struct YutrelLightingPipeline {
 	YutrelShaderProgram shader;
 	PipelineCacheRD pipeline;
 
-	RID prepare(const char *p_path, bool p_split) {
-		static const Vector<String> single = { "vertex_main", "fragment_main" };
-		static const Vector<String> split = { "vertex_main", "fragment_main_sss" };
-		if (refresh_shader(shader, p_path, true, p_split ? split : single)) {
+	RID prepare(const char *p_path, bool p_split, const char *p_fragment_entry = nullptr, bool p_write_sss = true) {
+		const Vector<String> entries = {
+			"vertex_main",
+			p_fragment_entry ? String(p_fragment_entry) : String(p_split ? "fragment_main_sss" : "fragment_main")
+		};
+		if (refresh_shader(shader, p_path, true, entries)) {
 			RD::PipelineColorBlendState blend;
 			RD::PipelineColorBlendState::Attachment attachment;
 			attachment.enable_blend = true;
@@ -228,7 +230,15 @@ struct YutrelLightingPipeline {
 			attachment.write_a = false;
 			blend.attachments.push_back(attachment);
 			if (p_split) {
-				blend.attachments.push_back(attachment);
+				RD::PipelineColorBlendState::Attachment sss_attachment = attachment;
+				if (!p_write_sss) {
+					sss_attachment.enable_blend = false;
+					sss_attachment.write_r = false;
+					sss_attachment.write_g = false;
+					sss_attachment.write_b = false;
+					sss_attachment.write_a = false;
+				}
+				blend.attachments.push_back(sss_attachment);
 			}
 			pipeline.setup(shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, blend);
 		}

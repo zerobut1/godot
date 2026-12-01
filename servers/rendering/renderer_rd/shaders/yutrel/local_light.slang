@@ -36,12 +36,34 @@ float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 	return fullscreen_position(vertex_id);
 }
 
-public Output::Targets evaluate_local_light_pass<Output : IOpaqueLightingOutput, F : ILocalLightShadowFactory>(float4 position)
+public SingleLightingTargets evaluate_local_light_standard<F : ILocalLightShadowFactory>(float4 position)
 {
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
 	float4 c = gbuffer_c.Load(pixel);
-	if (depth <= 0.0 || c.a == 0.0)
+	if (depth <= 0.0 || decode_shading_model_id(c.a) != SHADING_STANDARD)
+	{
+		discard;
+	}
+	float3 world = reconstruct_world_position(position.xy, depth, frame);
+	uint2 list = clustered_lights.cluster_list(position.xy, world);
+	if (cluster_light_count(list) == 0)
+	{
+		discard;
+	}
+	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(pixel), gbuffer_b.Load(pixel), c);
+	StandardLocalLightSurface s = prepare_standard_local_light_surface(surface, frame, world, dfg_lut, dfg_sampler);
+	F::Shadows shadows = F::make(pixel.xy, depth, world, s.N, cluster_has_shadowed_light(list));
+	float3 lighting = clustered_lights.shade_list_standard(list, world, s, shadows);
+	return SingleLightingOutput::pack({ lighting, float3(0.0) }, -65504.0);
+}
+
+public Output::Targets evaluate_local_light_complex<Output : IOpaqueLightingOutput, F : ILocalLightShadowFactory>(float4 position)
+{
+	int3 pixel = int3(int2(position.xy), 0);
+	float depth = scene_depth.Load(pixel);
+	float4 c = gbuffer_c.Load(pixel);
+	if (depth <= 0.0 || decode_shading_model_id(c.a) <= SHADING_STANDARD)
 	{
 		discard;
 	}
@@ -60,13 +82,25 @@ public Output::Targets evaluate_local_light_pass<Output : IOpaqueLightingOutput,
 }
 
 [shader("fragment")]
-SingleLightingTargets fragment_main(float4 position : SV_Position)
+SingleLightingTargets fragment_main_standard(float4 position : SV_Position)
 {
-	return evaluate_local_light_pass<SingleLightingOutput, UnshadowedLocalLightFactory>(position);
+	return evaluate_local_light_standard<UnshadowedLocalLightFactory>(position);
 }
 
 [shader("fragment")]
-SplitLightingTargets fragment_main_sss(float4 position : SV_Position)
+SplitLightingTargets fragment_main_standard_sss(float4 position : SV_Position)
 {
-	return evaluate_local_light_pass<SplitSSSLightingOutput, UnshadowedLocalLightFactory>(position);
+	return { evaluate_local_light_standard<UnshadowedLocalLightFactory>(position).scene_color, float4(0.0) };
+}
+
+[shader("fragment")]
+SingleLightingTargets fragment_main_complex(float4 position : SV_Position)
+{
+	return evaluate_local_light_complex<SingleLightingOutput, UnshadowedLocalLightFactory>(position);
+}
+
+[shader("fragment")]
+SplitLightingTargets fragment_main_complex_sss(float4 position : SV_Position)
+{
+	return evaluate_local_light_complex<SplitSSSLightingOutput, UnshadowedLocalLightFactory>(position);
 }

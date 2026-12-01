@@ -19,6 +19,7 @@ struct VertexOutput
 	float2 uv : TEXCOORD0;
 	float alpha : TEXCOORD1;
 	nointerpolation float threshold : TEXCOORD2;
+	nointerpolation uint has_albedo_tex : TEXCOORD3;
 };
 
 [shader("vertex")]
@@ -34,6 +35,7 @@ VertexOutput vertex_main([[vk::location(0)]] float4 position : POSITION0,
 		output.uv = unpack_uv(uv, instance) * material.uv_transform.xy + material.uv_transform.zw;
 		output.alpha = scissor_vertex_alpha(color.a, instance, material);
 		output.threshold = material.alpha_scissor_threshold;
+		output.has_albedo_tex = material.flags & HAS_ALBEDO_TEXTURE;
 	}
 	return output;
 }
@@ -43,7 +45,10 @@ void fragment_main(VertexOutput input)
 {
 	if (scissor)
 	{
-		if (input.alpha * albedo_texture.Sample(material_sampler, input.uv).a < input.threshold)
+		float alpha = input.alpha;
+		if (input.has_albedo_tex != 0)
+			alpha *= albedo_texture.Sample(material_sampler, input.uv).a;
+		if (alpha < input.threshold)
 			discard;
 	}
 }

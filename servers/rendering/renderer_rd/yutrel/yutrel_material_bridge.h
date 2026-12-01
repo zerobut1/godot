@@ -120,6 +120,7 @@ public:
 	static constexpr uint32_t shading_model_bit(ShadingModel p_model) { return 1u << uint32_t(p_model); }
 	static constexpr uint32_t SHADING_ALL_MODELS = (1u << SHADING_MODEL_COUNT) - 1u;
 	static constexpr uint32_t SHADING_SSS_MODELS = (1u << uint32_t(SHADING_SUBSURFACE_PROFILE)) | (1u << uint32_t(SHADING_EYE));
+	static constexpr uint32_t SHADING_COMPLEX_MODELS = SHADING_ALL_MODELS & ~((1u << uint32_t(SHADING_UNLIT)) | (1u << uint32_t(SHADING_STANDARD)));
 
 	static uint32_t shading_model_mask_from_return_type(const String &p_type) {
 		if (p_type == "UnlitSurface") {

@@ -772,7 +772,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		ERR_FAIL_COND(!local_light_pass.build_clusters(*p_render_data, targets.region, projection));
 	}
 	if (draw_local) {
-		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(), opaque_local_rt && rt_ready ? &rt_scene : nullptr, lighting_only && lights.is_empty());
+		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(), opaque_local_rt && rt_ready ? &rt_scene : nullptr, lighting_only && lights.is_empty(), base_pass.get_visible_shading_models());
 	}
 	active_provider->composite_opaque(*custom->indirect_history, indirect_inputs, indirect_outputs);
 	if (sss_active) {

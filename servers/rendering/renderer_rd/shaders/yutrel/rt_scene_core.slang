@@ -140,6 +140,8 @@ public struct RTScene
 		bool check_side = !include_backfaces && (mat.flags & DOUBLE_SIDED) == 0 && (!shadow || (mat.flags & CULL_FRONT) != 0);
 		if (!check_side && (mat.flags & ALPHA_SCISSOR) == 0)
 			return true;
+		if (!check_side && (mat.flags & HAS_ALBEDO_TEXTURE) == 0 && (mat.flags & VERTEX_COLOR) == 0)
+			return mat.albedo.a >= mat.alpha_scissor_threshold;
 		Triangle tri = load_triangle(s, primitive, bary);
 		float double_area;
 		if (check_side && ((dot(tri.face_normal(inst, double_area), dir) < 0) == ((mat.flags & CULL_FRONT) != 0)))

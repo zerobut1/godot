@@ -266,9 +266,17 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 		"lumen/lumen_spg_lighting_pdf.slang", "lumen/lumen_spg_generate_rays.slang", "lumen/lumen_spg_compact_traces.slang", "lumen/lumen_spg_compact_args.slang"
 	};
 	static_assert(sizeof(paths) / sizeof(paths[0]) == CLEAR_TRACES);
+	RD *rd = RD::get_singleton();
+	const uint64_t min_subgroup = rd->limit_get(RD::LIMIT_SUBGROUP_MIN_SIZE);
+	const uint64_t subgroup_size = min_subgroup ? min_subgroup : rd->limit_get(RD::LIMIT_SUBGROUP_SIZE);
+	const bool wave32_gather = subgroup_size >= 32 &&
+			(rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) &&
+			(rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & RD::SUBGROUP_ARITHMETIC_BIT);
 	for (int i = 0; i < CLEAR_TRACES; ++i) {
 		const char *entry = nullptr;
-		if (i == LIGHTING_PDF) {
+		if (i == SCREEN_DATA) {
+			entry = wave32_gather ? "ScreenProbeGatherScreenDataWave32CS" : "ScreenProbeGatherScreenDataCS";
+		} else if (i == LIGHTING_PDF) {
 			entry = resolution == 4 ? "ScreenProbeComputeLightingPDF4CS" : (resolution == 16 ? "ScreenProbeComputeLightingPDF16CS" : "ScreenProbeComputeLightingPDF8CS");
 		} else if (i == GENERATE_RAYS) {
 			entry = resolution == 4 ? "ScreenProbeGenerateRays4CS" : (resolution == 16 ? "ScreenProbeGenerateRays16CS" : "ScreenProbeGenerateRays8CS");
@@ -429,10 +437,10 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 			rd->buffer_clear(o.num_adaptive_probes, 0, 4) != OK) {
 		return false;
 	}
-	if (!dispatch(MARK, { sp, frame, depth, position, z, c, b, image(17, o.adaptive_probe_placement_mask) }, adaptive_groups) ||
+	if (!dispatch(MARK, { sp, frame, position, z, c, b, image(17, o.adaptive_probe_placement_mask) }, adaptive_groups) ||
 			!dispatch(SPAWN, { sp, frame, z, c, b, velocity, write_depth, write_normal, write_speed, write_position, texture(17, o.adaptive_probe_placement_mask), image(18, o.screen_tile_adaptive_probe_header), image(19, o.screen_tile_adaptive_probe_indices), buffer(20, o.num_adaptive_probes), buffer(21, o.adaptive_probe_data) }, adaptive_groups) ||
 			!dispatch(SETUP_ARGS, { sp, count, buffer(13, args) }) ||
-			!dispatch(SCREEN_DATA, { sp, frame, depth, position, count, adaptive, z, c, b, buffer(13, o.brdf_pdf_sh) }, {}, args, GROUP_PER_PROBE)) {
+			!dispatch(SCREEN_DATA, { sp, frame, position, count, adaptive, z, c, b, buffer(13, o.brdf_pdf_sh) }, {}, args, GROUP_PER_PROBE)) {
 		return false;
 	}
 	if (p_radiance_cache_enabled) {
@@ -568,7 +576,7 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	constexpr uint32_t srao_offset = offsetof(ScreenProbeUniformsGPU, srao_enabled);
 	ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(o.uniform_buffer, srao_offset, sizeof(params) - srao_offset, &params.srao_enabled) != OK, false);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG Integrate");
-	if (!dispatch(INTEGRATE, { sp, frame, texture(2, o.screen_probe_scene_depth), texture(3, o.screen_probe_world_position), buffer(7, o.adaptive_probe_data), z, c, b, texture(13, pool->sh_ambient), texture(14, pool->sh_directional), texture(15, targets.gbuffer_a), texture(16, pool->probe_moving), texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices), texture(19, pool->radiance_with_border), sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving), texture(24, raw_srao), texture(25, targets.gbuffer_d) }, groups)) {
+	if (!dispatch(INTEGRATE, { sp, frame, texture(3, o.screen_probe_world_position), buffer(7, o.adaptive_probe_data), z, c, b, texture(13, pool->sh_ambient), texture(14, pool->sh_directional), texture(15, targets.gbuffer_a), texture(16, pool->probe_moving), texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices), texture(19, pool->radiance_with_border), sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving), texture(24, raw_srao), texture(25, targets.gbuffer_d) }, groups)) {
 		return false;
 	}
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
@@ -604,7 +612,7 @@ bool LumenScreenProbeGather::render_debug_view(const IndirectLightingInputs &p_i
 	const auto &targets = p_inputs.targets;
 	const Outputs &o = outputs;
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache(debug_shader.get_shader(), 0,
-			ubo(0, o.uniform_buffer), ubo(1, p_inputs.frame_buffer), texture(2, o.screen_probe_scene_depth), texture(3, o.screen_probe_world_position),
+			ubo(0, o.uniform_buffer), ubo(1, p_inputs.frame_buffer), texture(3, o.screen_probe_world_position),
 			buffer(7, o.adaptive_probe_data), texture(9, targets.scene_depth), texture(10, targets.gbuffer_c), texture(11, targets.gbuffer_b), texture(13, pool->sh_ambient), texture(14, pool->sh_directional),
 			texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices));
 	ERR_FAIL_COND_V(set.is_null(), false);

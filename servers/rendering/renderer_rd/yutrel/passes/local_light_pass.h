@@ -43,7 +43,7 @@ class LocalLightPass {
 	YutrelStorageBuffer local_light_buffer;
 	LocalVector<YutrelLocalLightData> collected_lights;
 	YutrelComputeShader cluster_build;
-	YutrelLightingPipeline lighting[2], rt_lighting[2];
+	YutrelLightingPipeline standard_lighting[2], complex_lighting[2], rt_standard_lighting[2], rt_complex_lighting[2];
 	RID grid, indices, params_buffer;
 	uint64_t light_hash = 0;
 	bool shadowed = false;
@@ -54,7 +54,7 @@ public:
 	~LocalLightPass();
 	bool collect(const RenderDataRD &p_data);
 	bool build_clusters(const RenderDataRD &p_data, const Rect2i &p_region, const Projection &p_projection);
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear);
+	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models);
 	LocalVector<RD::Uniform> get_clustered_uniforms() const;
 	RID get_clustered_set(RID p_shader, uint32_t p_set_index) const;
 	RD::Uniform light_uniform() const { return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, local_light_buffer.get_buffer()); }

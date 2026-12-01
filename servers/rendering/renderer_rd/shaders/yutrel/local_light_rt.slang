@@ -25,13 +25,25 @@ float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
 }
 
 [shader("fragment")]
-SingleLightingTargets fragment_main(float4 position : SV_Position)
+SingleLightingTargets fragment_main_standard(float4 position : SV_Position)
 {
-	return evaluate_local_light_pass<SingleLightingOutput, RTLocalLightShadowFactory>(position);
+	return evaluate_local_light_standard<RTLocalLightShadowFactory>(position);
 }
 
 [shader("fragment")]
-SplitLightingTargets fragment_main_sss(float4 position : SV_Position)
+SplitLightingTargets fragment_main_standard_sss(float4 position : SV_Position)
 {
-	return evaluate_local_light_pass<SplitSSSLightingOutput, RTLocalLightShadowFactory>(position);
+	return { evaluate_local_light_standard<RTLocalLightShadowFactory>(position).scene_color, float4(0.0) };
+}
+
+[shader("fragment")]
+SingleLightingTargets fragment_main_complex(float4 position : SV_Position)
+{
+	return evaluate_local_light_complex<SingleLightingOutput, RTLocalLightShadowFactory>(position);
+}
+
+[shader("fragment")]
+SplitLightingTargets fragment_main_complex_sss(float4 position : SV_Position)
+{
+	return evaluate_local_light_complex<SplitSSSLightingOutput, RTLocalLightShadowFactory>(position);
 }

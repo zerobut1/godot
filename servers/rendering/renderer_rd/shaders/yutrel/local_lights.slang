@@ -1,5 +1,41 @@
+import brdf;
 import common;
 import pbr;
+
+public struct StandardLocalLightSurface
+{
+	public float3 N;
+	public float3 V;
+	public float NoV;
+	public float roughness;
+	public float3 diffuse_brdf;
+	public float3 f0_comp;
+	public float3 f90_minus_f0_comp;
+};
+
+public StandardLocalLightSurface prepare_standard_local_light_surface(SurfaceData surface, FrameData frame, float3 world, Texture2D<float2> dfg_lut, SamplerState dfg_sampler)
+{
+	float3 N = surface.normal_ws;
+	float3 V = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - world, N);
+	float NoV = max(saturate(dot(N, V)), MIN_N_DOT_V);
+	float perceptual_roughness = max(surface.roughness, MIN_PERCEPTUAL_ROUGHNESS);
+	float roughness = perceptual_roughness * perceptual_roughness;
+	float3 f0 = standard_f0(surface.base_color, surface.metallic, surface.specular);
+	float f90 = standard_f90(f0);
+	float3 diffuse = surface.base_color * (1.0 - surface.metallic);
+	float2 dfg = dfg_lut.SampleLevel(dfg_sampler, float2(NoV, perceptual_roughness), 0.0);
+	float3 compensation = energy_compensation(f0, dfg.g);
+	float3 response = specular_response(dfg, f0, f90, compensation);
+	return {
+		N,
+		V,
+		NoV,
+		roughness,
+		diffuse * saturate(1.0 - response) * Fd_Lambert(),
+		f0 * compensation,
+		(f90 - f0) * compensation
+	};
+}
 
 public struct LocalLightData
 {
@@ -209,6 +245,44 @@ public struct ClusteredLocalLights
 				sum.scene_color += value.scene_color;
 				sum.sss_diffuse += value.sss_diffuse;
 			}
+		}
+		return sum;
+	}
+
+	public float3 shade_list_standard<S : ILocalLightShadows>(uint2 list, float3 world, StandardLocalLightSurface s, S shadows)
+	{
+		float3 sum = 0;
+		uint count = cluster_light_count(list);
+		for (uint i = 0; i < count; ++i)
+		{
+			LocalLightData light = lights[indices[list.x + i]];
+			float3 to_light = light.position - world;
+			float dist_sq = dot(to_light, to_light);
+			if (dist_sq >= light.range * light.range || dist_sq <= 1e-10)
+				continue;
+			if (dot(s.N, to_light) <= 0.0)
+				continue;
+			float3 L;
+			float dist;
+			float atten = evaluate_local_light_attenuation_from_delta(light, to_light, dist_sq, L, dist);
+			if (atten <= 0)
+				continue;
+			float NoL = saturate(dot(s.N, L));
+			if (NoL <= 0)
+				continue;
+			if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
+			{
+				float max_rad = max(abs(light.radiance.x), max(abs(light.radiance.y), abs(light.radiance.z)));
+				if (max_rad * atten * NoL < 5e-4)
+					continue;
+			}
+			float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
+			float3 H = normalize_or(s.V + L, s.N);
+			float NoH = saturate(dot(s.N, H));
+			float LoH = saturate(dot(L, H));
+			float dv = D_GGX(s.roughness, NoH) * V_SmithGGXCorrelated(s.roughness, s.NoV, NoL);
+			float3 spec = dv * (s.f0_comp + s.f90_minus_f0_comp * pow5(1.0 - LoH));
+			sum += (s.diffuse_brdf + spec) * (light.radiance * attenuation);
 		}
 		return sum;
 	}

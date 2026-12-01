@@ -20,36 +20,20 @@ struct TemporalParams
 };
 [[vk::push_constant]] ConstantBuffer<TemporalParams> params;
 
-groupshared float4 tile_nd[10][10];
-groupshared float2 tile_raw[10][10];
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void compute_main(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint lane : SV_GroupIndex)
+void compute_main(uint3 tid : SV_DispatchThreadID)
 {
 	uint width, height;
 	raw_shadow.GetDimensions(width, height);
 	int2 size = int2(width, height);
-	for (uint idx = lane; idx < 100; idx += 64)
-	{
-		int2 q = int2(idx % 10, idx / 10);
-		int2 tap = int2(group.xy) * 8 + q - 1;
-		if (all(tap >= 0) && all(tap < size))
-		{
-			tile_nd[q.y][q.x] = load_surface(curr_surface, tap);
-			tile_raw[q.y][q.x] = raw_shadow.Load(int3(tap, 0));
-		}
-		else
-			tile_nd[q.y][q.x] = 0;
-	}
-	GroupMemoryBarrierWithGroupSync();
 	if (any(tid.xy >= uint2(size)))
 		return;
-	int2 pixel = params.grid.frame_pixel(int2(tid.xy), frame);
-	int2 center = int2(local.xy) + 1;
-	float4 nd = tile_nd[center.y][center.x];
+	int2 coord = int2(tid.xy);
+	int2 pixel = params.grid.frame_pixel(coord, frame);
+	float4 nd = load_surface(curr_surface, coord);
 	float depth = nd.w;
-	float2 raw = tile_raw[center.y][center.x];
+	float2 raw = raw_shadow.Load(int3(coord, 0));
 	float4 result = float4(raw, 1, 0);
 	if (depth > 0)
 	{
@@ -58,23 +42,28 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
 		float threshold = max(0.02, 0.02 * length(frame.camera_position.xyz - world));
 		float4 curr_plane_c = surface_plane_coeffs(world, N, frame);
 		float sum = raw.x, sum2 = raw.x * raw.x, taps = 1;
-		for (int y = -1; y <= 1; ++y)
-			for (int x = -1; x <= 1; ++x)
+		[unroll] for (int y = -1; y <= 1; ++y)
+		{
+			[unroll] for (int x = -1; x <= 1; ++x)
 			{
-				int2 tap = int2(tid.xy) + int2(x, y);
-				int2 q = center + int2(x, y);
-				float4 tap_nd = tile_nd[q.y][q.x];
-				if ((x == 0 && y == 0) || tap_nd.w <= 0 || dot(N, tap_nd.xyz) <= 0.75)
+				if (x == 0 && y == 0)
+					continue;
+				int2 tap = coord + int2(x, y);
+				if (any(tap < 0) || any(tap >= size))
+					continue;
+				float4 tap_nd = load_surface(curr_surface, tap);
+				if (tap_nd.w <= 0 || dot(N, tap_nd.xyz) <= 0.75)
 					continue;
 				int2 p = params.grid.frame_pixel(tap, frame);
 				if (!plane_compatible(curr_plane_c, frame.inv_view_projection[3], surface_clip(p, tap_nd.w, frame), threshold))
 					continue;
-				float2 v = tile_raw[q.y][q.x];
+				float2 v = raw_shadow.Load(int3(tap, 0));
 				result.g = max(result.g, v.g);
 				sum += v.x;
 				sum2 += v.x * v.x;
 				taps++;
 			}
+		}
 		float weight_sum = 0;
 		float3 history_sum = 0;
 		if (params.has_history != 0)

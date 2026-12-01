@@ -194,10 +194,11 @@ public void write_probe_material(RWTexture2D<uint> out_depth, RWTexture2D<float2
 		float3 motion = velocity.Load(int3(pixel + sp.viewport_origin, 0)).xyz;
 		world_velocity = m.position - reconstruct_prev_world_position(previous_uv(uv, motion), m.device_z + motion.z, frame);
 	}
-	out_depth[atlas] = asuint(m.valid ? m.scene_z : -max(m.scene_z, 1.0));
+	float signed_depth = m.valid ? m.scene_z : -max(m.scene_z, 1.0);
+	out_depth[atlas] = asuint(signed_depth);
 	out_normal[atlas] = pack_octahedral_normal(m.normal);
 	out_speed[atlas] = encode_screen_probe_speed(length(world_velocity), false, false);
-	out_position[atlas] = float4(m.position, 0);
+	out_position[atlas] = float4(m.position, signed_depth);
 }
 
 public float2 plane_weights(float3 sample_position, ProbeMaterial m, bool foliage)
@@ -235,9 +236,9 @@ public ProbeSample calculate_uniform_upsample_interpolation_weights(float2 pixel
 		uint2 coord = corner_coord(base, i);
 		result.coords[i] = coord;
 		float2 w = 0;
-		float depth = get_screen_probe_depth(coord, probe_depth);
-		if (depth > 0)
-			w = plane_weights(probe_position.Load(int3(coord, 0)).xyz, m, foliage) * bilinear[i];
+		float4 pos_depth = probe_position.Load(int3(coord, 0));
+		if (pos_depth.w > 0)
+			w = plane_weights(pos_depth.xyz, m, foliage) * bilinear[i];
 		result.weights[i] = w.x;
 		result.fallback[i] = w.y;
 	}

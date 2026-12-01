@@ -115,23 +115,6 @@ public float upsample_visibility(int2 local, int2 tile_origin, float3 world, flo
 	return saturate(weight_sum > 1e-4 ? sum / weight_sum : nearest);
 }
 
-// Choose a one-sided derivative along each axis, avoiding depth discontinuities.
-float3 position_delta(Texture2D<float> scene_depth, FrameData frame, int2 pixel, int2 offset, int2 size, float3 world)
-{
-	int2 local = pixel + offset - int2(frame.viewport_origin);
-	if (any(local < 0) || any(local >= size))
-		return float3(1e15);
-	float depth = scene_depth.Load(int3(pixel + offset, 0));
-	return depth > 0 ? reconstruct_world_position(pixel + offset + 0.5, depth, frame) - world : float3(1e15);
-}
-
-float3 derivative(Texture2D<float> scene_depth, FrameData frame, int2 pixel, int2 axis, int2 size, float3 world)
-{
-	float3 a = -position_delta(scene_depth, frame, pixel, -axis, size, world);
-	float3 b = position_delta(scene_depth, frame, pixel, axis, size, world);
-	return dot(a, a) < dot(b, b) ? a : b;
-}
-
 public uint hash_pixel(uint v)
 {
 	v ^= v >> 16;
