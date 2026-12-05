@@ -55,6 +55,7 @@ if env["builtin_zstd"]:
 
 env_thirdparty = env_basisu.Clone()
 env_thirdparty.disable_warnings()
+env_thirdparty.force_optimization_on_debug()
 
 if not env.msvc:
     # Required by upstream for GCC. Enabling also for LLVM-based compilers to be consistent.
