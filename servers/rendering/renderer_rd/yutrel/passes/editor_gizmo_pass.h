@@ -106,7 +106,7 @@ class EditorGizmoPass {
 	};
 
 	YutrelShaderProgram shader;
-	PipelineCacheRD pipelines[PRIMITIVE_COUNT][2];
+	PipelineCacheRD pipelines[PRIMITIVE_COUNT];
 	RID frame_buffer;
 	RID white_texture;
 	YutrelStorageBuffer instance_buffer;

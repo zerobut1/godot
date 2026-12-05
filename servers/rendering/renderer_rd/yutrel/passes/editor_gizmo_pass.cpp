@@ -175,17 +175,16 @@ void EditorGizmoPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RI
 }
 
 bool EditorGizmoPass::_prepare_shader() {
+	ERR_FAIL_COND_V(!RD::get_singleton()->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), false);
 	if (refresh_shader(shader, "editor_gizmo.slang")) {
 		const RD::RenderPrimitive primitives[] = { RD::RENDER_PRIMITIVE_TRIANGLES, RD::RENDER_PRIMITIVE_LINES, RD::RENDER_PRIMITIVE_LINESTRIPS, RD::RENDER_PRIMITIVE_POINTS };
 		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_blend();
 		blend.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		RD::PipelineDepthStencilState depth;
+		depth.enable_depth_test = true;
+		depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
 		for (int primitive = 0; primitive < PRIMITIVE_COUNT; primitive++) {
-			for (int on_top = 0; on_top < 2; on_top++) {
-				RD::PipelineDepthStencilState depth;
-				depth.enable_depth_test = !on_top;
-				depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
-				pipelines[primitive][on_top].setup(shader.get_shader(), primitives[primitive], {}, {}, depth, blend);
-			}
+			pipelines[primitive].setup(shader.get_shader(), primitives[primitive], {}, {}, depth, blend, RD::DYNAMIC_STATE_DEPTH_TEST_ENABLE);
 		}
 	}
 	return shader.get_shader().is_valid();
@@ -250,7 +249,7 @@ void EditorGizmoPass::render(const YutrelPipelineTargets &p_targets, const Rende
 		RD::VertexFormatID vertex_format;
 		meshes->mesh_surface_get_vertex_arrays_and_format(item.surface, input_mask, false, item.point_instances != 0, item.vertex_array, vertex_format);
 		item.index_array = meshes->mesh_surface_get_index_array(item.surface, 0);
-		item.pipeline = pipelines[item.primitive][item.on_top].get_render_pipeline(vertex_format, framebuffer_format);
+		item.pipeline = pipelines[item.primitive].get_render_pipeline(vertex_format, framebuffer_format);
 		item.uniform_set = uniform_sets->get_cache(shader_rid, 1,
 				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, item.texture.is_valid() ? item.texture : white_texture),
 				RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, sampler));
@@ -258,13 +257,23 @@ void EditorGizmoPass::render(const YutrelPipelineTargets &p_targets, const Rende
 
 	const RD::DrawListID list = rd->draw_list_begin(framebuffer, RD::DRAW_DEFAULT_ALL, {}, 0.0f, 0, p_targets.output_region);
 	rd->draw_list_bind_uniform_set(list, frame_set, 0);
+	RID bound_pipeline;
 	RID bound_material_set;
+	int8_t bound_depth_test = -1;
 	for (uint32_t draw_id = 0; draw_id < draws.size(); draw_id++) {
 		const DrawItem &item = draws[draw_id];
 		if (item.pipeline.is_null() || item.uniform_set.is_null() || item.vertex_array.is_null()) {
 			continue;
 		}
-		rd->draw_list_bind_render_pipeline(list, item.pipeline);
+		if (item.pipeline != bound_pipeline) {
+			rd->draw_list_bind_render_pipeline(list, item.pipeline);
+			bound_pipeline = item.pipeline;
+		}
+		const int8_t depth_test = item.on_top ? 0 : 1;
+		if (depth_test != bound_depth_test) {
+			rd->draw_list_set_depth_test_enable(list, depth_test != 0);
+			bound_depth_test = depth_test;
+		}
 		if (item.uniform_set != bound_material_set) {
 			rd->draw_list_bind_uniform_set(list, item.uniform_set, 1);
 			bound_material_set = item.uniform_set;

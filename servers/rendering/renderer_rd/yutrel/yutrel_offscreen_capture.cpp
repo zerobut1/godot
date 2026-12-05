@@ -85,11 +85,12 @@ bool YutrelOffscreenCaptureBatch::prepare(const Config &p_config) {
 		return true;
 	}
 
+	ERR_FAIL_COND_V(!RD::get_singleton()->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), false);
 	RD::PipelineDepthStencilState depth;
 	depth.enable_depth_test = p_config.enable_depth_test;
 	depth.enable_depth_write = p_config.enable_depth_write;
 	depth.depth_compare_operator = p_config.depth_compare;
-	setup_cull_pipelines(pipelines[YutrelMaterialBridge::BLEND_MIX], shader.get_shader(), depth,
+	setup_pipeline(pipelines[YutrelMaterialBridge::BLEND_MIX], shader.get_shader(), depth,
 			blend.attachments.is_empty() ? RD::PipelineColorBlendState::create_disabled(int(p_config.color_attachment_count)) : blend);
 	clear_programs();
 	capture_pass = p_config.shader_path && String(p_config.shader_path) == "lumen/lumen_card_capture.slang" ? CustomPass::CARD : CustomPass::CAPTURE;
@@ -191,6 +192,7 @@ bool YutrelOffscreenCaptureBatch::render(RID p_framebuffer, BitField<RD::DrawFla
 		DrawSets bound;
 		RID bound_vertex_array;
 		RID bound_index_array;
+		BoundDynamicCull bound_cull;
 		for (const DrawItem &item : draws) {
 			if (active_view != item.view_id) {
 				active_view = item.view_id;
@@ -199,7 +201,7 @@ bool YutrelOffscreenCaptureBatch::render(RID p_framebuffer, BitField<RD::DrawFla
 				// RD adds the active viewport origin to the scissor rectangle.
 				rd->draw_list_enable_scissor(list, Rect2(Vector2(), tile.size));
 			}
-			if (bind_draw(list, item, bound_pipeline, bound, bound_vertex_array, bound_index_array)) {
+			if (bind_draw(list, item, bound_pipeline, bound, bound_vertex_array, bound_index_array, bound_cull)) {
 				const CaptureDrawData draw = { item.instance_id, item.view_id };
 				rd->draw_list_set_push_constant(list, &draw, sizeof(draw));
 				rd->draw_list_draw(list, item.index_array.is_valid());

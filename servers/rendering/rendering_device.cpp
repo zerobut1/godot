@@ -5979,6 +5979,126 @@ void RenderingDevice::draw_list_set_line_width(DrawListID p_list, float p_width)
 	draw_graph.add_draw_list_set_line_width(p_width);
 }
 
+void RenderingDevice::draw_list_set_depth_bias(DrawListID p_list, float p_constant_factor, float p_clamp, float p_slope_factor) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_depth_bias(p_constant_factor, p_clamp, p_slope_factor);
+}
+
+void RenderingDevice::draw_list_set_stencil_compare_mask(DrawListID p_list, BitField<StencilFaceFlags> p_face_mask, uint32_t p_compare_mask) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_stencil_compare_mask(p_face_mask, p_compare_mask);
+}
+
+void RenderingDevice::draw_list_set_stencil_write_mask(DrawListID p_list, BitField<StencilFaceFlags> p_face_mask, uint32_t p_write_mask) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_stencil_write_mask(p_face_mask, p_write_mask);
+}
+
+void RenderingDevice::draw_list_set_stencil_reference(DrawListID p_list, BitField<StencilFaceFlags> p_face_mask, uint32_t p_reference) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_stencil_reference(p_face_mask, p_reference);
+}
+
+void RenderingDevice::draw_list_set_cull_mode(DrawListID p_list, PolygonCullMode p_cull_mode) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_cull_mode(p_cull_mode);
+}
+
+void RenderingDevice::draw_list_set_front_face(DrawListID p_list, PolygonFrontFace p_front_face) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_front_face(p_front_face);
+}
+
+void RenderingDevice::draw_list_set_primitive_topology(DrawListID p_list, RenderPrimitive p_primitive) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_primitive_topology(p_primitive);
+}
+
+void RenderingDevice::draw_list_set_depth_test_enable(DrawListID p_list, bool p_enable) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_depth_test_enable(p_enable);
+}
+
+void RenderingDevice::draw_list_set_depth_write_enable(DrawListID p_list, bool p_enable) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_depth_write_enable(p_enable);
+}
+
+void RenderingDevice::draw_list_set_depth_compare_op(DrawListID p_list, CompareOperator p_compare_op) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_depth_compare_op(p_compare_op);
+}
+
+void RenderingDevice::draw_list_set_stencil_test_enable(DrawListID p_list, bool p_enable) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_stencil_test_enable(p_enable);
+}
+
+void RenderingDevice::draw_list_set_stencil_op(DrawListID p_list, BitField<StencilFaceFlags> p_face_mask, StencilOperation p_fail_op, StencilOperation p_pass_op, StencilOperation p_depth_fail_op, CompareOperator p_compare_op) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_stencil_op(p_face_mask, p_fail_op, p_pass_op, p_depth_fail_op, p_compare_op);
+}
+
+void RenderingDevice::draw_list_set_depth_bias_enable(DrawListID p_list, bool p_enable) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_depth_bias_enable(p_enable);
+}
+
+void RenderingDevice::draw_list_set_rasterizer_discard_enable(DrawListID p_list, bool p_enable) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_rasterizer_discard_enable(p_enable);
+}
+
+void RenderingDevice::draw_list_set_primitive_restart_enable(DrawListID p_list, bool p_enable) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.add_draw_list_set_primitive_restart_enable(p_enable);
+}
+
 void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size) {
 	ERR_RENDER_THREAD_GUARD();
 
@@ -9719,6 +9839,17 @@ void RenderingDevice::_bind_methods() {
 	BIND_BITFIELD_FLAG(DYNAMIC_STATE_STENCIL_COMPARE_MASK);
 	BIND_BITFIELD_FLAG(DYNAMIC_STATE_STENCIL_WRITE_MASK);
 	BIND_BITFIELD_FLAG(DYNAMIC_STATE_STENCIL_REFERENCE);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_CULL_MODE);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_FRONT_FACE);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_PRIMITIVE_TOPOLOGY);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_DEPTH_TEST_ENABLE);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_DEPTH_WRITE_ENABLE);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_DEPTH_COMPARE_OP);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_STENCIL_TEST_ENABLE);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_STENCIL_OP);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_DEPTH_BIAS_ENABLE);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE);
+	BIND_BITFIELD_FLAG(DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE);
 
 #ifndef DISABLE_DEPRECATED
 	BIND_ENUM_CONSTANT(INITIAL_ACTION_LOAD);

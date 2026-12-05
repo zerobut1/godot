@@ -46,6 +46,7 @@ bool YutrelGeometryBatch::prepare() {
 
 bool YutrelGeometryBatch::prepare_shader(YutrelShaderProgram &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path) {
 	ERR_FAIL_COND_V(pass == OFFSCREEN, false);
+	ERR_FAIL_COND_V(!RD::get_singleton()->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), false);
 	if (!refresh_shader(r_shader, p_path, p_variable_path)) {
 		return r_shader.get_shader().is_valid();
 	}
@@ -71,21 +72,18 @@ bool YutrelGeometryBatch::prepare_shader(YutrelShaderProgram &r_shader, Pipeline
 			reactive.src_color_blend_factor = reactive.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
 			reactive.src_alpha_blend_factor = reactive.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
 		}
-		setup_cull_pipelines(r_pipelines[mode], r_shader.get_shader(), depth, blend);
+		setup_pipeline(r_pipelines[mode], r_shader.get_shader(), depth, blend);
 	}
 	return r_shader.get_shader().is_valid();
 }
 
-void YutrelGeometryBatch::setup_cull_pipelines(CullPipelines &r_pipelines, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend) {
-	for (int mirrored = 0; mirrored < 2; mirrored++) {
-		for (int double_sided = 0; double_sided < 2; double_sided++) {
-			RD::PipelineRasterizationState raster;
-			// Godot's projection flips Y for Vulkan's positive-height viewport.
-			raster.front_face = mirrored ? RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE : RD::POLYGON_FRONT_FACE_CLOCKWISE;
-			raster.cull_mode = double_sided ? RD::POLYGON_CULL_DISABLED : RD::POLYGON_CULL_BACK;
-			r_pipelines[mirrored][double_sided].setup(p_shader, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, p_depth, p_blend);
-		}
-	}
+void YutrelGeometryBatch::setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend) {
+	RD::PipelineRasterizationState raster;
+	// Godot's projection flips Y for Vulkan's positive-height viewport; cull mode and front face are set dynamically via EDS1.
+	raster.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	raster.cull_mode = RD::POLYGON_CULL_BACK;
+	r_pipeline.setup(p_shader, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, p_depth, p_blend,
+			RD::DYNAMIC_STATE_CULL_MODE | RD::DYNAMIC_STATE_FRONT_FACE);
 }
 
 void YutrelGeometryBatch::clear() {
@@ -374,13 +372,9 @@ YutrelCustomProgram *YutrelGeometryBatch::get_program(const BatchMaterial &p_mat
 	if (!program->compile(source, p_pass, id)) {
 		return nullptr;
 	}
-	int modes = pass == TRANSPARENT ? YutrelMaterialBridge::BLEND_MODE_COUNT : 1;
+	const int modes = pass == TRANSPARENT ? YutrelMaterialBridge::BLEND_MODE_COUNT : 1;
 	for (int mode = 0; mode < modes; mode++) {
-		for (int mirror = 0; mirror < 2; mirror++) {
-			for (int two_sided = 0; two_sided < 2; two_sided++) {
-				program->pipelines[mode][mirror][two_sided].setup_with_shader(p_pipelines[mode][mirror][two_sided], program->shader);
-			}
-		}
+		program->pipelines[mode].setup_with_shader(p_pipelines[mode], program->shader);
 	}
 	return program;
 }
@@ -521,7 +515,7 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 			se.generation = cache_gen;
 		}
 
-		PipelineCacheRD &pipeline_cache = (*table)[mode][item.mirrored][item.double_sided];
+		PipelineCacheRD &pipeline_cache = (*table)[mode];
 		const uint32_t pslot = (uint32_t(uintptr_t(&pipeline_cache) >> 5) ^ uint32_t(uint64_t(vertex_format) * 2654435761u) ^ uint32_t(specialize)) & (LOCAL_PIPELINE_CACHE_SIZE - 1);
 		LocalPipelineCacheEntry &pe = pipeline_cache_entries[pslot];
 		if (pe.generation == cache_gen && pe.cache == &pipeline_cache && pe.vertex_format == vertex_format && pe.specialize == specialize) {
@@ -550,11 +544,12 @@ void YutrelGeometryBatch::sort_pipeline_range(uint32_t p_begin, uint32_t p_end, 
 		dst[i].vertex_array_id = item.vertex_array.get_id();
 		dst[i].instance_id = item.instance_id;
 		dst[i].draw_index = p_begin + i;
+		dst[i].cull_key = (item.mirrored ? 2u : 0u) | (item.double_sided ? 1u : 0u);
 	}
 	r_keys.sort_custom<ByPipelineSortKey>();
 }
 
-bool YutrelGeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array) {
+bool YutrelGeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array, BoundDynamicCull &r_bound_cull) {
 	if (p_item.pipeline.is_null() || p_item.vertex_array.is_null() || p_item.sets.frame.is_null()) {
 		return false;
 	}
@@ -562,6 +557,16 @@ bool YutrelGeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_ite
 	if (p_item.pipeline != r_bound_pipeline) {
 		rd->draw_list_bind_render_pipeline(p_list, p_item.pipeline);
 		r_bound_pipeline = p_item.pipeline;
+	}
+	const RD::PolygonCullMode cull_mode = p_item.double_sided ? RD::POLYGON_CULL_DISABLED : RD::POLYGON_CULL_BACK;
+	if (int8_t(cull_mode) != r_bound_cull.cull_mode) {
+		rd->draw_list_set_cull_mode(p_list, cull_mode);
+		r_bound_cull.cull_mode = int8_t(cull_mode);
+	}
+	const RD::PolygonFrontFace front_face = p_item.mirrored ? RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE : RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	if (int8_t(front_face) != r_bound_cull.front_face) {
+		rd->draw_list_set_front_face(p_list, front_face);
+		r_bound_cull.front_face = int8_t(front_face);
 	}
 	const DrawSets &sets = p_item.sets;
 	const bool shader_changed = sets.shader != r_bound.shader;

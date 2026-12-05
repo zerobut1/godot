@@ -330,7 +330,8 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 
 		const YutrelShaderRenderConfig &cfg = custom_materials[item.material_rid].render_config;
 		const YutrelPassRenderState &state = p_is_prepass ? cfg.prepass : cfg.forward;
-		item.pipeline = program->get_state_pipeline(vertex_format, p_fb_format, state, item.mirrored, p_color_attachments, p_transparent_reactive);
+		item.render_state = state;
+		item.pipeline = program->get_state_pipeline(vertex_format, p_fb_format, state, p_color_attachments, p_transparent_reactive);
 	}
 }
 
@@ -361,6 +362,9 @@ bool ForwardPass::render_prepass(const YutrelPipelineTargets &p_targets, RID p_f
 	RID bound_pipeline;
 	RID bound_frame;
 	RID bound_material;
+	RID bound_vertex_array;
+	RID bound_index_array;
+	YutrelForwardDynamicStateTracker dynamic_state;
 	struct {
 		uint32_t draw_id;
 	} pc;
@@ -374,6 +378,7 @@ bool ForwardPass::render_prepass(const YutrelPipelineTargets &p_targets, RID p_f
 			bound_frame = RID();
 			bound_material = RID();
 		}
+		YutrelCustomProgram::apply_forward_dynamic_state(list, item.render_state, item.mirrored, dynamic_state);
 		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
 			rd->draw_list_bind_uniform_set(list, item.frame_set, 0);
 			bound_frame = item.frame_set;
@@ -384,9 +389,13 @@ bool ForwardPass::render_prepass(const YutrelPipelineTargets &p_targets, RID p_f
 		}
 		pc.draw_id = item.instance_id;
 		rd->draw_list_set_push_constant(list, &pc, sizeof(pc));
-		rd->draw_list_bind_vertex_array(list, item.vertex_array);
-		if (item.index_array.is_valid()) {
+		if (item.vertex_array != bound_vertex_array) {
+			rd->draw_list_bind_vertex_array(list, item.vertex_array);
+			bound_vertex_array = item.vertex_array;
+		}
+		if (item.index_array.is_valid() && item.index_array != bound_index_array) {
 			rd->draw_list_bind_index_array(list, item.index_array);
+			bound_index_array = item.index_array;
 		}
 		rd->draw_list_draw(list, item.index_array.is_valid(), 1);
 		if (p_render_info) {
@@ -463,6 +472,9 @@ bool ForwardPass::render_opaque(const YutrelPipelineTargets &p_targets, RID p_fr
 	RID bound_pipeline;
 	RID bound_frame;
 	RID bound_material;
+	RID bound_vertex_array;
+	RID bound_index_array;
+	YutrelForwardDynamicStateTracker dynamic_state;
 	for (const DrawItem &item : opaque_draws) {
 		if (item.pipeline.is_null() || item.vertex_array.is_null()) {
 			continue;
@@ -473,6 +485,7 @@ bool ForwardPass::render_opaque(const YutrelPipelineTargets &p_targets, RID p_fr
 			bound_frame = RID();
 			bound_material = RID();
 		}
+		YutrelCustomProgram::apply_forward_dynamic_state(list, item.render_state, item.mirrored, dynamic_state);
 		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
 			rd->draw_list_bind_uniform_set(list, item.frame_set, 0);
 			bound_frame = item.frame_set;
@@ -483,9 +496,13 @@ bool ForwardPass::render_opaque(const YutrelPipelineTargets &p_targets, RID p_fr
 		}
 		pc.draw_id = item.instance_id;
 		rd->draw_list_set_push_constant(list, &pc, sizeof(pc));
-		rd->draw_list_bind_vertex_array(list, item.vertex_array);
-		if (item.index_array.is_valid()) {
+		if (item.vertex_array != bound_vertex_array) {
+			rd->draw_list_bind_vertex_array(list, item.vertex_array);
+			bound_vertex_array = item.vertex_array;
+		}
+		if (item.index_array.is_valid() && item.index_array != bound_index_array) {
 			rd->draw_list_bind_index_array(list, item.index_array);
+			bound_index_array = item.index_array;
 		}
 		rd->draw_list_draw(list, item.index_array.is_valid(), 1);
 		if (p_render_info) {
@@ -566,6 +583,9 @@ bool ForwardPass::render_transparent(const YutrelPipelineTargets &p_targets, RID
 	RID bound_pipeline;
 	RID bound_frame;
 	RID bound_material;
+	RID bound_vertex_array;
+	RID bound_index_array;
+	YutrelForwardDynamicStateTracker dynamic_state;
 	for (const DrawItem &item : transparent_draws) {
 		if (item.pipeline.is_null() || item.vertex_array.is_null()) {
 			continue;
@@ -576,6 +596,7 @@ bool ForwardPass::render_transparent(const YutrelPipelineTargets &p_targets, RID
 			bound_frame = RID();
 			bound_material = RID();
 		}
+		YutrelCustomProgram::apply_forward_dynamic_state(list, item.render_state, item.mirrored, dynamic_state);
 		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
 			rd->draw_list_bind_uniform_set(list, item.frame_set, 0);
 			bound_frame = item.frame_set;
@@ -586,9 +607,13 @@ bool ForwardPass::render_transparent(const YutrelPipelineTargets &p_targets, RID
 		}
 		pc.draw_id = item.instance_id;
 		rd->draw_list_set_push_constant(list, &pc, sizeof(pc));
-		rd->draw_list_bind_vertex_array(list, item.vertex_array);
-		if (item.index_array.is_valid()) {
+		if (item.vertex_array != bound_vertex_array) {
+			rd->draw_list_bind_vertex_array(list, item.vertex_array);
+			bound_vertex_array = item.vertex_array;
+		}
+		if (item.index_array.is_valid() && item.index_array != bound_index_array) {
 			rd->draw_list_bind_index_array(list, item.index_array);
+			bound_index_array = item.index_array;
 		}
 		rd->draw_list_draw(list, item.index_array.is_valid(), 1);
 		if (p_render_info) {

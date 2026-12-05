@@ -744,11 +744,15 @@ RD::PipelineColorBlendState::Attachment to_rd_blend_attachment(const YutrelPassR
 } // namespace
 
 RID YutrelCustomProgram::get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,
-		const YutrelPassRenderState &p_state, bool p_mirrored, uint32_t p_color_attachment_count, bool p_transparent_reactive) {
+		const YutrelPassRenderState &p_state, uint32_t p_color_attachment_count, bool p_transparent_reactive) {
 	if (shader.is_null()) {
 		return RID();
 	}
-	uint64_t key = p_state.hash(p_mirrored);
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_COND_V(!rd->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), RID());
+
+	// Cull, front-face, depth test/write/compare, and stencil state are all dynamic via EDS1 + Vulkan 1.0 stencil dynamic states.
+	uint64_t key = (uint64_t(p_state.blend) << 1) | uint64_t(p_state.color_write);
 	key ^= uint64_t(p_vertex_format) * 1099511628211ull;
 	key ^= uint64_t(p_fb_format) * 0x9e3779b97f4a7c15ull;
 	key ^= (uint64_t(p_color_attachment_count) << 56) ^ (uint64_t(p_transparent_reactive) << 63);
@@ -757,36 +761,13 @@ RID YutrelCustomProgram::get_state_pipeline(RD::VertexFormatID p_vertex_format, 
 	}
 
 	RD::PipelineRasterizationState raster;
-	raster.front_face = p_mirrored ? RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE : RD::POLYGON_FRONT_FACE_CLOCKWISE;
-	switch (p_state.cull) {
-		case YutrelCullMode::BACK:
-			raster.cull_mode = RD::POLYGON_CULL_BACK;
-			break;
-		case YutrelCullMode::FRONT:
-			raster.cull_mode = RD::POLYGON_CULL_FRONT;
-			break;
-		case YutrelCullMode::DISABLED:
-			raster.cull_mode = RD::POLYGON_CULL_DISABLED;
-			break;
-	}
+	raster.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	raster.cull_mode = RD::POLYGON_CULL_BACK;
 
 	RD::PipelineDepthStencilState depth;
-	depth.enable_depth_write = p_state.depth_write;
-	depth.depth_compare_operator = to_rd_depth_compare(p_state.depth_test);
-	depth.enable_depth_test = (p_state.depth_test != YutrelDepthCompare::ALWAYS) || p_state.depth_write;
-	if (p_state.stencil.enabled) {
-		depth.enable_stencil = true;
-		RD::PipelineDepthStencilState::StencilOperationState op;
-		op.compare = to_rd_compare(p_state.stencil.compare_op);
-		op.pass = to_rd_stencil_op(p_state.stencil.pass_op);
-		op.fail = to_rd_stencil_op(p_state.stencil.fail_op);
-		op.depth_fail = to_rd_stencil_op(p_state.stencil.depth_fail_op);
-		op.compare_mask = p_state.stencil.read_mask;
-		op.write_mask = p_state.stencil.write_mask;
-		op.reference = p_state.stencil.reference;
-		depth.front_op = op;
-		depth.back_op = op;
-	}
+	depth.enable_depth_test = true;
+	depth.enable_depth_write = true;
+	depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
 
 	RD::PipelineColorBlendState blend;
 	if (p_color_attachment_count > 0) {
@@ -810,10 +791,97 @@ RID YutrelCustomProgram::get_state_pipeline(RD::VertexFormatID p_vertex_format, 
 		}
 	}
 
-	const RID pipeline = RD::get_singleton()->render_pipeline_create(shader, p_fb_format, p_vertex_format, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, depth, blend, 0, 0);
+	const BitField<RD::PipelineDynamicStateFlags> dynamic_states =
+			RD::DYNAMIC_STATE_CULL_MODE |
+			RD::DYNAMIC_STATE_FRONT_FACE |
+			RD::DYNAMIC_STATE_DEPTH_TEST_ENABLE |
+			RD::DYNAMIC_STATE_DEPTH_WRITE_ENABLE |
+			RD::DYNAMIC_STATE_DEPTH_COMPARE_OP |
+			RD::DYNAMIC_STATE_STENCIL_TEST_ENABLE |
+			RD::DYNAMIC_STATE_STENCIL_OP |
+			RD::DYNAMIC_STATE_STENCIL_COMPARE_MASK |
+			RD::DYNAMIC_STATE_STENCIL_WRITE_MASK |
+			RD::DYNAMIC_STATE_STENCIL_REFERENCE;
+
+	const RID pipeline = rd->render_pipeline_create(shader, p_fb_format, p_vertex_format, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, depth, blend, dynamic_states, 0);
 	ERR_FAIL_COND_V(pipeline.is_null(), RID());
 	state_pipelines.insert(key, pipeline);
 	return pipeline;
+}
+
+void YutrelCustomProgram::apply_forward_dynamic_state(RD::DrawListID p_list, const YutrelPassRenderState &p_state, bool p_mirrored, YutrelForwardDynamicStateTracker &r_tracker) {
+	RD *rd = RD::get_singleton();
+	RD::PolygonCullMode cull_mode = RD::POLYGON_CULL_BACK;
+	switch (p_state.cull) {
+		case YutrelCullMode::BACK:
+			cull_mode = RD::POLYGON_CULL_BACK;
+			break;
+		case YutrelCullMode::FRONT:
+			cull_mode = RD::POLYGON_CULL_FRONT;
+			break;
+		case YutrelCullMode::DISABLED:
+			cull_mode = RD::POLYGON_CULL_DISABLED;
+			break;
+	}
+	const RD::PolygonFrontFace front_face = p_mirrored ? RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE : RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	const bool depth_write = p_state.depth_write;
+	const RD::CompareOperator depth_compare = to_rd_depth_compare(p_state.depth_test);
+	const bool depth_test = (p_state.depth_test != YutrelDepthCompare::ALWAYS) || depth_write;
+	const bool stencil_enabled = p_state.stencil.enabled;
+	const RD::StencilOperation stencil_fail = stencil_enabled ? to_rd_stencil_op(p_state.stencil.fail_op) : RD::STENCIL_OP_KEEP;
+	const RD::StencilOperation stencil_pass = stencil_enabled ? to_rd_stencil_op(p_state.stencil.pass_op) : RD::STENCIL_OP_KEEP;
+	const RD::StencilOperation stencil_depth_fail = stencil_enabled ? to_rd_stencil_op(p_state.stencil.depth_fail_op) : RD::STENCIL_OP_KEEP;
+	const RD::CompareOperator stencil_compare = stencil_enabled ? to_rd_compare(p_state.stencil.compare_op) : RD::COMPARE_OP_ALWAYS;
+	const uint32_t stencil_read_mask = stencil_enabled ? uint32_t(p_state.stencil.read_mask) : 0xFFu;
+	const uint32_t stencil_write_mask = stencil_enabled ? uint32_t(p_state.stencil.write_mask) : 0xFFu;
+	const uint32_t stencil_reference = stencil_enabled ? uint32_t(p_state.stencil.reference) : 0u;
+
+	const bool force = !r_tracker.initialized;
+	if (force || cull_mode != r_tracker.cull_mode) {
+		rd->draw_list_set_cull_mode(p_list, cull_mode);
+		r_tracker.cull_mode = cull_mode;
+	}
+	if (force || front_face != r_tracker.front_face) {
+		rd->draw_list_set_front_face(p_list, front_face);
+		r_tracker.front_face = front_face;
+	}
+	if (force || depth_test != r_tracker.depth_test) {
+		rd->draw_list_set_depth_test_enable(p_list, depth_test);
+		r_tracker.depth_test = depth_test;
+	}
+	if (force || depth_write != r_tracker.depth_write) {
+		rd->draw_list_set_depth_write_enable(p_list, depth_write);
+		r_tracker.depth_write = depth_write;
+	}
+	if (force || depth_compare != r_tracker.depth_compare) {
+		rd->draw_list_set_depth_compare_op(p_list, depth_compare);
+		r_tracker.depth_compare = depth_compare;
+	}
+	if (force || stencil_enabled != r_tracker.stencil_enabled) {
+		rd->draw_list_set_stencil_test_enable(p_list, stencil_enabled);
+		r_tracker.stencil_enabled = stencil_enabled;
+	}
+	if (force || stencil_fail != r_tracker.stencil_fail || stencil_pass != r_tracker.stencil_pass ||
+			stencil_depth_fail != r_tracker.stencil_depth_fail || stencil_compare != r_tracker.stencil_compare) {
+		rd->draw_list_set_stencil_op(p_list, RD::STENCIL_FACE_FRONT_AND_BACK, stencil_fail, stencil_pass, stencil_depth_fail, stencil_compare);
+		r_tracker.stencil_fail = stencil_fail;
+		r_tracker.stencil_pass = stencil_pass;
+		r_tracker.stencil_depth_fail = stencil_depth_fail;
+		r_tracker.stencil_compare = stencil_compare;
+	}
+	if (force || stencil_read_mask != r_tracker.stencil_read_mask) {
+		rd->draw_list_set_stencil_compare_mask(p_list, RD::STENCIL_FACE_FRONT_AND_BACK, stencil_read_mask);
+		r_tracker.stencil_read_mask = stencil_read_mask;
+	}
+	if (force || stencil_write_mask != r_tracker.stencil_write_mask) {
+		rd->draw_list_set_stencil_write_mask(p_list, RD::STENCIL_FACE_FRONT_AND_BACK, stencil_write_mask);
+		r_tracker.stencil_write_mask = stencil_write_mask;
+	}
+	if (force || stencil_reference != r_tracker.stencil_reference) {
+		rd->draw_list_set_stencil_reference(p_list, RD::STENCIL_FACE_FRONT_AND_BACK, stencil_reference);
+		r_tracker.stencil_reference = stencil_reference;
+	}
+	r_tracker.initialized = true;
 }
 
 RID YutrelCustomProgram::uniform_set(uint32_t p_set, const LocalVector<RD::Uniform> &p_uniforms) const {

@@ -83,15 +83,33 @@ public:
 
 void free_custom_material_buffer(RID p_material);
 
+struct YutrelForwardDynamicStateTracker {
+	bool initialized = false;
+	RD::PolygonCullMode cull_mode = RD::POLYGON_CULL_BACK;
+	RD::PolygonFrontFace front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	bool depth_test = false;
+	bool depth_write = false;
+	RD::CompareOperator depth_compare = RD::COMPARE_OP_ALWAYS;
+	bool stencil_enabled = false;
+	RD::StencilOperation stencil_fail = RD::STENCIL_OP_KEEP;
+	RD::StencilOperation stencil_pass = RD::STENCIL_OP_KEEP;
+	RD::StencilOperation stencil_depth_fail = RD::STENCIL_OP_KEEP;
+	RD::CompareOperator stencil_compare = RD::COMPARE_OP_ALWAYS;
+	uint32_t stencil_read_mask = 0xFF;
+	uint32_t stencil_write_mask = 0xFF;
+	uint32_t stencil_reference = 0;
+};
+
 struct YutrelCustomProgram {
 	RID shader;
 	uint64_t version = 0;
 	SlangCompilerService::SlangMaterialReflection reflection;
-	PipelineCacheRD pipelines[YutrelMaterialBridge::BLEND_MODE_COUNT][2][2];
+	PipelineCacheRD pipelines[YutrelMaterialBridge::BLEND_MODE_COUNT];
 	HashMap<uint64_t, RID> state_pipelines;
 	bool compile(const YutrelShaderSource &p_source, CustomPass p_pass, RID p_id);
 	RID get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,
-			const YutrelPassRenderState &p_state, bool p_mirrored, uint32_t p_color_attachment_count, bool p_transparent_reactive = false);
+			const YutrelPassRenderState &p_state, uint32_t p_color_attachment_count, bool p_transparent_reactive = false);
+	static void apply_forward_dynamic_state(RD::DrawListID p_list, const YutrelPassRenderState &p_state, bool p_mirrored, YutrelForwardDynamicStateTracker &r_tracker);
 	RID material_set(RID p_id, const YutrelCustomMaterialData &p_data, YutrelMaterialBridge &p_bridge) const;
 	RID uniform_set(uint32_t p_set, const LocalVector<RD::Uniform> &p_uniforms) const;
 	~YutrelCustomProgram();

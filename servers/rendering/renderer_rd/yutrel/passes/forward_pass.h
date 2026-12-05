@@ -54,6 +54,7 @@ class ForwardPass {
 		RID pipeline;
 		RID frame_set;
 		RID material_set;
+		YutrelPassRenderState render_state;
 	};
 
 	struct PrepassOrder {

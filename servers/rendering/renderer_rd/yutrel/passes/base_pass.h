@@ -43,6 +43,7 @@ class BasePass : public YutrelGeometryBatch {
 		uint32_t bucket = 0; // Bit 31: alpha_scissor, bits 0..30: coarse front-to-back distance bucket.
 		uint32_t instance_id = 0;
 		uint32_t draw_index = 0;
+		uint8_t cull_key = 0;
 	};
 
 	struct ByDepthSortKey {
@@ -58,6 +59,9 @@ class BasePass : public YutrelGeometryBatch {
 			}
 			if (a.material_id != b.material_id) {
 				return a.material_id < b.material_id;
+			}
+			if (a.cull_key != b.cull_key) {
+				return a.cull_key < b.cull_key;
 			}
 			if (a.vertex_array_id != b.vertex_array_id) {
 				return a.vertex_array_id < b.vertex_array_id;

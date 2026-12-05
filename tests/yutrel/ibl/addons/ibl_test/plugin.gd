@@ -71,7 +71,7 @@ func run() -> void:
 	check(sections == PackedStringArray(["Output", "G-Buffer", "Lighting & Shadows", "Indirect & RT", "RT Surface", "Lumen"]),
 			"Editor debug menu groups views into expected categories")
 	check(labels == PackedStringArray([
-				"Final", "Path Tracer",
+				"Final", "Path Tracer", "Auto Exposure Histogram",
 				"Base Color", "World Normal", "Roughness", "Metallic", "Material AO", "G-Buffer Custom Data (RGB)", "Shading Model", "Depth", "Motion Vectors",
 				"Lighting", "Subsurface Diffuse", "Shadow Mask", "CSM Cascades",
 				"RTAO", "RT Reflection", "DDGI Indirect", "DDGI Probes",
@@ -80,7 +80,7 @@ func run() -> void:
 				"Mesh Cards", "Screen Probes", "Radiance Cache", "Short Range AO", "Reflections",
 			]),
 			"Editor debug menus expose all expected views")
-	if labels.size() != 38:
+	if labels.size() != 39:
 		get_tree().quit(1)
 		return
 

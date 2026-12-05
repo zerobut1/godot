@@ -113,6 +113,7 @@ protected:
 		uint64_t vertex_array_id = 0;
 		uint32_t instance_id = 0;
 		uint32_t draw_index = 0;
+		uint8_t cull_key = 0;
 	};
 
 	struct ByPipelineSortKey {
@@ -126,11 +127,19 @@ protected:
 			if (a.material_id != b.material_id) {
 				return a.material_id < b.material_id;
 			}
+			if (a.cull_key != b.cull_key) {
+				return a.cull_key < b.cull_key;
+			}
 			if (a.vertex_array_id != b.vertex_array_id) {
 				return a.vertex_array_id < b.vertex_array_id;
 			}
 			return a.instance_id < b.instance_id;
 		}
+	};
+
+	struct BoundDynamicCull {
+		int8_t cull_mode = -1;
+		int8_t front_face = -1;
 	};
 
 	static constexpr uint32_t SURFACE_VERTEX_CACHE_SIZE = 512;
@@ -153,8 +162,7 @@ protected:
 	};
 
 	YutrelShaderProgram shader;
-	using CullPipelines = PipelineCacheRD[2][2]; // [mirrored][double_sided]
-	using PipelineTable = CullPipelines[YutrelMaterialBridge::BLEND_MODE_COUNT];
+	using PipelineTable = PipelineCacheRD[YutrelMaterialBridge::BLEND_MODE_COUNT];
 	PipelineTable pipelines;
 	HashMap<Pair<RID, int>, YutrelCustomProgram *> custom_programs;
 	HashMap<RID, YutrelCustomMaterialData> custom_materials;
@@ -187,12 +195,12 @@ protected:
 	explicit YutrelGeometryBatch(Pass p_pass) : pass(p_pass) {}
 	bool upload_geometry();
 	bool prepare_shader(YutrelShaderProgram &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path = false);
-	static void setup_cull_pipelines(CullPipelines &r_pipelines, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
+	static void setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
 	BatchMaterial resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, YutrelGeometryBatch *p_transparent);
 	void add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge,
 			YutrelGeometryBatch *p_transparent = nullptr, const Vector3 &p_camera_position = {}, const Vector3 &p_camera_forward = {}, const Transform3D *p_prev_transform = nullptr, uint32_t p_view_id = 0,
 			const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr);
-	bool bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array);
+	bool bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array, BoundDynamicCull &r_bound_cull);
 	void sort_pipeline_range(uint32_t p_begin, uint32_t p_end, LocalVector<PipelineSortKey> &r_keys) const;
 
 	template <typename T>
@@ -202,11 +210,12 @@ protected:
 		DrawSets bound_sets;
 		RID bound_vertex_array;
 		RID bound_index_array;
+		BoundDynamicCull bound_cull;
 		int *info = p_render_info ? p_render_info->info[pass == SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : nullptr;
 		const DrawItem *draw_ptr = draws.ptr();
 		for (uint32_t i = p_begin; i < p_end; i++) {
 			const DrawItem &item = draw_ptr[i];
-			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_vertex_array, bound_index_array)) {
+			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_vertex_array, bound_index_array, bound_cull)) {
 				r_constants.draw_id = item.instance_id;
 				rd->draw_list_set_push_constant(p_list, &r_constants, sizeof(T));
 				rd->draw_list_draw(p_list, item.index_array.is_valid());
@@ -226,13 +235,14 @@ protected:
 		DrawSets bound_sets;
 		RID bound_vertex_array;
 		RID bound_index_array;
+		BoundDynamicCull bound_cull;
 		int *info = p_render_info ? p_render_info->info[pass == SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : nullptr;
 		const DrawItem *draw_ptr = draws.ptr();
 		const KeyT *order_ptr = p_order.ptr();
 		const uint32_t count = p_order.size();
 		for (uint32_t i = 0; i < count; i++) {
 			const DrawItem &item = draw_ptr[order_ptr[i].draw_index];
-			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_vertex_array, bound_index_array)) {
+			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_vertex_array, bound_index_array, bound_cull)) {
 				r_constants.draw_id = item.instance_id;
 				rd->draw_list_set_push_constant(p_list, &r_constants, sizeof(ConstT));
 				rd->draw_list_draw(p_list, item.index_array.is_valid());

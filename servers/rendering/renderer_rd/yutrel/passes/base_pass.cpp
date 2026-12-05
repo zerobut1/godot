@@ -42,7 +42,7 @@ bool BasePass::prepare() {
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = true;
 		depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
-		setup_cull_pipelines(depth_pipelines[0], depth_shader.get_shader(), depth, RD::PipelineColorBlendState::create_disabled(0));
+		setup_pipeline(depth_pipelines[0], depth_shader.get_shader(), depth, RD::PipelineColorBlendState::create_disabled(0));
 	}
 	return base_ready && depth_shader.get_shader().is_valid();
 }
@@ -103,6 +103,7 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 		keys[i].bucket = (item.material.alpha_scissor ? 0x80000000u : 0u) | dist_bucket;
 		keys[i].instance_id = item.instance_id;
 		keys[i].draw_index = i;
+		keys[i].cull_key = (item.mirrored ? 2u : 0u) | (item.double_sided ? 1u : 0u);
 	}
 	depth_sort_keys.sort_custom<ByDepthSortKey>();
 

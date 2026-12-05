@@ -1553,6 +1553,21 @@ public:
 	void draw_list_bind_vertex_buffers_format(DrawListID p_list, VertexFormatID p_vertex_format, uint32_t p_vertex_count, const Span<RID> &p_vertex_buffers, const Span<uint64_t> &p_offsets = Vector<uint64_t>());
 	void draw_list_bind_index_array(DrawListID p_list, RID p_index_array);
 	void draw_list_set_line_width(DrawListID p_list, float p_width);
+	void draw_list_set_depth_bias(DrawListID p_list, float p_constant_factor, float p_clamp, float p_slope_factor);
+	void draw_list_set_stencil_compare_mask(DrawListID p_list, BitField<StencilFaceFlags> p_face_mask, uint32_t p_compare_mask);
+	void draw_list_set_stencil_write_mask(DrawListID p_list, BitField<StencilFaceFlags> p_face_mask, uint32_t p_write_mask);
+	void draw_list_set_stencil_reference(DrawListID p_list, BitField<StencilFaceFlags> p_face_mask, uint32_t p_reference);
+	void draw_list_set_cull_mode(DrawListID p_list, PolygonCullMode p_cull_mode);
+	void draw_list_set_front_face(DrawListID p_list, PolygonFrontFace p_front_face);
+	void draw_list_set_primitive_topology(DrawListID p_list, RenderPrimitive p_primitive);
+	void draw_list_set_depth_test_enable(DrawListID p_list, bool p_enable);
+	void draw_list_set_depth_write_enable(DrawListID p_list, bool p_enable);
+	void draw_list_set_depth_compare_op(DrawListID p_list, CompareOperator p_compare_op);
+	void draw_list_set_stencil_test_enable(DrawListID p_list, bool p_enable);
+	void draw_list_set_stencil_op(DrawListID p_list, BitField<StencilFaceFlags> p_face_mask, StencilOperation p_fail_op, StencilOperation p_pass_op, StencilOperation p_depth_fail_op, CompareOperator p_compare_op);
+	void draw_list_set_depth_bias_enable(DrawListID p_list, bool p_enable);
+	void draw_list_set_rasterizer_discard_enable(DrawListID p_list, bool p_enable);
+	void draw_list_set_primitive_restart_enable(DrawListID p_list, bool p_enable);
 	void draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size);
 
 	void draw_list_draw(DrawListID p_list, bool p_use_indices, uint32_t p_instances = 1, uint32_t p_procedural_vertices = 0);

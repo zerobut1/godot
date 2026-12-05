@@ -6050,18 +6050,6 @@ void RenderingDeviceDriverVulkan::command_render_bind_index_buffer(CommandBuffer
 	vkCmdBindIndexBuffer(command_buffer->vk_command_buffer, buf_info->vk_buffer, p_offset, p_format == INDEX_BUFFER_FORMAT_UINT16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
 }
 
-void RenderingDeviceDriverVulkan::command_render_set_blend_constants(CommandBufferID p_cmd_buffer, const Color &p_constants) {
-	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
-	vkCmdSetBlendConstants(command_buffer->vk_command_buffer, p_constants.components);
-}
-
-void RenderingDeviceDriverVulkan::command_render_set_line_width(CommandBufferID p_cmd_buffer, float p_width) {
-	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
-	vkCmdSetLineWidth(command_buffer->vk_command_buffer, p_width);
-}
-
-// ----- PIPELINE -----
-
 static const VkPrimitiveTopology RD_TO_VK_PRIMITIVE[RDD::RENDER_PRIMITIVE_MAX] = {
 	VK_PRIMITIVE_TOPOLOGY_POINT_LIST,
 	VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
@@ -6075,6 +6063,98 @@ static const VkPrimitiveTopology RD_TO_VK_PRIMITIVE[RDD::RENDER_PRIMITIVE_MAX] =
 	VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
 	VK_PRIMITIVE_TOPOLOGY_PATCH_LIST,
 };
+
+// RDD::StencilFaceFlags == VkStencilFaceFlagBits.
+static_assert(ENUM_MEMBERS_EQUAL(RDD::STENCIL_FACE_FRONT, VK_STENCIL_FACE_FRONT_BIT));
+static_assert(ENUM_MEMBERS_EQUAL(RDD::STENCIL_FACE_BACK, VK_STENCIL_FACE_BACK_BIT));
+static_assert(ENUM_MEMBERS_EQUAL(RDD::STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_FACE_FRONT_AND_BACK));
+
+void RenderingDeviceDriverVulkan::command_render_set_blend_constants(CommandBufferID p_cmd_buffer, const Color &p_constants) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetBlendConstants(command_buffer->vk_command_buffer, p_constants.components);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_line_width(CommandBufferID p_cmd_buffer, float p_width) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetLineWidth(command_buffer->vk_command_buffer, p_width);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_depth_bias(CommandBufferID p_cmd_buffer, float p_constant_factor, float p_clamp, float p_slope_factor) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetDepthBias(command_buffer->vk_command_buffer, p_constant_factor, p_clamp, p_slope_factor);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_stencil_compare_mask(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_compare_mask) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetStencilCompareMask(command_buffer->vk_command_buffer, VkStencilFaceFlags(int64_t(p_face_mask)), p_compare_mask);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_stencil_write_mask(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_write_mask) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetStencilWriteMask(command_buffer->vk_command_buffer, VkStencilFaceFlags(int64_t(p_face_mask)), p_write_mask);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_stencil_reference(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_reference) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetStencilReference(command_buffer->vk_command_buffer, VkStencilFaceFlags(int64_t(p_face_mask)), p_reference);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_cull_mode(CommandBufferID p_cmd_buffer, PolygonCullMode p_cull_mode) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetCullMode(command_buffer->vk_command_buffer, VkCullModeFlags(p_cull_mode));
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_front_face(CommandBufferID p_cmd_buffer, PolygonFrontFace p_front_face) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetFrontFace(command_buffer->vk_command_buffer, p_front_face == POLYGON_FRONT_FACE_CLOCKWISE ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_primitive_topology(CommandBufferID p_cmd_buffer, RenderPrimitive p_primitive) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetPrimitiveTopology(command_buffer->vk_command_buffer, RD_TO_VK_PRIMITIVE[p_primitive]);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_depth_test_enable(CommandBufferID p_cmd_buffer, bool p_enable) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetDepthTestEnable(command_buffer->vk_command_buffer, p_enable ? VK_TRUE : VK_FALSE);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_depth_write_enable(CommandBufferID p_cmd_buffer, bool p_enable) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetDepthWriteEnable(command_buffer->vk_command_buffer, p_enable ? VK_TRUE : VK_FALSE);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_depth_compare_op(CommandBufferID p_cmd_buffer, CompareOperator p_compare_op) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetDepthCompareOp(command_buffer->vk_command_buffer, VkCompareOp(p_compare_op));
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_stencil_test_enable(CommandBufferID p_cmd_buffer, bool p_enable) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetStencilTestEnable(command_buffer->vk_command_buffer, p_enable ? VK_TRUE : VK_FALSE);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_stencil_op(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, StencilOperation p_fail_op, StencilOperation p_pass_op, StencilOperation p_depth_fail_op, CompareOperator p_compare_op) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetStencilOp(command_buffer->vk_command_buffer, VkStencilFaceFlags(int64_t(p_face_mask)), VkStencilOp(p_fail_op), VkStencilOp(p_pass_op), VkStencilOp(p_depth_fail_op), VkCompareOp(p_compare_op));
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_depth_bias_enable(CommandBufferID p_cmd_buffer, bool p_enable) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetDepthBiasEnable(command_buffer->vk_command_buffer, p_enable ? VK_TRUE : VK_FALSE);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_rasterizer_discard_enable(CommandBufferID p_cmd_buffer, bool p_enable) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetRasterizerDiscardEnable(command_buffer->vk_command_buffer, p_enable ? VK_TRUE : VK_FALSE);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_primitive_restart_enable(CommandBufferID p_cmd_buffer, bool p_enable) {
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	vkCmdSetPrimitiveRestartEnable(command_buffer->vk_command_buffer, p_enable ? VK_TRUE : VK_FALSE);
+}
+
+// ----- PIPELINE -----
 
 // RDD::PolygonCullMode == VkCullModeFlagBits.
 static_assert(ENUM_MEMBERS_EQUAL(RDD::POLYGON_CULL_DISABLED, VK_CULL_MODE_NONE));
@@ -6293,7 +6373,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	VkPipelineDynamicStateCreateInfo dynamic_state_create_info = {};
 	dynamic_state_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
 
-	static const uint32_t MAX_DYN_STATE_COUNT = 9;
+	static const uint32_t MAX_DYN_STATE_COUNT = 20;
 	VkDynamicState *vk_dynamic_states = ALLOCA_ARRAY(VkDynamicState, MAX_DYN_STATE_COUNT);
 	uint32_t vk_dynamic_states_count = 0;
 
@@ -6327,6 +6407,50 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	}
 	if (p_dynamic_state.has_flag(DYNAMIC_STATE_STENCIL_REFERENCE)) {
 		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_STENCIL_REFERENCE;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_CULL_MODE)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_CULL_MODE;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_FRONT_FACE)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_FRONT_FACE;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_PRIMITIVE_TOPOLOGY)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_DEPTH_TEST_ENABLE)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_DEPTH_WRITE_ENABLE)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_DEPTH_COMPARE_OP)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_DEPTH_COMPARE_OP;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_STENCIL_TEST_ENABLE)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_STENCIL_OP)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_STENCIL_OP;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_DEPTH_BIAS_ENABLE)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE;
+		vk_dynamic_states_count++;
+	}
+	if (p_dynamic_state.has_flag(DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE)) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE;
 		vk_dynamic_states_count++;
 	}
 	DEV_ASSERT(vk_dynamic_states_count <= MAX_DYN_STATE_COUNT);
@@ -7714,6 +7838,8 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return sampled_image_array_non_uniform_indexing;
 		case SUPPORTS_STORAGE_IMAGE_READ_WRITE_WITHOUT_FORMAT:
 			return physical_device_features.shaderStorageImageReadWithoutFormat && physical_device_features.shaderStorageImageWriteWithoutFormat;
+		case SUPPORTS_EXTENDED_DYNAMIC_STATE:
+			return device_api_version >= VK_API_VERSION_1_3;
 		default:
 			return false;
 	}

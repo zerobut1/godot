@@ -1005,6 +1005,81 @@ void RenderingDeviceGraph::_run_draw_list_command(RDD::CommandBufferID p_command
 				driver->command_render_set_line_width(p_command_buffer, set_line_width_instruction->width);
 				instruction_data_cursor += sizeof(DrawListSetLineWidthInstruction);
 			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_BIAS: {
+				const DrawListSetDepthBiasInstruction *inst = reinterpret_cast<const DrawListSetDepthBiasInstruction *>(instruction);
+				driver->command_render_set_depth_bias(p_command_buffer, inst->constant_factor, inst->clamp, inst->slope_factor);
+				instruction_data_cursor += sizeof(DrawListSetDepthBiasInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_COMPARE_MASK: {
+				const DrawListSetStencilValueInstruction *inst = reinterpret_cast<const DrawListSetStencilValueInstruction *>(instruction);
+				driver->command_render_set_stencil_compare_mask(p_command_buffer, inst->face_mask, inst->value);
+				instruction_data_cursor += sizeof(DrawListSetStencilValueInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_WRITE_MASK: {
+				const DrawListSetStencilValueInstruction *inst = reinterpret_cast<const DrawListSetStencilValueInstruction *>(instruction);
+				driver->command_render_set_stencil_write_mask(p_command_buffer, inst->face_mask, inst->value);
+				instruction_data_cursor += sizeof(DrawListSetStencilValueInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_REFERENCE: {
+				const DrawListSetStencilValueInstruction *inst = reinterpret_cast<const DrawListSetStencilValueInstruction *>(instruction);
+				driver->command_render_set_stencil_reference(p_command_buffer, inst->face_mask, inst->value);
+				instruction_data_cursor += sizeof(DrawListSetStencilValueInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_CULL_MODE: {
+				const DrawListSetCullModeInstruction *inst = reinterpret_cast<const DrawListSetCullModeInstruction *>(instruction);
+				driver->command_render_set_cull_mode(p_command_buffer, inst->cull_mode);
+				instruction_data_cursor += sizeof(DrawListSetCullModeInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_FRONT_FACE: {
+				const DrawListSetFrontFaceInstruction *inst = reinterpret_cast<const DrawListSetFrontFaceInstruction *>(instruction);
+				driver->command_render_set_front_face(p_command_buffer, inst->front_face);
+				instruction_data_cursor += sizeof(DrawListSetFrontFaceInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_PRIMITIVE_TOPOLOGY: {
+				const DrawListSetPrimitiveTopologyInstruction *inst = reinterpret_cast<const DrawListSetPrimitiveTopologyInstruction *>(instruction);
+				driver->command_render_set_primitive_topology(p_command_buffer, inst->primitive);
+				instruction_data_cursor += sizeof(DrawListSetPrimitiveTopologyInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_TEST_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				driver->command_render_set_depth_test_enable(p_command_buffer, inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_WRITE_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				driver->command_render_set_depth_write_enable(p_command_buffer, inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_COMPARE_OP: {
+				const DrawListSetCompareOpInstruction *inst = reinterpret_cast<const DrawListSetCompareOpInstruction *>(instruction);
+				driver->command_render_set_depth_compare_op(p_command_buffer, inst->compare_op);
+				instruction_data_cursor += sizeof(DrawListSetCompareOpInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_TEST_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				driver->command_render_set_stencil_test_enable(p_command_buffer, inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_OP: {
+				const DrawListSetStencilOpInstruction *inst = reinterpret_cast<const DrawListSetStencilOpInstruction *>(instruction);
+				driver->command_render_set_stencil_op(p_command_buffer, inst->face_mask, inst->fail_op, inst->pass_op, inst->depth_fail_op, inst->compare_op);
+				instruction_data_cursor += sizeof(DrawListSetStencilOpInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_BIAS_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				driver->command_render_set_depth_bias_enable(p_command_buffer, inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_RASTERIZER_DISCARD_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				driver->command_render_set_rasterizer_discard_enable(p_command_buffer, inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_PRIMITIVE_RESTART_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				driver->command_render_set_primitive_restart_enable(p_command_buffer, inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
 			case DrawListInstruction::TYPE_SET_PUSH_CONSTANT: {
 				const DrawListSetPushConstantInstruction *set_push_constant_instruction = reinterpret_cast<const DrawListSetPushConstantInstruction *>(instruction);
 				const VectorView push_constant_data_view(reinterpret_cast<const uint32_t *>(set_push_constant_instruction->data()), set_push_constant_instruction->size / sizeof(uint32_t));
@@ -1595,6 +1670,81 @@ void RenderingDeviceGraph::_print_draw_list(const uint8_t *p_instruction_data, u
 				const DrawListSetLineWidthInstruction *set_line_width_instruction = reinterpret_cast<const DrawListSetLineWidthInstruction *>(instruction);
 				print_line("\tSET LINE WIDTH", set_line_width_instruction->width);
 				instruction_data_cursor += sizeof(DrawListSetLineWidthInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_BIAS: {
+				const DrawListSetDepthBiasInstruction *inst = reinterpret_cast<const DrawListSetDepthBiasInstruction *>(instruction);
+				print_line("\tSET DEPTH BIAS", inst->constant_factor, inst->clamp, inst->slope_factor);
+				instruction_data_cursor += sizeof(DrawListSetDepthBiasInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_COMPARE_MASK: {
+				const DrawListSetStencilValueInstruction *inst = reinterpret_cast<const DrawListSetStencilValueInstruction *>(instruction);
+				print_line("\tSET STENCIL COMPARE MASK", inst->value);
+				instruction_data_cursor += sizeof(DrawListSetStencilValueInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_WRITE_MASK: {
+				const DrawListSetStencilValueInstruction *inst = reinterpret_cast<const DrawListSetStencilValueInstruction *>(instruction);
+				print_line("\tSET STENCIL WRITE MASK", inst->value);
+				instruction_data_cursor += sizeof(DrawListSetStencilValueInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_REFERENCE: {
+				const DrawListSetStencilValueInstruction *inst = reinterpret_cast<const DrawListSetStencilValueInstruction *>(instruction);
+				print_line("\tSET STENCIL REFERENCE", inst->value);
+				instruction_data_cursor += sizeof(DrawListSetStencilValueInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_CULL_MODE: {
+				const DrawListSetCullModeInstruction *inst = reinterpret_cast<const DrawListSetCullModeInstruction *>(instruction);
+				print_line("\tSET CULL MODE", int(inst->cull_mode));
+				instruction_data_cursor += sizeof(DrawListSetCullModeInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_FRONT_FACE: {
+				const DrawListSetFrontFaceInstruction *inst = reinterpret_cast<const DrawListSetFrontFaceInstruction *>(instruction);
+				print_line("\tSET FRONT FACE", int(inst->front_face));
+				instruction_data_cursor += sizeof(DrawListSetFrontFaceInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_PRIMITIVE_TOPOLOGY: {
+				const DrawListSetPrimitiveTopologyInstruction *inst = reinterpret_cast<const DrawListSetPrimitiveTopologyInstruction *>(instruction);
+				print_line("\tSET PRIMITIVE TOPOLOGY", int(inst->primitive));
+				instruction_data_cursor += sizeof(DrawListSetPrimitiveTopologyInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_TEST_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				print_line("\tSET DEPTH TEST ENABLE", inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_WRITE_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				print_line("\tSET DEPTH WRITE ENABLE", inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_COMPARE_OP: {
+				const DrawListSetCompareOpInstruction *inst = reinterpret_cast<const DrawListSetCompareOpInstruction *>(instruction);
+				print_line("\tSET DEPTH COMPARE OP", int(inst->compare_op));
+				instruction_data_cursor += sizeof(DrawListSetCompareOpInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_TEST_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				print_line("\tSET STENCIL TEST ENABLE", inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_STENCIL_OP: {
+				const DrawListSetStencilOpInstruction *inst = reinterpret_cast<const DrawListSetStencilOpInstruction *>(instruction);
+				print_line("\tSET STENCIL OP", int(inst->fail_op), int(inst->pass_op), int(inst->depth_fail_op), int(inst->compare_op));
+				instruction_data_cursor += sizeof(DrawListSetStencilOpInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_DEPTH_BIAS_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				print_line("\tSET DEPTH BIAS ENABLE", inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_RASTERIZER_DISCARD_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				print_line("\tSET RASTERIZER DISCARD ENABLE", inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
+			} break;
+			case DrawListInstruction::TYPE_SET_PRIMITIVE_RESTART_ENABLE: {
+				const DrawListSetBoolInstruction *inst = reinterpret_cast<const DrawListSetBoolInstruction *>(instruction);
+				print_line("\tSET PRIMITIVE RESTART ENABLE", inst->enable);
+				instruction_data_cursor += sizeof(DrawListSetBoolInstruction);
 			} break;
 			case DrawListInstruction::TYPE_SET_PUSH_CONSTANT: {
 				const DrawListSetPushConstantInstruction *set_push_constant_instruction = reinterpret_cast<const DrawListSetPushConstantInstruction *>(instruction);
@@ -2270,6 +2420,105 @@ void RenderingDeviceGraph::add_draw_list_set_line_width(float p_width) {
 	DrawListSetLineWidthInstruction *instruction = reinterpret_cast<DrawListSetLineWidthInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetLineWidthInstruction)));
 	instruction->type = DrawListInstruction::TYPE_SET_LINE_WIDTH;
 	instruction->width = p_width;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_depth_bias(float p_constant_factor, float p_clamp, float p_slope_factor) {
+	DrawListSetDepthBiasInstruction *instruction = reinterpret_cast<DrawListSetDepthBiasInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetDepthBiasInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_DEPTH_BIAS;
+	instruction->constant_factor = p_constant_factor;
+	instruction->clamp = p_clamp;
+	instruction->slope_factor = p_slope_factor;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_stencil_compare_mask(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_compare_mask) {
+	DrawListSetStencilValueInstruction *instruction = reinterpret_cast<DrawListSetStencilValueInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetStencilValueInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_STENCIL_COMPARE_MASK;
+	instruction->face_mask = p_face_mask;
+	instruction->value = p_compare_mask;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_stencil_write_mask(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_write_mask) {
+	DrawListSetStencilValueInstruction *instruction = reinterpret_cast<DrawListSetStencilValueInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetStencilValueInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_STENCIL_WRITE_MASK;
+	instruction->face_mask = p_face_mask;
+	instruction->value = p_write_mask;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_stencil_reference(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_reference) {
+	DrawListSetStencilValueInstruction *instruction = reinterpret_cast<DrawListSetStencilValueInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetStencilValueInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_STENCIL_REFERENCE;
+	instruction->face_mask = p_face_mask;
+	instruction->value = p_reference;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_cull_mode(RDD::PolygonCullMode p_cull_mode) {
+	DrawListSetCullModeInstruction *instruction = reinterpret_cast<DrawListSetCullModeInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetCullModeInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_CULL_MODE;
+	instruction->cull_mode = p_cull_mode;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_front_face(RDD::PolygonFrontFace p_front_face) {
+	DrawListSetFrontFaceInstruction *instruction = reinterpret_cast<DrawListSetFrontFaceInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetFrontFaceInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_FRONT_FACE;
+	instruction->front_face = p_front_face;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_primitive_topology(RDD::RenderPrimitive p_primitive) {
+	DrawListSetPrimitiveTopologyInstruction *instruction = reinterpret_cast<DrawListSetPrimitiveTopologyInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetPrimitiveTopologyInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_PRIMITIVE_TOPOLOGY;
+	instruction->primitive = p_primitive;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_depth_test_enable(bool p_enable) {
+	DrawListSetBoolInstruction *instruction = reinterpret_cast<DrawListSetBoolInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetBoolInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_DEPTH_TEST_ENABLE;
+	instruction->enable = p_enable;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_depth_write_enable(bool p_enable) {
+	DrawListSetBoolInstruction *instruction = reinterpret_cast<DrawListSetBoolInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetBoolInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_DEPTH_WRITE_ENABLE;
+	instruction->enable = p_enable;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_depth_compare_op(RDD::CompareOperator p_compare_op) {
+	DrawListSetCompareOpInstruction *instruction = reinterpret_cast<DrawListSetCompareOpInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetCompareOpInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_DEPTH_COMPARE_OP;
+	instruction->compare_op = p_compare_op;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_stencil_test_enable(bool p_enable) {
+	DrawListSetBoolInstruction *instruction = reinterpret_cast<DrawListSetBoolInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetBoolInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_STENCIL_TEST_ENABLE;
+	instruction->enable = p_enable;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_stencil_op(BitField<RDD::StencilFaceFlags> p_face_mask, RDD::StencilOperation p_fail_op, RDD::StencilOperation p_pass_op, RDD::StencilOperation p_depth_fail_op, RDD::CompareOperator p_compare_op) {
+	DrawListSetStencilOpInstruction *instruction = reinterpret_cast<DrawListSetStencilOpInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetStencilOpInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_STENCIL_OP;
+	instruction->face_mask = p_face_mask;
+	instruction->fail_op = p_fail_op;
+	instruction->pass_op = p_pass_op;
+	instruction->depth_fail_op = p_depth_fail_op;
+	instruction->compare_op = p_compare_op;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_depth_bias_enable(bool p_enable) {
+	DrawListSetBoolInstruction *instruction = reinterpret_cast<DrawListSetBoolInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetBoolInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_DEPTH_BIAS_ENABLE;
+	instruction->enable = p_enable;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_rasterizer_discard_enable(bool p_enable) {
+	DrawListSetBoolInstruction *instruction = reinterpret_cast<DrawListSetBoolInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetBoolInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_RASTERIZER_DISCARD_ENABLE;
+	instruction->enable = p_enable;
+}
+
+void RenderingDeviceGraph::add_draw_list_set_primitive_restart_enable(bool p_enable) {
+	DrawListSetBoolInstruction *instruction = reinterpret_cast<DrawListSetBoolInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListSetBoolInstruction)));
+	instruction->type = DrawListInstruction::TYPE_SET_PRIMITIVE_RESTART_ENABLE;
+	instruction->enable = p_enable;
 }
 
 void RenderingDeviceGraph::add_draw_list_set_push_constant(RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size) {

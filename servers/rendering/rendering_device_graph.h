@@ -91,6 +91,21 @@ public:
 			TYPE_NEXT_SUBPASS,
 			TYPE_SET_BLEND_CONSTANTS,
 			TYPE_SET_LINE_WIDTH,
+			TYPE_SET_DEPTH_BIAS,
+			TYPE_SET_STENCIL_COMPARE_MASK,
+			TYPE_SET_STENCIL_WRITE_MASK,
+			TYPE_SET_STENCIL_REFERENCE,
+			TYPE_SET_CULL_MODE,
+			TYPE_SET_FRONT_FACE,
+			TYPE_SET_PRIMITIVE_TOPOLOGY,
+			TYPE_SET_DEPTH_TEST_ENABLE,
+			TYPE_SET_DEPTH_WRITE_ENABLE,
+			TYPE_SET_DEPTH_COMPARE_OP,
+			TYPE_SET_STENCIL_TEST_ENABLE,
+			TYPE_SET_STENCIL_OP,
+			TYPE_SET_DEPTH_BIAS_ENABLE,
+			TYPE_SET_RASTERIZER_DISCARD_ENABLE,
+			TYPE_SET_PRIMITIVE_RESTART_ENABLE,
 			TYPE_SET_PUSH_CONSTANT,
 			TYPE_SET_SCISSOR,
 			TYPE_SET_VIEWPORT,
@@ -665,6 +680,45 @@ private:
 		float width;
 	};
 
+	struct DrawListSetDepthBiasInstruction : DrawListInstruction {
+		float constant_factor = 0.0f;
+		float clamp = 0.0f;
+		float slope_factor = 0.0f;
+	};
+
+	struct DrawListSetStencilValueInstruction : DrawListInstruction {
+		BitField<RDD::StencilFaceFlags> face_mask = RDD::STENCIL_FACE_FRONT_AND_BACK;
+		uint32_t value = 0;
+	};
+
+	struct DrawListSetCullModeInstruction : DrawListInstruction {
+		RDD::PolygonCullMode cull_mode = RDD::POLYGON_CULL_DISABLED;
+	};
+
+	struct DrawListSetFrontFaceInstruction : DrawListInstruction {
+		RDD::PolygonFrontFace front_face = RDD::POLYGON_FRONT_FACE_CLOCKWISE;
+	};
+
+	struct DrawListSetPrimitiveTopologyInstruction : DrawListInstruction {
+		RDD::RenderPrimitive primitive = RDD::RENDER_PRIMITIVE_TRIANGLES;
+	};
+
+	struct DrawListSetBoolInstruction : DrawListInstruction {
+		bool enable = false;
+	};
+
+	struct DrawListSetCompareOpInstruction : DrawListInstruction {
+		RDD::CompareOperator compare_op = RDD::COMPARE_OP_ALWAYS;
+	};
+
+	struct DrawListSetStencilOpInstruction : DrawListInstruction {
+		BitField<RDD::StencilFaceFlags> face_mask = RDD::STENCIL_FACE_FRONT_AND_BACK;
+		RDD::StencilOperation fail_op = RDD::STENCIL_OP_KEEP;
+		RDD::StencilOperation pass_op = RDD::STENCIL_OP_KEEP;
+		RDD::StencilOperation depth_fail_op = RDD::STENCIL_OP_KEEP;
+		RDD::CompareOperator compare_op = RDD::COMPARE_OP_ALWAYS;
+	};
+
 	struct DrawListSetScissorInstruction : DrawListInstruction {
 		Rect2i rect;
 	};
@@ -933,6 +987,21 @@ public:
 	void add_draw_list_next_subpass(RDD::CommandBufferType p_command_buffer_type);
 	void add_draw_list_set_blend_constants(const Color &p_color);
 	void add_draw_list_set_line_width(float p_width);
+	void add_draw_list_set_depth_bias(float p_constant_factor, float p_clamp, float p_slope_factor);
+	void add_draw_list_set_stencil_compare_mask(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_compare_mask);
+	void add_draw_list_set_stencil_write_mask(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_write_mask);
+	void add_draw_list_set_stencil_reference(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_reference);
+	void add_draw_list_set_cull_mode(RDD::PolygonCullMode p_cull_mode);
+	void add_draw_list_set_front_face(RDD::PolygonFrontFace p_front_face);
+	void add_draw_list_set_primitive_topology(RDD::RenderPrimitive p_primitive);
+	void add_draw_list_set_depth_test_enable(bool p_enable);
+	void add_draw_list_set_depth_write_enable(bool p_enable);
+	void add_draw_list_set_depth_compare_op(RDD::CompareOperator p_compare_op);
+	void add_draw_list_set_stencil_test_enable(bool p_enable);
+	void add_draw_list_set_stencil_op(BitField<RDD::StencilFaceFlags> p_face_mask, RDD::StencilOperation p_fail_op, RDD::StencilOperation p_pass_op, RDD::StencilOperation p_depth_fail_op, RDD::CompareOperator p_compare_op);
+	void add_draw_list_set_depth_bias_enable(bool p_enable);
+	void add_draw_list_set_rasterizer_discard_enable(bool p_enable);
+	void add_draw_list_set_primitive_restart_enable(bool p_enable);
 	void add_draw_list_set_push_constant(RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size);
 	void add_draw_list_set_scissor(Rect2i p_rect);
 	void add_draw_list_set_viewport(Rect2i p_rect);

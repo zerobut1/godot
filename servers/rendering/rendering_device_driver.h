@@ -704,6 +704,21 @@ public:
 	// Dynamic state.
 	virtual void command_render_set_blend_constants(CommandBufferID p_cmd_buffer, const Color &p_constants) = 0;
 	virtual void command_render_set_line_width(CommandBufferID p_cmd_buffer, float p_width) = 0;
+	virtual void command_render_set_depth_bias(CommandBufferID p_cmd_buffer, float p_constant_factor, float p_clamp, float p_slope_factor) {}
+	virtual void command_render_set_stencil_compare_mask(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_compare_mask) {}
+	virtual void command_render_set_stencil_write_mask(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_write_mask) {}
+	virtual void command_render_set_stencil_reference(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_reference) {}
+	virtual void command_render_set_cull_mode(CommandBufferID p_cmd_buffer, PolygonCullMode p_cull_mode) {}
+	virtual void command_render_set_front_face(CommandBufferID p_cmd_buffer, PolygonFrontFace p_front_face) {}
+	virtual void command_render_set_primitive_topology(CommandBufferID p_cmd_buffer, RenderPrimitive p_primitive) {}
+	virtual void command_render_set_depth_test_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_depth_write_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_depth_compare_op(CommandBufferID p_cmd_buffer, CompareOperator p_compare_op) {}
+	virtual void command_render_set_stencil_test_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_stencil_op(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, StencilOperation p_fail_op, StencilOperation p_pass_op, StencilOperation p_depth_fail_op, CompareOperator p_compare_op) {}
+	virtual void command_render_set_depth_bias_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_rasterizer_discard_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_primitive_restart_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
 
 	// ----- PIPELINE -----
 
