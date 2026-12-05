@@ -33,7 +33,6 @@
 #include "screen_space_compute.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
@@ -80,11 +79,10 @@ bool BloomPass::History::allocate(Size2i p_size) {
 }
 
 RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, const YutrelEnvironmentSettings &p_environment) {
-	ERR_FAIL_COND_V(!prefilter.prepare("bloom_prefilter.slang") || !downsample.prepare("bloom_downsample.slang") || !upsample.prepare("bloom_upsample.slang"), RID());
+	ERR_FAIL_COND_V(!prefilter.prepare("bloom_prefilter.slang", nullptr, 0) || !downsample.prepare("bloom_downsample.slang", nullptr, 0) || !upsample.prepare("bloom_upsample.slang", nullptr, 0), RID());
 	ERR_FAIL_COND_V(!h.allocate(p_region.size), RID());
 	RENDER_TIMESTAMP("Yutrel Bloom");
 	using Uniform = RD::Uniform;
-	auto *cache = UniformSetCacheRD::get_singleton();
 	const Uniform sampler(RD::UNIFORM_TYPE_SAMPLER, 2, RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED));
 	const RID fallback = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	struct PrefilterParams {
@@ -94,12 +92,15 @@ RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, co
 	};
 	static_assert(sizeof(PrefilterParams) == 32);
 	const PrefilterParams params = { p_region, p_environment.exposure, p_environment.bloom_threshold, p_environment.bloom_soft_knee, p_exposure.is_valid() };
-	const RID first_set = cache->get_cache(prefilter.shader.get_shader(), 0, Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_hdr),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.down_mips[0]), sampler, Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_exposure.is_valid() ? p_exposure : fallback));
-	ERR_FAIL_COND_V(first_set.is_null(), RID());
+	const Uniform first_uniforms[] = {
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_hdr),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.down_mips[0]),
+		sampler,
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_exposure.is_valid() ? p_exposure : fallback),
+	};
 	const Color label_color(1.0, 0.65, 0.35);
 	const YutrelScopedLabel pass_label("Yutrel Bloom", label_color);
-	ScreenSpaceCompute::dispatch("Bloom Prefilter", prefilter.pipeline, first_set, params, h.sizes[0], RID(), label_color);
+	ScreenSpaceCompute::dispatch_push("Bloom Prefilter", prefilter.pipeline, first_uniforms, params, h.sizes[0], RID(), label_color);
 
 	static constexpr Span<char> down_labels[] = {
 		"Bloom Downsample 0", "Bloom Downsample 1", "Bloom Downsample 2",
@@ -115,17 +116,22 @@ RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, co
 	static_assert(sizeof(up_labels) / sizeof(up_labels[0]) == MAX_MIPS - 1);
 
 	for (int i = 1; i < h.count; ++i) {
-		const RID set = cache->get_cache(downsample.shader.get_shader(), 0, Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, h.down_mips[i - 1]),
-				Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.down_mips[i]), sampler);
-		ERR_FAIL_COND_V(set.is_null(), RID());
-		ScreenSpaceCompute::dispatch(down_labels[i], downsample.pipeline, set, h.sizes[i], h.sizes[i], RID(), label_color);
+		const Uniform down_uniforms[] = {
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, h.down_mips[i - 1]),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.down_mips[i]),
+			sampler,
+		};
+		ScreenSpaceCompute::dispatch_push(down_labels[i], downsample.pipeline, down_uniforms, h.sizes[i], h.sizes[i], RID(), label_color);
 	}
 	RID coarser = h.down_mips[h.count - 1];
 	for (int i = h.count - 2; i >= 0; --i) {
-		const RID set = cache->get_cache(upsample.shader.get_shader(), 0, Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, coarser),
-				Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.up_mips[i]), sampler, Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.down_mips[i]));
-		ERR_FAIL_COND_V(set.is_null(), RID());
-		ScreenSpaceCompute::dispatch(up_labels[i], upsample.pipeline, set, p_environment.bloom_scatter, h.sizes[i], RID(), label_color);
+		const Uniform up_uniforms[] = {
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, coarser),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.up_mips[i]),
+			sampler,
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.down_mips[i]),
+		};
+		ScreenSpaceCompute::dispatch_push(up_labels[i], upsample.pipeline, up_uniforms, p_environment.bloom_scatter, h.sizes[i], RID(), label_color);
 		coarser = h.up_mips[i];
 	}
 	return coarser;

@@ -9,7 +9,6 @@
 #include "core/math/math_funcs_binary.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -281,24 +280,22 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 		} else if (i == GENERATE_RAYS) {
 			entry = resolution == 4 ? "ScreenProbeGenerateRays4CS" : (resolution == 16 ? "ScreenProbeGenerateRays16CS" : "ScreenProbeGenerateRays8CS");
 		}
-		if (!shaders[i].prepare(paths[i], entry)) {
+		if (!shaders[i].prepare(paths[i], entry, 0)) {
 			return false;
 		}
 	}
-	return shaders[CLEAR_TRACES].prepare("lumen/lumen_spg_clear_traces.slang") &&
-			shaders[TRACE_SCREEN].prepare("lumen/lumen_spg_trace_screen.slang") &&
-			shaders[HWRT].prepare("lumen/lumen_spg_hwrt.slang") &&
-			shaders[APPLY_SKY].prepare("lumen/lumen_spg_apply_rc_sky.slang");
+	return shaders[CLEAR_TRACES].prepare("lumen/lumen_spg_clear_traces.slang", nullptr, 0) &&
+			shaders[TRACE_SCREEN].prepare("lumen/lumen_spg_trace_screen.slang", nullptr, 0) &&
+			shaders[HWRT].prepare("lumen/lumen_spg_hwrt.slang", nullptr, 0) &&
+			shaders[APPLY_SKY].prepare("lumen/lumen_spg_apply_rc_sky.slang", nullptr, 0);
 }
 
 bool LumenScreenProbeGather::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups,
 		RID p_args, uint32_t p_index, RID p_rt_set, const void *p_push, uint32_t p_push_size, RID p_cache_set, RID p_rc_set) {
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, p_uniforms);
-	ERR_FAIL_COND_V(set.is_null(), false);
 	RD *rd = RD::get_singleton();
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, p_uniforms, 0);
 	if (p_rt_set.is_valid()) {
 		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
 	}
@@ -506,11 +503,11 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache) {
 	ERR_FAIL_COND_V(!ready || filter_ready, false);
 	const YutrelScopedLabel label("Lumen Screen Probe Filtering");
-	if (!shaders[COMPOSITE_TRACES].prepare("lumen/lumen_spg_composite_traces.slang") ||
-			!shaders[CALCULATE_MOVING].prepare("lumen/lumen_spg_calculate_moving.slang") ||
-			!shaders[FILTER_TRACES].prepare("lumen/lumen_spg_filter_traces.slang") ||
-			!shaders[CONVERT_IRRADIANCE].prepare("lumen/lumen_spg_convert_irradiance.slang") ||
-			!shaders[FIXUP_BORDERS].prepare("lumen/lumen_spg_fixup_borders.slang")) {
+	if (!shaders[COMPOSITE_TRACES].prepare("lumen/lumen_spg_composite_traces.slang", nullptr, 0) ||
+			!shaders[CALCULATE_MOVING].prepare("lumen/lumen_spg_calculate_moving.slang", nullptr, 0) ||
+			!shaders[FILTER_TRACES].prepare("lumen/lumen_spg_filter_traces.slang", nullptr, 0) ||
+			!shaders[CONVERT_IRRADIANCE].prepare("lumen/lumen_spg_convert_irradiance.slang", nullptr, 0) ||
+			!shaders[FIXUP_BORDERS].prepare("lumen/lumen_spg_fixup_borders.slang", nullptr, 0)) {
 		return false;
 	}
 	const Outputs &o = outputs;
@@ -550,8 +547,8 @@ bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, cons
 bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao, bool p_apply_during_integration, Size2i p_raw_srao_size, uint32_t p_raw_srao_downsample) {
 	ERR_FAIL_COND_V(!filter_ready || has_indirect_lighting(), false);
 	const YutrelScopedLabel label("Lumen Screen Probe Integration and Temporal Reprojection");
-	if (!shaders[INTEGRATE].prepare("lumen/lumen_spg_integrate.slang") ||
-			!shaders[TEMPORAL].prepare("lumen/lumen_spg_temporal.slang")) {
+	if (!shaders[INTEGRATE].prepare("lumen/lumen_spg_integrate.slang", nullptr, 0) ||
+			!shaders[TEMPORAL].prepare("lumen/lumen_spg_temporal.slang", nullptr, 0)) {
 		return false;
 	}
 	const Outputs &o = outputs;
@@ -605,25 +602,25 @@ bool LumenScreenProbeGather::render_debug_view(const IndirectLightingInputs &p_i
 	if (!filter_ready) {
 		return false;
 	}
-	if (refresh_shader(debug_shader, "lumen/lumen_spg_visualize.slang")) {
+	if (refresh_shader(debug_shader, "lumen/lumen_spg_visualize.slang", false, {}, 0)) {
 		debug_pipeline.setup(debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	ERR_FAIL_COND_V(debug_shader.get_shader().is_null(), false);
 	const auto &targets = p_inputs.targets;
 	const Outputs &o = outputs;
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(debug_shader.get_shader(), 0,
-			ubo(0, o.uniform_buffer), ubo(1, p_inputs.frame_buffer), texture(3, o.screen_probe_world_position),
-			buffer(7, o.adaptive_probe_data), texture(9, targets.scene_depth), texture(10, targets.gbuffer_c), texture(11, targets.gbuffer_b), texture(13, pool->sh_ambient), texture(14, pool->sh_directional),
-			texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	const RD::Uniform debug_uniforms[] = {
+		ubo(0, o.uniform_buffer), ubo(1, p_inputs.frame_buffer), texture(3, o.screen_probe_world_position),
+		buffer(7, o.adaptive_probe_data), texture(9, targets.scene_depth), texture(10, targets.gbuffer_c), texture(11, targets.gbuffer_b), texture(13, pool->sh_ambient), texture(14, pool->sh_directional),
+		texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices),
+	};
 	struct DebugParams {
 		Rect2i output_region;
 		uint32_t output_linear;
 	};
 	static_assert(sizeof(DebugParams) == 20);
 	const DebugParams debug_params = { targets.output_region, targets.output_linear };
-	draw_fullscreen("Lumen Screen Probe Irradiance", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
-			debug_pipeline, set, &debug_params, sizeof(debug_params));
+	draw_fullscreen_push("Lumen Screen Probe Irradiance", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
+			debug_pipeline, debug_uniforms, &debug_params, sizeof(debug_params));
 	return true;
 }
 

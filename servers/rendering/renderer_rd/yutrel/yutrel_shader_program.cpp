@@ -206,7 +206,7 @@ bool YutrelShaderProgram::_compile(bool p_from_disk) {
 
 	RD *rd = RD::get_singleton();
 	const String label = entry_points.is_empty() ? module_path : vformat("%s [%s]", module_path, entry_names);
-	const RID new_shader = rd->shader_create_from_spirv(stages, label);
+	const RID new_shader = rd->shader_create_from_spirv(stages, label, push_descriptor_set);
 	ERR_FAIL_COND_V_MSG(new_shader.is_null(), false, vformat("Yutrel: failed to create the shader for %s.", p_from_disk ? disk_path : module_path));
 	rd->set_resource_name(new_shader, label);
 
@@ -225,9 +225,9 @@ bool YutrelShaderProgram::_compile(bool p_from_disk) {
 #endif
 }
 
-void YutrelShaderProgram::load(const String &p_module_path, const Vector<String> &p_entry_points) {
+void YutrelShaderProgram::load(const String &p_module_path, const Vector<String> &p_entry_points, int32_t p_push_descriptor_set) {
 	ERR_FAIL_COND(p_module_path.is_empty());
-	if (module_path == p_module_path && entry_points == p_entry_points) {
+	if (module_path == p_module_path && entry_points == p_entry_points && push_descriptor_set == p_push_descriptor_set) {
 		return;
 	}
 	if (shader.is_valid()) {
@@ -238,6 +238,7 @@ void YutrelShaderProgram::load(const String &p_module_path, const Vector<String>
 	last_poll_msec = 0;
 	module_path = p_module_path;
 	entry_points = p_entry_points;
+	push_descriptor_set = p_push_descriptor_set;
 	bool from_disk = false;
 #ifdef YUTREL_SHADER_SOURCE_DIR
 	static const bool force_embedded = OS::get_singleton()->get_environment("YUTREL_FORCE_EMBEDDED_SHADERS") == "1";

@@ -32,7 +32,6 @@
 
 #include "screen_space_compute.h"
 
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
@@ -49,7 +48,7 @@ void AutoExposurePass::History::clear() {
 }
 
 bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const YutrelEnvironmentSettings &p_environment, float p_time_step) {
-	ERR_FAIL_COND_V(!histogram.prepare("auto_exposure_histogram.slang") || !adapt.prepare("auto_exposure_adapt.slang"), false);
+	ERR_FAIL_COND_V(!histogram.prepare("auto_exposure_histogram.slang", nullptr, 0) || !adapt.prepare("auto_exposure_adapt.slang", nullptr, 0), false);
 	RENDER_TIMESTAMP("Yutrel Auto Exposure");
 	RD *rd = RD::get_singleton();
 	constexpr uint32_t histogram_bytes = 256 * sizeof(uint32_t);
@@ -66,15 +65,17 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 		ERR_FAIL_COND_V(h.exposure_texture.is_null(), false);
 		rd->set_resource_name(h.exposure_texture, "Yutrel AutoExposure");
 	}
-	auto *cache = UniformSetCacheRD::get_singleton();
-	const RID histogram_set = cache->get_cache(histogram.shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_color), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, h.histogram_buffer));
-	const RID adapt_set = cache->get_cache(adapt.shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, h.histogram_buffer), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.exposure_texture));
-	ERR_FAIL_COND_V(histogram_set.is_null() || adapt_set.is_null(), false);
+	const RD::Uniform histogram_uniforms[] = {
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_color),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, h.histogram_buffer),
+	};
+	const RD::Uniform adapt_uniforms[] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, h.histogram_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.exposure_texture),
+	};
 	const YutrelScopedLabel pass_label("Yutrel Auto Exposure", Color(0.9, 0.75, 0.35));
 	ERR_FAIL_COND_V(rd->buffer_clear(h.histogram_buffer, 0, histogram_bytes) != OK, false);
-	ScreenSpaceCompute::dispatch("Auto Exposure Histogram", histogram.pipeline, histogram_set, p_region, p_region.size, RID(), Color(0.9, 0.75, 0.35));
+	ScreenSpaceCompute::dispatch_push("Auto Exposure Histogram", histogram.pipeline, histogram_uniforms, p_region, p_region.size, RID(), Color(0.9, 0.75, 0.35));
 	struct AdaptParams {
 		float min_ev, max_ev, compensation, speed_up, speed_down, dt;
 		float low_percent, high_percent;
@@ -84,7 +85,7 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 		p_environment.auto_exposure_speed_up, p_environment.auto_exposure_speed_down, p_time_step,
 		p_environment.auto_exposure_low_percent, p_environment.auto_exposure_high_percent, !h.initialized };
 	static_assert(sizeof(AdaptParams) == 36 && sizeof(Rect2i) == 16);
-	ScreenSpaceCompute::dispatch("Auto Exposure Adapt", adapt.pipeline, adapt_set, params, Size2i(256, 1), RID(), Color(0.9, 0.75, 0.35));
+	ScreenSpaceCompute::dispatch_push("Auto Exposure Adapt", adapt.pipeline, adapt_uniforms, params, Size2i(256, 1), RID(), Color(0.9, 0.75, 0.35));
 	h.initialized = true;
 	return true;
 }
@@ -93,7 +94,7 @@ void AutoExposurePass::draw_debug_overlay(const History &h, const YutrelPipeline
 	if (!h.initialized || h.histogram_buffer.is_null() || h.exposure_texture.is_null()) {
 		return;
 	}
-	if (refresh_shader(debug_shader, "auto_exposure_debug.slang")) {
+	if (refresh_shader(debug_shader, "auto_exposure_debug.slang", false, {}, 0)) {
 		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_blend();
 		blend.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
 		blend.attachments.write[0].dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
@@ -117,10 +118,10 @@ void AutoExposurePass::draw_debug_overlay(const History &h, const YutrelPipeline
 			clamped_w,
 			clamped_h);
 
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, h.histogram_buffer),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, h.exposure_texture));
-	ERR_FAIL_COND(set.is_null());
+	const RD::Uniform debug_uniforms[] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, h.histogram_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, h.exposure_texture),
+	};
 
 	struct DebugParams {
 		float origin[2];
@@ -144,7 +145,7 @@ void AutoExposurePass::draw_debug_overlay(const History &h, const YutrelPipeline
 		p_targets.output_linear ? 1u : 0u,
 	};
 	static_assert(sizeof(DebugParams) == 44);
-	draw_fullscreen("Yutrel AutoExposure Debug", Color(0.95, 0.8, 0.35), panel_rect, p_targets.output_framebuffer, debug_pipeline, set, &push, sizeof(push));
+	draw_fullscreen_push("Yutrel AutoExposure Debug", Color(0.95, 0.8, 0.35), panel_rect, p_targets.output_framebuffer, debug_pipeline, debug_uniforms, &push, sizeof(push));
 }
 
 } // namespace RendererSceneRenderImplementation

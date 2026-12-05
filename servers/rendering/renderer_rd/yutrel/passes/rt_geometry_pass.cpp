@@ -32,7 +32,6 @@
 
 #include "screen_space_compute.h"
 
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
@@ -118,7 +117,7 @@ RTGeometryPass::View RTGeometryPass::prepare(History &r_history, bool p_half_res
 	const Size2i full_size = p_targets.region.size;
 	const uint32_t pixel_scale = p_half_res ? 2 : 1;
 	if (!tier.prepared || tier.full_size != full_size) {
-		ERR_FAIL_COND_V(!shader.prepare("rt_geometry_prepare.slang"), View());
+		ERR_FAIL_COND_V(!shader.prepare("rt_geometry_prepare.slang", nullptr, 0), View());
 		const Color color(0.45, 0.6, 0.7);
 		const YutrelScopedLabel label(p_half_res ? Span<char>("Yutrel Half-Res Depth/Normal") : Span<char>("Yutrel Full-Res Depth/Normal"), color);
 		RENDER_TIMESTAMP(p_half_res ? "Yutrel Half-Res Depth/Normal" : "Yutrel Full-Res Depth/Normal");
@@ -129,12 +128,14 @@ RTGeometryPass::View RTGeometryPass::prepare(History &r_history, bool p_half_res
 		}
 
 		using Uniform = RD::Uniform;
-		const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader.shader.get_shader(), 0,
-				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b), Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.velocity), Uniform(RD::UNIFORM_TYPE_IMAGE, 4, tier.surface[tier.slot]),
-				Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_half_res ? tier.velocity : dummy_velocity));
-		ERR_FAIL_COND_V(set.is_null(), View());
+		const Uniform uniforms[] = {
+			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.velocity),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 4, tier.surface[tier.slot]),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_half_res ? tier.velocity : dummy_velocity),
+		};
 		const uint64_t version = shader.shader.get_version();
 		const bool prev_history_valid = tier.has_history && tier.shader_version == version;
 		ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(tier.prev_frame_buffer, 0, sizeof(p_frame), prev_history_valid ? &tier.prev_frame : &p_frame) != OK, View());
@@ -143,7 +144,7 @@ RTGeometryPass::View RTGeometryPass::prepare(History &r_history, bool p_half_res
 			uint32_t pixel_scale, write_velocity;
 		};
 		static_assert(sizeof(PrepareParams) == 16);
-		dispatch("RT Geometry Prepare", shader.pipeline, set, PrepareParams{ full_size, pixel_scale, p_half_res }, tier.work_size, RID(), color);
+		dispatch_push("RT Geometry Prepare", shader.pipeline, uniforms, PrepareParams{ full_size, pixel_scale, p_half_res }, tier.work_size, RID(), color);
 		tier.has_history = prev_history_valid;
 		tier.shader_version = version;
 		tier.prepared = true;

@@ -221,7 +221,7 @@ bool LumenRadianceCache::prepare(const LumenSurfaceCache &p_cache) {
 	};
 	static_assert(sizeof(paths) / sizeof(paths[0]) == VISUALIZE_BUILD);
 	for (int i = 0; i < VISUALIZE_BUILD; ++i) {
-		if (!shaders[i].prepare(paths[i])) {
+		if (!shaders[i].prepare(paths[i], nullptr, 0)) {
 			return false;
 		}
 	}
@@ -230,12 +230,10 @@ bool LumenRadianceCache::prepare(const LumenSurfaceCache &p_cache) {
 
 bool LumenRadianceCache::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x, uint32_t p_y, uint32_t p_z,
 		RID p_args, RID p_rt_set, RID p_cache_set, const Rect2i *p_viewport) {
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, p_uniforms);
-	ERR_FAIL_COND_V(set.is_null(), false);
 	RD *rd = RD::get_singleton();
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, p_uniforms, 0);
 	if (p_rt_set.is_valid()) {
 		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
 	}
@@ -423,7 +421,7 @@ bool LumenRadianceCache::render_debug_view(const IndirectLightingInputs &p_input
 		return false;
 	}
 	Pool &p = *pool;
-	if (!shaders[VISUALIZE_BUILD].prepare("lumen/lumen_rc_visualize_build.slang") ||
+	if (!shaders[VISUALIZE_BUILD].prepare("lumen/lumen_rc_visualize_build.slang", nullptr, 0) ||
 			!p.visualize_probes.ensure(MAX_NUM_PROBES * 16) || !p.draw_args.ensure(16, true)) {
 		return false;
 	}
@@ -434,7 +432,7 @@ bool LumenRadianceCache::render_debug_view(const IndirectLightingInputs &p_input
 	if (!dispatch(VISUALIZE_BUILD, { uniform_buffer(0, p.uniforms), texture(1, get_current_indirection()), buffer(2, p.visualize_probes), buffer(3, p.draw_args) }, GRID_GROUPS_X, GRID_GROUPS, GRID_GROUPS)) {
 		return false;
 	}
-	if (refresh_shader(visualize_shader, "lumen/lumen_rc_visualize.slang")) {
+	if (refresh_shader(visualize_shader, "lumen/lumen_rc_visualize.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = true;
@@ -465,10 +463,13 @@ bool LumenRadianceCache::render_debug_view(const IndirectLightingInputs &p_input
 	const RID fb = FramebufferCacheRD::get_singleton()->get_cache(targets.output_color, p.visualize_depth);
 	ERR_FAIL_COND_V(fb.is_null(), false);
 	const RID pipeline = visualize_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(fb));
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0, uniform_buffer(0, p_inputs.frame_buffer),
-			buffer(1, p.visualize_probes), texture(2, targets.scene_depth));
+	const RD::Uniform visualize_uniforms[] = {
+		uniform_buffer(0, p_inputs.frame_buffer),
+		buffer(1, p.visualize_probes),
+		texture(2, targets.scene_depth),
+	};
 	const RID rc_set = get_read_uniform_set(shader, true);
-	ERR_FAIL_COND_V(set.is_null() || rc_set.is_null() || pipeline.is_null(), false);
+	ERR_FAIL_COND_V(rc_set.is_null() || pipeline.is_null(), false);
 	struct ViewParams {
 		Rect2i region, output_region;
 		uint32_t output_linear;
@@ -477,7 +478,7 @@ bool LumenRadianceCache::render_debug_view(const IndirectLightingInputs &p_input
 	const Color gray(0.04f, 0.04f, 0.04f);
 	const auto list = rd->draw_list_begin(fb, RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH, { targets.output_linear ? gray.srgb_to_linear() : gray }, 0, 0, targets.output_region);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
-	rd->draw_list_bind_uniform_set(list, set, 0);
+	rd->draw_list_push_descriptors(list, visualize_uniforms, 0);
 	rd->draw_list_bind_uniform_set(list, rc_set, 3);
 	rd->draw_list_set_push_constant(list, &params, sizeof(params));
 	rd->draw_list_draw_indirect(list, false, p.draw_args.rid);

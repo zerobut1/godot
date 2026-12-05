@@ -856,6 +856,11 @@ void RenderingDeviceGraph::_run_compute_list_command(RDD::CommandBufferID p_comm
 				driver->command_bind_compute_uniform_sets(p_command_buffer, VectorView<RDD::UniformSetID>(bind_uniform_sets_instruction->uniform_set_ids(), bind_uniform_sets_instruction->set_count), bind_uniform_sets_instruction->shader, bind_uniform_sets_instruction->first_set_index, bind_uniform_sets_instruction->set_count, bind_uniform_sets_instruction->dynamic_offsets_mask);
 				instruction_data_cursor += sizeof(ComputeListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID) * bind_uniform_sets_instruction->set_count;
 			} break;
+			case ComputeListInstruction::TYPE_PUSH_DESCRIPTORS: {
+				const ComputeListPushDescriptorsInstruction *push_descriptors_instruction = reinterpret_cast<const ComputeListPushDescriptorsInstruction *>(instruction);
+				driver->command_push_compute_descriptors(p_command_buffer, push_descriptors_instruction->shader, push_descriptors_instruction->set_index, VectorView<RDD::PushDescriptorEntry>(push_descriptors_instruction->entries(), push_descriptors_instruction->entry_count), VectorView<RDD::ID>(push_descriptors_instruction->ids(), push_descriptors_instruction->id_count));
+				instruction_data_cursor += sizeof(ComputeListPushDescriptorsInstruction) + sizeof(RDD::PushDescriptorEntry) * push_descriptors_instruction->entry_count + sizeof(RDD::ID) * push_descriptors_instruction->id_count;
+			} break;
 			case ComputeListInstruction::TYPE_DISPATCH: {
 				const ComputeListDispatchInstruction *dispatch_instruction = reinterpret_cast<const ComputeListDispatchInstruction *>(instruction);
 				driver->command_compute_dispatch(p_command_buffer, dispatch_instruction->x_groups, dispatch_instruction->y_groups, dispatch_instruction->z_groups);
@@ -948,6 +953,11 @@ void RenderingDeviceGraph::_run_draw_list_command(RDD::CommandBufferID p_command
 				const DrawListBindUniformSetsInstruction *bind_uniform_sets_instruction = reinterpret_cast<const DrawListBindUniformSetsInstruction *>(instruction);
 				driver->command_bind_render_uniform_sets(p_command_buffer, VectorView<RDD::UniformSetID>(bind_uniform_sets_instruction->uniform_set_ids(), bind_uniform_sets_instruction->set_count), bind_uniform_sets_instruction->shader, bind_uniform_sets_instruction->first_set_index, bind_uniform_sets_instruction->set_count, bind_uniform_sets_instruction->dynamic_offsets_mask);
 				instruction_data_cursor += sizeof(DrawListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID) * bind_uniform_sets_instruction->set_count;
+			} break;
+			case DrawListInstruction::TYPE_PUSH_DESCRIPTORS: {
+				const DrawListPushDescriptorsInstruction *push_descriptors_instruction = reinterpret_cast<const DrawListPushDescriptorsInstruction *>(instruction);
+				driver->command_push_render_descriptors(p_command_buffer, push_descriptors_instruction->shader, push_descriptors_instruction->set_index, VectorView<RDD::PushDescriptorEntry>(push_descriptors_instruction->entries(), push_descriptors_instruction->entry_count), VectorView<RDD::ID>(push_descriptors_instruction->ids(), push_descriptors_instruction->id_count));
+				instruction_data_cursor += sizeof(DrawListPushDescriptorsInstruction) + sizeof(RDD::PushDescriptorEntry) * push_descriptors_instruction->entry_count + sizeof(RDD::ID) * push_descriptors_instruction->id_count;
 			} break;
 			case DrawListInstruction::TYPE_BIND_VERTEX_BUFFERS: {
 				const DrawListBindVertexBuffersInstruction *bind_vertex_buffers_instruction = reinterpret_cast<const DrawListBindVertexBuffersInstruction *>(instruction);
@@ -1619,6 +1629,11 @@ void RenderingDeviceGraph::_print_draw_list(const uint8_t *p_instruction_data, u
 				}
 				instruction_data_cursor += sizeof(DrawListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID) * bind_uniform_sets_instruction->set_count;
 			} break;
+			case DrawListInstruction::TYPE_PUSH_DESCRIPTORS: {
+				const DrawListPushDescriptorsInstruction *push_descriptors_instruction = reinterpret_cast<const DrawListPushDescriptorsInstruction *>(instruction);
+				print_line("\tPUSH DESCRIPTORS SET", push_descriptors_instruction->set_index, "ENTRIES", push_descriptors_instruction->entry_count, "IDS", push_descriptors_instruction->id_count);
+				instruction_data_cursor += sizeof(DrawListPushDescriptorsInstruction) + sizeof(RDD::PushDescriptorEntry) * push_descriptors_instruction->entry_count + sizeof(RDD::ID) * push_descriptors_instruction->id_count;
+			} break;
 			case DrawListInstruction::TYPE_BIND_VERTEX_BUFFERS: {
 				const DrawListBindVertexBuffersInstruction *bind_vertex_buffers_instruction = reinterpret_cast<const DrawListBindVertexBuffersInstruction *>(instruction);
 				print_line("\tBIND VERTEX BUFFERS COUNT", bind_vertex_buffers_instruction->vertex_buffers_count);
@@ -1835,6 +1850,11 @@ void RenderingDeviceGraph::_print_compute_list(const uint8_t *p_instruction_data
 					print_line("\tBIND UNIFORM SET ID", itos(bind_uniform_sets_instruction->uniform_set_ids()[i].id), "START INDEX", bind_uniform_sets_instruction->first_set_index, "DYNAMIC_OFFSETS", bind_uniform_sets_instruction->dynamic_offsets_mask);
 				}
 				instruction_data_cursor += sizeof(ComputeListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID) * bind_uniform_sets_instruction->set_count;
+			} break;
+			case ComputeListInstruction::TYPE_PUSH_DESCRIPTORS: {
+				const ComputeListPushDescriptorsInstruction *push_descriptors_instruction = reinterpret_cast<const ComputeListPushDescriptorsInstruction *>(instruction);
+				print_line("\tPUSH DESCRIPTORS SET", push_descriptors_instruction->set_index, "ENTRIES", push_descriptors_instruction->entry_count, "IDS", push_descriptors_instruction->id_count);
+				instruction_data_cursor += sizeof(ComputeListPushDescriptorsInstruction) + sizeof(RDD::PushDescriptorEntry) * push_descriptors_instruction->entry_count + sizeof(RDD::ID) * push_descriptors_instruction->id_count;
 			} break;
 			case ComputeListInstruction::TYPE_DISPATCH: {
 				const ComputeListDispatchInstruction *dispatch_instruction = reinterpret_cast<const ComputeListDispatchInstruction *>(instruction);
@@ -2206,6 +2226,23 @@ void RenderingDeviceGraph::add_compute_list_bind_uniform_sets(RDD::ShaderID p_sh
 	}
 }
 
+void RenderingDeviceGraph::add_compute_list_push_descriptors(RDD::ShaderID p_shader, uint32_t p_set_index, VectorView<RDD::PushDescriptorEntry> p_entries, VectorView<RDD::ID> p_ids) {
+	uint32_t instruction_size = sizeof(ComputeListPushDescriptorsInstruction) + sizeof(RDD::PushDescriptorEntry) * p_entries.size() + sizeof(RDD::ID) * p_ids.size();
+	ComputeListPushDescriptorsInstruction *instruction = reinterpret_cast<ComputeListPushDescriptorsInstruction *>(_allocate_compute_list_instruction(instruction_size));
+	instruction->type = ComputeListInstruction::TYPE_PUSH_DESCRIPTORS;
+	instruction->set_index = p_set_index;
+	instruction->shader = p_shader;
+	instruction->entry_count = p_entries.size();
+	instruction->id_count = p_ids.size();
+
+	if (p_entries.size() > 0) {
+		memcpy(instruction->entries(), p_entries.ptr(), sizeof(RDD::PushDescriptorEntry) * p_entries.size());
+	}
+	if (p_ids.size() > 0) {
+		memcpy(instruction->ids(), p_ids.ptr(), sizeof(RDD::ID) * p_ids.size());
+	}
+}
+
 void RenderingDeviceGraph::add_compute_list_dispatch(uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups) {
 	ComputeListDispatchInstruction *instruction = reinterpret_cast<ComputeListDispatchInstruction *>(_allocate_compute_list_instruction(sizeof(ComputeListDispatchInstruction)));
 	instruction->type = ComputeListInstruction::TYPE_DISPATCH;
@@ -2321,6 +2358,23 @@ void RenderingDeviceGraph::add_draw_list_bind_uniform_sets(RDD::ShaderID p_shade
 
 	for (uint32_t i = 0; i < p_set_count; i++) {
 		instruction->uniform_set_ids()[i] = p_uniform_sets[i];
+	}
+}
+
+void RenderingDeviceGraph::add_draw_list_push_descriptors(RDD::ShaderID p_shader, uint32_t p_set_index, VectorView<RDD::PushDescriptorEntry> p_entries, VectorView<RDD::ID> p_ids) {
+	uint32_t instruction_size = sizeof(DrawListPushDescriptorsInstruction) + sizeof(RDD::PushDescriptorEntry) * p_entries.size() + sizeof(RDD::ID) * p_ids.size();
+	DrawListPushDescriptorsInstruction *instruction = reinterpret_cast<DrawListPushDescriptorsInstruction *>(_allocate_draw_list_instruction(instruction_size));
+	instruction->type = DrawListInstruction::TYPE_PUSH_DESCRIPTORS;
+	instruction->set_index = p_set_index;
+	instruction->shader = p_shader;
+	instruction->entry_count = p_entries.size();
+	instruction->id_count = p_ids.size();
+
+	if (p_entries.size() > 0) {
+		memcpy(instruction->entries(), p_entries.ptr(), sizeof(RDD::PushDescriptorEntry) * p_entries.size());
+	}
+	if (p_ids.size() > 0) {
+		memcpy(instruction->ids(), p_ids.ptr(), sizeof(RDD::ID) * p_ids.size());
 	}
 }
 

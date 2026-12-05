@@ -6,7 +6,6 @@
 #include "lumen_surface_cache.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
@@ -161,27 +160,25 @@ struct LumenReflections::Pool {
 	}
 
 	bool prepare(bool p_hit_lighting) {
-		return shaders[CLASSIFY].prepare("lumen/lumen_refl_classify_tiles.slang") &&
-				shaders[SETUP_ARGS].prepare("lumen/lumen_refl_hwrt_args.slang") &&
-				shaders[COMPACT].prepare("lumen/lumen_refl_compact.slang") &&
-				shaders[CLEAR_TILES].prepare("lumen/lumen_refl_clear_tiles.slang") &&
-				shaders[GENERATE_RAYS].prepare("lumen/lumen_refl_generate_rays.slang") &&
-				shaders[TRACE_SCREEN].prepare("lumen/lumen_refl_trace_screen.slang") &&
-				shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang") &&
-				(!p_hit_lighting || shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang")) &&
-				shaders[RESOLVE].prepare("lumen/lumen_refl_resolve.slang") &&
-				shaders[TEMPORAL].prepare("lumen/lumen_refl_temporal.slang") &&
-				shaders[SPATIAL].prepare("lumen/lumen_refl_spatial.slang");
+		return shaders[CLASSIFY].prepare("lumen/lumen_refl_classify_tiles.slang", nullptr, 0) &&
+				shaders[SETUP_ARGS].prepare("lumen/lumen_refl_hwrt_args.slang", nullptr, 0) &&
+				shaders[COMPACT].prepare("lumen/lumen_refl_compact.slang", nullptr, 0) &&
+				shaders[CLEAR_TILES].prepare("lumen/lumen_refl_clear_tiles.slang", nullptr, 0) &&
+				shaders[GENERATE_RAYS].prepare("lumen/lumen_refl_generate_rays.slang", nullptr, 0) &&
+				shaders[TRACE_SCREEN].prepare("lumen/lumen_refl_trace_screen.slang", nullptr, 0) &&
+				shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang", nullptr, 0) &&
+				(!p_hit_lighting || shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", nullptr, 0)) &&
+				shaders[RESOLVE].prepare("lumen/lumen_refl_resolve.slang", nullptr, 0) &&
+				shaders[TEMPORAL].prepare("lumen/lumen_refl_temporal.slang", nullptr, 0) &&
+				shaders[SPATIAL].prepare("lumen/lumen_refl_spatial.slang", nullptr, 0);
 	}
 
 	bool dispatch(ReflectionPass p_pass, const LocalVector<RD::Uniform> &p_uniforms, DispatchSlot p_slot,
 			const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
-		const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, p_uniforms);
-		ERR_FAIL_COND_V(set.is_null(), false);
 		RD *rd = RD::get_singleton();
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
-		rd->compute_list_bind_uniform_set(list, set, 0);
+		rd->compute_list_push_descriptors(list, p_uniforms, 0);
 		if (p_rt_set.is_valid()) {
 			rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
 		}
@@ -378,18 +375,21 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 }
 
 bool LumenReflections::render_debug_view(const IndirectLightingInputs &p_inputs) {
-	if (refresh_shader(debug_shader, "lumen/lumen_refl_visualize.slang")) {
+	if (refresh_shader(debug_shader, "lumen/lumen_refl_visualize.slang", false, {}, 0)) {
 		debug_pipeline.setup(debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	ERR_FAIL_COND_V(debug_shader.get_shader().is_null(), false);
 	const auto &targets = p_inputs.targets;
 	const auto &settings = p_inputs.environment.lumen;
 	const RID specular = ready ? pool->final_specular : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(debug_shader.get_shader(), 0, texture(0, targets.scene_depth),
-			texture(2, targets.gbuffer_b), texture(3, targets.gbuffer_c), texture(4, specular));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	const RD::Uniform debug_uniforms[] = {
+		texture(0, targets.scene_depth),
+		texture(2, targets.gbuffer_b),
+		texture(3, targets.gbuffer_c),
+		texture(4, specular),
+	};
 	const DebugParams params = { targets.region, targets.output_region, targets.output_linear, ready, settings.reflection_max_roughness, settings.reflection_fade_length };
-	draw_fullscreen("Lumen Reflections", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, debug_pipeline, set, &params, sizeof(params));
+	draw_fullscreen_push("Lumen Reflections", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, debug_pipeline, debug_uniforms, &params, sizeof(params));
 	return true;
 }
 

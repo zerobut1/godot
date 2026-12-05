@@ -217,10 +217,10 @@ public:
 	}
 };
 
-inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bool p_variable_path = false, const Vector<String> &p_entry_points = {}) {
+inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bool p_variable_path = false, const Vector<String> &p_entry_points = {}, int32_t p_push_descriptor_set = -1) {
 	const uint64_t version = p_shader.get_version();
 	if (p_variable_path || !p_shader.is_loaded()) {
-		p_shader.load(p_path, p_entry_points);
+		p_shader.load(p_path, p_entry_points, p_push_descriptor_set);
 	}
 	p_shader.poll_hot_reload();
 	return p_shader.get_version() != version;
@@ -231,12 +231,12 @@ struct YutrelLightingPipeline {
 	YutrelShaderProgram shader;
 	PipelineCacheRD pipeline;
 
-	RID prepare(const char *p_path, bool p_split, const char *p_fragment_entry = nullptr, bool p_write_sss = true, const char *p_vertex_entry = "vertex_main") {
+	RID prepare(const char *p_path, bool p_split, const char *p_fragment_entry = nullptr, bool p_write_sss = true, const char *p_vertex_entry = "vertex_main", int32_t p_push_descriptor_set = -1) {
 		const Vector<String> entries = {
 			String(p_vertex_entry ? p_vertex_entry : "vertex_main"),
 			p_fragment_entry ? String(p_fragment_entry) : String(p_split ? "fragment_main_sss" : "fragment_main")
 		};
-		if (refresh_shader(shader, p_path, true, entries)) {
+		if (refresh_shader(shader, p_path, true, entries, p_push_descriptor_set)) {
 			RD::PipelineColorBlendState blend;
 			RD::PipelineColorBlendState::Attachment attachment;
 			attachment.enable_blend = true;
@@ -266,7 +266,7 @@ struct YutrelComputeShader {
 	RID pipeline;
 
 	~YutrelComputeShader();
-	bool prepare(const char *p_path, const char *p_entry_point = nullptr);
+	bool prepare(const char *p_path, const char *p_entry_point = nullptr, int32_t p_push_descriptor_set = -1);
 };
 
 inline YutrelComputeShader::~YutrelComputeShader() {
@@ -275,12 +275,12 @@ inline YutrelComputeShader::~YutrelComputeShader() {
 	}
 }
 
-inline bool YutrelComputeShader::prepare(const char *p_path, const char *p_entry_point) {
+inline bool YutrelComputeShader::prepare(const char *p_path, const char *p_entry_point, int32_t p_push_descriptor_set) {
 	Vector<String> entries;
 	if (p_entry_point && p_entry_point[0] != '\0') {
 		entries.push_back(p_entry_point);
 	}
-	if (refresh_shader(shader, p_path, p_entry_point != nullptr, entries)) {
+	if (refresh_shader(shader, p_path, p_entry_point != nullptr, entries, p_push_descriptor_set)) {
 		// YutrelShaderProgram frees the old shader and its dependent compute pipeline.
 		pipeline = RID();
 	}
@@ -320,6 +320,29 @@ inline void draw_fullscreen(Span<char> p_label, const Color &p_color, const Rect
 	const RD::DrawListID list = rd->draw_list_begin(p_framebuffer, p_clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors, 0.0f, 0, p_region);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
 	rd->draw_list_bind_uniform_set(list, p_uniform_set, 0);
+	if (p_scene_set.is_valid()) {
+		rd->draw_list_bind_uniform_set(list, p_scene_set, 1);
+	}
+	if (p_extra_set.is_valid()) {
+		rd->draw_list_bind_uniform_set(list, p_extra_set, p_extra_set_index);
+	}
+	if (p_constants) {
+		rd->draw_list_set_push_constant(list, p_constants, p_constants_size);
+	}
+	rd->draw_list_draw(list, false, 1, 3);
+	rd->draw_list_end();
+}
+
+inline void draw_fullscreen_push(Span<char> p_label, const Color &p_color, const Rect2i &p_region, RID p_framebuffer, PipelineCacheRD &p_pipeline, VectorView<RD::Uniform> p_uniforms, const void *p_constants = nullptr, uint32_t p_constants_size = 0, bool p_clear = false, RID p_scene_set = RID(), RID p_extra_set = RID(), uint32_t p_extra_set_index = 2) {
+	RD *rd = RD::get_singleton();
+	const RID pipeline = p_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(p_framebuffer));
+	ERR_FAIL_COND(pipeline.is_null() || p_uniforms.size() == 0);
+
+	const YutrelScopedLabel label(p_label, p_color);
+	const Vector<Color> clear_colors = p_clear ? Vector<Color>{ Color(0, 0, 0, 0) } : Vector<Color>();
+	const RD::DrawListID list = rd->draw_list_begin(p_framebuffer, p_clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors, 0.0f, 0, p_region);
+	rd->draw_list_bind_render_pipeline(list, pipeline);
+	rd->draw_list_push_descriptors(list, p_uniforms, 0);
 	if (p_scene_set.is_valid()) {
 		rd->draw_list_bind_uniform_set(list, p_scene_set, 1);
 	}

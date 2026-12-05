@@ -32,7 +32,6 @@
 
 #include "screen_space_compute.h"
 
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 #ifdef TOOLS_ENABLED
@@ -111,10 +110,10 @@ bool RTAOPass::render(History &h, const RTGeometryPass::View &p_geo, const Yutre
 	const Size2i full_size = p_targets.region.size;
 	const Size2i work_size = p_geo.work_size;
 	const uint32_t pixel_scale = p_geo.pixel_scale;
-	const bool trace_ready = trace.prepare("rtao_trace.slang");
-	const bool temporal_ready = temporal.prepare("rtao_temporal.slang");
-	const bool denoise_ready = denoise.prepare("rtao_denoise.slang");
-	const bool upsample_ready = !half_res || upsample.prepare("rtao_upsample.slang");
+	const bool trace_ready = trace.prepare("rtao_trace.slang", nullptr, 0);
+	const bool temporal_ready = temporal.prepare("rtao_temporal.slang", nullptr, 0);
+	const bool denoise_ready = denoise.prepare("rtao_denoise.slang", nullptr, 0);
+	const bool upsample_ready = !half_res || upsample.prepare("rtao_upsample.slang", nullptr, 0);
 	ERR_FAIL_COND_V(!trace_ready || !temporal_ready || !denoise_ready || !upsample_ready || !h.ensure_size(full_size, work_size), false);
 	const uint64_t version = p_geo.shader_version + trace.shader.get_version() + temporal.shader.get_version() + denoise.shader.get_version() + (half_res ? upsample.shader.get_version() : 0);
 	const bool reuse = h.has_history && p_geo.has_history && h.shader_version == version && h.last_half_resolution == half_res &&
@@ -125,37 +124,31 @@ bool RTAOPass::render(History &h, const RTGeometryPass::View &p_geo, const Yutre
 
 	const Color label_color(0.5, 0.6, 0.75);
 	const YutrelScopedLabel pass_label("Yutrel RTAO", label_color);
-	auto *sets = UniformSetCacheRD::get_singleton();
 	const Uniform frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer);
 	const Uniform normal(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b);
 	const Uniform depth(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth);
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
-	const RID trace_set = sets->get_cache(trace.shader.get_shader(), 0, frame,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface), depth, Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_ao));
-	const RID temporal_set = sets->get_cache(temporal.shader.get_shader(), 0, frame,
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_geo.prev_frame_buffer),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_geo.curr_surface), Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_geo.prev_surface),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.raw_ao), Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.history[prev]),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_geo.velocity), Uniform(RD::UNIFORM_TYPE_IMAGE, 7, h.history[curr]));
+	ERR_FAIL_COND_V(scene_set.is_null(), false);
+	const Uniform trace_uniforms[] = {
+		frame,
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface),
+		depth,
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_ao),
+	};
+	const Uniform temporal_uniforms[] = {
+		frame,
+		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_geo.prev_frame_buffer),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_geo.curr_surface),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_geo.prev_surface),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.raw_ao),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.history[prev]),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_geo.velocity),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 7, h.history[curr]),
+	};
 	// A 1x1 viewport has no separate filtered image. Its raw AO is free after temporal.
 	const RID filtered = h.filtered_ao.is_valid() ? h.filtered_ao : h.raw_ao;
 	const int filter_count = half_res ? 2 : 3;
 	const RID filter_images[] = { h.history[curr], half_res ? h.denoise_temp : h.ao_texture, half_res ? filtered : h.denoise_temp, h.ao_texture };
-	RID filter_sets[3];
-	for (int i = 0; i < filter_count; i++) {
-		filter_sets[i] = sets->get_cache(denoise.shader.get_shader(), 0, frame,
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, filter_images[i]), Uniform(RD::UNIFORM_TYPE_IMAGE, 4, filter_images[i + 1]));
-		ERR_FAIL_COND_V(filter_sets[i].is_null(), false);
-	}
-	ERR_FAIL_COND_V(scene_set.is_null() || trace_set.is_null() || temporal_set.is_null(), false);
-	RID upsample_set;
-	if (half_res) {
-		upsample_set = sets->get_cache(upsample.shader.get_shader(), 0, frame, normal, depth,
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, filtered), Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_geo.curr_surface),
-				Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.ao_texture));
-		ERR_FAIL_COND_V(upsample_set.is_null(), false);
-	}
 
 	struct TraceParams {
 		Size2i full_size;
@@ -178,17 +171,29 @@ bool RTAOPass::render(History &h, const RTGeometryPass::View &p_geo, const Yutre
 	static_assert(sizeof(TraceParams) == 28 && sizeof(TemporalParams) == 24 && sizeof(FilterParams) == 24);
 
 	RENDER_TIMESTAMP("Yutrel RTAO Trace");
-	dispatch("RTAO Trace", trace.pipeline, trace_set, trace_params, work_size, scene_set, label_color);
+	dispatch_push("RTAO Trace", trace.pipeline, trace_uniforms, trace_params, work_size, scene_set, label_color);
 	RENDER_TIMESTAMP("Yutrel RTAO Temporal");
-	dispatch("RTAO Temporal", temporal.pipeline, temporal_set, temporal_params, work_size, RID(), label_color);
+	dispatch_push("RTAO Temporal", temporal.pipeline, temporal_uniforms, temporal_params, work_size, RID(), label_color);
 	RENDER_TIMESTAMP("Yutrel RTAO Denoise");
 	static constexpr Span<char> denoise_labels[] = { "RTAO Denoise 0", "RTAO Denoise 1", "RTAO Denoise 2" };
 	for (int i = 0; i < filter_count; i++) {
-		dispatch(denoise_labels[i], denoise.pipeline, filter_sets[i], FilterParams{ full_size, pixel_scale, 1 << i, !half_res && i == filter_count - 1, p_environment.rtao_intensity }, work_size, RID(), label_color);
+		const Uniform filter_uniforms[] = {
+			frame,
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, filter_images[i]),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 4, filter_images[i + 1]),
+		};
+		dispatch_push(denoise_labels[i], denoise.pipeline, filter_uniforms, FilterParams{ full_size, pixel_scale, 1 << i, !half_res && i == filter_count - 1, p_environment.rtao_intensity }, work_size, RID(), label_color);
 	}
 	if (half_res) {
+		const Uniform upsample_uniforms[] = {
+			frame, normal, depth,
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, filtered),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_geo.curr_surface),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.ao_texture),
+		};
 		RENDER_TIMESTAMP("Yutrel RTAO Upsample");
-		dispatch("RTAO Upsample", upsample.pipeline, upsample_set, p_environment.rtao_intensity, full_size, RID(), label_color);
+		dispatch_push("RTAO Upsample", upsample.pipeline, upsample_uniforms, p_environment.rtao_intensity, full_size, RID(), label_color);
 	}
 #ifdef TOOLS_ENABLED
 	if (Engine::get_singleton()->is_editor_hint()) {

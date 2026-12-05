@@ -66,6 +66,7 @@ public:
 			TYPE_NONE,
 			TYPE_BIND_PIPELINE,
 			TYPE_BIND_UNIFORM_SETS,
+			TYPE_PUSH_DESCRIPTORS,
 			TYPE_DISPATCH,
 			TYPE_DISPATCH_INDIRECT,
 			TYPE_SET_PUSH_CONSTANT,
@@ -81,6 +82,7 @@ public:
 			TYPE_BIND_INDEX_BUFFER,
 			TYPE_BIND_PIPELINE,
 			TYPE_BIND_UNIFORM_SETS,
+			TYPE_PUSH_DESCRIPTORS,
 			TYPE_BIND_VERTEX_BUFFERS,
 			TYPE_CLEAR_ATTACHMENTS,
 			TYPE_DRAW,
@@ -580,6 +582,29 @@ private:
 		}
 	};
 
+	struct DrawListPushDescriptorsInstruction : DrawListInstruction {
+		uint32_t set_index = 0;
+		RDD::ShaderID shader;
+		uint32_t entry_count = 0;
+		uint32_t id_count = 0;
+
+		_FORCE_INLINE_ RDD::PushDescriptorEntry *entries() {
+			return reinterpret_cast<RDD::PushDescriptorEntry *>(&this[1]);
+		}
+
+		_FORCE_INLINE_ const RDD::PushDescriptorEntry *entries() const {
+			return reinterpret_cast<const RDD::PushDescriptorEntry *>(&this[1]);
+		}
+
+		_FORCE_INLINE_ RDD::ID *ids() {
+			return reinterpret_cast<RDD::ID *>(&entries()[entry_count]);
+		}
+
+		_FORCE_INLINE_ const RDD::ID *ids() const {
+			return reinterpret_cast<const RDD::ID *>(&entries()[entry_count]);
+		}
+	};
+
 	struct DrawListBindVertexBuffersInstruction : DrawListInstruction {
 		uint32_t vertex_buffers_count = 0;
 		uint64_t dynamic_offsets_mask = 0;
@@ -795,6 +820,29 @@ private:
 		}
 	};
 
+	struct ComputeListPushDescriptorsInstruction : ComputeListInstruction {
+		uint32_t set_index = 0;
+		RDD::ShaderID shader;
+		uint32_t entry_count = 0;
+		uint32_t id_count = 0;
+
+		_FORCE_INLINE_ RDD::PushDescriptorEntry *entries() {
+			return reinterpret_cast<RDD::PushDescriptorEntry *>(&this[1]);
+		}
+
+		_FORCE_INLINE_ const RDD::PushDescriptorEntry *entries() const {
+			return reinterpret_cast<const RDD::PushDescriptorEntry *>(&this[1]);
+		}
+
+		_FORCE_INLINE_ RDD::ID *ids() {
+			return reinterpret_cast<RDD::ID *>(&entries()[entry_count]);
+		}
+
+		_FORCE_INLINE_ const RDD::ID *ids() const {
+			return reinterpret_cast<const RDD::ID *>(&entries()[entry_count]);
+		}
+	};
+
 	struct ComputeListDispatchInstruction : ComputeListInstruction {
 		uint32_t x_groups = 0;
 		uint32_t y_groups = 0;
@@ -964,6 +1012,7 @@ public:
 	void add_compute_list_bind_pipeline(RDD::PipelineID p_pipeline);
 	void add_compute_list_bind_uniform_set(RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t set_index);
 	void add_compute_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_set, uint32_t p_first_set_index, uint32_t p_set_count);
+	void add_compute_list_push_descriptors(RDD::ShaderID p_shader, uint32_t p_set_index, VectorView<RDD::PushDescriptorEntry> p_entries, VectorView<RDD::ID> p_ids);
 	void add_compute_list_dispatch(uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups);
 	void add_compute_list_dispatch_indirect(RDD::BufferID p_buffer, uint32_t p_offset);
 	void add_compute_list_set_push_constant(RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size);
@@ -977,6 +1026,7 @@ public:
 	void add_draw_list_bind_pipeline(RDD::PipelineID p_pipeline, BitField<RDD::PipelineStageBits> p_pipeline_stage_bits);
 	void add_draw_list_bind_uniform_set(RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t set_index);
 	void add_draw_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_set, uint32_t p_first_index, uint32_t p_set_count);
+	void add_draw_list_push_descriptors(RDD::ShaderID p_shader, uint32_t p_set_index, VectorView<RDD::PushDescriptorEntry> p_entries, VectorView<RDD::ID> p_ids);
 	void add_draw_list_bind_vertex_buffers(Span<RDD::BufferID> p_vertex_buffers, Span<uint64_t> p_vertex_buffer_offsets);
 	void add_draw_list_clear_attachments(VectorView<RDD::AttachmentClear> p_attachments_clear, VectorView<Rect2i> p_attachments_clear_rect);
 	void add_draw_list_draw(uint32_t p_vertex_count, uint32_t p_instance_count);

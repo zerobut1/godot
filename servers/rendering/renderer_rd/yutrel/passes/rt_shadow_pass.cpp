@@ -33,7 +33,6 @@
 #include "directional_light_pass.h"
 #include "screen_space_compute.h"
 
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 #ifdef TOOLS_ENABLED
@@ -159,28 +158,24 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 	const Size2i full_size = p_targets.region.size;
 	const Size2i size = p_geo.work_size;
 	const ShadowGrid grid = { full_size, p_geo.pixel_scale, 0 };
-	ERR_FAIL_COND_V(!trace.prepare("rt_shadow_trace.slang"), false);
-	ERR_FAIL_COND_V(resolve && !upsample.prepare("rt_shadow_upsample.slang"), false);
-	ERR_FAIL_COND_V(is_soft && (!temporal.prepare("rt_shadow_temporal.slang") || !denoise.prepare("rt_shadow_denoise.slang")), false);
+	ERR_FAIL_COND_V(!trace.prepare("rt_shadow_trace.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(resolve && !upsample.prepare("rt_shadow_upsample.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(is_soft && (!temporal.prepare("rt_shadow_temporal.slang", nullptr, 0) || !denoise.prepare("rt_shadow_denoise.slang", nullptr, 0)), false);
 	ERR_FAIL_COND_V(!h.ensure_size(full_size, half_res, is_soft), false);
 
 	using Uniform = RD::Uniform;
-	auto *sets = UniformSetCacheRD::get_singleton();
 	const Uniform frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer);
 	const Uniform normal(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b);
 	const Uniform depth(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth);
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
-	const RID trace_set = sets->get_cache(trace.shader.get_shader(), 0, frame,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface), depth, Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_shadow),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_c));
-	ERR_FAIL_COND_V(scene_set.is_null() || trace_set.is_null(), false);
-	RID upsample_set;
-	if (resolve) {
-		upsample_set = sets->get_cache(upsample.shader.get_shader(), 0, frame, normal, depth,
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, is_soft ? h.filtered_shadow : h.raw_shadow),
-				Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_targets.shadow_mask), Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_geo.curr_surface));
-		ERR_FAIL_COND_V(upsample_set.is_null(), false);
-	}
+	ERR_FAIL_COND_V(scene_set.is_null(), false);
+	const Uniform trace_uniforms[] = {
+		frame,
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface),
+		depth,
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_shadow),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_c),
+	};
 
 	TraceParams trace_params = { {}, grid, uint32_t(p_environment.shadow_rt_samples), 0, p_scene.has_tlas() };
 	memcpy(trace_params.direction, p_light.params.direction, sizeof(trace_params.direction));
@@ -202,33 +197,36 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 		const bool reuse = h.has_history && p_geo.has_history && light.shader_version == version && light.samples == p_environment.shadow_rt_samples &&
 				memcmp(light.direction, trace_params.direction, sizeof(light.direction)) == 0;
 		trace_params.frame_index = reuse ? light.frame_index : 0;
-		const RID temporal_set = sets->get_cache(temporal.shader.get_shader(), 0, frame,
-				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_geo.prev_frame_buffer),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_geo.curr_surface), Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_geo.prev_surface),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.raw_shadow), Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, light.visibility[prev]),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_geo.velocity), Uniform(RD::UNIFORM_TYPE_IMAGE, 7, light.visibility[curr]));
-		ERR_FAIL_COND_V(temporal_set.is_null(), false);
+		const Uniform temporal_uniforms[] = {
+			frame,
+			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_geo.prev_frame_buffer),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_geo.curr_surface),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_geo.prev_surface),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.raw_shadow),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, light.visibility[prev]),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_geo.velocity),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 7, light.visibility[curr]),
+		};
 
 		// The raw image is free after temporal. Reuse it for the second RG16F filter output.
 		const RID inputs[] = { light.visibility[curr], h.denoise_temp, h.raw_shadow };
 		const RID output = half_res ? h.filtered_shadow : p_targets.shadow_mask;
-		RID filter_sets[3];
-		for (int i = 0; i < 3; ++i) {
-			filter_sets[i] = sets->get_cache(denoise.shader.get_shader(), 0, frame,
-					Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface),
-					Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, inputs[i]), Uniform(RD::UNIFORM_TYPE_IMAGE, 4, i == 1 ? h.raw_shadow : h.denoise_temp),
-					Uniform(RD::UNIFORM_TYPE_IMAGE, 5, output));
-			ERR_FAIL_COND_V(filter_sets[i].is_null(), false);
-		}
 		RENDER_TIMESTAMP("Yutrel RT Shadow Trace");
-		dispatch("RT Shadow Trace", trace.pipeline, trace_set, trace_params, size, scene_set, label_color);
+		dispatch_push("RT Shadow Trace", trace.pipeline, trace_uniforms, trace_params, size, scene_set, label_color);
 		RENDER_TIMESTAMP("Yutrel RT Shadow Temporal");
 		const float dt_scale = p_time_step > 0 ? CLAMP(float(p_time_step * 60.0), 1.0f / 60.0f, 4.0f) : 1.0f;
-		dispatch("RT Shadow Temporal", temporal.pipeline, temporal_set, TemporalParams{ grid, reuse, 16.0f, dt_scale }, size, RID(), label_color);
+		dispatch_push("RT Shadow Temporal", temporal.pipeline, temporal_uniforms, TemporalParams{ grid, reuse, 16.0f, dt_scale }, size, RID(), label_color);
 		RENDER_TIMESTAMP("Yutrel RT Shadow Denoise");
 		static constexpr Span<char> denoise_labels[] = { "RT Shadow Denoise 0", "RT Shadow Denoise 1", "RT Shadow Denoise 2" };
 		for (int i = 0; i < 3; ++i) {
-			dispatch(denoise_labels[i], denoise.pipeline, filter_sets[i], FilterParams{ grid, 1 << i, i == 2, p_light.shadow_opacity }, size, RID(), label_color);
+			const Uniform filter_uniforms[] = {
+				frame,
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, inputs[i]),
+				Uniform(RD::UNIFORM_TYPE_IMAGE, 4, i == 1 ? h.raw_shadow : h.denoise_temp),
+				Uniform(RD::UNIFORM_TYPE_IMAGE, 5, output),
+			};
+			dispatch_push(denoise_labels[i], denoise.pipeline, filter_uniforms, FilterParams{ grid, 1 << i, i == 2, p_light.shadow_opacity }, size, RID(), label_color);
 		}
 #ifdef TOOLS_ENABLED
 		if (Engine::get_singleton()->is_editor_hint() && DisplayServer::get_singleton() && DisplayServer::get_singleton()->window_is_focused()) {
@@ -248,11 +246,17 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 		light.rendered = true;
 	} else {
 		RENDER_TIMESTAMP("Yutrel RT Shadow Trace");
-		dispatch("RT Shadow Trace", trace.pipeline, trace_set, trace_params, size, scene_set, label_color);
+		dispatch_push("RT Shadow Trace", trace.pipeline, trace_uniforms, trace_params, size, scene_set, label_color);
 	}
 	if (resolve) {
+		const Uniform upsample_uniforms[] = {
+			frame, normal, depth,
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, is_soft ? h.filtered_shadow : h.raw_shadow),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_targets.shadow_mask),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_geo.curr_surface),
+		};
 		RENDER_TIMESTAMP("Yutrel RT Shadow Upsample");
-		dispatch("RT Shadow Upsample", upsample.pipeline, upsample_set, UpsampleParams{ grid, p_light.shadow_opacity }, full_size, RID(), label_color);
+		dispatch_push("RT Shadow Upsample", upsample.pipeline, upsample_uniforms, UpsampleParams{ grid, p_light.shadow_opacity }, full_size, RID(), label_color);
 	}
 	return true;
 }

@@ -32,7 +32,6 @@
 
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
@@ -79,7 +78,7 @@ OutputPass::~OutputPass() {
 }
 
 bool OutputPass::prepare() {
-	if (refresh_shader(output_shader, "output.slang")) {
+	if (refresh_shader(output_shader, "output.slang", false, {}, 0)) {
 		output_pipeline.setup(output_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	if (uniform_buffer.is_null()) {
@@ -104,7 +103,6 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 	using Uniform = RD::Uniform;
 	RD *rd = RD::get_singleton();
 	auto *textures = Textures::get_singleton();
-	auto *sets = UniformSetCacheRD::get_singleton();
 	RID strip;
 	uint32_t strip_size = 0;
 	if (p_full_post && env.grading_lut_rid.is_valid() && env.grading_lut_intensity > 0) {
@@ -134,7 +132,7 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 	const Uniform sampler(RD::UNIFORM_TYPE_SAMPLER, 2, RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED));
 	RID lut = textures->texture_rd_get_default(Textures::DEFAULT_RD_TEXTURE_3D_BLACK);
 	if (use_lut) {
-		ERR_FAIL_COND(!bake.prepare("color_grading_lut.slang"));
+		ERR_FAIL_COND(!bake.prepare("color_grading_lut.slang", nullptr, 0));
 		uint64_t hash = hash_murmur3_buffer(&params.grade, sizeof(GradingData));
 		hash = hash_djb2_one_64(strip.get_id(), hash);
 		hash = hash_djb2_one_64(env.grading_lut_revision, hash);
@@ -151,13 +149,12 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 				ERR_FAIL_COND(p_full_post->texture.is_null());
 				rd->set_resource_name(p_full_post->texture, "Yutrel Color Grading LUT");
 			}
-			const RID set = sets->get_cache(bake.shader.get_shader(), 0, ubo, external, sampler, Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_full_post->texture));
-			ERR_FAIL_COND(set.is_null());
+			const Uniform bake_uniforms[] = { ubo, external, sampler, Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_full_post->texture) };
 			RENDER_TIMESTAMP("Yutrel Color Grading LUT");
 			const YutrelScopedLabel bake_label("Yutrel Color Grading LUT", Color(0.75, 0.55, 0.9));
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, bake.pipeline);
-			rd->compute_list_bind_uniform_set(list, set, 0);
+			rd->compute_list_push_descriptors(list, bake_uniforms, 0);
 			rd->compute_list_dispatch_threads(list, LUT_SIZE, LUT_SIZE, LUT_SIZE);
 			rd->compute_list_end();
 			p_full_post->hash = hash;
@@ -166,10 +163,14 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 		lut = p_full_post->texture;
 	}
 	RENDER_TIMESTAMP("Yutrel Output");
-	const RID set = sets->get_cache(output_shader.get_shader(), 0, ubo, external, sampler, Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, lut),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_hdr), Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_bloom.is_valid() ? p_bloom : black_fallback),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_exposure.is_valid() ? p_exposure : black_fallback));
-	draw_fullscreen({}, Color(0.7, 0.9, 0.2), region, p_targets.output_framebuffer, output_pipeline, set);
+	const Uniform output_uniforms[] = {
+		ubo, external, sampler,
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, lut),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_hdr),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_bloom.is_valid() ? p_bloom : black_fallback),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_exposure.is_valid() ? p_exposure : black_fallback),
+	};
+	draw_fullscreen_push({}, Color(0.7, 0.9, 0.2), region, p_targets.output_framebuffer, output_pipeline, output_uniforms);
 }
 
 } // namespace RendererSceneRenderImplementation

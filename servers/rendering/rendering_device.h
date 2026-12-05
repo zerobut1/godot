@@ -902,8 +902,12 @@ private:
 private:
 	struct UniformSetFormat {
 		Vector<ShaderUniform> uniforms;
+		bool push_descriptor = false;
 
 		_FORCE_INLINE_ bool operator<(const UniformSetFormat &p_other) const {
+			if (push_descriptor != p_other.push_descriptor) {
+				return push_descriptor < p_other.push_descriptor;
+			}
 			if (uniforms.size() != p_other.uniforms.size()) {
 				return uniforms.size() < p_other.uniforms.size();
 			}
@@ -944,6 +948,7 @@ private:
 		uint32_t layout_hash = 0;
 		BitField<RDD::PipelineStageBits> stage_bits = {};
 		Vector<uint32_t> set_formats;
+		int32_t push_descriptor_set = -1;
 	};
 
 	String _shader_uniform_debug(RID p_shader, int p_set = -1);
@@ -1032,7 +1037,7 @@ public:
 	Vector<uint8_t> shader_compile_spirv_from_source(ShaderStage p_stage, const String &p_source_code, ShaderLanguage p_language = SHADER_LANGUAGE_GLSL, String *r_error = nullptr, bool p_allow_cache = true);
 	Vector<uint8_t> shader_compile_binary_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
 
-	RID shader_create_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "");
+	RID shader_create_from_spirv(const Vector<ShaderStageSPIRVData> &p_spirv, const String &p_shader_name = "", int32_t p_push_descriptor_set = -1);
 	RID shader_create_from_bytecode(const Vector<uint8_t> &p_shader_binary, RID p_placeholder = RID());
 	RID shader_create_placeholder();
 	void shader_destroy_modules(RID p_shader);
@@ -1129,7 +1134,7 @@ public:
 	};
 
 	typedef Uniform PipelineImmutableSampler;
-	RID shader_create_from_bytecode_with_samplers(const Vector<uint8_t> &p_shader_binary, RID p_placeholder = RID(), const Vector<PipelineImmutableSampler> &p_immutable_samplers = Vector<PipelineImmutableSampler>());
+	RID shader_create_from_bytecode_with_samplers(const Vector<uint8_t> &p_shader_binary, RID p_placeholder = RID(), const Vector<PipelineImmutableSampler> &p_immutable_samplers = Vector<PipelineImmutableSampler>(), int32_t p_push_descriptor_set = -1);
 
 private:
 	static const uint32_t MAX_UNIFORM_SETS = 16;
@@ -1173,6 +1178,7 @@ private:
 
 	void _uniform_set_update_shared(UniformSet *p_uniform_set);
 	void _uniform_set_update_clears(UniformSet *p_uniform_set);
+	bool _resolve_push_descriptors(Shader *p_shader, uint32_t p_shader_set, const VectorView<Uniform> &p_uniforms, bool p_is_draw_list, LocalVector<RDD::PushDescriptorEntry> &r_entries, LocalVector<RDD::ID> &r_ids, LocalVector<RDG::ResourceTracker *> &r_trackers, LocalVector<RDG::ResourceUsage> &r_usages);
 
 public:
 	/** Bake a set of uniforms that can be bound at runtime with the given shader.
@@ -1549,6 +1555,7 @@ public:
 	void draw_list_set_blend_constants(DrawListID p_list, const Color &p_color);
 	void draw_list_bind_render_pipeline(DrawListID p_list, RID p_render_pipeline);
 	void draw_list_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index);
+	void draw_list_push_descriptors(DrawListID p_list, const VectorView<Uniform> &p_uniforms, uint32_t p_index = 0);
 	void draw_list_bind_vertex_array(DrawListID p_list, RID p_vertex_array);
 	void draw_list_bind_vertex_buffers_format(DrawListID p_list, VertexFormatID p_vertex_format, uint32_t p_vertex_count, const Span<RID> &p_vertex_buffers, const Span<uint64_t> &p_offsets = Vector<uint64_t>());
 	void draw_list_bind_index_array(DrawListID p_list, RID p_index_array);
@@ -1662,6 +1669,7 @@ private:
 			RID pipeline_shader;
 			RDD::ShaderID pipeline_shader_driver_id;
 			uint32_t pipeline_shader_layout_hash = 0;
+			uint32_t pipeline_push_constant_size = 0;
 			uint32_t local_group_size[3] = { 0, 0, 0 };
 			uint8_t push_constant_data[MAX_PUSH_CONSTANT_SIZE] = {};
 			uint32_t push_constant_size = 0;
@@ -1683,13 +1691,38 @@ private:
 #endif
 	};
 
+	struct ComputePushDescriptorState {
+		int32_t set_index = -1;
+		uint32_t set_format = 0;
+		RDD::ShaderID shader_driver_id;
+		LocalVector<RDD::PushDescriptorEntry> entries;
+		LocalVector<RDD::ID> ids;
+		LocalVector<RDG::ResourceTracker *> trackers;
+		LocalVector<RDG::ResourceUsage> usages;
+		bool pending_emit = false;
+
+		void clear() {
+			set_index = -1;
+			set_format = 0;
+			shader_driver_id = RDD::ShaderID();
+			entries.clear();
+			ids.clear();
+			trackers.clear();
+			usages.clear();
+			pending_emit = false;
+		}
+	};
+
 	ComputeList compute_list;
 	ComputeList::State compute_list_barrier_state;
+	ComputePushDescriptorState compute_list_push_state;
+	ComputePushDescriptorState compute_list_barrier_push_state;
 
 public:
 	ComputeListID compute_list_begin();
 	void compute_list_bind_compute_pipeline(ComputeListID p_list, RID p_compute_pipeline);
 	void compute_list_bind_uniform_set(ComputeListID p_list, RID p_uniform_set, uint32_t p_index);
+	void compute_list_push_descriptors(ComputeListID p_list, const VectorView<Uniform> &p_uniforms, uint32_t p_index = 0);
 	void compute_list_set_push_constant(ComputeListID p_list, const void *p_data, uint32_t p_data_size);
 	void compute_list_dispatch(ComputeListID p_list, uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups);
 	void compute_list_dispatch_threads(ComputeListID p_list, uint32_t p_x_threads, uint32_t p_y_threads, uint32_t p_z_threads);

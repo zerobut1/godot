@@ -33,7 +33,6 @@
 #include "screen_space_compute.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 #ifdef TOOLS_ENABLED
@@ -146,12 +145,12 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	const uint32_t pixel_scale = half_res ? 2 : 1;
 	const Color label_color(0.5, 0.6, 0.75);
 	const YutrelScopedLabel pass_label("Yutrel RT Reflection", label_color);
-	const bool classify_ready = classify.prepare("rt_reflection_classify.slang");
-	const bool trace_ready = trace.prepare("rt_reflection_trace.slang");
-	const bool temporal_ready = temporal.prepare("rt_reflection_temporal.slang");
-	const bool reproject_ready = reproject.prepare("rt_reflection_reproject.slang");
-	const bool prefilter_ready = prefilter.prepare("rt_reflection_prefilter.slang");
-	const bool upsample_ready = !half_res || upsample.prepare("rt_reflection_upsample.slang");
+	const bool classify_ready = classify.prepare("rt_reflection_classify.slang", nullptr, 0);
+	const bool trace_ready = trace.prepare("rt_reflection_trace.slang", nullptr, 0);
+	const bool temporal_ready = temporal.prepare("rt_reflection_temporal.slang", nullptr, 0);
+	const bool reproject_ready = reproject.prepare("rt_reflection_reproject.slang", nullptr, 0);
+	const bool prefilter_ready = prefilter.prepare("rt_reflection_prefilter.slang", nullptr, 0);
+	const bool upsample_ready = !half_res || upsample.prepare("rt_reflection_upsample.slang", nullptr, 0);
 	ERR_FAIL_COND_V(!classify_ready || !trace_ready || !temporal_ready || !reproject_ready || !prefilter_ready || !upsample_ready || !h.ensure_size(full_size, work_size, half_res), false);
 	const bool has_half_geo = half_res && p_half_geo;
 	if (!has_half_geo) {
@@ -177,58 +176,69 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(rd->buffer_update(h.prev_frame_buffer, 0, sizeof(p_frame), reuse ? &h.prev_frame : &p_frame) != OK, false);
-	auto *sets = UniformSetCacheRD::get_singleton();
 	const Uniform frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer);
 	const Uniform normal(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b);
 	const Uniform depth(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth);
 	const Uniform raw(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_reflection);
 	const Uniform roughness(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.gbuffer_c);
-	const RID classify_set = sets->get_cache(classify.shader.get_shader(), 0, frame, depth, raw, roughness,
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, h.ray_list), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, h.indirect_buffer),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, h.quad_offset), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, h.mirror_flags));
+	const Uniform classify_uniforms[] = {
+		frame, depth, raw, roughness,
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, h.ray_list),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, h.indirect_buffer),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 8, h.quad_offset),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, h.mirror_flags),
+	};
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
+	ERR_FAIL_COND_V(scene_set.is_null(), false);
 	const RID linear_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	LocalVector<Uniform> trace_uniforms = {
-			frame, normal, depth, raw,
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, h.ray_list), roughness,
-			p_lights.directional_uniform(6),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_ibl.get_source_cubemap()),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_ibl.get_prefilter_cubemap()),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, p_ibl.get_cube_sampler()),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, p_ibl.get_sh_buffer()),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_lights.local_uniform(16), Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
+		frame, normal, depth, raw,
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, h.ray_list), roughness,
+		p_lights.directional_uniform(6),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_ibl.get_source_cubemap()),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_ibl.get_prefilter_cubemap()),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, p_ibl.get_cube_sampler()),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, p_ibl.get_sh_buffer()),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_lights.local_uniform(16), Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
 	};
 	p_world_gi.append_uniforms(trace_uniforms, 11);
-	const RID trace_set = sets->get_cache_vec(trace.shader.get_shader(), 0, trace_uniforms);
 	const Uniform prev_frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, h.prev_frame_buffer);
-	const RID reproject_set = sets->get_cache(reproject.shader.get_shader(), 0, frame, prev_frame,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b), Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.scene_depth),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.raw_reflection), Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.history[prev]),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, h.guide[prev]), Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, h.stats[prev]),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.gbuffer_c), Uniform(RD::UNIFORM_TYPE_IMAGE, 9, h.guide[curr]),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 10, h.reprojected), Uniform(RD::UNIFORM_TYPE_IMAGE, 11, h.variance), Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.average),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, h.quad_offset), Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_targets.velocity),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, has_half_geo ? p_half_geo->curr_surface : dummy_surface),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, has_half_geo ? p_half_geo->velocity : dummy_velocity));
-	const RID prefilter_set = sets->get_cache(prefilter.shader.get_shader(), 0, Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, h.raw_reflection),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, h.guide[curr]), Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, h.variance),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.average), Uniform(RD::UNIFORM_TYPE_IMAGE, 4, h.filtered), Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, linear_clamp));
-	const RID temporal_set = sets->get_cache(temporal.shader.get_shader(), 0, Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, h.raw_reflection),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, h.guide[curr]), Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, h.filtered),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.reprojected), Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.average),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 5, h.history[curr]), Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.stats[curr]), Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, linear_clamp));
-	ERR_FAIL_COND_V(classify_set.is_null() || scene_set.is_null() || trace_set.is_null() || reproject_set.is_null() || prefilter_set.is_null() || temporal_set.is_null(), false);
-	RID upsample_set;
-	if (half_res) {
-		upsample_set = sets->get_cache(upsample.shader.get_shader(), 0, frame, normal, depth,
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.history[curr]), Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.guide[curr]),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.raw_reflection), Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.full_reflection[curr]),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_c),
-				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, h.prev_frame_buffer), Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, h.full_reflection[prev]),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, h.mirror_guide[prev]), Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.mirror_guide[curr]),
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_targets.velocity), Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, h.mirror_flags));
-		ERR_FAIL_COND_V(upsample_set.is_null(), false);
-	}
+	const Uniform reproject_uniforms[] = {
+		frame, prev_frame,
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.scene_depth),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.raw_reflection),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.history[prev]),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, h.guide[prev]),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, h.stats[prev]),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.gbuffer_c),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 9, h.guide[curr]),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 10, h.reprojected),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 11, h.variance),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.average),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, h.quad_offset),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_targets.velocity),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, has_half_geo ? p_half_geo->curr_surface : dummy_surface),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, has_half_geo ? p_half_geo->velocity : dummy_velocity),
+	};
+	const Uniform prefilter_uniforms[] = {
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, h.raw_reflection),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, h.guide[curr]),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, h.variance),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.average),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 4, h.filtered),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, linear_clamp),
+	};
+	const Uniform temporal_uniforms[] = {
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, h.raw_reflection),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, h.guide[curr]),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, h.filtered),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.reprojected),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.average),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 5, h.history[curr]),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.stats[curr]),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, linear_clamp),
+	};
 
 	// Large full-resolution viewports can exceed the device's X dispatch limit.
 	const uint64_t rays_per_row = 64 * rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_X);
@@ -270,27 +280,41 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	ERR_FAIL_COND_V(rd->buffer_clear(h.ray_list, 0, sizeof(uint32_t)) != OK, false);
 	ERR_FAIL_COND_V(rd->buffer_clear(h.mirror_flags, curr * sizeof(uint32_t), sizeof(uint32_t)) != OK, false);
 	RENDER_TIMESTAMP("Yutrel RT Reflection Classify");
-	dispatch("RT Reflection Classify", classify.pipeline, classify_set, classify_params, work_size, RID(), label_color);
+	dispatch_push("RT Reflection Classify", classify.pipeline, classify_uniforms, classify_params, work_size, RID(), label_color);
 	RENDER_TIMESTAMP("Yutrel RT Reflection Trace");
 	{
 		const YutrelScopedLabel trace_label("RT Reflection Trace", label_color);
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, trace.pipeline);
-		rd->compute_list_bind_uniform_set(list, trace_set, 0);
+		rd->compute_list_push_descriptors(list, trace_uniforms, 0);
 		rd->compute_list_bind_uniform_set(list, scene_set, 1);
 		rd->compute_list_set_push_constant(list, &trace_params, sizeof(trace_params));
 		rd->compute_list_dispatch_indirect(list, h.indirect_buffer, 0);
 		rd->compute_list_end();
 	}
 	RENDER_TIMESTAMP("Yutrel RT Reflection Reproject");
-	dispatch("RT Reflection Reproject", reproject.pipeline, reproject_set, reproject_params, work_size, RID(), label_color);
+	dispatch_push("RT Reflection Reproject", reproject.pipeline, reproject_uniforms, reproject_params, work_size, RID(), label_color);
 	RENDER_TIMESTAMP("Yutrel RT Reflection Prefilter");
-	dispatch("RT Reflection Prefilter", prefilter.pipeline, prefilter_set, work_size, work_size, RID(), label_color);
+	dispatch_push("RT Reflection Prefilter", prefilter.pipeline, prefilter_uniforms, work_size, work_size, RID(), label_color);
 	RENDER_TIMESTAMP("Yutrel RT Reflection Temporal");
-	dispatch("RT Reflection Temporal", temporal.pipeline, temporal_set, resolve_params, work_size, RID(), label_color);
+	dispatch_push("RT Reflection Temporal", temporal.pipeline, temporal_uniforms, resolve_params, work_size, RID(), label_color);
 	if (half_res) {
+		const Uniform upsample_uniforms[] = {
+			frame, normal, depth,
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.history[curr]),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.guide[curr]),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.raw_reflection),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.full_reflection[curr]),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_c),
+			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, h.prev_frame_buffer),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, h.full_reflection[prev]),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, h.mirror_guide[prev]),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.mirror_guide[curr]),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_targets.velocity),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, h.mirror_flags),
+		};
 		RENDER_TIMESTAMP("Yutrel RT Reflection Upsample");
-		dispatch("RT Reflection Upsample", upsample.pipeline, upsample_set, upsample_params, full_size, RID(), label_color);
+		dispatch_push("RT Reflection Upsample", upsample.pipeline, upsample_uniforms, upsample_params, full_size, RID(), label_color);
 	}
 #ifdef TOOLS_ENABLED
 	if (Engine::get_singleton()->is_editor_hint()) {

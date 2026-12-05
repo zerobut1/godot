@@ -32,7 +32,6 @@
 
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
@@ -73,13 +72,12 @@ static_assert(sizeof(SHParams) == 8);
 static_assert(sizeof(IBLParams) == 28);
 
 template <typename Params>
-bool dispatch(RID p_pipeline, RID p_set, const Params &p_params, uint32_t p_x, uint32_t p_y, uint32_t p_z = 1) {
-	ERR_FAIL_COND_V(p_set.is_null(), false);
+bool dispatch(RID p_pipeline, VectorView<RD::Uniform> p_uniforms, const Params &p_params, uint32_t p_x, uint32_t p_y, uint32_t p_z = 1) {
 	RD *rd = RD::get_singleton();
 	// Separate lists let RD track dependencies between mip writes and subsequent reads.
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, p_pipeline);
-	rd->compute_list_bind_uniform_set(list, p_set, 0);
+	rd->compute_list_push_descriptors(list, p_uniforms, 0);
 	rd->compute_list_set_push_constant(list, &p_params, sizeof(p_params));
 	rd->compute_list_dispatch_threads(list, p_x, p_y, p_z);
 	rd->compute_list_end();
@@ -174,13 +172,13 @@ bool IBLPass::_initialize_resources() {
 
 bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment) {
 	// Poll all bake shaders independently, including imported Slang modules.
-	const bool equirect_ready = equirect.prepare("ibl_equirect_to_cube.slang");
-	const bool downsample_ready = downsample.prepare("ibl_downsample_cube.slang");
-	const bool prefilter_ready = prefilter.prepare("ibl_prefilter_specular.slang");
-	const bool sh_ready = convolve_sh.prepare("ibl_convolve_sh.slang");
-	lighting[0].prepare("ibl.slang", false);
+	const bool equirect_ready = equirect.prepare("ibl_equirect_to_cube.slang", nullptr, 0);
+	const bool downsample_ready = downsample.prepare("ibl_downsample_cube.slang", nullptr, 0);
+	const bool prefilter_ready = prefilter.prepare("ibl_prefilter_specular.slang", nullptr, 0);
+	const bool sh_ready = convolve_sh.prepare("ibl_convolve_sh.slang", nullptr, 0);
+	lighting[0].prepare("ibl.slang", false, nullptr, true, "vertex_main", 0);
 	if (lighting[1].shader.is_loaded()) {
-		lighting[1].prepare("ibl.slang", true);
+		lighting[1].prepare("ibl.slang", true, nullptr, true, "vertex_main", 0);
 	}
 	if (!equirect_ready || !downsample_ready || !prefilter_ready || !sh_ready) {
 		return false;
@@ -223,7 +221,6 @@ bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment
 }
 
 bool IBLPass::_bake(const BakeKey &p_key) {
-	auto *sets = UniformSetCacheRD::get_singleton();
 	const bool use_panorama = p_key.panorama.is_valid();
 	const RID panorama = use_panorama ? p_key.panorama : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	const Color color = p_key.color;
@@ -231,12 +228,13 @@ bool IBLPass::_bake(const BakeKey &p_key) {
 	{
 		const YutrelScopedLabel stage_label("IBL Equirect to Cube", label_color);
 		for (uint32_t face = 0; face < 6; face++) {
-			const RID set = sets->get_cache(equirect.shader.get_shader(), 0,
-					Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, panorama),
-					Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, panorama_sampler),
-					Uniform(RD::UNIFORM_TYPE_IMAGE, 2, source.face(0, face)));
+			const Uniform uniforms[] = {
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, panorama),
+				Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, panorama_sampler),
+				Uniform(RD::UNIFORM_TYPE_IMAGE, 2, source.face(0, face)),
+			};
 			const EquirectParams params = { { color.r, color.g, color.b }, use_panorama, face, SOURCE_SIZE };
-			if (!dispatch(equirect.pipeline, set, params, SOURCE_SIZE, SOURCE_SIZE)) {
+			if (!dispatch(equirect.pipeline, uniforms, params, SOURCE_SIZE, SOURCE_SIZE)) {
 				return false;
 			}
 		}
@@ -247,10 +245,11 @@ bool IBLPass::_bake(const BakeKey &p_key) {
 		for (uint32_t mip = 1; mip < SOURCE_MIPS; mip++) {
 			const uint32_t size = SOURCE_SIZE >> mip;
 			for (uint32_t face = 0; face < 6; face++) {
-				const RID set = sets->get_cache(downsample.shader.get_shader(), 0,
-						Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, source.face(mip - 1, face)),
-						Uniform(RD::UNIFORM_TYPE_IMAGE, 1, source.face(mip, face)));
-				if (!dispatch(downsample.pipeline, set, size, size, size)) {
+				const Uniform uniforms[] = {
+					Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, source.face(mip - 1, face)),
+					Uniform(RD::UNIFORM_TYPE_IMAGE, 1, source.face(mip, face)),
+				};
+				if (!dispatch(downsample.pipeline, uniforms, size, size, size)) {
 					return false;
 				}
 			}
@@ -264,12 +263,13 @@ bool IBLPass::_bake(const BakeKey &p_key) {
 			const uint32_t size = PREFILTER_SIZE >> mip;
 			const float mip_fraction = float(mip) / (PREFILTER_MIPS - 1);
 			for (uint32_t face = 0; face < 6; face++) {
-				const RID set = sets->get_cache(prefilter.shader.get_shader(), 0,
-						Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, source.texture),
-						Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, cube_sampler),
-						Uniform(RD::UNIFORM_TYPE_IMAGE, 2, filtered.face(mip, face)));
+				const Uniform uniforms[] = {
+					Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, source.texture),
+					Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, cube_sampler),
+					Uniform(RD::UNIFORM_TYPE_IMAGE, 2, filtered.face(mip, face)),
+				};
 				const PrefilterParams params = { face, size, mip_fraction, texel_solid_angle };
-				if (!dispatch(prefilter.pipeline, set, params, size, size)) {
+				if (!dispatch(prefilter.pipeline, uniforms, params, size, size)) {
 					return false;
 				}
 			}
@@ -278,14 +278,15 @@ bool IBLPass::_bake(const BakeKey &p_key) {
 
 	const YutrelScopedLabel stage_label("IBL Convolve SH", label_color);
 	const RID point = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID set = sets->get_cache(convolve_sh.shader.get_shader(), 0,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, sh_source_view),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, point),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, sh_partial_sums),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, sh_buffer));
+	const Uniform sh_uniforms[] = {
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, sh_source_view),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, point),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, sh_partial_sums),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, sh_buffer),
+	};
 	constexpr uint32_t sh_size = SOURCE_SIZE >> SH_SOURCE_MIP;
-	return dispatch(convolve_sh.pipeline, set, SHParams{ 0, sh_size }, sh_size, sh_size, 6) &&
-			dispatch(convolve_sh.pipeline, set, SHParams{ 1, sh_size }, 9 * 8, 8);
+	return dispatch(convolve_sh.pipeline, sh_uniforms, SHParams{ 0, sh_size }, sh_size, sh_size, 6) &&
+			dispatch(convolve_sh.pipeline, sh_uniforms, SHParams{ 1, sh_size }, 9 * 8, 8);
 }
 
 void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only) {
@@ -293,29 +294,28 @@ void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer,
 		return;
 	}
 	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
-	const RID shader = lighting[split].prepare("ibl.slang", split);
+	const RID shader = lighting[split].prepare("ibl.slang", split, nullptr, true, "vertex_main", 0);
 	ERR_FAIL_COND(shader.is_null());
 
 	const RID linear_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	LocalVector<Uniform> uniforms = {
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.gbuffer_c),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_dfg_lut),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, linear_clamp),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, filtered.texture),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, cube_sampler),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, sh_buffer),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_targets.ao_texture),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, p_targets.rt_reflection_texture),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, p_targets.gbuffer_d),
+		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.gbuffer_c),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_dfg_lut),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, linear_clamp),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, filtered.texture),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, cube_sampler),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, sh_buffer),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_targets.ao_texture),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, p_targets.rt_reflection_texture),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, p_targets.gbuffer_d),
 	};
 	p_world_gi.append_uniforms(uniforms, 10);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms);
 	const IBLParams params = { p_sky, get_prefilter_max_mip(), p_indirect_only, 0.75f * p_max_roughness, p_max_roughness };
-	draw_fullscreen("Yutrel IBLPass", Color(0.25, 0.7, 0.85), p_targets.region, p_targets.get_lighting_framebuffer(), lighting[split].pipeline, set, &params, sizeof(params));
+	draw_fullscreen_push("Yutrel IBLPass", Color(0.25, 0.7, 0.85), p_targets.region, p_targets.get_lighting_framebuffer(), lighting[split].pipeline, uniforms, &params, sizeof(params));
 }
 
 } // namespace RendererSceneRenderImplementation

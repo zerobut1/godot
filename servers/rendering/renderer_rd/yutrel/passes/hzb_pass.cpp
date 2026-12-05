@@ -33,7 +33,6 @@
 #include "screen_space_compute.h"
 
 #include "core/math/math_funcs_binary.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -94,7 +93,7 @@ HZBPass::View HZBPass::History::get_view() const {
 void HZBPass::build(History &r_history, RID p_scene_depth, const Rect2i &p_region) {
 	// Publish a view only once the entire chain for this frame has been recorded.
 	r_history.view_size = Size2i();
-	ERR_FAIL_COND(p_scene_depth.is_null() || !p_region.has_area() || !shader.prepare("hzb_build.slang"));
+	ERR_FAIL_COND(p_scene_depth.is_null() || !p_region.has_area() || !shader.prepare("hzb_build.slang", nullptr, 0));
 	const Size2i hzb_size(MAX(1u, Math::next_power_of_2(uint32_t(p_region.size.x)) >> 1),
 			MAX(1u, Math::next_power_of_2(uint32_t(p_region.size.y)) >> 1));
 	ERR_FAIL_COND(!r_history.ensure_size(hzb_size));
@@ -115,11 +114,13 @@ void HZBPass::build(History &r_history, RID p_scene_depth, const Rect2i &p_regio
 	RID src_furthest = p_scene_depth;
 	RID src_closest = p_scene_depth;
 	for (const History::Mip &mip : r_history.mips) {
-		const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader.shader.get_shader(), 0,
-				Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, src_furthest), Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, src_closest),
-				Uniform(RD::UNIFORM_TYPE_IMAGE, 2, mip.furthest), Uniform(RD::UNIFORM_TYPE_IMAGE, 3, mip.closest));
-		ERR_FAIL_COND(set.is_null());
-		ScreenSpaceCompute::dispatch({}, shader.pipeline, set, params, params.dest_size);
+		const Uniform uniforms[] = {
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, src_furthest),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, src_closest),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 2, mip.furthest),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 3, mip.closest),
+		};
+		ScreenSpaceCompute::dispatch_push({}, shader.pipeline, uniforms, params, params.dest_size);
 		src_furthest = mip.furthest;
 		src_closest = mip.closest;
 		params.source_region = Rect2i(Point2i(), params.dest_size);

@@ -61,6 +61,9 @@ public:
 			_ptr(p_lv.ptr()), _size(p_lv.size()) {}
 	VectorView(const LocalVector<T> &p_lv) :
 			_ptr(p_lv.ptr()), _size(p_lv.size()) {}
+	template <size_t N>
+	VectorView(const T (&p_array)[N]) :
+			_ptr(p_array), _size(uint32_t(N)) {}
 };
 
 class RenderingDeviceCommons : public Object {
@@ -1038,6 +1041,7 @@ public:
 		LIMIT_METALFX_TEMPORAL_SCALER_MAX_SCALE,
 		LIMIT_MAX_SHADER_VARYINGS,
 		LIMIT_MAX_STORAGE_BUFFER_SIZE,
+		LIMIT_MAX_PUSH_DESCRIPTORS,
 	};
 
 	enum Features {
@@ -1059,6 +1063,7 @@ public:
 		SUPPORTS_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING,
 		SUPPORTS_STORAGE_IMAGE_READ_WRITE_WITHOUT_FORMAT,
 		SUPPORTS_EXTENDED_DYNAMIC_STATE,
+		SUPPORTS_PUSH_DESCRIPTOR,
 	};
 
 	enum SubgroupOperations {

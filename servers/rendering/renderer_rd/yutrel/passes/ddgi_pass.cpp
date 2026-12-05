@@ -37,7 +37,6 @@
 #endif
 
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
@@ -65,12 +64,12 @@ RID linear_sampler() {
 
 using Uniform = RD::Uniform;
 
-void dispatch(Span<char> p_name, RID p_pipeline, RID p_set, Vector3i p_groups) {
+void dispatch(Span<char> p_name, RID p_pipeline, VectorView<RD::Uniform> p_uniforms, Vector3i p_groups) {
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label(p_name, Color(0.3f, 0.65f, 0.45f));
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, p_pipeline);
-	rd->compute_list_bind_uniform_set(list, p_set, 0);
+	rd->compute_list_push_descriptors(list, p_uniforms, 0);
 	rd->compute_list_dispatch(list, p_groups.x, p_groups.y, p_groups.z);
 	rd->compute_list_end();
 	rd->draw_command_end_label();
@@ -131,11 +130,11 @@ void DDGIPass::History::clear() {
 
 bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLightSnapshot &p_lights,
 		const IBLPass &p_ibl, const YutrelSkyParams &p_sky, YutrelRayTracingScene &p_scene, double p_time_step) {
-	const bool trace_ready = trace.prepare("ddgi_probe_trace.slang");
-	const bool irr_ready = blend_irradiance.prepare("ddgi_blend_irradiance.slang");
-	const bool dist_ready = blend_distance.prepare("ddgi_blend_distance.slang");
-	const bool relocation_ready = relocate.prepare("ddgi_probe_relocation.slang");
-	const bool classification_ready = classify.prepare("ddgi_probe_classification.slang");
+	const bool trace_ready = trace.prepare("ddgi_probe_trace.slang", nullptr, 0);
+	const bool irr_ready = blend_irradiance.prepare("ddgi_blend_irradiance.slang", nullptr, 0);
+	const bool dist_ready = blend_distance.prepare("ddgi_blend_distance.slang", nullptr, 0);
+	const bool relocation_ready = relocate.prepare("ddgi_probe_relocation.slang", nullptr, 0);
+	const bool classification_ready = classify.prepare("ddgi_probe_classification.slang", nullptr, 0);
 	ERR_FAIL_COND_V(!trace_ready || !irr_ready || !dist_ready || !relocation_ready || !classification_ready, false);
 
 	RD *rd = RD::get_singleton();
@@ -204,31 +203,26 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLight
 	const YutrelScopedLabel pass_label("Yutrel DDGI", Color(0.3f, 0.75f, 0.55f));
 	ERR_FAIL_COND_V(rd->buffer_update(h.bindings.volume, 0, sizeof(gpu), &gpu) != OK, false);
 
-	auto *sets = UniformSetCacheRD::get_singleton();
 	const Uniform ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, h.bindings.volume);
 	const Uniform samples(RD::UNIFORM_TYPE_TEXTURE, 1, h.ray_data);
-	const RID trace_set = sets->get_cache(trace.shader.get_shader(), 0, ubo,
-			p_lights.directional_uniform(1),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_ibl.get_source_cubemap()),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_ibl.get_cube_sampler()),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.bindings.irradiance),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.bindings.distance),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, linear_sampler()),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 7, h.ray_data),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, h.bindings.probe_data), p_lights.local_uniform(16));
+	const Uniform trace_uniforms[] = {
+		ubo,
+		p_lights.directional_uniform(1),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_ibl.get_source_cubemap()),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_ibl.get_cube_sampler()),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.bindings.irradiance),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.bindings.distance),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, linear_sampler()),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 7, h.ray_data),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, h.bindings.probe_data),
+		p_lights.local_uniform(16),
+	};
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
+	ERR_FAIL_COND_V(scene_set.is_null(), false);
 	const Uniform probes(RD::UNIFORM_TYPE_TEXTURE, 3, h.bindings.probe_data);
-	const RID irr_set = sets->get_cache(blend_irradiance.shader.get_shader(), 0, ubo, samples, Uniform(RD::UNIFORM_TYPE_IMAGE, 2, h.bindings.irradiance), probes);
-	const RID dist_set = sets->get_cache(blend_distance.shader.get_shader(), 0, ubo, samples, Uniform(RD::UNIFORM_TYPE_IMAGE, 2, h.bindings.distance), probes);
-	RID relocate_set, classify_set;
+	const Uniform irr_uniforms[] = { ubo, samples, Uniform(RD::UNIFORM_TYPE_IMAGE, 2, h.bindings.irradiance), probes };
+	const Uniform dist_uniforms[] = { ubo, samples, Uniform(RD::UNIFORM_TYPE_IMAGE, 2, h.bindings.distance), probes };
 	const bool update_probes = uses_fixed || (gpu.reset_history && uint32_t(v.rays_per_probe) > DDGI_NUM_FIXED_RAYS);
-	if (update_probes) {
-		const Uniform data(RD::UNIFORM_TYPE_IMAGE, 2, h.bindings.probe_data);
-		relocate_set = sets->get_cache(relocate.shader.get_shader(), 0, ubo, samples, data);
-		classify_set = sets->get_cache(classify.shader.get_shader(), 0, ubo, samples, data);
-		ERR_FAIL_COND_V(relocate_set.is_null() || classify_set.is_null(), false);
-	}
-	ERR_FAIL_COND_V(trace_set.is_null() || scene_set.is_null() || irr_set.is_null() || dist_set.is_null(), false);
 
 	struct TraceParams {
 		uint32_t lights, has_tlas;
@@ -240,7 +234,7 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLight
 	rd->draw_command_begin_label("Yutrel DDGIProbeTrace", Color(0.3f, 0.8f, 0.6f));
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, trace.pipeline);
-	rd->compute_list_bind_uniform_set(list, trace_set, 0);
+	rd->compute_list_push_descriptors(list, trace_uniforms, 0);
 	rd->compute_list_bind_uniform_set(list, scene_set, 1);
 	rd->compute_list_set_push_constant(list, &params, sizeof(params));
 	rd->compute_list_dispatch(list, (v.rays_per_probe + 63) / 64, counts.x * counts.z, counts.y);
@@ -250,13 +244,14 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLight
 	// Trace and both blends use last frame's positions and states. Publish new probe data afterwards.
 	const Vector3i tiles(counts.x, counts.z, counts.y);
 	RENDER_TIMESTAMP("Yutrel DDGI Blend");
-	dispatch("Yutrel DDGIProbeBlendIrradiance", blend_irradiance.pipeline, irr_set, tiles);
-	dispatch("Yutrel DDGIProbeBlendDistance", blend_distance.pipeline, dist_set, tiles);
+	dispatch("Yutrel DDGIProbeBlendIrradiance", blend_irradiance.pipeline, irr_uniforms, tiles);
+	dispatch("Yutrel DDGIProbeBlendDistance", blend_distance.pipeline, dist_uniforms, tiles);
 	if (update_probes) {
+		const Uniform probe_uniforms[] = { ubo, samples, Uniform(RD::UNIFORM_TYPE_IMAGE, 2, h.bindings.probe_data) };
 		const Vector3i groups((counts.x * counts.y * counts.z + 31) / 32, 1, 1);
 		RENDER_TIMESTAMP("Yutrel DDGI Relocate/Classify");
-		dispatch("Yutrel DDGIProbeRelocation", relocate.pipeline, relocate_set, groups);
-		dispatch("Yutrel DDGIProbeClassification", classify.pipeline, classify_set, groups);
+		dispatch("Yutrel DDGIProbeRelocation", relocate.pipeline, probe_uniforms, groups);
+		dispatch("Yutrel DDGIProbeClassification", classify.pipeline, probe_uniforms, groups);
 	}
 	h.used_fixed_rays = uses_fixed;
 	h.config_version = v.config_version;
@@ -281,7 +276,7 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLight
 }
 
 void DDGIPass::draw_probes(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const History &p_history, const YutrelEnvironmentSettings &p_environment) {
-	if (refresh_shader(debug_shader, "ddgi_probe_debug.slang")) {
+	if (refresh_shader(debug_shader, "ddgi_probe_debug.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = true;
@@ -292,13 +287,14 @@ void DDGIPass::draw_probes(const YutrelPipelineTargets &p_targets, RID p_frame_b
 	const RID fb = FramebufferCacheRD::get_singleton()->get_cache(p_targets.output_color, p_targets.output_depth);
 	ERR_FAIL_COND(debug_shader.get_shader().is_null() || fb.is_null());
 	const RID pipeline = debug_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(fb));
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(debug_shader.get_shader(), 0,
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_history.bindings.volume),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_history.bindings.irradiance),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, linear_sampler()),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_history.bindings.probe_data));
-	ERR_FAIL_COND(set.is_null() || pipeline.is_null());
+	ERR_FAIL_COND(pipeline.is_null());
+	const Uniform debug_uniforms[] = {
+		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_history.bindings.volume),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_history.bindings.irradiance),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, linear_sampler()),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_history.bindings.probe_data),
+	};
 	struct OutputParams {
 		uint32_t linear, tone_mapping;
 		float exposure;
@@ -307,7 +303,7 @@ void DDGIPass::draw_probes(const YutrelPipelineTargets &p_targets, RID p_frame_b
 	rd->draw_command_begin_label("Yutrel DDGI Probes", Color(0.4f, 0.85f, 0.65f));
 	const RD::DrawListID list = rd->draw_list_begin(fb, RD::DRAW_DEFAULT_ALL, {}, 0, 0, p_targets.output_region);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
-	rd->draw_list_bind_uniform_set(list, set, 0);
+	rd->draw_list_push_descriptors(list, debug_uniforms, 0);
 	rd->draw_list_set_push_constant(list, &params, sizeof(params));
 	rd->draw_list_draw(list, false, p_history.counts.x * p_history.counts.y * p_history.counts.z, 12 * 8 * 6);
 	rd->draw_list_end();

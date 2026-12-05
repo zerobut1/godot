@@ -32,13 +32,12 @@
 
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
 
 void SkyboxPass::prepare() {
-	if (refresh_shader(shader, "skybox.slang")) {
+	if (refresh_shader(shader, "skybox.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = false;
@@ -64,11 +63,12 @@ void SkyboxPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buff
 	}
 	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_targets.scene_color, p_targets.velocity, p_targets.scene_depth);
 	ERR_FAIL_COND(framebuffer.is_null());
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_source_cubemap),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 2, p_cube_sampler));
-	draw_fullscreen("Yutrel SkyboxPass", Color(0.4, 0.5, 0.9), p_targets.region, framebuffer, draw_color ? pipeline : velocity_only, set, &p_sky, sizeof(p_sky));
+	const RD::Uniform uniforms[] = {
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_source_cubemap),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 2, p_cube_sampler),
+	};
+	draw_fullscreen_push("Yutrel SkyboxPass", Color(0.4, 0.5, 0.9), p_targets.region, framebuffer, draw_color ? pipeline : velocity_only, uniforms, &p_sky, sizeof(p_sky));
 }
 
 } // namespace RendererSceneRenderImplementation

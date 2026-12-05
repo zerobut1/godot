@@ -34,7 +34,6 @@
 #include "lumen_surface_cache.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -211,7 +210,7 @@ bool LumenSceneLighting::prepare_shaders() {
 	};
 	for (int i = 0; i < PASS_COUNT; ++i) {
 		const char *entry = i == BUILD_LIGHT_TILES ? (wave_max ? "BuildLightTilesCS" : "BuildLightTilesSharedCS") : nullptr;
-		if (!shaders[i].prepare(paths[i], entry)) {
+		if (!shaders[i].prepare(paths[i], entry, 0)) {
 			return false;
 		}
 	}
@@ -293,9 +292,9 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 		rd->set_resource_name(black_indirect, "Lumen Black Indirect Lighting");
 	}
 
-	RID sets[PASS_COUNT];
-	auto bind = [&](Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms) {
-		sets[p_pass] = UniformSetCacheRD::get_singleton()->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, p_uniforms);
+	LocalVector<RD::Uniform> pass_uniforms[PASS_COUNT];
+	auto bind = [&](Pass p_pass, LocalVector<RD::Uniform> &&p_uniforms) {
+		pass_uniforms[p_pass] = std::move(p_uniforms);
 	};
 	const RID page_buffer = p_scene.get_page_buffer();
 	const RID cards = p_scene.get_card_buffer();
@@ -346,7 +345,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 		for (const RD::Uniform &uniform : p_extra) {
 			uniforms.push_back(uniform);
 		}
-		bind(p_pass, uniforms);
+		bind(p_pass, std::move(uniforms));
 	};
 	bind_surface(SHADOW_MASK, { buffer(8, slot_counts.rid), buffer(9, slot_offsets.rid), buffer(10, compact_tiles.rid), buffer(11, history),
 			buffer(12, state), buffer(13, masks.rid), buffer(14, trace_count.rid), buffer(15, traces.rid) });
@@ -354,9 +353,6 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	bind_surface(SHADOW_HWRT, { buffer(8, trace_count.rid), buffer(9, traces.rid), buffer(10, compact_tiles.rid), buffer(11, masks.rid) });
 	bind_surface(BATCH_DIRECT, { buffer(8, card_count.rid), buffer(9, card_tiles.rid), buffer(10, offset_num_per_tile.rid), buffer(11, lights_per_tile.rid),
 			buffer(12, masks.rid), buffer(13, state), buffer(14, history), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, p_cache.get_direct_lighting()) });
-	for (int pass = 0; pass < COMBINE; ++pass) {
-		ERR_FAIL_COND_V(sets[pass].is_null(), false);
-	}
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[SHADOW_HWRT].shader.get_shader());
 	ERR_FAIL_COND_V(rt_set.is_null(), false);
 	const YutrelScopedLabel label("Lumen Scene Lighting");
@@ -369,7 +365,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	auto dispatch = [&](Pass p_pass, Dispatch p_dispatch, const void *p_params = nullptr, uint32_t p_size = 0) {
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
-		rd->compute_list_bind_uniform_set(list, sets[p_pass], 0);
+		rd->compute_list_push_descriptors(list, pass_uniforms[p_pass], 0);
 		if (p_pass == SHADOW_HWRT) {
 			rd->compute_list_bind_uniform_set(list, rt_set, 1);
 		}
@@ -409,17 +405,17 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 
 bool LumenSceneLighting::combine_lighting(RID p_card_count, RID p_card_tiles, RID p_card_args, const LumenScene &p_scene, const LumenSurfaceCache &p_cache, RID p_indirect_tex, uint32_t p_frame_index) {
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shaders[COMBINE].shader.get_shader(), 0,
-			buffer(0, p_card_count), buffer(1, p_card_tiles), buffer(2, p_scene.get_page_buffer()), RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, p_scene.get_uniform_buffer()),
-			texture(4, p_cache.get_atlas(LumenSurfaceCache::ALBEDO)), texture(5, p_cache.get_atlas(LumenSurfaceCache::EMISSIVE)),
-			texture(6, p_cache.get_direct_lighting()), texture(7, p_indirect_tex),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_cache.get_final_lighting()));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	const RD::Uniform uniforms[] = {
+		buffer(0, p_card_count), buffer(1, p_card_tiles), buffer(2, p_scene.get_page_buffer()), RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, p_scene.get_uniform_buffer()),
+		texture(4, p_cache.get_atlas(LumenSurfaceCache::ALBEDO)), texture(5, p_cache.get_atlas(LumenSurfaceCache::EMISSIVE)),
+		texture(6, p_cache.get_direct_lighting()), texture(7, p_indirect_tex),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_cache.get_final_lighting()),
+	};
 	const CombineParams params = combine_params(p_cache, p_frame_index);
 	RD *rd = RD::get_singleton();
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, shaders[COMBINE].pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, uniforms, 0);
 	rd->compute_list_set_push_constant(list, &params, sizeof(params));
 	rd->compute_list_dispatch_indirect(list, p_card_args, sizeof(LumenDispatchIndirectArgs));
 	rd->compute_list_end();

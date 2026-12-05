@@ -7,7 +7,6 @@
 
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
@@ -77,12 +76,10 @@ RID furthest_hzb(const IndirectLightingInputs &p_inputs) {
 
 bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform> &p_uniforms, Vector3i p_groups,
 		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader.shader.get_shader(), 0, p_uniforms);
-	ERR_FAIL_COND_V(set.is_null(), false);
 	RD *rd = RD::get_singleton();
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, p_shader.pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, p_uniforms, 0);
 	if (p_rt_set.is_valid()) {
 		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
 	}
@@ -102,12 +99,10 @@ bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform
 
 bool dispatch_indirect(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform> &p_uniforms, RID p_indirect_args,
 		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader.shader.get_shader(), 0, p_uniforms);
-	ERR_FAIL_COND_V(set.is_null(), false);
 	RD *rd = RD::get_singleton();
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, p_shader.pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, p_uniforms, 0);
 	if (p_rt_set.is_valid()) {
 		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
 	}
@@ -217,9 +212,9 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 			return false;
 		}
 	}
-	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang") || !pool->build_visible.prepare("lumen/lumen_tv_build_visible.slang") ||
-			!pool->indirect_args.prepare("lumen/lumen_tv_indirect_args.slang") || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang") ||
-			!pool->filter.prepare("lumen/lumen_tv_spatial_filter.slang") || !pool->integrate.prepare("lumen/lumen_tv_integrate.slang")) {
+	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang", nullptr, 0) || !pool->build_visible.prepare("lumen/lumen_tv_build_visible.slang", nullptr, 0) ||
+			!pool->indirect_args.prepare("lumen/lumen_tv_indirect_args.slang", nullptr, 0) || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang", nullptr, 0) ||
+			!pool->filter.prepare("lumen/lumen_tv_spatial_filter.slang", nullptr, 0) || !pool->integrate.prepare("lumen/lumen_tv_integrate.slang", nullptr, 0)) {
 		return false;
 	}
 

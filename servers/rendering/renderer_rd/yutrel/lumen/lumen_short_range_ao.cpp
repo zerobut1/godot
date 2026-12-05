@@ -4,7 +4,6 @@
 
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 
 namespace RendererSceneRenderImplementation {
@@ -50,7 +49,7 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 	ERR_FAIL_COND_V(size.x <= 0 || size.y <= 0 || !p_inputs.render_data.scene_data, false);
 	const uint32_t ds = (p_downsample_factor >= 2 && size.x >= 2 && size.y >= 2) ? 2u : 1u;
 	const Size2i target_raw_size((size.x + int(ds) - 1) / int(ds), (size.y + int(ds) - 1) / int(ds));
-	if (!horizon_search.prepare("lumen/lumen_srao_horizon_search.slang")) {
+	if (!horizon_search.prepare("lumen/lumen_srao_horizon_search.slang", nullptr, 0)) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -146,20 +145,20 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 	ERR_FAIL_COND_V(rd->buffer_update(uniform_buffer, 0, sizeof(params), &params) != OK, false);
 
 	const RID point_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(horizon_search.shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, uniform_buffer),
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.frame_buffer),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_c),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_b),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, raw_bent_normal),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_inputs.hzb.is_valid() ? p_inputs.hzb.furthest_hzb : targets.scene_depth),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, point_clamp));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	const RD::Uniform uniforms[] = {
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, uniform_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.frame_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_c),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_b),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, raw_bent_normal),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_inputs.hzb.is_valid() ? p_inputs.hzb.furthest_hzb : targets.scene_depth),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, point_clamp),
+	};
 	const YutrelScopedLabel label("Lumen Short Range AO Horizon Search");
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, horizon_search.pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, uniforms, 0);
 	rd->compute_list_dispatch(list, (target_raw_size.x + 7) / 8, (target_raw_size.y + 7) / 8, 1);
 	rd->compute_list_end();
 	ready = true;
@@ -167,17 +166,17 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 }
 
 bool LumenShortRangeAO::render_debug_view(const IndirectLightingInputs &p_inputs, RID p_filtered_bent_normal, bool p_enabled) {
-	if (refresh_shader(debug_shader, "lumen/lumen_srao_visualize.slang")) {
+	if (refresh_shader(debug_shader, "lumen/lumen_srao_visualize.slang", false, {}, 0)) {
 		debug_pipeline.setup(debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	ERR_FAIL_COND_V(debug_shader.get_shader().is_null() || p_filtered_bent_normal.is_null(), false);
 	const auto &targets = p_inputs.targets;
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(debug_shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, targets.scene_depth),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_filtered_bent_normal));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	const RD::Uniform debug_uniforms[] = {
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, targets.scene_depth),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_filtered_bent_normal),
+	};
 	const DebugParams params = { targets.region, targets.output_region, targets.output_linear, p_enabled };
-	draw_fullscreen("Lumen Short Range AO", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, debug_pipeline, set, &params, sizeof(params));
+	draw_fullscreen_push("Lumen Short Range AO", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, debug_pipeline, debug_uniforms, &params, sizeof(params));
 	return true;
 }
 

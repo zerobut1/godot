@@ -44,7 +44,6 @@
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -220,7 +219,7 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 		if (!cache_ready || !p_inputs.rt_ready || !YutrelRayTracingScene::is_supported(7)) {
 			return false;
 		}
-		if (refresh_shader(cache_view_shader, "lumen/lumen_visualize.slang")) {
+		if (refresh_shader(cache_view_shader, "lumen/lumen_visualize.slang", false, {}, 0)) {
 			cache_view_pipeline.setup(cache_view_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 		}
 		const RID shader = cache_view_shader.get_shader();
@@ -230,18 +229,19 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 		if (!feedback.begin(targets.region.size, lumen_scene.page_count())) {
 			return false;
 		}
-		const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
-				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, feedback.get_allocator()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, feedback.get_feedback()),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, feedback.get_last_used(false)),
-				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, feedback.get_last_used(true)));
+		const Uniform view_uniforms[] = {
+			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, feedback.get_allocator()),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, feedback.get_feedback()),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, feedback.get_last_used(false)),
+			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, feedback.get_last_used(true)),
+		};
 		const RID rt_set = p_inputs.rt_scene.get_uniform_set(shader);
 		const RID cache_set = surface_cache.get_read_uniform_set(shader, lumen_scene);
-		ERR_FAIL_COND_V(set.is_null() || rt_set.is_null() || cache_set.is_null(), false);
+		ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null(), false);
 		const CacheViewParams params = { targets.region, targets.output_region, uint32_t(p_inputs.debug_view), targets.output_linear, 1, feedback.get_params(lumen_scene.get_update_frame_index()) };
-		draw_fullscreen("Lumen Surface Cache Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
-				cache_view_pipeline, set, &params, sizeof(params), false, rt_set, cache_set);
+		draw_fullscreen_push("Lumen Surface Cache Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
+				cache_view_pipeline, view_uniforms, &params, sizeof(params), false, rt_set, cache_set);
 		return feedback.submit(lumen_scene.get_card_mapping_generation());
 	}
 
@@ -532,7 +532,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 	}
 	const YutrelPipelineTargets &targets = p_inputs.targets;
 	const bool split = targets.sss_lighting_framebuffer.is_valid();
-	const RID shader = resources.composite[split].prepare("lumen/lumen_composite.slang", split);
+	const RID shader = resources.composite[split].prepare("lumen/lumen_composite.slang", split, nullptr, true, "vertex_main", 0);
 	ERR_FAIL_COND(shader.is_null());
 	TextureStorage *textures = TextureStorage::get_singleton();
 	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
@@ -542,26 +542,27 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 	const RID sky_sh = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : gather.get_outputs()->brdf_pdf_sh;
 	const RID short_range_ao = use_srao ? gather.get_short_range_ao() : gather.get_inactive_short_range_ao();
 	ERR_FAIL_COND(short_range_ao.is_null());
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.gbuffer_a),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_b),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_c),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.dfg_lut),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, sky),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : sampler),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, sky_sh),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, use_spg ? gather.get_diffuse_indirect() : black),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, use_spg ? gather.get_rough_specular_indirect() : black),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, short_range_ao),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, use_refl ? reflections.get_specular_indirect() : black),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, targets.gbuffer_d));
+	const Uniform composite_uniforms[] = {
+		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.gbuffer_a),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_b),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_c),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.dfg_lut),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, sky),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : sampler),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, sky_sh),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, use_spg ? gather.get_diffuse_indirect() : black),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, use_spg ? gather.get_rough_specular_indirect() : black),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, short_range_ao),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, use_refl ? reflections.get_specular_indirect() : black),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, targets.gbuffer_d),
+	};
 	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
 	const LumenCompositeParams params = { p_inputs.sky_params, IBLPass::get_prefilter_max_mip(), settings.indirect_intensity, settings.reflection_max_roughness, settings.reflection_fade_length, use_spg, use_srao, use_refl };
 	RENDER_TIMESTAMP("Yutrel Lumen Composite");
-	draw_fullscreen("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.get_lighting_framebuffer(), resources.composite[split].pipeline, set, &params, sizeof(params));
+	draw_fullscreen_push("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.get_lighting_framebuffer(), resources.composite[split].pipeline, composite_uniforms, &params, sizeof(params));
 }
 
 bool LumenIndirectProvider::render_debug_view(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs) {

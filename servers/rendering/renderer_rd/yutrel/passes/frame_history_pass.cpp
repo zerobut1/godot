@@ -32,8 +32,6 @@
 
 #include "screen_space_compute.h"
 
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
-
 namespace RendererSceneRenderImplementation {
 
 void FrameHistoryPass::History::clear() {
@@ -63,18 +61,20 @@ bool FrameHistoryPass::History::ensure_size(Size2i p_size) {
 
 void FrameHistoryPass::capture(History &r_history, const YutrelPipelineTargets &p_targets) {
 	r_history.invalidate();
-	ERR_FAIL_COND(!p_targets.region.has_area() || !shader.prepare("frame_history_capture.slang"));
+	ERR_FAIL_COND(!p_targets.region.has_area() || !shader.prepare("frame_history_capture.slang", nullptr, 0));
 	ERR_FAIL_COND(!r_history.ensure_size(p_targets.region.size));
 
 	using Uniform = RD::Uniform;
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader.shader.get_shader(), 0,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.scene_color), Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.scene_depth),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 2, r_history.view.prev_scene_color), Uniform(RD::UNIFORM_TYPE_IMAGE, 3, r_history.view.prev_scene_depth));
-	ERR_FAIL_COND(set.is_null());
+	const Uniform uniforms[] = {
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.scene_color),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.scene_depth),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 2, r_history.view.prev_scene_color),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 3, r_history.view.prev_scene_depth),
+	};
 
 	static_assert(sizeof(Rect2i) == 16);
 	const YutrelScopedLabel label("Yutrel Frame History Capture");
-	ScreenSpaceCompute::dispatch({}, shader.pipeline, set, p_targets.region, p_targets.region.size);
+	ScreenSpaceCompute::dispatch_push({}, shader.pipeline, uniforms, p_targets.region, p_targets.region.size);
 	r_history.view.valid = true;
 }
 

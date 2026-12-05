@@ -383,7 +383,7 @@ RID RenderYutrel::_render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD>
 }
 
 void RenderYutrel::_copy_output_depth(const YutrelPipelineTargets &p_targets, Vector2 p_jitter_px) {
-	if (refresh_shader(depth_copy_shader, "depth_copy.slang")) {
+	if (refresh_shader(depth_copy_shader, "depth_copy.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = true;
@@ -392,24 +392,24 @@ void RenderYutrel::_copy_output_depth(const YutrelPipelineTargets &p_targets, Ve
 	}
 	ERR_FAIL_COND(depth_copy_shader.get_shader().is_null());
 	const RID fb = FramebufferCacheRD::get_singleton()->get_cache(p_targets.output_depth);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(depth_copy_shader.get_shader(), 0, RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.scene_depth));
+	const RD::Uniform depth_uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.scene_depth);
 	const Vector2 scale = Vector2(p_targets.region.size) / Vector2(p_targets.output_region.size);
 	const float params[] = { float(scale.x), float(scale.y), float(p_jitter_px.x), float(p_jitter_px.y) };
-	draw_fullscreen("Yutrel Display Depth Copy", Color(0.3, 0.4, 0.7), p_targets.output_region, fb, depth_copy_pipeline, set, params, sizeof(params));
+	draw_fullscreen_push("Yutrel Display Depth Copy", Color(0.3, 0.4, 0.7), p_targets.output_region, fb, depth_copy_pipeline, VectorView<RD::Uniform>(&depth_uniform, 1), params, sizeof(params));
 }
 
 bool RenderYutrel::_copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, YutrelPipelineTargets &r_targets) {
-	ERR_FAIL_COND_V(!scene_depth_copy_shader.prepare("scene_depth_copy.slang"), false);
+	ERR_FAIL_COND_V(!scene_depth_copy_shader.prepare("scene_depth_copy.slang", nullptr, 0), false);
 	const Size2i render_size = RD::get_singleton()->texture_get_format(r_targets.scene_depth).width > 0
 			? Size2i(RD::get_singleton()->texture_get_format(r_targets.scene_depth).width, RD::get_singleton()->texture_get_format(r_targets.scene_depth).height)
 			: r_targets.region.size;
 	r_targets.scene_depth_copy = p_buffers->create_texture(SNAME("Yutrel"), SNAME("SceneDepthCopy"), RD::DATA_FORMAT_R32_SFLOAT,
 			RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT, RD::TEXTURE_SAMPLES_1, render_size);
 	ERR_FAIL_COND_V(r_targets.scene_depth_copy.is_null(), false);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(scene_depth_copy_shader.shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, r_targets.scene_depth),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, r_targets.scene_depth_copy));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	const RD::Uniform copy_uniforms[] = {
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, r_targets.scene_depth),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, r_targets.scene_depth_copy),
+	};
 	const uint32_t params[4] = {
 		uint32_t(r_targets.region.position.x),
 		uint32_t(r_targets.region.position.y),
@@ -420,7 +420,7 @@ bool RenderYutrel::_copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers,
 	const YutrelScopedLabel label("Yutrel Scene Depth Copy", Color(0.3, 0.45, 0.7));
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, scene_depth_copy_shader.pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, copy_uniforms, 0);
 	rd->compute_list_set_push_constant(list, params, sizeof(params));
 	rd->compute_list_dispatch(list, (r_targets.region.size.x + 7) / 8, (r_targets.region.size.y + 7) / 8, 1);
 	rd->compute_list_end();

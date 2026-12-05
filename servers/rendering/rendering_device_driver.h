@@ -515,6 +515,10 @@ public:
 	// Immutable samplers can be embedded when creating the pipeline layout on the condition they remain valid and unchanged, so they don't need to be
 	// specified when creating uniform sets PSO resource for binding.
 	virtual ShaderID shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) = 0;
+	virtual ShaderID shader_create_from_container_with_push_descriptors(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers, int32_t p_push_descriptor_set) {
+		ERR_FAIL_COND_V(p_push_descriptor_set >= 0, ShaderID());
+		return shader_create_from_container(p_shader_container, p_immutable_samplers);
+	}
 	// Only meaningful if API_TRAIT_SHADER_CHANGE_INVALIDATION is SHADER_CHANGE_INVALIDATION_ALL_OR_NONE_ACCORDING_TO_LAYOUT_HASH.
 	virtual uint32_t shader_get_layout_hash(ShaderID p_shader) { return 0; }
 	virtual void shader_free(ShaderID p_shader) = 0;
@@ -524,6 +528,16 @@ public:
 	/*********************/
 	/**** UNIFORM SET ****/
 	/*********************/
+
+	struct PushDescriptorEntry {
+		UniformType type = UNIFORM_TYPE_MAX;
+		uint32_t binding = 0;
+		uint32_t id_offset = 0;
+		uint32_t id_count = 0;
+		uint32_t immutable_sampler = 0;
+		uint32_t _pad = 0;
+	};
+	static_assert(sizeof(PushDescriptorEntry) == 24);
 
 	struct BoundUniform {
 		UniformType type = UNIFORM_TYPE_MAX;
@@ -688,6 +702,7 @@ public:
 	// Binding.
 	virtual void command_bind_render_pipeline(CommandBufferID p_cmd_buffer, PipelineID p_pipeline) = 0;
 	virtual void command_bind_render_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) = 0;
+	virtual void command_push_render_descriptors(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) {}
 
 	// Drawing.
 	virtual void command_render_draw(CommandBufferID p_cmd_buffer, uint32_t p_vertex_count, uint32_t p_instance_count, uint32_t p_base_vertex, uint32_t p_first_instance) = 0;
@@ -745,6 +760,7 @@ public:
 	// Binding.
 	virtual void command_bind_compute_pipeline(CommandBufferID p_cmd_buffer, PipelineID p_pipeline) = 0;
 	virtual void command_bind_compute_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) = 0;
+	virtual void command_push_compute_descriptors(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) {}
 
 	// Dispatching.
 	virtual void command_compute_dispatch(CommandBufferID p_cmd_buffer, uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups) = 0;

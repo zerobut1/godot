@@ -4497,9 +4497,31 @@ static VkShaderStageFlagBits RD_STAGE_TO_VK_SHADER_STAGE_BITS[RDD::SHADER_STAGE_
 };
 
 RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) {
+	return shader_create_from_container_with_push_descriptors(p_shader_container, p_immutable_samplers, -1);
+}
+
+RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container_with_push_descriptors(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers, int32_t p_push_descriptor_set) {
 	ShaderReflection shader_refl = p_shader_container->get_shader_reflection();
 	ShaderInfo shader_info;
 	shader_info.name = p_shader_container->shader_name.get_data();
+	shader_info.push_descriptor_set = p_push_descriptor_set;
+
+	if (p_push_descriptor_set >= 0) {
+		ERR_FAIL_COND_V_MSG(!push_descriptor_support || vkCmdPushDescriptorSet == nullptr, ShaderID(),
+				"Vulkan push descriptors were requested, but the active device does not support Vulkan 1.4 pushDescriptor.");
+		ERR_FAIL_COND_V_MSG(uint32_t(p_push_descriptor_set) >= shader_refl.uniform_sets.size() || shader_refl.uniform_sets[p_push_descriptor_set].is_empty(), ShaderID(),
+				vformat("Push descriptor set (%d) is not used by shader '%s'.", p_push_descriptor_set, shader_info.name));
+		uint32_t push_descriptor_count = 0;
+		for (const ShaderUniform &u : shader_refl.uniform_sets[p_push_descriptor_set]) {
+			ERR_FAIL_COND_V_MSG(u.type == UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC || u.type == UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC, ShaderID(),
+					vformat("Push descriptor set (%d) in shader '%s' cannot contain dynamic buffer bindings.", p_push_descriptor_set, shader_info.name));
+			const uint32_t count = (u.type == UNIFORM_TYPE_SAMPLER || u.type == UNIFORM_TYPE_SAMPLER_WITH_TEXTURE || u.type == UNIFORM_TYPE_TEXTURE || u.type == UNIFORM_TYPE_IMAGE || u.type == UNIFORM_TYPE_TEXTURE_BUFFER) ? MAX(1u, uint32_t(u.length)) : 1u;
+			push_descriptor_count += count;
+		}
+		ERR_FAIL_COND_V_MSG(push_descriptor_count > max_push_descriptors, ShaderID(),
+				vformat("Push descriptor set (%d) in shader '%s' requires %d descriptors, exceeding device maxPushDescriptors (%d).",
+						p_push_descriptor_set, shader_info.name, push_descriptor_count, max_push_descriptors));
+	}
 
 	for (uint32_t i = 0; i < SHADER_STAGE_MAX; i++) {
 		if (shader_refl.push_constant_stages.has_flag((ShaderStage)(1 << i))) {
@@ -4702,6 +4724,9 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 			// Empty ones are fine if they were not used according to spec (binding count will be 0).
 			VkDescriptorSetLayoutCreateInfo layout_create_info = {};
 			layout_create_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+			if (p_push_descriptor_set >= 0 && i == uint32_t(p_push_descriptor_set)) {
+				layout_create_info.flags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
+			}
 			layout_create_info.bindingCount = vk_set_bindings[i].size();
 			layout_create_info.pBindings = vk_set_bindings[i].ptr();
 
@@ -5956,6 +5981,172 @@ void RenderingDeviceDriverVulkan::command_bind_render_pipeline(CommandBufferID p
 	vkCmdBindPipeline(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, (VkPipeline)p_pipeline.id);
 }
 
+void RenderingDeviceDriverVulkan::_command_push_descriptors(CommandBufferID p_cmd_buffer, VkPipelineBindPoint p_bind_point, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) {
+	if (p_entries.size() == 0) {
+		return;
+	}
+	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
+	const ShaderInfo *shader_info = (const ShaderInfo *)p_shader.id;
+
+	VkWriteDescriptorSet *vk_writes = ALLOCA_ARRAY(VkWriteDescriptorSet, p_entries.size());
+	uint32_t writes_amount = 0;
+
+	for (uint32_t i = 0; i < p_entries.size(); i++) {
+		const PushDescriptorEntry &entry = p_entries[i];
+		const ID *entry_ids = p_ids.ptr() + entry.id_offset;
+
+		vk_writes[writes_amount] = {};
+		vk_writes[writes_amount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+
+		bool add_write = true;
+		uint32_t num_descriptors = 1;
+
+		switch (entry.type) {
+			case UNIFORM_TYPE_SAMPLER: {
+				num_descriptors = entry.id_count;
+				if (entry.immutable_sampler && immutable_samplers_enabled) {
+					add_write = false;
+				} else {
+					VkDescriptorImageInfo *vk_img_infos = ALLOCA_ARRAY(VkDescriptorImageInfo, num_descriptors);
+					for (uint32_t j = 0; j < num_descriptors; j++) {
+						vk_img_infos[j] = {};
+						vk_img_infos[j].sampler = (VkSampler)entry_ids[j].id;
+						vk_img_infos[j].imageView = VK_NULL_HANDLE;
+						vk_img_infos[j].imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+					}
+					vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+					vk_writes[writes_amount].pImageInfo = vk_img_infos;
+				}
+			} break;
+			case UNIFORM_TYPE_SAMPLER_WITH_TEXTURE: {
+				num_descriptors = entry.id_count / 2;
+				VkDescriptorImageInfo *vk_img_infos = ALLOCA_ARRAY(VkDescriptorImageInfo, num_descriptors);
+				for (uint32_t j = 0; j < num_descriptors; j++) {
+					vk_img_infos[j] = {};
+					vk_img_infos[j].sampler = (VkSampler)entry_ids[j * 2 + 0].id;
+					vk_img_infos[j].imageView = ((const TextureInfo *)entry_ids[j * 2 + 1].id)->vk_view;
+					vk_img_infos[j].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				}
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				vk_writes[writes_amount].pImageInfo = vk_img_infos;
+			} break;
+			case UNIFORM_TYPE_TEXTURE: {
+				num_descriptors = entry.id_count;
+				VkDescriptorImageInfo *vk_img_infos = ALLOCA_ARRAY(VkDescriptorImageInfo, num_descriptors);
+				for (uint32_t j = 0; j < num_descriptors; j++) {
+					vk_img_infos[j] = {};
+					vk_img_infos[j].imageView = ((const TextureInfo *)entry_ids[j].id)->vk_view;
+					vk_img_infos[j].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				}
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+				vk_writes[writes_amount].pImageInfo = vk_img_infos;
+			} break;
+			case UNIFORM_TYPE_IMAGE: {
+				num_descriptors = entry.id_count;
+				VkDescriptorImageInfo *vk_img_infos = ALLOCA_ARRAY(VkDescriptorImageInfo, num_descriptors);
+				for (uint32_t j = 0; j < num_descriptors; j++) {
+					vk_img_infos[j] = {};
+					vk_img_infos[j].imageView = ((const TextureInfo *)entry_ids[j].id)->vk_view;
+					vk_img_infos[j].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+				}
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+				vk_writes[writes_amount].pImageInfo = vk_img_infos;
+			} break;
+			case UNIFORM_TYPE_TEXTURE_BUFFER: {
+				num_descriptors = entry.id_count;
+				VkDescriptorBufferInfo *vk_buf_infos = ALLOCA_ARRAY(VkDescriptorBufferInfo, num_descriptors);
+				VkBufferView *vk_buf_views = ALLOCA_ARRAY(VkBufferView, num_descriptors);
+				for (uint32_t j = 0; j < num_descriptors; j++) {
+					const BufferInfo *buf_info = (const BufferInfo *)entry_ids[j].id;
+					vk_buf_infos[j] = {};
+					vk_buf_infos[j].buffer = buf_info->vk_buffer;
+					vk_buf_infos[j].range = buf_info->size;
+					vk_buf_views[j] = buf_info->vk_view;
+				}
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+				vk_writes[writes_amount].pBufferInfo = vk_buf_infos;
+				vk_writes[writes_amount].pTexelBufferView = vk_buf_views;
+			} break;
+			case UNIFORM_TYPE_SAMPLER_WITH_TEXTURE_BUFFER: {
+				num_descriptors = entry.id_count / 2;
+				VkDescriptorImageInfo *vk_img_infos = ALLOCA_ARRAY(VkDescriptorImageInfo, num_descriptors);
+				VkDescriptorBufferInfo *vk_buf_infos = ALLOCA_ARRAY(VkDescriptorBufferInfo, num_descriptors);
+				VkBufferView *vk_buf_views = ALLOCA_ARRAY(VkBufferView, num_descriptors);
+				for (uint32_t j = 0; j < num_descriptors; j++) {
+					vk_img_infos[j] = {};
+					vk_img_infos[j].sampler = (VkSampler)entry_ids[j * 2 + 0].id;
+					const BufferInfo *buf_info = (const BufferInfo *)entry_ids[j * 2 + 1].id;
+					vk_buf_infos[j] = {};
+					vk_buf_infos[j].buffer = buf_info->vk_buffer;
+					vk_buf_infos[j].range = buf_info->size;
+					vk_buf_views[j] = buf_info->vk_view;
+				}
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+				vk_writes[writes_amount].pImageInfo = vk_img_infos;
+				vk_writes[writes_amount].pBufferInfo = vk_buf_infos;
+				vk_writes[writes_amount].pTexelBufferView = vk_buf_views;
+			} break;
+			case UNIFORM_TYPE_UNIFORM_BUFFER: {
+				const BufferInfo *buf_info = (const BufferInfo *)entry_ids[0].id;
+				VkDescriptorBufferInfo *vk_buf_info = ALLOCA_SINGLE(VkDescriptorBufferInfo);
+				*vk_buf_info = {};
+				vk_buf_info->buffer = buf_info->vk_buffer;
+				vk_buf_info->range = buf_info->size;
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+				vk_writes[writes_amount].pBufferInfo = vk_buf_info;
+			} break;
+			case UNIFORM_TYPE_STORAGE_BUFFER: {
+				const BufferInfo *buf_info = (const BufferInfo *)entry_ids[0].id;
+				VkDescriptorBufferInfo *vk_buf_info = ALLOCA_SINGLE(VkDescriptorBufferInfo);
+				*vk_buf_info = {};
+				vk_buf_info->buffer = buf_info->vk_buffer;
+				vk_buf_info->range = buf_info->size;
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+				vk_writes[writes_amount].pBufferInfo = vk_buf_info;
+			} break;
+			case UNIFORM_TYPE_INPUT_ATTACHMENT: {
+				num_descriptors = entry.id_count;
+				VkDescriptorImageInfo *vk_img_infos = ALLOCA_ARRAY(VkDescriptorImageInfo, num_descriptors);
+				for (uint32_t j = 0; j < num_descriptors; j++) {
+					vk_img_infos[j] = {};
+					vk_img_infos[j].imageView = ((const TextureInfo *)entry_ids[j].id)->vk_view;
+					vk_img_infos[j].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				}
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+				vk_writes[writes_amount].pImageInfo = vk_img_infos;
+			} break;
+			case UNIFORM_TYPE_ACCELERATION_STRUCTURE: {
+				const AccelerationStructureInfo *accel_info = (const AccelerationStructureInfo *)entry_ids[0].id;
+				VkWriteDescriptorSetAccelerationStructureKHR *acceleration_structure_write = ALLOCA_SINGLE(VkWriteDescriptorSetAccelerationStructureKHR);
+				*acceleration_structure_write = {};
+				acceleration_structure_write->sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+				acceleration_structure_write->accelerationStructureCount = 1;
+				acceleration_structure_write->pAccelerationStructures = &accel_info->vk_acceleration_structure;
+				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+				vk_writes[writes_amount].pNext = acceleration_structure_write;
+			} break;
+			default: {
+				DEV_ASSERT(false);
+				add_write = false;
+			} break;
+		}
+
+		if (add_write) {
+			vk_writes[writes_amount].dstBinding = entry.binding;
+			vk_writes[writes_amount].descriptorCount = num_descriptors;
+			writes_amount++;
+		}
+	}
+
+	if (writes_amount > 0) {
+		vkCmdPushDescriptorSet(command_buffer->vk_command_buffer, p_bind_point, shader_info->vk_pipeline_layout, p_set_index, writes_amount, vk_writes);
+	}
+}
+
+void RenderingDeviceDriverVulkan::command_push_render_descriptors(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) {
+	_command_push_descriptors(p_cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, p_shader, p_set_index, p_entries, p_ids);
+}
+
 void RenderingDeviceDriverVulkan::command_bind_render_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) {
 	if (p_set_count == 0) {
 		return;
@@ -7074,6 +7265,10 @@ void RenderingDeviceDriverVulkan::command_bind_compute_pipeline(CommandBufferID 
 	vkCmdBindPipeline(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, (VkPipeline)p_pipeline.id);
 }
 
+void RenderingDeviceDriverVulkan::command_push_compute_descriptors(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) {
+	_command_push_descriptors(p_cmd_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, p_shader, p_set_index, p_entries, p_ids);
+}
+
 void RenderingDeviceDriverVulkan::command_bind_compute_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) {
 	if (p_set_count == 0) {
 		return;
@@ -7769,6 +7964,8 @@ uint64_t RenderingDeviceDriverVulkan::limit_get(Limit p_limit) {
 			return MIN(limits.maxVertexOutputComponents / 4, limits.maxFragmentInputComponents / 4);
 		case LIMIT_MAX_STORAGE_BUFFER_SIZE:
 			return limits.maxStorageBufferRange;
+		case LIMIT_MAX_PUSH_DESCRIPTORS:
+			return push_descriptor_support ? max_push_descriptors : 0;
 		default: {
 #ifdef DEV_ENABLED
 			WARN_PRINT("Returning maximum value for unknown limit " + itos(p_limit) + ".");
@@ -7840,6 +8037,8 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return physical_device_features.shaderStorageImageReadWithoutFormat && physical_device_features.shaderStorageImageWriteWithoutFormat;
 		case SUPPORTS_EXTENDED_DYNAMIC_STATE:
 			return device_api_version >= VK_API_VERSION_1_3;
+		case SUPPORTS_PUSH_DESCRIPTOR:
+			return push_descriptor_support && vkCmdPushDescriptorSet != nullptr;
 		default:
 			return false;
 	}

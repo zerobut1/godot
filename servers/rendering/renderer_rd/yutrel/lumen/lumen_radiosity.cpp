@@ -35,7 +35,6 @@
 
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -140,12 +139,12 @@ bool LumenRadiosity::prepare_dispatch(uint32_t p_max_tiles) {
 	const uint32_t max_probes = p_max_tiles * PROBES_PER_TILE_SIDE * PROBES_PER_TILE_SIDE;
 	return card_count.ensure(4) && card_tiles.ensure(p_max_tiles * 4) && card_args.ensure(2 * ARG_STRIDE, true) &&
 			probe_count.ensure(4) && probe_tiles.ensure(max_probes * 4) && probe_args.ensure(3 * ARG_STRIDE, true) &&
-			shaders[BUILD_TILES].prepare("lumen/lumen_radiosity_build_tiles.slang") &&
-			shaders[INDIRECT_ARGS].prepare("lumen/lumen_radiosity_indirect_args.slang") &&
-			shaders[HWRT].prepare("lumen/lumen_radiosity_hwrt.slang") &&
-			shaders[SPATIAL_FILTER].prepare("lumen/lumen_radiosity_spatial_filter.slang") &&
-			shaders[CONVERT_SH].prepare("lumen/lumen_radiosity_convert_sh.slang") &&
-			shaders[INTEGRATE].prepare("lumen/lumen_radiosity_integrate.slang");
+			shaders[BUILD_TILES].prepare("lumen/lumen_radiosity_build_tiles.slang", nullptr, 0) &&
+			shaders[INDIRECT_ARGS].prepare("lumen/lumen_radiosity_indirect_args.slang", nullptr, 0) &&
+			shaders[HWRT].prepare("lumen/lumen_radiosity_hwrt.slang", nullptr, 0) &&
+			shaders[SPATIAL_FILTER].prepare("lumen/lumen_radiosity_spatial_filter.slang", nullptr, 0) &&
+			shaders[CONVERT_SH].prepare("lumen/lumen_radiosity_convert_sh.slang", nullptr, 0) &&
+			shaders[INTEGRATE].prepare("lumen/lumen_radiosity_integrate.slang", nullptr, 0);
 }
 
 bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache, LumenSceneLighting &p_lighting) {
@@ -159,8 +158,7 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 		return false;
 	}
 
-	auto *set_cache = UniformSetCacheRD::get_singleton();
-	RID sets[PASS_COUNT];
+	LocalVector<RD::Uniform> pass_uniforms[PASS_COUNT];
 	auto bind_tiles = [&](Pass p_pass, RID p_count, RID p_items, const LocalVector<RD::Uniform> &p_extra) {
 		LocalVector<RD::Uniform> uniforms = { buffer(0, p_scene.get_page_buffer()), buffer(1, p_scene.get_card_buffer()),
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, p_scene.get_uniform_buffer()), texture(3, p_cache.get_atlas(LumenSurfaceCache::DEPTH)),
@@ -169,12 +167,11 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 		for (const RD::Uniform &extra : p_extra) {
 			uniforms.push_back(extra);
 		}
-		sets[p_pass] = set_cache->get_cache_vec(shaders[p_pass].shader.get_shader(), 0, uniforms);
+		pass_uniforms[p_pass] = std::move(uniforms);
 	};
 	bind_tiles(BUILD_TILES, context.page_count.rid, context.page_indices.rid, { buffer(8, card_count.rid), buffer(9, card_tiles.rid),
 			buffer(10, probe_count.rid), buffer(11, probe_tiles.rid) });
-	sets[INDIRECT_ARGS] = set_cache->get_cache(shaders[INDIRECT_ARGS].shader.get_shader(), 0,
-			buffer(0, card_count.rid), buffer(1, probe_count.rid), buffer(2, card_args.rid), buffer(3, probe_args.rid));
+	pass_uniforms[INDIRECT_ARGS] = LocalVector<RD::Uniform>{ buffer(0, card_count.rid), buffer(1, probe_count.rid), buffer(2, card_args.rid), buffer(3, probe_args.rid) };
 
 	auto *materials = RendererRD::MaterialStorage::get_singleton();
 	const RID point_sampler = materials->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -188,9 +185,6 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 			image(10, probe_sh_green_atlas), image(11, probe_sh_blue_atlas) });
 	bind_tiles(INTEGRATE, card_count.rid, card_tiles.rid, { texture(8, probe_sh_red_atlas), texture(9, probe_sh_green_atlas),
 			texture(10, probe_sh_blue_atlas), image(11, p_cache.get_indirect_lighting()), image(12, p_cache.get_radiosity_num_frames()) });
-	for (RID set : sets) {
-		ERR_FAIL_COND_V(set.is_null(), false);
-	}
 	const RID hwrt_shader = shaders[HWRT].shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
 	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, p_scene, p_cache.get_final_lighting());
@@ -208,7 +202,7 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 	auto dispatch = [&](Pass p_pass, RID p_args = RID(), uint32_t p_index = 0) {
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
-		rd->compute_list_bind_uniform_set(list, sets[p_pass], 0);
+		rd->compute_list_push_descriptors(list, pass_uniforms[p_pass], 0);
 		if (p_pass == HWRT) {
 			rd->compute_list_bind_uniform_set(list, rt_set, 1);
 			rd->compute_list_bind_uniform_set(list, cache_set, 2);

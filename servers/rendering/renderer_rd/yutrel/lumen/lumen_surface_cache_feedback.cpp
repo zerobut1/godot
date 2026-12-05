@@ -34,7 +34,6 @@
 
 #include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_compositor.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -169,8 +168,8 @@ bool LumenSurfaceCacheFeedback::submit(uint64_t p_card_generation) {
 	Slot &slot = slots[write_index];
 	if (indirect_args.is_null() || !ensure_buffer(slot.buffer, COMPACT_BYTES) || !ensure_buffer(compacted, COMPACT_BYTES) ||
 			!ensure_buffer(keys, HASH_SIZE * 4) || !ensure_buffer(indices, HASH_SIZE * 4) || !ensure_buffer(counts, HASH_SIZE * 4) ||
-			!build_args.prepare("lumen/lumen_feedback_indirect_args.slang") || !build_hash.prepare("lumen/lumen_feedback_hash.slang") ||
-			!compact_hash.prepare("lumen/lumen_feedback_compact.slang")) {
+			!build_args.prepare("lumen/lumen_feedback_indirect_args.slang", nullptr, 0) || !build_hash.prepare("lumen/lumen_feedback_hash.slang", nullptr, 0) ||
+			!compact_hash.prepare("lumen/lumen_feedback_compact.slang", nullptr, 0)) {
 		return false;
 	}
 	if (rd->buffer_clear(keys, 0, HASH_SIZE * 4) != OK || rd->buffer_clear(counts, 0, HASH_SIZE * 4) != OK ||
@@ -178,18 +177,16 @@ bool LumenSurfaceCacheFeedback::submit(uint64_t p_card_generation) {
 		return false;
 	}
 	auto buffer = [](int p_binding, RID p_rid) { return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_rid); };
-	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
-	const RID sets[] = {
-		cache->get_cache(build_args.shader.get_shader(), 0, buffer(0, allocator), buffer(1, indirect_args)),
-		cache->get_cache(build_hash.shader.get_shader(), 0, buffer(0, allocator), buffer(1, feedback), buffer(2, keys), buffer(3, indices), buffer(4, counts)),
-		cache->get_cache(compact_hash.shader.get_shader(), 0, buffer(0, feedback), buffer(1, indices), buffer(2, counts), buffer(3, compacted)),
+	const LocalVector<RD::Uniform> uniforms[] = {
+		{ buffer(0, allocator), buffer(1, indirect_args) },
+		{ buffer(0, allocator), buffer(1, feedback), buffer(2, keys), buffer(3, indices), buffer(4, counts) },
+		{ buffer(0, feedback), buffer(1, indices), buffer(2, counts), buffer(3, compacted) },
 	};
 	const RID pipelines[] = { build_args.pipeline, build_hash.pipeline, compact_hash.pipeline };
 	for (int i = 0; i < 3; ++i) {
-		ERR_FAIL_COND_V(sets[i].is_null(), false);
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, pipelines[i]);
-		rd->compute_list_bind_uniform_set(list, sets[i], 0);
+		rd->compute_list_push_descriptors(list, uniforms[i], 0);
 		rd->compute_list_set_push_constant(list, &buffer_size, sizeof(buffer_size));
 		if (i == 1) {
 			rd->compute_list_dispatch_indirect(list, indirect_args, 0);
