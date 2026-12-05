@@ -6820,6 +6820,8 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 		popup->add_separator(TTRC("Output"));
 		popup->add_radio_check_item(TTRC("Final"), int(DebugViewMode::FINAL));
 		popup->add_radio_check_item(TTRC("Path Tracer"), int(DebugViewMode::PATH_TRACER));
+		popup->add_radio_check_item(TTRC("Auto Exposure Histogram"), int(DebugViewMode::AUTO_EXPOSURE));
+		popup->set_item_tooltip(-1, TTR("Overlays the 256-bin log2 luminance histogram, metering percentile window, EV clamp bounds, and live adapted EV."));
 
 		popup->add_separator(TTRC("G-Buffer"));
 		popup->add_radio_check_item(TTRC("Base Color"), int(DebugViewMode::ALBEDO));

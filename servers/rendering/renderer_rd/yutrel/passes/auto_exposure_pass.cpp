@@ -77,14 +77,74 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 	ScreenSpaceCompute::dispatch("Auto Exposure Histogram", histogram.pipeline, histogram_set, p_region, p_region.size, RID(), Color(0.9, 0.75, 0.35));
 	struct AdaptParams {
 		float min_ev, max_ev, compensation, speed_up, speed_down, dt;
+		float low_percent, high_percent;
 		uint32_t reset;
 	};
 	const AdaptParams params = { p_environment.auto_exposure_min_ev, p_environment.auto_exposure_max_ev, p_environment.auto_exposure_compensation,
-		p_environment.auto_exposure_speed_up, p_environment.auto_exposure_speed_down, p_time_step, !h.initialized };
-	static_assert(sizeof(AdaptParams) == 28 && sizeof(Rect2i) == 16);
+		p_environment.auto_exposure_speed_up, p_environment.auto_exposure_speed_down, p_time_step,
+		p_environment.auto_exposure_low_percent, p_environment.auto_exposure_high_percent, !h.initialized };
+	static_assert(sizeof(AdaptParams) == 36 && sizeof(Rect2i) == 16);
 	ScreenSpaceCompute::dispatch("Auto Exposure Adapt", adapt.pipeline, adapt_set, params, Size2i(256, 1), RID(), Color(0.9, 0.75, 0.35));
 	h.initialized = true;
 	return true;
+}
+
+void AutoExposurePass::draw_debug_overlay(const History &h, const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &p_environment) {
+	if (!h.initialized || h.histogram_buffer.is_null() || h.exposure_texture.is_null()) {
+		return;
+	}
+	if (refresh_shader(debug_shader, "auto_exposure_debug.slang")) {
+		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_blend();
+		blend.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		blend.attachments.write[0].dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		debug_pipeline.setup(debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, blend);
+	}
+	const RID shader = debug_shader.get_shader();
+	ERR_FAIL_COND(shader.is_null());
+
+	const Rect2i region = p_targets.output_region;
+	if (region.size.x < 32 || region.size.y < 32) {
+		return;
+	}
+	const int margin = MAX(8, MIN(region.size.x, region.size.y) / 48);
+	const int panel_w = CLAMP(region.size.x / 4, 320, 720);
+	const int panel_h = CLAMP(panel_w * 3 / 8, 130, 270);
+	const int clamped_w = MIN(panel_w, MAX(region.size.x - margin * 2, 16));
+	const int clamped_h = MIN(panel_h, MAX(region.size.y - margin * 2, 16));
+	const Rect2i panel_rect(
+			region.position.x + region.size.x - clamped_w - margin,
+			region.position.y + region.size.y - clamped_h - margin,
+			clamped_w,
+			clamped_h);
+
+	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, h.histogram_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, h.exposure_texture));
+	ERR_FAIL_COND(set.is_null());
+
+	struct DebugParams {
+		float origin[2];
+		float size[2];
+		float min_ev;
+		float max_ev;
+		float compensation;
+		float low_percent;
+		float high_percent;
+		uint32_t auto_enabled;
+		uint32_t output_linear;
+	} push = {
+		{ float(panel_rect.position.x), float(panel_rect.position.y) },
+		{ float(panel_rect.size.x), float(panel_rect.size.y) },
+		p_environment.auto_exposure_min_ev,
+		p_environment.auto_exposure_max_ev,
+		p_environment.auto_exposure_compensation,
+		p_environment.auto_exposure_low_percent,
+		p_environment.auto_exposure_high_percent,
+		p_environment.auto_exposure_enabled ? 1u : 0u,
+		p_targets.output_linear ? 1u : 0u,
+	};
+	static_assert(sizeof(DebugParams) == 44);
+	draw_fullscreen("Yutrel AutoExposure Debug", Color(0.95, 0.8, 0.35), panel_rect, p_targets.output_framebuffer, debug_pipeline, set, &push, sizeof(push));
 }
 
 } // namespace RendererSceneRenderImplementation

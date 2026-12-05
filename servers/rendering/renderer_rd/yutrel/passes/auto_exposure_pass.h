@@ -37,6 +37,8 @@ namespace RendererSceneRenderImplementation {
 
 class AutoExposurePass {
 	YutrelComputeShader histogram, adapt;
+	YutrelShaderProgram debug_shader;
+	PipelineCacheRD debug_pipeline;
 
 public:
 	struct History {
@@ -53,6 +55,7 @@ public:
 	};
 
 	bool render(History &r_history, RID p_color, Rect2i p_region, const YutrelEnvironmentSettings &p_environment, float p_time_step);
+	void draw_debug_overlay(const History &p_history, const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &p_environment);
 };
 
 } // namespace RendererSceneRenderImplementation

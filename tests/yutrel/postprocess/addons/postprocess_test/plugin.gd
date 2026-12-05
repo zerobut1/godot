@@ -83,6 +83,11 @@ func run() -> void:
 		env.vignette_intensity = 1.0 - env.vignette_intensity
 		var changed := (await snapshot(view)).get_pixelv(diagnostic_point)
 		check(ref.is_equal_approx(changed), "Independent diagnostic output in mode %d: %s vs %s" % [mode, ref, changed])
+	popup.id_pressed.emit(38)
+	check(popup.is_item_checked(popup.get_item_index(38)), "Selected Auto Exposure Histogram debug overlay")
+	var ae_overlay := await snapshot(view)
+	var corner := ae_overlay.get_pixel(view.size.x - 24, view.size.y - 24)
+	check(corner.a > 0.5, "Auto Exposure Histogram overlay renders cleanly under sync validation")
 	popup.id_pressed.emit(0)
 	env.auto_exposure_enabled = true
 	env.bloom_enabled = true

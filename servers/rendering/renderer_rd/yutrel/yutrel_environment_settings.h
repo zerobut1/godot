@@ -133,9 +133,11 @@ struct YutrelEnvironmentSettings {
 	float vignette_smoothness = 0.5f;
 	bool debanding_enabled = true;
 	bool auto_exposure_enabled = false;
-	float auto_exposure_min_ev = -6.0f;
-	float auto_exposure_max_ev = 6.0f;
+	float auto_exposure_min_ev = -2.0f;
+	float auto_exposure_max_ev = 2.0f;
 	float auto_exposure_compensation = 0.0f;
+	float auto_exposure_low_percent = 50.0f;
+	float auto_exposure_high_percent = 95.0f;
 	float auto_exposure_speed_up = 3.0f;
 	float auto_exposure_speed_down = 1.5f;
 	bool bloom_enabled = false;

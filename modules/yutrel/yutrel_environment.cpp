@@ -130,18 +130,19 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_rt_reflection_samples", "samples"), &YutrelEnvironment::set_rt_reflection_samples);
 	ClassDB::bind_method(D_METHOD("get_rt_reflection_samples"), &YutrelEnvironment::get_rt_reflection_samples);
 
-	ADD_GROUP("Shadow", "shadow_");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_mode", PROPERTY_HINT_ENUM, "CSM,Ray Traced"), "set_shadow_mode", "get_shadow_mode");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_resolution", PROPERTY_HINT_ENUM, "1024:1024,2048:2048,4096:4096"), "set_shadow_resolution", "get_shadow_resolution");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "shadow_rt_half_resolution"), "set_shadow_rt_half_resolution", "get_shadow_rt_half_resolution");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_rt_samples", PROPERTY_HINT_RANGE, "1,8,1"), "set_shadow_rt_samples", "get_shadow_rt_samples");
-
 	ADD_GROUP("Sky", "sky_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "sky_mode", PROPERTY_HINT_ENUM, "Constant Color,HDRI Texture"), "set_sky_mode", "get_sky_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "sky_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_sky_color", "get_sky_color");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "sky_texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"), "set_sky_texture", "get_sky_texture");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_intensity", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_sky_intensity", "get_sky_intensity");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_rotation", PROPERTY_HINT_RANGE, "-180.0,180.0,0.5"), "set_sky_rotation", "get_sky_rotation");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_rotation", PROPERTY_HINT_RANGE, "-180.0,180.0,0.5,suffix:\u00b0"), "set_sky_rotation", "get_sky_rotation");
+
+	ADD_GROUP("Shadows", "shadow_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_mode", PROPERTY_HINT_ENUM, "CSM,Ray Traced"), "set_shadow_mode", "get_shadow_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_resolution", PROPERTY_HINT_ENUM, "1024:1024,2048:2048,4096:4096"), "set_shadow_resolution", "get_shadow_resolution");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "shadow_rt_half_resolution"), "set_shadow_rt_half_resolution", "get_shadow_rt_half_resolution");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_rt_samples", PROPERTY_HINT_RANGE, "1,8,1"), "set_shadow_rt_samples", "get_shadow_rt_samples");
+
 	ADD_GROUP("Global Illumination", "gi_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_mode", PROPERTY_HINT_ENUM, "Off,DDGI,Lumen"), "set_gi_mode", "get_gi_mode");
 	ClassDB::bind_method(D_METHOD("set_lumen_surface_cache_atlas_size", "value"), &YutrelEnvironment::set_lumen_surface_cache_atlas_size);
@@ -182,67 +183,67 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_lumen_sky_light_leaking"), &YutrelEnvironment::get_lumen_sky_light_leaking);
 
 	ADD_GROUP("Lumen", "lumen_");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_surface_cache_atlas_size", PROPERTY_HINT_ENUM, "1024:1024,2048:2048,4096:4096"), "set_lumen_surface_cache_atlas_size", "get_lumen_surface_cache_atlas_size");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_surface_cache_compress"), "set_lumen_surface_cache_compress", "get_lumen_surface_cache_compress");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_max_trace_distance", PROPERTY_HINT_RANGE, "0.01,20971.52,0.01,or_greater,suffix:m"), "set_lumen_max_trace_distance", "get_lumen_max_trace_distance");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_scene_lighting_update_speed", PROPERTY_HINT_RANGE, "0.5,4,0.05,or_greater"), "set_lumen_scene_lighting_update_speed", "get_lumen_scene_lighting_update_speed");
+	ADD_SUBGROUP("Lighting & Gather", "lumen_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_indirect_intensity", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_lumen_indirect_intensity", "get_lumen_indirect_intensity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_final_gather_quality", PROPERTY_HINT_RANGE, "0.25,2,0.05,or_greater"), "set_lumen_final_gather_quality", "get_lumen_final_gather_quality");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiosity_enabled"), "set_lumen_radiosity_enabled", "get_lumen_radiosity_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiance_cache_enabled"), "set_lumen_radiance_cache_enabled", "get_lumen_radiance_cache_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_translucency_volume_enabled"), "set_lumen_translucency_volume_enabled", "get_lumen_translucency_volume_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_max_trace_distance", PROPERTY_HINT_RANGE, "0.01,20971.52,0.01,or_greater,suffix:m"), "set_lumen_max_trace_distance", "get_lumen_max_trace_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_diffuse_color_boost", PROPERTY_HINT_RANGE, "1,4,0.01"), "set_lumen_diffuse_color_boost", "get_lumen_diffuse_color_boost");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_sky_light_leaking", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_lumen_sky_light_leaking", "get_lumen_sky_light_leaking");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_screen_traces_enabled"), "set_lumen_screen_traces_enabled", "get_lumen_screen_traces_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_short_range_ao_enabled"), "set_lumen_short_range_ao_enabled", "get_lumen_short_range_ao_enabled");
+	ADD_SUBGROUP("Reflections", "lumen_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_reflections_enabled"), "set_lumen_reflections_enabled", "get_lumen_reflections_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_reflection_max_roughness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lumen_reflection_max_roughness", "get_lumen_reflection_max_roughness");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_reflection_fade_length", PROPERTY_HINT_RANGE, "0.001,1,0.001"), "set_lumen_reflection_fade_length", "get_lumen_reflection_fade_length");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_reflection_hit_lighting"), "set_lumen_reflection_hit_lighting", "get_lumen_reflection_hit_lighting");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_reflection_max_bounces", PROPERTY_HINT_RANGE, "1,4,1"), "set_lumen_reflection_max_bounces", "get_lumen_reflection_max_bounces");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_diffuse_color_boost", PROPERTY_HINT_RANGE, "1,4,0.01"), "set_lumen_diffuse_color_boost", "get_lumen_diffuse_color_boost");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_indirect_intensity", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_lumen_indirect_intensity", "get_lumen_indirect_intensity");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_sky_light_leaking", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_lumen_sky_light_leaking", "get_lumen_sky_light_leaking");
+	ADD_SUBGROUP("Surface Cache & Volumes", "lumen_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_surface_cache_atlas_size", PROPERTY_HINT_ENUM, "1024:1024,2048:2048,4096:4096"), "set_lumen_surface_cache_atlas_size", "get_lumen_surface_cache_atlas_size");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_surface_cache_compress"), "set_lumen_surface_cache_compress", "get_lumen_surface_cache_compress");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_scene_lighting_update_speed", PROPERTY_HINT_RANGE, "0.5,4,0.05,or_greater"), "set_lumen_scene_lighting_update_speed", "get_lumen_scene_lighting_update_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiosity_enabled"), "set_lumen_radiosity_enabled", "get_lumen_radiosity_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiance_cache_enabled"), "set_lumen_radiance_cache_enabled", "get_lumen_radiance_cache_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_translucency_volume_enabled"), "set_lumen_translucency_volume_enabled", "get_lumen_translucency_volume_enabled");
 
-	ADD_GROUP("RTAO", "rtao_");
+	ADD_GROUP("Ray-Traced AO", "rtao_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rtao_enabled"), "set_rtao_enabled", "get_rtao_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rtao_half_resolution"), "set_rtao_half_resolution", "get_rtao_half_resolution");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rtao_radius", PROPERTY_HINT_RANGE, "0.05,10.0,0.05"), "set_rtao_radius", "get_rtao_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rtao_radius", PROPERTY_HINT_RANGE, "0.05,10.0,0.05,suffix:m"), "set_rtao_radius", "get_rtao_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rtao_intensity", PROPERTY_HINT_RANGE, "0.0,4.0,0.05"), "set_rtao_intensity", "get_rtao_intensity");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "rtao_samples", PROPERTY_HINT_RANGE, "1,8,1"), "set_rtao_samples", "get_rtao_samples");
-	ADD_GROUP("RT Reflection", "rt_reflection_");
+
+	ADD_GROUP("Ray-Traced Reflections", "rt_reflection_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rt_reflection_enabled"), "set_rt_reflection_enabled", "get_rt_reflection_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rt_reflection_half_resolution"), "set_rt_reflection_half_resolution", "get_rt_reflection_half_resolution");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rt_reflection_max_roughness", PROPERTY_HINT_RANGE, "0.1,1.0,0.05"), "set_rt_reflection_max_roughness", "get_rt_reflection_max_roughness");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "rt_reflection_samples", PROPERTY_HINT_RANGE, "1,4,1"), "set_rt_reflection_samples", "get_rt_reflection_samples");
-	ADD_GROUP("Upscaler", "upscaler_");
+
+	ADD_GROUP("Upscaling", "upscaler_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_mode", PROPERTY_HINT_ENUM, "Off,FSR 2"), "set_upscaler_mode", "get_upscaler_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_quality", PROPERTY_HINT_ENUM, "Native AA,Quality,Balanced,Performance"), "set_upscaler_quality", "get_upscaler_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "upscaler_sharpness", PROPERTY_HINT_RANGE, "0.0,1.0,0.05"), "set_upscaler_sharpness", "get_upscaler_sharpness");
-	ADD_GROUP("Tone Mapping", "");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "tone_mapping", PROPERTY_HINT_ENUM, "AgX,AgX Punchy,ACES,None"), "set_tone_mapping", "get_tone_mapping");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "exposure", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_exposure", "get_exposure");
-	ADD_GROUP("Post Process", "");
-	ClassDB::bind_method(D_METHOD("set_vignette_intensity", "value"), &YutrelEnvironment::set_vignette_intensity);
-	ClassDB::bind_method(D_METHOD("get_vignette_intensity"), &YutrelEnvironment::get_vignette_intensity);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "vignette_intensity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_vignette_intensity", "get_vignette_intensity");
-	ClassDB::bind_method(D_METHOD("set_vignette_smoothness", "value"), &YutrelEnvironment::set_vignette_smoothness);
-	ClassDB::bind_method(D_METHOD("get_vignette_smoothness"), &YutrelEnvironment::get_vignette_smoothness);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "vignette_smoothness", PROPERTY_HINT_RANGE, "0.05,1.0,0.01"), "set_vignette_smoothness", "get_vignette_smoothness");
-	ClassDB::bind_method(D_METHOD("set_debanding_enabled", "value"), &YutrelEnvironment::set_debanding_enabled);
-	ClassDB::bind_method(D_METHOD("get_debanding_enabled"), &YutrelEnvironment::get_debanding_enabled);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "debanding_enabled"), "set_debanding_enabled", "get_debanding_enabled");
 
-	ADD_GROUP("Auto Exposure", "auto_exposure_");
+	ADD_GROUP("Exposure", "");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "exposure", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_exposure", "get_exposure");
+	ADD_SUBGROUP("Auto Exposure", "auto_exposure_");
 	ClassDB::bind_method(D_METHOD("set_auto_exposure_enabled", "value"), &YutrelEnvironment::set_auto_exposure_enabled);
 	ClassDB::bind_method(D_METHOD("get_auto_exposure_enabled"), &YutrelEnvironment::get_auto_exposure_enabled);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_exposure_enabled"), "set_auto_exposure_enabled", "get_auto_exposure_enabled");
-	ClassDB::bind_method(D_METHOD("set_auto_exposure_min_ev", "value"), &YutrelEnvironment::set_auto_exposure_min_ev);
-	ClassDB::bind_method(D_METHOD("get_auto_exposure_min_ev"), &YutrelEnvironment::get_auto_exposure_min_ev);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_min_ev", PROPERTY_HINT_RANGE, "-12.0,12.0,0.1"), "set_auto_exposure_min_ev", "get_auto_exposure_min_ev");
-	ClassDB::bind_method(D_METHOD("set_auto_exposure_max_ev", "value"), &YutrelEnvironment::set_auto_exposure_max_ev);
-	ClassDB::bind_method(D_METHOD("get_auto_exposure_max_ev"), &YutrelEnvironment::get_auto_exposure_max_ev);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_max_ev", PROPERTY_HINT_RANGE, "-12.0,12.0,0.1"), "set_auto_exposure_max_ev", "get_auto_exposure_max_ev");
 	ClassDB::bind_method(D_METHOD("set_auto_exposure_compensation", "value"), &YutrelEnvironment::set_auto_exposure_compensation);
 	ClassDB::bind_method(D_METHOD("get_auto_exposure_compensation"), &YutrelEnvironment::get_auto_exposure_compensation);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_compensation", PROPERTY_HINT_RANGE, "-8.0,8.0,0.05"), "set_auto_exposure_compensation", "get_auto_exposure_compensation");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_compensation", PROPERTY_HINT_RANGE, "-8.0,8.0,0.05,suffix:EV"), "set_auto_exposure_compensation", "get_auto_exposure_compensation");
+	ClassDB::bind_method(D_METHOD("set_auto_exposure_min_ev", "value"), &YutrelEnvironment::set_auto_exposure_min_ev);
+	ClassDB::bind_method(D_METHOD("get_auto_exposure_min_ev"), &YutrelEnvironment::get_auto_exposure_min_ev);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_min_ev", PROPERTY_HINT_RANGE, "-12.0,12.0,0.1,suffix:EV"), "set_auto_exposure_min_ev", "get_auto_exposure_min_ev");
+	ClassDB::bind_method(D_METHOD("set_auto_exposure_max_ev", "value"), &YutrelEnvironment::set_auto_exposure_max_ev);
+	ClassDB::bind_method(D_METHOD("get_auto_exposure_max_ev"), &YutrelEnvironment::get_auto_exposure_max_ev);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_max_ev", PROPERTY_HINT_RANGE, "-12.0,12.0,0.1,suffix:EV"), "set_auto_exposure_max_ev", "get_auto_exposure_max_ev");
+	ClassDB::bind_method(D_METHOD("set_auto_exposure_low_percent", "value"), &YutrelEnvironment::set_auto_exposure_low_percent);
+	ClassDB::bind_method(D_METHOD("get_auto_exposure_low_percent"), &YutrelEnvironment::get_auto_exposure_low_percent);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_low_percent", PROPERTY_HINT_RANGE, "0.0,99.0,1.0,suffix:%"), "set_auto_exposure_low_percent", "get_auto_exposure_low_percent");
+	ClassDB::bind_method(D_METHOD("set_auto_exposure_high_percent", "value"), &YutrelEnvironment::set_auto_exposure_high_percent);
+	ClassDB::bind_method(D_METHOD("get_auto_exposure_high_percent"), &YutrelEnvironment::get_auto_exposure_high_percent);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_high_percent", PROPERTY_HINT_RANGE, "1.0,100.0,1.0,suffix:%"), "set_auto_exposure_high_percent", "get_auto_exposure_high_percent");
 	ClassDB::bind_method(D_METHOD("set_auto_exposure_speed_up", "value"), &YutrelEnvironment::set_auto_exposure_speed_up);
 	ClassDB::bind_method(D_METHOD("get_auto_exposure_speed_up"), &YutrelEnvironment::get_auto_exposure_speed_up);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_speed_up", PROPERTY_HINT_RANGE, "0.05,20.0,0.05"), "set_auto_exposure_speed_up", "get_auto_exposure_speed_up");
@@ -267,7 +268,9 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_bloom_scatter"), &YutrelEnvironment::get_bloom_scatter);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bloom_scatter", PROPERTY_HINT_RANGE, "0.05,0.95,0.02"), "set_bloom_scatter", "get_bloom_scatter");
 
-	ADD_GROUP("Color Grading", "grading_");
+	ADD_GROUP("Tone Mapping & Color Grading", "");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "tone_mapping", PROPERTY_HINT_ENUM, "AgX,AgX Punchy,ACES,None"), "set_tone_mapping", "get_tone_mapping");
+	ADD_SUBGROUP("Color Grading", "grading_");
 	ClassDB::bind_method(D_METHOD("set_grading_temperature", "value"), &YutrelEnvironment::set_grading_temperature);
 	ClassDB::bind_method(D_METHOD("get_grading_temperature"), &YutrelEnvironment::get_grading_temperature);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "grading_temperature", PROPERTY_HINT_RANGE, "-1.0,1.0,0.01"), "set_grading_temperature", "get_grading_temperature");
@@ -280,6 +283,7 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_grading_saturation", "value"), &YutrelEnvironment::set_grading_saturation);
 	ClassDB::bind_method(D_METHOD("get_grading_saturation"), &YutrelEnvironment::get_grading_saturation);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "grading_saturation", PROPERTY_HINT_RANGE, "0.0,2.0,0.01"), "set_grading_saturation", "get_grading_saturation");
+	ADD_SUBGROUP("Color Wheels", "grading_");
 	ClassDB::bind_method(D_METHOD("set_grading_shadows", "value"), &YutrelEnvironment::set_grading_shadows);
 	ClassDB::bind_method(D_METHOD("get_grading_shadows"), &YutrelEnvironment::get_grading_shadows);
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "grading_shadows", PROPERTY_HINT_COLOR_NO_ALPHA), "set_grading_shadows", "get_grading_shadows");
@@ -289,12 +293,24 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_grading_highlights", "value"), &YutrelEnvironment::set_grading_highlights);
 	ClassDB::bind_method(D_METHOD("get_grading_highlights"), &YutrelEnvironment::get_grading_highlights);
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "grading_highlights", PROPERTY_HINT_COLOR_NO_ALPHA), "set_grading_highlights", "get_grading_highlights");
+	ADD_SUBGROUP("External LUT", "grading_");
 	ClassDB::bind_method(D_METHOD("set_grading_lut", "value"), &YutrelEnvironment::set_grading_lut);
 	ClassDB::bind_method(D_METHOD("get_grading_lut"), &YutrelEnvironment::get_grading_lut);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "grading_lut", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"), "set_grading_lut", "get_grading_lut");
 	ClassDB::bind_method(D_METHOD("set_grading_lut_intensity", "value"), &YutrelEnvironment::set_grading_lut_intensity);
 	ClassDB::bind_method(D_METHOD("get_grading_lut_intensity"), &YutrelEnvironment::get_grading_lut_intensity);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "grading_lut_intensity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_grading_lut_intensity", "get_grading_lut_intensity");
+
+	ADD_GROUP("Lens & Output", "");
+	ClassDB::bind_method(D_METHOD("set_vignette_intensity", "value"), &YutrelEnvironment::set_vignette_intensity);
+	ClassDB::bind_method(D_METHOD("get_vignette_intensity"), &YutrelEnvironment::get_vignette_intensity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "vignette_intensity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_vignette_intensity", "get_vignette_intensity");
+	ClassDB::bind_method(D_METHOD("set_vignette_smoothness", "value"), &YutrelEnvironment::set_vignette_smoothness);
+	ClassDB::bind_method(D_METHOD("get_vignette_smoothness"), &YutrelEnvironment::get_vignette_smoothness);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "vignette_smoothness", PROPERTY_HINT_RANGE, "0.05,1.0,0.01"), "set_vignette_smoothness", "get_vignette_smoothness");
+	ClassDB::bind_method(D_METHOD("set_debanding_enabled", "value"), &YutrelEnvironment::set_debanding_enabled);
+	ClassDB::bind_method(D_METHOD("get_debanding_enabled"), &YutrelEnvironment::get_debanding_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "debanding_enabled"), "set_debanding_enabled", "get_debanding_enabled");
 }
 
 void YutrelEnvironment::_notification(int p_what) {
@@ -331,9 +347,70 @@ void YutrelEnvironment::_notification(int p_what) {
 	}
 }
 
+void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
+	const StringName &name = p_property.name;
+	if (sky_mode == SKY_MODE_CONSTANT_COLOR) {
+		if (name == SNAME("sky_texture") || name == SNAME("sky_rotation")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	} else if (sky_texture.is_valid() && name == SNAME("sky_color")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
+	if (shadow_mode == SHADOW_MODE_CSM) {
+		if (name == SNAME("shadow_rt_half_resolution") || name == SNAME("shadow_rt_samples")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	} else if (name == SNAME("shadow_resolution")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
+	if (gi_mode == GI_MODE_LUMEN) {
+		if (name.operator String().begins_with("rtao_") || name.operator String().begins_with("rt_reflection_")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		} else if (!lumen.reflections_enabled && name.operator String().begins_with("lumen_reflection_")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	} else {
+		if (name.operator String().begins_with("lumen_")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		} else if (!rtao_enabled && name.operator String().begins_with("rtao_") && name != SNAME("rtao_enabled")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		} else if (!rt_reflection_enabled && name.operator String().begins_with("rt_reflection_") && name != SNAME("rt_reflection_enabled")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	}
+
+	if (upscaler_mode == UPSCALER_MODE_OFF) {
+		if (name == SNAME("upscaler_quality") || name == SNAME("upscaler_sharpness")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	}
+
+	if (auto_exposure_enabled) {
+		if (name == SNAME("exposure")) {
+			p_property.usage |= PROPERTY_USAGE_READ_ONLY;
+		}
+	} else if (name.operator String().begins_with("auto_exposure_") && name != SNAME("auto_exposure_enabled")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
+	if (!bloom_enabled && name.operator String().begins_with("bloom_") && name != SNAME("bloom_enabled")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
+	if (grading_lut.is_null() && name == SNAME("grading_lut_intensity")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+}
+
 void YutrelEnvironment::set_upscaler_mode(UpscalerMode p_value) {
 	ERR_FAIL_COND(p_value < UPSCALER_MODE_OFF || p_value > UPSCALER_MODE_FSR2);
+	if (upscaler_mode == p_value) {
+		return;
+	}
 	upscaler_mode = p_value;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -351,7 +428,11 @@ void YutrelEnvironment::set_upscaler_sharpness(float p_value) {
 
 void YutrelEnvironment::set_shadow_mode(ShadowMode p_mode) {
 	ERR_FAIL_COND(p_mode != SHADOW_MODE_CSM && p_mode != SHADOW_MODE_RAY_TRACED);
+	if (shadow_mode == p_mode) {
+		return;
+	}
 	shadow_mode = p_mode;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -373,7 +454,11 @@ void YutrelEnvironment::set_shadow_resolution(int p_resolution) {
 
 void YutrelEnvironment::set_sky_mode(SkyMode p_mode) {
 	ERR_FAIL_COND(p_mode != SKY_MODE_CONSTANT_COLOR && p_mode != SKY_MODE_HDRI);
+	if (sky_mode == p_mode) {
+		return;
+	}
 	sky_mode = p_mode;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -384,7 +469,11 @@ void YutrelEnvironment::set_sky_color(const Color &p_color) {
 }
 
 void YutrelEnvironment::set_sky_texture(const Ref<Texture2D> &p_texture) {
+	const bool had_texture = sky_texture.is_valid();
 	sky_texture = p_texture;
+	if (had_texture != sky_texture.is_valid()) {
+		notify_property_list_changed();
+	}
 	_publish_settings();
 }
 
@@ -414,7 +503,11 @@ void YutrelEnvironment::set_exposure(float p_exposure) {
 
 void YutrelEnvironment::set_gi_mode(GIMode p_mode) {
 	ERR_FAIL_COND(p_mode < GI_MODE_OFF || p_mode > GI_MODE_LUMEN);
+	if (gi_mode == p_mode) {
+		return;
+	}
 	gi_mode = p_mode;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -473,7 +566,11 @@ void YutrelEnvironment::set_lumen_short_range_ao_enabled(bool p_value) {
 }
 
 void YutrelEnvironment::set_lumen_reflections_enabled(bool p_value) {
+	if (lumen.reflections_enabled == p_value) {
+		return;
+	}
 	lumen.reflections_enabled = p_value;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -518,7 +615,11 @@ void YutrelEnvironment::set_lumen_sky_light_leaking(float p_value) {
 }
 
 void YutrelEnvironment::set_rtao_enabled(bool p_enabled) {
+	if (rtao_enabled == p_enabled) {
+		return;
+	}
 	rtao_enabled = p_enabled;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -545,7 +646,11 @@ void YutrelEnvironment::set_rtao_samples(int p_samples) {
 }
 
 void YutrelEnvironment::set_rt_reflection_enabled(bool p_enabled) {
+	if (rt_reflection_enabled == p_enabled) {
+		return;
+	}
 	rt_reflection_enabled = p_enabled;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -587,7 +692,11 @@ void YutrelEnvironment::set_debanding_enabled(bool p_value) {
 }
 
 void YutrelEnvironment::set_auto_exposure_enabled(bool p_value) {
+	if (auto_exposure_enabled == p_value) {
+		return;
+	}
 	auto_exposure_enabled = p_value;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -615,6 +724,22 @@ void YutrelEnvironment::set_auto_exposure_compensation(float p_value) {
 	_publish_settings();
 }
 
+void YutrelEnvironment::set_auto_exposure_low_percent(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	auto_exposure_low_percent = CLAMP(p_value, 0.0f, 99.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_auto_exposure_high_percent(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	auto_exposure_high_percent = CLAMP(p_value, 1.0f, 100.0f);
+	_publish_settings();
+}
+
 void YutrelEnvironment::set_auto_exposure_speed_up(float p_value) {
 	if (!Math::is_finite(p_value)) {
 		return;
@@ -632,7 +757,11 @@ void YutrelEnvironment::set_auto_exposure_speed_down(float p_value) {
 }
 
 void YutrelEnvironment::set_bloom_enabled(bool p_value) {
+	if (bloom_enabled == p_value) {
+		return;
+	}
 	bloom_enabled = p_value;
+	notify_property_list_changed();
 	_publish_settings();
 }
 
@@ -728,12 +857,16 @@ void YutrelEnvironment::set_grading_lut(const Ref<Texture2D> &p_value) {
 	if (grading_lut == p_value) {
 		return;
 	}
+	const bool had_lut = grading_lut.is_valid();
 	if (grading_lut.is_valid()) {
 		grading_lut->disconnect_changed(callable_mp(this, &YutrelEnvironment::_grading_lut_changed));
 	}
 	grading_lut = p_value;
 	if (grading_lut.is_valid()) {
 		grading_lut->connect_changed(callable_mp(this, &YutrelEnvironment::_grading_lut_changed));
+	}
+	if (had_lut != grading_lut.is_valid()) {
+		notify_property_list_changed();
 	}
 	_grading_lut_changed();
 }
@@ -786,6 +919,8 @@ void YutrelEnvironment::_publish_settings() {
 		settings.auto_exposure_min_ev = auto_exposure_min_ev;
 		settings.auto_exposure_max_ev = auto_exposure_max_ev;
 		settings.auto_exposure_compensation = auto_exposure_compensation;
+		settings.auto_exposure_low_percent = auto_exposure_low_percent;
+		settings.auto_exposure_high_percent = auto_exposure_high_percent;
 		settings.auto_exposure_speed_up = auto_exposure_speed_up;
 		settings.auto_exposure_speed_down = auto_exposure_speed_down;
 		settings.bloom_enabled = bloom_enabled;

@@ -474,11 +474,12 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const Ref<YutrelRenderBufferData> custom = p_render_data->render_buffers->get_custom_data(SNAME("Yutrel"));
 	const RenderSceneDataRD &scene = *p_render_data->scene_data;
 	YutrelPipelineTargets targets;
-	const bool enable = environment.upscaler_mode != UpscalerMode::OFF && settings.debug_view == DebugViewMode::FINAL && !scene.cam_orthogonal;
+	const bool auto_exposure_debug = settings.debug_view == DebugViewMode::AUTO_EXPOSURE;
+	const bool enable = environment.upscaler_mode != UpscalerMode::OFF && (settings.debug_view == DebugViewMode::FINAL || auto_exposure_debug) && !scene.cam_orthogonal;
 	if (!_prepare_targets(*p_render_data, enable, environment.upscaler_quality, targets)) {
 		return;
 	}
-	if (!environment.auto_exposure_enabled) {
+	if (!environment.auto_exposure_enabled && !auto_exposure_debug) {
 		custom->auto_exposure_history.clear();
 	}
 	if (!environment.bloom_enabled || environment.bloom_intensity <= 0.0f) {
@@ -648,7 +649,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	_collect_geometry(*p_render_data);
 	const bool probes = settings.debug_view == DebugViewMode::DDGI_PROBES;
 	const bool indirect_only = settings.debug_view == DebugViewMode::DDGI_INDIRECT;
-	const bool final = settings.debug_view == DebugViewMode::FINAL || probes;
+	const bool final = settings.debug_view == DebugViewMode::FINAL || auto_exposure_debug || probes;
 	const bool lighting_only = settings.debug_view == DebugViewMode::LIGHTING;
 	const bool draw_forward_opaque = indirect_inputs.is_lighting_view() && forward_pass.has_opaque_draws() &&
 			settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
@@ -893,7 +894,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 
 	if (active) {
 		RENDER_TIMESTAMP("Yutrel Temporal Upscale");
-		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, camera, environment, draw_transparent || draw_forward_transparent, custom->auto_exposure_history.get_exposure_texture()));
+		const RID fsr_exposure = environment.auto_exposure_enabled ? custom->auto_exposure_history.get_exposure_texture() : RID();
+		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, camera, environment, draw_transparent || draw_forward_transparent, fsr_exposure));
 	}
 #ifdef TOOLS_ENABLED
 	if ((active || (final && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {
@@ -932,9 +934,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (final || indirect_only) {
 		const RID hdr = active ? targets.upscaled_color : targets.scene_color;
 		RID exposure;
-		if (final && environment.auto_exposure_enabled) {
+		if (final && (environment.auto_exposure_enabled || auto_exposure_debug)) {
 			ERR_FAIL_COND(!auto_exposure_pass.render(custom->auto_exposure_history, hdr, targets.output_region, environment, scene.time_step));
-			exposure = custom->auto_exposure_history.get_exposure_texture();
+			if (environment.auto_exposure_enabled) {
+				exposure = custom->auto_exposure_history.get_exposure_texture();
+			}
 		}
 		RID bloom;
 		if (final && environment.bloom_enabled && environment.bloom_intensity > 0.0f) {
@@ -943,6 +947,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		}
 		output_pass.render(targets, environment, hdr, final ? &custom->grading_lut : nullptr, exposure, bloom);
 		active_provider->draw_debug_overlay(*custom->indirect_history, indirect_inputs, indirect_outputs);
+		if (auto_exposure_debug) {
+			auto_exposure_pass.draw_debug_overlay(custom->auto_exposure_history, targets, environment);
+		}
 	} else if (rt_surface_debug || any_provider_debug) {
 		bool drawn = provider_debug_drawn;
 		if (rt_surface_debug) {

@@ -70,7 +70,7 @@ bool BloomPass::History::allocate(Size2i p_size) {
 		down_mips[count] = ScreenSpaceCompute::create_image(size, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel Bloom Down");
 		ERR_FAIL_COND_V(down_mips[count].is_null(), false);
 		++count;
-	} while (count < MAX_MIPS && MIN(size.x, size.y) > 2);
+	} while (count < MAX_MIPS && MIN(size.x, size.y) > MIN_MIP_EXTENT);
 	for (int i = 0; i < count - 1; ++i) {
 		up_mips[i] = ScreenSpaceCompute::create_image(sizes[i], RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel Bloom Up");
 		ERR_FAIL_COND_V(up_mips[i].is_null(), false);
@@ -103,11 +103,13 @@ RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, co
 
 	static constexpr Span<char> down_labels[] = {
 		"Bloom Downsample 0", "Bloom Downsample 1", "Bloom Downsample 2",
-		"Bloom Downsample 3", "Bloom Downsample 4", "Bloom Downsample 5"
+		"Bloom Downsample 3", "Bloom Downsample 4", "Bloom Downsample 5",
+		"Bloom Downsample 6", "Bloom Downsample 7"
 	};
 	static constexpr Span<char> up_labels[] = {
 		"Bloom Upsample 0", "Bloom Upsample 1", "Bloom Upsample 2",
-		"Bloom Upsample 3", "Bloom Upsample 4"
+		"Bloom Upsample 3", "Bloom Upsample 4", "Bloom Upsample 5",
+		"Bloom Upsample 6"
 	};
 	static_assert(sizeof(down_labels) / sizeof(down_labels[0]) == MAX_MIPS);
 	static_assert(sizeof(up_labels) / sizeof(up_labels[0]) == MAX_MIPS - 1);

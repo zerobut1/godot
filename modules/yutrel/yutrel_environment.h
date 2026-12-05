@@ -219,6 +219,12 @@ public:
 	void set_auto_exposure_compensation(float p_value);
 	float get_auto_exposure_compensation() const { return auto_exposure_compensation; }
 
+	void set_auto_exposure_low_percent(float p_value);
+	float get_auto_exposure_low_percent() const { return auto_exposure_low_percent; }
+
+	void set_auto_exposure_high_percent(float p_value);
+	float get_auto_exposure_high_percent() const { return auto_exposure_high_percent; }
+
 	void set_auto_exposure_speed_up(float p_value);
 	float get_auto_exposure_speed_up() const { return auto_exposure_speed_up; }
 
@@ -272,6 +278,7 @@ public:
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
+	void _validate_property(PropertyInfo &p_property) const;
 
 private:
 	UpscalerMode upscaler_mode = UPSCALER_MODE_OFF;
@@ -303,9 +310,11 @@ private:
 	float vignette_smoothness = 0.5f;
 	bool debanding_enabled = true;
 	bool auto_exposure_enabled = false;
-	float auto_exposure_min_ev = -6.0f;
-	float auto_exposure_max_ev = 6.0f;
+	float auto_exposure_min_ev = -2.0f;
+	float auto_exposure_max_ev = 2.0f;
 	float auto_exposure_compensation = 0.0f;
+	float auto_exposure_low_percent = 50.0f;
+	float auto_exposure_high_percent = 95.0f;
 	float auto_exposure_speed_up = 3.0f;
 	float auto_exposure_speed_down = 1.5f;
 	bool bloom_enabled = false;

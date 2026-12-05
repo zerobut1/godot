@@ -1,5 +1,6 @@
 struct AdaptParams {
 	float min_ev, max_ev, compensation, speed_up, speed_down, dt;
+	float low_percent, high_percent;
 	uint reset;
 };
 [[vk::push_constant]] ConstantBuffer<AdaptParams> params;
@@ -24,7 +25,11 @@ void compute_main(uint lane : SV_GroupIndex)
 	}
 
 	float total = cumulative[255];
-	float lo = total * 0.5, hi = total * 0.95;
+	float p0 = clamp(params.low_percent, 0.0, 99.0) * 0.01;
+	float p1 = clamp(params.high_percent, 1.0, 100.0) * 0.01;
+	float lo_frac = min(min(p0, p1), 0.99);
+	float hi_frac = min(max(max(p0, p1), lo_frac + 0.01), 1.0);
+	float lo = total * lo_frac, hi = total * hi_frac;
 	float overlap = max(0.0, min(float(cumulative[lane]), hi) - max(float(cumulative[lane] - weight), lo));
 	weighted_bins[lane] = float(lane) * overlap;
 	GroupMemoryBarrierWithGroupSync();

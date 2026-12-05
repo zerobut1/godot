@@ -36,7 +36,8 @@
 namespace RendererSceneRenderImplementation {
 
 class BloomPass {
-	static constexpr int MAX_MIPS = 6;
+	static constexpr int MAX_MIPS = 8;
+	static constexpr int MIN_MIP_EXTENT = 16;
 	YutrelComputeShader prefilter, downsample, upsample;
 
 public:

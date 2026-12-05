@@ -1,9 +1,11 @@
 extends SceneTree
 
 const FLOAT_PROPERTIES := {
-	"auto_exposure_min_ev": [-6, -12, 12],
-	"auto_exposure_max_ev": [6, -12, 12],
+	"auto_exposure_min_ev": [-2, -12, 12],
+	"auto_exposure_max_ev": [2, -12, 12],
 	"auto_exposure_compensation": [0, -8, 8],
+	"auto_exposure_low_percent": [50, 0, 99],
+	"auto_exposure_high_percent": [95, 1, 100],
 	"auto_exposure_speed_up": [3, 0.01, 20],
 	"auto_exposure_speed_down": [1.5, 0.01, 20],
 	"bloom_intensity": [0.15, 0, 4],
@@ -92,6 +94,26 @@ func properties() -> void:
 	for key in FLOAT_PROPERTIES.keys() + BOOL_PROPERTIES.keys() + COLOR_PROPERTIES:
 		check(property_matches(copy.get(key), node.get(key)), key + " serialization")
 	check(copy.grading_lut.get_image().get_data() == node.grading_lut.get_image().get_data(), "Serialize strip LUT")
+	# Verify dynamic Inspector visibility & read-only hints preserve storage.
+	var usage_of := func(target: Object, prop_name: String) -> int:
+		for info: Dictionary in target.get_property_list():
+			if info["name"] == prop_name:
+				return int(info["usage"])
+		return 0
+	var fresh := YutrelEnvironment.new()
+	check((usage_of.call(fresh, "exposure") & PROPERTY_USAGE_READ_ONLY) == 0, "Manual exposure editable when auto exposure off")
+	check((usage_of.call(fresh, "auto_exposure_low_percent") & PROPERTY_USAGE_EDITOR) == 0, "Auto exposure sub-properties hidden when off")
+	check((usage_of.call(fresh, "auto_exposure_low_percent") & PROPERTY_USAGE_STORAGE) != 0, "Hidden sub-properties keep storage")
+	fresh.auto_exposure_enabled = true
+	check((usage_of.call(fresh, "exposure") & PROPERTY_USAGE_READ_ONLY) != 0, "Manual exposure read-only when auto exposure on")
+	check((usage_of.call(fresh, "auto_exposure_low_percent") & PROPERTY_USAGE_EDITOR) != 0, "Auto exposure sub-properties visible when on")
+	fresh.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
+	check((usage_of.call(fresh, "lumen_indirect_intensity") & PROPERTY_USAGE_EDITOR) != 0, "Lumen properties visible in Lumen GI mode")
+	check((usage_of.call(fresh, "rtao_enabled") & PROPERTY_USAGE_EDITOR) == 0, "RTAO hidden in Lumen GI mode")
+	fresh.gi_mode = YutrelEnvironment.GI_MODE_DDGI
+	check((usage_of.call(fresh, "lumen_indirect_intensity") & PROPERTY_USAGE_EDITOR) == 0, "Lumen properties hidden in DDGI mode")
+	check((usage_of.call(fresh, "rtao_enabled") & PROPERTY_USAGE_EDITOR) != 0, "RTAO visible in DDGI mode")
+	fresh.free()
 	copy.free()
 	node.free()
 
@@ -146,6 +168,20 @@ func metering() -> void:
 	var sky_pixel := trimmed.get_pixelv(view.size / 2).r
 	check(sky_pixel > 0.17 and sky_pixel < 0.20 and trimmed.get_pixel(12, 40).r < sky_pixel * 0.2 and trimmed.get_pixel(89, 40).r > 50,
 			"Trimmed histogram rejects dark foreground and bright specular outliers")
+	# Shifting the percentile window into the dark foreground raises adapted exposure.
+	env.auto_exposure_low_percent = 5
+	env.auto_exposure_high_percent = 35
+	await reset_meter()
+	var dark_window_sky := (await snapshot()).get_pixelv(view.size / 2).r
+	check(dark_window_sky > sky_pixel * 1.6, "Lower percentile window meters darker foreground: %.3f vs %.3f" % [dark_window_sky, sky_pixel])
+	# Reversed percentile bounds safely swap and match the default window.
+	env.auto_exposure_low_percent = 95
+	env.auto_exposure_high_percent = 50
+	await reset_meter()
+	var reversed_sky := (await snapshot()).get_pixelv(view.size / 2).r
+	check(absf(reversed_sky - sky_pixel) < 0.015, "Reversed percentile bounds stay valid: %.3f vs %.3f" % [reversed_sky, sky_pixel])
+	env.auto_exposure_low_percent = 50
+	env.auto_exposure_high_percent = 95
 	dark_patch.free()
 	specular.free()
 	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
@@ -246,6 +282,25 @@ func bloom_test() -> void:
 	env.auto_exposure_max_ev = 6
 	env.bloom_intensity = 0
 	check((await snapshot()).get_data() == base.get_data(), "Zero intensity restores unfiltered HDR")
+	# Doubling viewport resolution keeps screen-space bloom reach consistent via deeper mip pyramid.
+	env.bloom_intensity = 1
+	env.bloom_threshold = 1
+	env.bloom_scatter = 0.85
+	view.size = Vector2i(320, 180)
+	var lo_res := await snapshot(2)
+	var lo_edge := view.size.x / 2
+	while lo_edge < view.size.x - 16 and lo_res.get_pixel(lo_edge, view.size.y / 2).r > 4.0:
+		lo_edge += 1
+	var lo_sample := lo_res.get_pixel(mini(lo_edge + 12, view.size.x - 1), view.size.y / 2).r
+	view.size = Vector2i(640, 360)
+	var hi_res := await snapshot(2)
+	var hi_edge := view.size.x / 2
+	while hi_edge < view.size.x - 32 and hi_res.get_pixel(hi_edge, view.size.y / 2).r > 4.0:
+		hi_edge += 1
+	var hi_sample := hi_res.get_pixel(mini(hi_edge + 24, view.size.x - 1), view.size.y / 2).r
+	check(lo_sample > 0.02 and hi_sample > lo_sample * 0.75 and hi_sample < lo_sample * 1.35,
+			"Resolution-independent bloom halo at 2x size: lo=%.4f hi=%.4f" % [lo_sample, hi_sample])
+	view.size = Vector2i(333, 211)
 	env.bloom_enabled = false
 	box.free()
 

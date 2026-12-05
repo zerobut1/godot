@@ -89,7 +89,7 @@ struct IndirectLightingInputs {
 	bool rt_ready = false;
 
 	bool is_lighting_view() const {
-		return debug_view == DebugViewMode::FINAL || debug_view == DebugViewMode::DDGI_PROBES || debug_view == DebugViewMode::LIGHTING || debug_view == DebugViewMode::SUBSURFACE_DIFFUSE;
+		return debug_view == DebugViewMode::FINAL || debug_view == DebugViewMode::AUTO_EXPOSURE || debug_view == DebugViewMode::DDGI_PROBES || debug_view == DebugViewMode::LIGHTING || debug_view == DebugViewMode::SUBSURFACE_DIFFUSE;
 	}
 };
 
