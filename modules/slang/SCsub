@@ -68,9 +68,10 @@ for library_name in required_libraries:
         fail('required static library "{}" is missing at "{}".'.format(library_name, library_path))
     library_paths.append(library_path)
 
+source_revision = manifest.get("source_revision", "unknown")
 env_slang = env_modules.Clone()
 env_slang.Prepend(CPPPATH=[include_dir, spirv_tools_include_dir])
-env_slang.Append(CPPDEFINES=["SLANG_STATIC"])
+env_slang.Append(CPPDEFINES=["SLANG_STATIC", ("SLANG_SOURCE_REVISION", f'\\"{source_revision}\\"')])
 
 module_obj = []
 env_slang.add_source_files(module_obj, "*.cpp")

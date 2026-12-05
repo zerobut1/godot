@@ -33,11 +33,14 @@
 #include "core/io/file_access.h"
 #include "core/io/file_access_memory.h"
 #include "core/object/class_db.h"
+#include "core/os/mutex.h"
 #include "scene/resources/image_texture.h"
 #include "servers/rendering/rendering_server.h"
 
 #include <ktx.h>
 #include <vk_format.h>
+
+#include <atomic>
 
 KTX_error_code ktx_read(ktxStream *stream, void *dst, const ktx_size_t count) {
 	Ref<FileAccess> *f = reinterpret_cast<Ref<FileAccess> *>(stream->data.custom_ptr.address);
@@ -47,9 +50,7 @@ KTX_error_code ktx_read(ktxStream *stream, void *dst, const ktx_size_t count) {
 
 KTX_error_code ktx_skip(ktxStream *stream, const ktx_size_t count) {
 	Ref<FileAccess> *f = reinterpret_cast<Ref<FileAccess> *>(stream->data.custom_ptr.address);
-	for (ktx_size_t i = 0; i < count; ++i) {
-		(*f)->get_8();
-	}
+	(*f)->seek((*f)->get_position() + count);
 	return KTX_SUCCESS;
 }
 
@@ -335,7 +336,19 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 						ERR_FAIL_V_MSG(Ref<Resource>(), "Invalid components of KTX2 texture file.");
 					}
 				}
-				result = ktxTexture2_TranscodeBasis(ktx_texture2, ktxfmt, 0);
+				// libktx guards basisu_transcoder_init() with a non-atomic static bool; serialize only the
+				// first transcode call so concurrent ResourceLoader sub-threads remain lock-free afterward.
+				static std::atomic<bool> basis_transcoder_initialized{ false };
+				if (!basis_transcoder_initialized.load(std::memory_order_acquire)) {
+					static Mutex basis_init_mutex;
+					MutexLock lock(basis_init_mutex);
+					result = ktxTexture2_TranscodeBasis(ktx_texture2, ktxfmt, 0);
+					if (result == KTX_SUCCESS) {
+						basis_transcoder_initialized.store(true, std::memory_order_release);
+					}
+				} else {
+					result = ktxTexture2_TranscodeBasis(ktx_texture2, ktxfmt, 0);
+				}
 				if (result != KTX_SUCCESS) {
 					ktxTexture_Destroy(ktx_texture);
 					ERR_FAIL_V_MSG(Ref<Resource>(), "Failed to transcode KTX2 texture file.");
@@ -542,6 +555,12 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 		h = MAX(minh, h >> 1);
 	}
 
+	size_t total_mip_bytes = 0;
+	for (uint32_t i = 0; i < mipmaps; ++i) {
+		total_mip_bytes += ktxTexture_GetImageSize(ktx_texture, i);
+	}
+	src_data.resize(total_mip_bytes);
+	size_t dst_offset = 0;
 	for (uint32_t i = 0; i < mipmaps; ++i) {
 		ktx_size_t mip_size = ktxTexture_GetImageSize(ktx_texture, i);
 		ktx_size_t offset;
@@ -549,9 +568,8 @@ static Ref<Image> load_from_file_access(Ref<FileAccess> f, Error *r_error) {
 			ktxTexture_Destroy(ktx_texture);
 			ERR_FAIL_V_MSG(Ref<Resource>(), "Invalid KTX texture file.");
 		}
-		int prev_size = src_data.size();
-		src_data.resize(prev_size + mip_size);
-		memcpy(src_data.ptrw() + prev_size, ktxTexture_GetData(ktx_texture) + offset, mip_size);
+		memcpy(src_data.ptrw() + dst_offset, ktxTexture_GetData(ktx_texture) + offset, mip_size);
+		dst_offset += mip_size;
 	}
 
 	Ref<Image> img = memnew(Image(width, height, mipmaps > 1, format, src_data));

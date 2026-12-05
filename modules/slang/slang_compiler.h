@@ -127,6 +127,9 @@ public:
 
 	static Error initialize();
 	static void finalize();
+	static void set_disk_cache_dir(const String &p_dir);
+	static String get_disk_cache_dir();
+	static uint64_t get_disk_cache_hit_count();
 	static Error compile_slang_to_spirv(const SlangCompileRequest &p_request, SlangCompileResult &r_result);
 
 	static slang::IGlobalSession *get_global_session() { return global_session; }

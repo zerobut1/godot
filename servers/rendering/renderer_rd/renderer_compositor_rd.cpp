@@ -40,6 +40,12 @@
 #include "servers/rendering/renderer_rd/yutrel/render_yutrel.h"
 #include "servers/rendering/rendering_server_types.h"
 
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_SLANG_ENABLED
+#include "modules/slang/slang_compiler.h"
+#endif
+
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
 	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
 	if (err != OK) {
@@ -347,6 +353,11 @@ RendererCompositorRD::RendererCompositorRD() {
 			} else {
 				shader_cache_user_dir = shader_cache_user_dir.path_join("shader_cache");
 				ShaderRD::set_shader_cache_user_dir(shader_cache_user_dir);
+#ifdef MODULE_SLANG_ENABLED
+				if (user_da->change_dir("yutrel_slang") == OK || user_da->make_dir("yutrel_slang") == OK) {
+					SlangCompilerService::set_disk_cache_dir(shader_cache_user_dir.path_join("yutrel_slang"));
+				}
+#endif
 			}
 		}
 
@@ -398,4 +409,7 @@ RendererCompositorRD::~RendererCompositorRD() {
 	memdelete(framebuffer_cache);
 	ShaderRD::set_shader_cache_user_dir(String());
 	ShaderRD::set_shader_cache_res_dir(String());
+#ifdef MODULE_SLANG_ENABLED
+	SlangCompilerService::set_disk_cache_dir(String());
+#endif
 }

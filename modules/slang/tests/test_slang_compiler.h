@@ -32,6 +32,9 @@
 
 #include "../slang_compiler.h"
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "tests/test_macros.h"
 
 #include <cstring>
@@ -231,6 +234,94 @@ void compute_main(uint3 id : SV_DispatchThreadID) {
 	CHECK(count_op(unopt_res.entry_points[0].spirv, 57) > 0);
 	CHECK(count_op(opt_res.entry_points[0].spirv, 57) == 0);
 	CHECK(opt_res.entry_points[0].spirv.size() < unopt_res.entry_points[0].spirv.size());
+}
+
+TEST_CASE("[Slang] Persistent disk cache hit, invalidation, and corruption recovery") {
+	using Compiler = SlangCompilerService;
+	const String prev_cache_dir = Compiler::get_disk_cache_dir();
+	const String temp_root = OS::get_singleton()->get_cache_path().path_join(vformat("yutrel_slang_cache_test_%d", int64_t(OS::get_singleton()->get_ticks_usec())));
+	const String cache_dir = temp_root.path_join("cache");
+	REQUIRE(DirAccess::make_dir_recursive_absolute(cache_dir) == OK);
+
+	struct Cleanup {
+		String prev_dir;
+		String root;
+		~Cleanup() {
+			Compiler::set_disk_cache_dir(prev_dir);
+			Ref<DirAccess> da = DirAccess::open(root);
+			if (da.is_valid()) {
+				da->erase_contents_recursive();
+			}
+			DirAccess::remove_absolute(root);
+		}
+	} cleanup{ prev_cache_dir, temp_root };
+
+	Compiler::set_disk_cache_dir(cache_dir);
+
+	HashMap<String, String> files;
+	files.insert("helper.slang", R"(
+public float4 helper_tint() { return float4(0.25, 0.5, 0.75, 1.0); }
+)");
+	files.insert("main_cached.slang", R"(
+import helper;
+RWStructuredBuffer<float4> out_buf;
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void compute_main(uint3 id : SV_DispatchThreadID) {
+	out_buf[id.x] = helper_tint();
+}
+)");
+
+	Compiler::SlangCompileRequest req;
+	req.module_path = "main_cached.slang";
+	req.search_paths.push_back(".");
+	req.virtual_files = &files;
+	req.debug_info = false;
+	req.optimize = true;
+
+	const uint64_t hits_before = Compiler::get_disk_cache_hit_count();
+	Compiler::SlangCompileResult res1;
+	REQUIRE(Compiler::compile_slang_to_spirv(req, res1) == OK);
+	CHECK(Compiler::get_disk_cache_hit_count() == hits_before);
+
+	Compiler::SlangCompileResult res2;
+	REQUIRE(Compiler::compile_slang_to_spirv(req, res2) == OK);
+	CHECK(Compiler::get_disk_cache_hit_count() == hits_before + 1);
+	REQUIRE(res2.entry_points.size() == res1.entry_points.size());
+	CHECK(res2.entry_points[0].spirv == res1.entry_points[0].spirv);
+
+	// Modifying an imported dependency must invalidate the cache.
+	files["helper.slang"] = R"(
+public float4 helper_tint() { return float4(0.9, 0.1, 0.2, 1.0); }
+)";
+	Compiler::SlangCompileResult res3;
+	REQUIRE(Compiler::compile_slang_to_spirv(req, res3) == OK);
+	CHECK(Compiler::get_disk_cache_hit_count() == hits_before + 1);
+	CHECK(res3.entry_points[0].spirv != res1.entry_points[0].spirv);
+
+	// Next compile with updated dependency hits the refreshed cache.
+	Compiler::SlangCompileResult res4;
+	REQUIRE(Compiler::compile_slang_to_spirv(req, res4) == OK);
+	CHECK(Compiler::get_disk_cache_hit_count() == hits_before + 2);
+	CHECK(res4.entry_points[0].spirv == res3.entry_points[0].spirv);
+
+	// Corrupting the cached .yspv file on disk must self-heal cleanly.
+	Ref<DirAccess> da = DirAccess::open(cache_dir);
+	REQUIRE(da.is_valid());
+	da->list_dir_begin();
+	for (String f = da->get_next(); !f.is_empty(); f = da->get_next()) {
+		if (f.ends_with(".yspv")) {
+			Ref<FileAccess> bad = FileAccess::open(cache_dir.path_join(f), FileAccess::WRITE);
+			REQUIRE(bad.is_valid());
+			bad->store_string("CORRUPTED_DATA");
+		}
+	}
+	da->list_dir_end();
+
+	Compiler::SlangCompileResult res5;
+	REQUIRE(Compiler::compile_slang_to_spirv(req, res5) == OK);
+	CHECK(Compiler::get_disk_cache_hit_count() == hits_before + 2);
+	CHECK(res5.entry_points[0].spirv == res3.entry_points[0].spirv);
 }
 
 } // namespace TestSlangCompiler
