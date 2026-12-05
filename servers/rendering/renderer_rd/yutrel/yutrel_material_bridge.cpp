@@ -293,6 +293,11 @@ YutrelMaterialBridge::~YutrelMaterialBridge() {
 	}
 	material_samplers.clear();
 	checked_mipmap_textures.clear();
+#ifdef TOOLS_ENABLED
+	detected_3d_textures.clear();
+	detected_normal_textures.clear();
+	detected_roughness_textures.clear();
+#endif
 	missing_mipmap_warning_count = 0;
 	active_sampler = RID();
 	if (linear_clamp_sampler.is_valid()) {
@@ -318,6 +323,17 @@ RID YutrelMaterialBridge::get_surface_material(const RenderGeometryInstanceBase 
 		return overrides.surface_materials[p_surface_index];
 	}
 	return RendererRD::MeshStorage::get_singleton()->mesh_surface_get_material(p_mesh, p_surface_index);
+}
+
+RID YutrelMaterialBridge::get_surface_material_from_surface(const RenderGeometryInstanceBase &p_instance, void *p_surface, int p_surface_index) {
+	const auto &overrides = *p_instance.data;
+	if (overrides.material_override.is_valid()) {
+		return overrides.material_override;
+	}
+	if (p_surface_index < overrides.surface_materials.size() && overrides.surface_materials[p_surface_index].is_valid()) {
+		return overrides.surface_materials[p_surface_index];
+	}
+	return RendererRD::MeshStorage::get_singleton()->mesh_surface_get_material(p_surface);
 }
 
 uint64_t YutrelMaterialBridge::get_change_revision() const {
@@ -377,7 +393,14 @@ void YutrelMaterialBridge::warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_t
 	}
 }
 
-bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
+void YutrelMaterialBridge::warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const char *p_slot_name) {
+	if (p_rd_texture.is_null() || p_rd_texture == white_texture || p_rd_texture == flat_normal_texture || checked_mipmap_textures.has(p_rd_texture)) {
+		return;
+	}
+	warn_if_missing_mipmaps(p_texture_rid, p_rd_texture, String(p_slot_name));
+}
+
+bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bool p_fetch_next_pass) {
 	get_white_texture();
 	if (flat_normal_texture.is_null()) {
 		flat_normal_texture = make_fallback({ 128, 128, 255, 255 }, "Yutrel Flat Normal");
@@ -392,7 +415,7 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 		r_material.next_pass = RID();
 		return true;
 	}
-	r_material.next_pass = MaterialStorage::get_singleton()->material_get_next_pass(p_material);
+	r_material.next_pass = p_fetch_next_pass ? MaterialStorage::get_singleton()->material_get_next_pass(p_material) : RID();
 	YutrelMaterialSettings native;
 	if (YutrelMaterialSettings::get(p_material, native)) {
 		auto *textures = TextureStorage::get_singleton();
@@ -417,15 +440,20 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material) {
 					warn_if_missing_mipmaps(native.textures[i], texture, texture_slot_name(i));
 				}
 #ifdef TOOLS_ENABLED
-				textures->texture_trigger_detect_3d(native.textures[i]);
-				if (i == NORMAL) {
+				if (!detected_3d_textures.has(native.textures[i])) {
+					detected_3d_textures.insert(native.textures[i]);
+					textures->texture_trigger_detect_3d(native.textures[i]);
+				}
+				if (i == NORMAL && !detected_normal_textures.has(native.textures[i])) {
+					detected_normal_textures.insert(native.textures[i]);
 					textures->texture_trigger_detect_normal(native.textures[i]);
 				}
 #endif
 			}
 		}
 #ifdef TOOLS_ENABLED
-		if (native.textures[ROUGHNESS].is_valid() && native.textures[NORMAL].is_valid()) {
+		if (native.textures[ROUGHNESS].is_valid() && native.textures[NORMAL].is_valid() && !detected_roughness_textures.has(native.textures[ROUGHNESS])) {
+			detected_roughness_textures.insert(native.textures[ROUGHNESS]);
 			RSE::TextureDetectRoughnessChannel channel = RSE::TEXTURE_DETECT_ROUGHNESS_R;
 			if (native.data.roughness_channel[1] > 0.5f) {
 				channel = RSE::TEXTURE_DETECT_ROUGHNESS_G;

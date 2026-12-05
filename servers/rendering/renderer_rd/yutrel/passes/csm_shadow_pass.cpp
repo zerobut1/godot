@@ -158,21 +158,18 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()));
 		ERR_FAIL_COND_V(set.is_null(), false);
 		resolve_pass(rd->framebuffer_get_format(framebuffers[0]), CustomPass::SHADOW, pipelines, geometry_bindings(shader.get_shader(), set, p_frame_buffer), material_sets);
-		uint32_t begin = 0;
-		for (const uint32_t end : draw_ends) {
-			if (end > begin) {
-				SortArray<DrawItem, ByPipelineAndMaterial>().sort(draws.ptr() + begin, end - begin);
-			}
-			begin = end;
-		}
 	}
 
 	uint32_t begin = 0;
 	for (const DirectionalLightItem &item : r_lights) {
 		for (uint32_t i = 0; i < item.shadow.cascade_count; i++) {
 			const uint32_t layer = item.shadow.first_layer + i;
+			const uint32_t end = draw_ends[layer];
+			if (begin < end) {
+				sort_pipeline_range(begin, end, pipeline_sort_keys);
+			}
 			const RD::DrawListID list = rd->draw_list_begin(framebuffers[layer], RD::DRAW_CLEAR_DEPTH, {}, 0.0f);
-			if (begin < draw_ends[layer]) {
+			if (begin < end) {
 				struct {
 					float vp[4][4];
 					uint32_t draw_id;
@@ -180,10 +177,10 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 				} draw;
 				draw.frame_index = p_frame_index;
 				memcpy(draw.vp, item.shadow.view_projection[i], sizeof(draw.vp));
-				draw_range(list, begin, draw_ends[layer], draw, p_data.render_info);
+				draw_ordered(list, pipeline_sort_keys, draw, p_data.render_info);
 			}
 			rd->draw_list_end();
-			begin = draw_ends[layer];
+			begin = end;
 		}
 	}
 	return true;

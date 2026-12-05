@@ -35,6 +35,8 @@
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 
+#include <atomic>
+
 namespace RendererSceneRenderImplementation {
 
 struct YutrelMaterialSettings : YutrelCustomMaterialData {
@@ -42,6 +44,14 @@ struct YutrelMaterialSettings : YutrelCustomMaterialData {
 	RID textures[YutrelMaterialBridge::TEXTURE_COUNT]; // RenderingServer texture RIDs.
 	int32_t render_priority = 0;
 	bool albedo_srgb = true;
+
+	static bool is_forward_settings(const YutrelMaterialSettings &p_settings) {
+		return p_settings.custom_shader_rid.is_valid() && p_settings.render_config.domain == YutrelShaderDomain::FORWARD;
+	}
+
+	static bool has_forward_materials() {
+		return forward_material_count.load(std::memory_order_relaxed) > 0;
+	}
 
 	static bool get(RID p_rid, YutrelMaterialSettings &r_settings) {
 		MutexLock lock(mutex);
@@ -55,26 +65,39 @@ struct YutrelMaterialSettings : YutrelCustomMaterialData {
 
 	static void set(RID p_rid, const YutrelMaterialSettings &p_settings) {
 		MutexLock lock(mutex);
+		const YutrelMaterialSettings *existing = materials.getptr(p_rid);
+		const bool was_forward = existing && is_forward_settings(*existing);
+		const bool is_forward = is_forward_settings(p_settings);
 		materials.insert(p_rid, p_settings);
-		++change_revision;
+		if (!was_forward && is_forward) {
+			forward_material_count.fetch_add(1, std::memory_order_relaxed);
+		} else if (was_forward && !is_forward) {
+			forward_material_count.fetch_sub(1, std::memory_order_relaxed);
+		}
+		change_revision.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	static void erase(RID p_rid) {
 		MutexLock lock(mutex);
-		if (materials.erase(p_rid)) {
-			++change_revision;
+		const YutrelMaterialSettings *existing = materials.getptr(p_rid);
+		if (existing) {
+			if (is_forward_settings(*existing)) {
+				forward_material_count.fetch_sub(1, std::memory_order_relaxed);
+			}
+			materials.erase(p_rid);
+			change_revision.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
 
 	static uint64_t get_change_revision() {
-		MutexLock lock(mutex);
-		return change_revision;
+		return change_revision.load(std::memory_order_relaxed);
 	}
 
 private:
 	static inline Mutex mutex;
 	static inline HashMap<RID, YutrelMaterialSettings> materials;
-	static inline uint64_t change_revision = 1;
+	static inline std::atomic<uint64_t> change_revision{ 1 };
+	static inline std::atomic<uint32_t> forward_material_count{ 0 };
 };
 
 } // namespace RendererSceneRenderImplementation

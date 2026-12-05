@@ -64,7 +64,9 @@ void ForwardPass::clear() {
 	transparent_draws.clear();
 	instances.clear();
 	materials.clear();
-	material_ids.clear();
+	resolved_materials.clear();
+	last_resolved_rid = RID();
+	has_last_resolved = false;
 	custom_materials.clear();
 	geometry_uploaded = false;
 	lights_uploaded = false;
@@ -74,8 +76,13 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 		const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform,
 		const Basis *p_normal_basis, const real_t *p_determinant) {
 	const auto &data = *p_instance.data;
+	if (data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid()) {
+		return;
+	}
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
-	if (data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid() || meshes->mesh_get_blend_shape_count(data.base) != 0) {
+	void *const *surfaces = nullptr;
+	uint32_t surface_count = 0;
+	if (!meshes->mesh_get_surfaces_if_rigid(data.base, surfaces, surface_count)) {
 		return;
 	}
 	const real_t determinant = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
@@ -84,12 +91,11 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 	}
 
 	const bool mirrored = (determinant < 0) != p_camera_mirrored;
-	const int surface_count = meshes->mesh_get_surface_count(data.base);
 	bool gpu_instance_ready = false;
 	YutrelInstanceData gpu_instance;
 
-	for (int surface_index = 0; surface_index < surface_count; surface_index++) {
-		void *surface = meshes->mesh_get_surface(data.base, uint32_t(surface_index));
+	for (uint32_t surface_index = 0; surface_index < surface_count; surface_index++) {
+		void *surface = surfaces[surface_index];
 		const uint64_t format = meshes->mesh_surface_get_format(surface);
 		constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL;
 		constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
@@ -100,9 +106,11 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 			continue;
 		}
 
-		RID mat_rid = YutrelMaterialBridge::get_surface_material(p_instance, data.base, surface_index);
+		RID mat_rid = YutrelMaterialBridge::get_surface_material_from_surface(p_instance, surface, int(surface_index));
 		RID visited[8];
 		int chain_depth = 0;
+		bool has_surface_aabb = false;
+		AABB surface_aabb;
 		while (mat_rid.is_valid() && chain_depth < 8) {
 			bool cycle = false;
 			for (int v = 0; v < chain_depth; ++v) {
@@ -116,36 +124,66 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 			}
 			visited[chain_depth++] = mat_rid;
 
-			YutrelMaterialBridge::Material material;
-			if (!p_material_bridge.get_material(mat_rid, material)) {
+			CachedForwardMaterial cached;
+			if (has_last_resolved && mat_rid == last_resolved_rid) {
+				cached = last_resolved_entry;
+			} else if (const CachedForwardMaterial *existing = resolved_materials.getptr(mat_rid)) {
+				cached = *existing;
+				last_resolved_rid = mat_rid;
+				last_resolved_entry = cached;
+				has_last_resolved = true;
+			} else {
+				YutrelMaterialBridge::Material material;
+				if (p_material_bridge.get_material(mat_rid, material, true)) {
+					cached.valid = true;
+					cached.next_pass = material.next_pass;
+					if (material.is_forward()) {
+						cached.mat_id = materials.size();
+						cached.custom_shader = material.custom_shader_rid;
+						cached.revision = material.revision;
+						cached.priority = material.render_priority;
+						cached.prepass_enabled = material.render_config.prepass.enabled;
+						cached.forward_enabled = material.render_config.forward.enabled;
+						cached.forward_transparent = material.render_config.queue == YutrelForwardQueue::TRANSPARENT;
+						materials.push_back(material.data);
+						custom_materials.insert(mat_rid, material);
+					}
+				}
+				resolved_materials.insert(mat_rid, cached);
+				last_resolved_rid = mat_rid;
+				last_resolved_entry = cached;
+				has_last_resolved = true;
+			}
+			if (!cached.valid) {
 				break;
 			}
-			const RID next_rid = material.next_pass;
-			if (!material.is_forward()) {
+			const RID next_rid = cached.next_pass;
+			if (cached.mat_id < 0) {
 				mat_rid = next_rid;
 				continue;
 			}
 
 			if (!gpu_instance_ready) {
 				gpu_instance.set_transform(p_instance.transform, p_normal_basis ? *p_normal_basis : p_instance.transform.basis.inverse().transposed());
-				RendererRD::MaterialStorage::store_transform_transposed_3x4(p_prev_transform, &gpu_instance.prev_model[0][0]);
+				if (&p_prev_transform == &p_instance.transform) {
+					memcpy(gpu_instance.prev_model, gpu_instance.model, sizeof(gpu_instance.model));
+				} else {
+					RendererRD::MaterialStorage::store_transform_transposed_3x4(p_prev_transform, &gpu_instance.prev_model[0][0]);
+				}
 				gpu_instance_ready = true;
 			}
-
-			int mat_id = -1;
-			if (const int *existing = material_ids.getptr(mat_rid)) {
-				mat_id = *existing;
-			} else {
-				mat_id = materials.size();
-				materials.push_back(material.data);
-				material_ids.insert(mat_rid, mat_id);
-				custom_materials.insert(mat_rid, material);
+			if (!has_surface_aabb) {
+				surface_aabb = meshes->mesh_surface_get_aabb(surface);
+				has_surface_aabb = true;
 			}
 
-			YutrelInstanceData surface_instance = gpu_instance;
-			surface_instance.material_id = uint32_t(mat_id);
+			const uint32_t instance_id = instances.size();
+			instances.resize_uninitialized(instance_id + 1);
+			YutrelInstanceData &surface_instance = instances[instance_id];
+			surface_instance = gpu_instance;
+			surface_instance.material_id = uint32_t(cached.mat_id);
 			if (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-				surface_instance.set_compressed_aabb(meshes->mesh_surface_get_aabb(surface));
+				surface_instance.set_compressed_aabb(surface_aabb);
 				const Vector4 uv_scale = meshes->mesh_surface_get_uv_scale(surface);
 				surface_instance.uv_scale[0] = uv_scale.x;
 				surface_instance.uv_scale[1] = uv_scale.y;
@@ -162,26 +200,24 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 				surface_instance.flags |= YutrelInstanceData::HAS_UV2;
 			}
 
-			const uint32_t instance_id = instances.size();
-			instances.push_back(surface_instance);
-
 			DrawItem item;
 			item.material_rid = mat_rid;
-			item.custom_shader = material.custom_shader_rid;
-			item.revision = material.revision;
-			item.priority = material.render_priority;
+			item.custom_shader = cached.custom_shader;
+			item.revision = cached.revision;
+			item.priority = cached.priority;
 			item.instance_id = instance_id;
 			item.primitive_count = vertices_drawn / 3;
-			const Vector3 world_center = p_instance.transform.xform(meshes->mesh_surface_get_aabb(surface).get_center());
+			const Vector3 world_center = p_instance.transform.xform(surface_aabb.get_center());
 			item.distance = (p_camera_position - world_center).dot(p_camera_forward);
 			item.mirrored = mirrored;
 			item.surface = surface;
+			item.index_array = meshes->mesh_surface_get_index_array(surface, 0);
 
-			if (material.render_config.prepass.enabled) {
+			if (cached.prepass_enabled) {
 				prepass_draws.push_back(item);
 			}
-			if (material.render_config.forward.enabled) {
-				if (material.render_config.queue == YutrelForwardQueue::TRANSPARENT) {
+			if (cached.forward_enabled) {
+				if (cached.forward_transparent) {
 					transparent_draws.push_back(item);
 				} else {
 					opaque_draws.push_back(item);
@@ -250,7 +286,11 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 		bool p_is_prepass, uint32_t p_color_attachments, bool p_transparent_reactive) {
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	RD *rd = RD::get_singleton();
-	HashMap<RID, RID> frame_sets;
+	struct CachedShaderState {
+		RID frame_set;
+		uint64_t vertex_mask = 0;
+	};
+	HashMap<RID, CachedShaderState> shader_states;
 	HashMap<RID, RID> mat_sets;
 
 	for (DrawItem &item : r_draws) {
@@ -261,12 +301,14 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 		}
 		item.shader = program->shader;
 
-		RID *cached_frame = frame_sets.getptr(program->shader);
-		if (!cached_frame) {
-			RID fset = program->uniform_set(0, p_frame_uniforms);
-			cached_frame = &frame_sets.insert(program->shader, fset)->value;
+		CachedShaderState *cached_shader = shader_states.getptr(program->shader);
+		if (!cached_shader) {
+			CachedShaderState state;
+			state.frame_set = program->uniform_set(0, p_frame_uniforms);
+			state.vertex_mask = rd->shader_get_vertex_input_attribute_mask(program->shader);
+			cached_shader = &shader_states.insert(program->shader, state)->value;
 		}
-		item.frame_set = *cached_frame;
+		item.frame_set = cached_shader->frame_set;
 		if (program->reflection.active_bindings.has(0) && item.frame_set.is_null()) {
 			item.pipeline = RID();
 			continue;
@@ -283,10 +325,8 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 			continue;
 		}
 
-		const uint64_t vertex_mask = rd->shader_get_vertex_input_attribute_mask(program->shader);
 		RD::VertexFormatID vertex_format;
-		meshes->mesh_surface_get_vertex_arrays_and_format(item.surface, vertex_mask, false, false, item.vertex_array, vertex_format);
-		item.index_array = meshes->mesh_surface_get_index_array(item.surface, 0);
+		meshes->mesh_surface_get_vertex_arrays_and_format(item.surface, cached_shader->vertex_mask, false, false, item.vertex_array, vertex_format);
 
 		const YutrelShaderRenderConfig &cfg = custom_materials[item.material_rid].render_config;
 		const YutrelPassRenderState &state = p_is_prepass ? cfg.prepass : cfg.forward;
@@ -561,12 +601,25 @@ bool ForwardPass::render_transparent(const YutrelPipelineTargets &p_targets, RID
 }
 
 #ifdef TOOLS_ENABLED
+static uint64_t forward_hash_bytes_u64(uint64_t p_hash, const void *p_data, size_t p_size) {
+	const uint8_t *bytes = static_cast<const uint8_t *>(p_data);
+	const size_t words = p_size / sizeof(uint64_t);
+	const uint64_t *u64 = reinterpret_cast<const uint64_t *>(bytes);
+	for (size_t i = 0; i < words; ++i) {
+		p_hash = (p_hash ^ u64[i]) * 1099511628211ull;
+	}
+	for (size_t i = words * sizeof(uint64_t); i < p_size; ++i) {
+		p_hash = (p_hash ^ bytes[i]) * 1099511628211ull;
+	}
+	return p_hash;
+}
+
 uint64_t ForwardPass::get_render_hash(uint64_t p_hash) const {
 	if (!instances.is_empty()) {
-		p_hash = hash_djb2_one_64(hash_djb2_buffer(reinterpret_cast<const uint8_t *>(instances.ptr()), int(instances.size() * sizeof(YutrelInstanceData))), p_hash);
+		p_hash = forward_hash_bytes_u64(p_hash, instances.ptr(), instances.size() * sizeof(YutrelInstanceData));
 	}
 	if (!materials.is_empty()) {
-		p_hash = hash_djb2_one_64(hash_djb2_buffer(reinterpret_cast<const uint8_t *>(materials.ptr()), int(materials.size() * sizeof(YutrelMaterialData))), p_hash);
+		p_hash = forward_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(YutrelMaterialData));
 	}
 	auto hash_draws = [&](const LocalVector<DrawItem> &p_list) {
 		for (const DrawItem &item : p_list) {

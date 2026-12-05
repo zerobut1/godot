@@ -62,34 +62,53 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 	RENDER_TIMESTAMP("Yutrel Depth Prepass");
 	const YutrelScopedLabel pass_label("Yutrel Depth Prepass", Color(0.3, 0.5, 0.8));
 	RD *rd = RD::get_singleton();
-	const RID depth_set = _get_frame_set(depth_shader.get_shader(), p_frame_buffer);
+	const RID depth_shader_rid = depth_shader.get_shader();
+	const RID depth_set = _get_frame_set(depth_shader_rid, p_frame_buffer);
 	ERR_FAIL_COND_V(depth_set.is_null(), false);
-	LocalVector<RID> depth_material_sets;
+	depth_material_sets.clear();
 	depth_material_sets.reserve(material_albedos.size());
-	RID cached_first_albedo;
-	RID cached_first_set;
+	const RID white_texture = material_bridge ? material_bridge->get_white_texture() : RID();
+	RID cached_white_set;
 	for (RID albedo : material_albedos) {
 		RID set;
-		if (albedo == cached_first_albedo && cached_first_set.is_valid()) {
-			set = cached_first_set;
+		if (albedo == white_texture && white_texture.is_valid()) {
+			if (cached_white_set.is_null()) {
+				cached_white_set = UniformSetCacheRD::get_singleton()->get_cache(depth_shader_rid, 1,
+						RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, albedo), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, p_material_sampler));
+				ERR_FAIL_COND_V(cached_white_set.is_null(), false);
+			}
+			set = cached_white_set;
 		} else {
-			set = UniformSetCacheRD::get_singleton()->get_cache(depth_shader.get_shader(), 1,
+			set = UniformSetCacheRD::get_singleton()->get_cache(depth_shader_rid, 1,
 					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, albedo), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, p_material_sampler));
 			ERR_FAIL_COND_V(set.is_null(), false);
-			if (cached_first_set.is_null()) {
-				cached_first_albedo = albedo;
-				cached_first_set = set;
-			}
 		}
 		depth_material_sets.push_back(set);
 	}
 
-	draws.sort_custom<FrontToBack>();
 	const RD::FramebufferFormatID format = rd->framebuffer_get_format(p_targets.depth_framebuffer);
-	resolve_pass(format, CustomPass::DEPTH, depth_pipelines, geometry_bindings(depth_shader.get_shader(), depth_set, p_frame_buffer), depth_material_sets);
+	resolve_pass(format, CustomPass::DEPTH, depth_pipelines, geometry_bindings(depth_shader_rid, depth_set, p_frame_buffer), depth_material_sets);
+
+	const uint32_t draw_count = draws.size();
+	depth_sort_keys.resize_uninitialized(draw_count);
+	DepthSortKey *keys = depth_sort_keys.ptr();
+	const DrawItem *draw_ptr = draws.ptr();
+	for (uint32_t i = 0; i < draw_count; i++) {
+		const DrawItem &item = draw_ptr[i];
+		const uint32_t dist_bucket = item.distance <= 0.0f ? 0u : MIN(31u, uint32_t(item.distance * 0.25f));
+		keys[i].shader_id = item.sets.shader.get_id();
+		keys[i].pipeline_id = item.pipeline.get_id();
+		keys[i].material_id = item.sets.material.get_id();
+		keys[i].vertex_array_id = item.vertex_array.get_id();
+		keys[i].bucket = (item.material.alpha_scissor ? 0x80000000u : 0u) | dist_bucket;
+		keys[i].instance_id = item.instance_id;
+		keys[i].draw_index = i;
+	}
+	depth_sort_keys.sort_custom<ByDepthSortKey>();
+
 	const RD::DrawListID list = rd->draw_list_begin(p_targets.depth_framebuffer, RD::DRAW_CLEAR_DEPTH | RD::DRAW_CLEAR_STENCIL, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
 	BasePassDraw draw;
-	draw_range(list, 0, draws.size(), draw);
+	draw_ordered(list, depth_sort_keys, draw);
 	rd->draw_list_end();
 	return true;
 }
@@ -108,7 +127,7 @@ bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer
 	BitField<RD::DrawFlags> clear = RD::DRAW_CLEAR_COLOR_ALL;
 	if (has_draws()) {
 		resolve_pass(rd->framebuffer_get_format(p_targets.base_framebuffer), CustomPass::BASE, pipelines, geometry_bindings(shader.get_shader(), base_set, p_frame_buffer), material_sets);
-		draws.sort_custom<ByPipelineAndMaterial>();
+		sort_pipeline_range(0, draws.size(), pipeline_sort_keys);
 	} else {
 		clear.set_flag(RD::DRAW_CLEAR_DEPTH);
 		clear.set_flag(RD::DRAW_CLEAR_STENCIL);
@@ -117,7 +136,7 @@ bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer
 	const RD::DrawListID list = rd->draw_list_begin(p_targets.base_framebuffer, clear, Vector<Color>{ p_clear_color, zero, zero, zero, zero, zero }, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
 	if (has_draws()) {
 		BasePassDraw draw;
-		draw_range(list, 0, draws.size(), draw, p_render_info);
+		draw_ordered(list, pipeline_sort_keys, draw, p_render_info);
 	}
 	rd->draw_list_end();
 	return true;

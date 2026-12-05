@@ -43,10 +43,17 @@ namespace RendererSceneRenderImplementation {
 class YutrelRayTracingScene;
 
 class TransparentPass : public YutrelGeometryBatch {
-	struct BackToFront {
-		bool operator()(const DrawItem &a, const DrawItem &b) const {
-			if (a.material.priority != b.material.priority) {
-				return a.material.priority < b.material.priority;
+	struct TransparentSortKey {
+		int32_t priority = 0;
+		float distance = 0.0f;
+		uint32_t instance_id = 0;
+		uint32_t draw_index = 0;
+	};
+
+	struct ByTransparentSortKey {
+		bool operator()(const TransparentSortKey &a, const TransparentSortKey &b) const {
+			if (a.priority != b.priority) {
+				return a.priority < b.priority;
 			}
 			if (a.distance != b.distance) {
 				return a.distance > b.distance;
@@ -54,6 +61,8 @@ class TransparentPass : public YutrelGeometryBatch {
 			return a.instance_id < b.instance_id;
 		}
 	};
+
+	LocalVector<TransparentSortKey> transparent_sort_keys;
 
 	YutrelShaderProgram rt_shader;
 	PipelineTable rt_pipelines;

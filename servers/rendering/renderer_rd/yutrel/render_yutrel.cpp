@@ -30,6 +30,7 @@
 
 #include "render_yutrel.h"
 
+#include "yutrel_material_settings.h"
 #include "yutrel_render_data.h"
 #include "yutrel_subsurface_profile_settings.h"
 #include "yutrel_viewport_settings.h"
@@ -259,6 +260,7 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	const Transform3D &camera = p_data.scene_data->cam_transform;
 	const bool camera_mirrored = camera.basis.determinant() < 0;
 	const Vector3 camera_forward = camera.basis.get_column(2).normalized();
+	const bool collect_forward = YutrelMaterialSettings::has_forward_materials();
 	for (uint32_t i = 0; i < p_data.instances->size(); i++) {
 		const auto &instance = *static_cast<const GeometryInstanceYutrel *>((*p_data.instances)[i]);
 #ifdef TOOLS_ENABLED
@@ -272,11 +274,17 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 				continue;
 			}
 			const real_t det = instance.get_cached_determinant();
-			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, instance.get_prev_transform(frame), &instance.get_cached_normal_basis(), &det);
-			forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, instance.get_prev_transform(frame), &instance.get_cached_normal_basis(), &det);
+			const Transform3D &prev_transform = instance.get_prev_transform(frame);
+			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det);
+			if (collect_forward) {
+				forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det);
+			}
 		} else {
-			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, instance.get_prev_transform(frame));
-			forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, instance.get_prev_transform(frame));
+			const Transform3D &prev_transform = instance.get_prev_transform(frame);
+			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, prev_transform);
+			if (collect_forward) {
+				forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform);
+			}
 		}
 	}
 }
@@ -899,24 +907,29 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 #ifdef TOOLS_ENABLED
 	if ((active || (final && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {
-		uint64_t hash = hash_djb2_one_64(environment.revision, light_snapshot.local_hash);
-		hash = hash_djb2_one_64(ibl_pass.get_bake_input_hash(), hash);
-		hash = hash_djb2_one_64(indirect_outputs.volume_config_version, hash);
-		if (rt_ready) {
-			hash = hash_djb2_one_64(rt_scene.get_scene_hash(), hash);
-		}
-		hash = base_pass.get_render_hash(hash);
-		hash = forward_pass.get_render_hash(hash);
-		if (sss_active) {
-			hash = hash_djb2_one_64(YutrelSubsurfaceProfileRegistry::get_revision(), hash);
-		}
-		hash = transparent_pass.get_render_hash(hash);
-		for (const auto &light : lights) {
-			hash = rt_hash_bytes(hash, &light.params, sizeof(light.params));
-		}
 		const uint32_t convergence_frames = environment.auto_exposure_enabled ? MAX(90u, phases) : phases;
-		custom->converged_frames = stationary_camera && hash == custom->prev_scene_hash ? MIN(custom->converged_frames + 1, convergence_frames) : 0;
-		custom->prev_scene_hash = hash;
+		if (!stationary_camera) {
+			custom->converged_frames = 0;
+			custom->prev_scene_hash = 0;
+		} else {
+			uint64_t hash = hash_djb2_one_64(environment.revision, light_snapshot.local_hash);
+			hash = hash_djb2_one_64(ibl_pass.get_bake_input_hash(), hash);
+			hash = hash_djb2_one_64(indirect_outputs.volume_config_version, hash);
+			if (rt_ready) {
+				hash = hash_djb2_one_64(rt_scene.get_scene_hash(), hash);
+			}
+			hash = base_pass.get_render_hash(hash);
+			hash = forward_pass.get_render_hash(hash);
+			if (sss_active) {
+				hash = hash_djb2_one_64(YutrelSubsurfaceProfileRegistry::get_revision(), hash);
+			}
+			hash = transparent_pass.get_render_hash(hash);
+			for (const auto &light : lights) {
+				hash = rt_hash_bytes(hash, &light.params, sizeof(light.params));
+			}
+			custom->converged_frames = hash == custom->prev_scene_hash ? MIN(custom->converged_frames + 1, convergence_frames) : 0;
+			custom->prev_scene_hash = hash;
+		}
 		if (custom->converged_frames < convergence_frames && DisplayServer::get_singleton() && DisplayServer::get_singleton()->window_is_focused()) {
 			RenderingServerDefault::redraw_request();
 		}

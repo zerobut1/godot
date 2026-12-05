@@ -338,6 +338,7 @@ public:
 	~YutrelMaterialBridge();
 
 	static RID get_surface_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh, int p_surface_index);
+	static RID get_surface_material_from_surface(const RenderGeometryInstanceBase &p_instance, void *p_surface, int p_surface_index);
 	uint64_t get_change_revision() const;
 	RID get_white_texture();
 	RID get_flat_normal_texture() const { return flat_normal_texture; }
@@ -346,7 +347,8 @@ public:
 	RID get_linear_clamp_sampler();
 	RID get_point_clamp_sampler();
 	void warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const String &p_slot_name);
-	bool get_material(RID p_material, Material &r_material);
+	void warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const char *p_slot_name);
+	bool get_material(RID p_material, Material &r_material, bool p_fetch_next_pass = false);
 	Bindings get_bindings(const Material &p_material) const;
 	static RID get_uniform_set(RID p_shader, const Bindings &p_bindings);
 	RID get_uniform_set(RID p_shader, const Material &p_material) const { return get_uniform_set(p_shader, get_bindings(p_material)); }
@@ -354,6 +356,11 @@ public:
 private:
 	HashMap<uint64_t, RID> material_samplers;
 	HashSet<RID> checked_mipmap_textures;
+#ifdef TOOLS_ENABLED
+	HashSet<RID> detected_3d_textures;
+	HashSet<RID> detected_normal_textures;
+	HashSet<RID> detected_roughness_textures;
+#endif
 	uint32_t missing_mipmap_warning_count = 0;
 	RID active_sampler;
 	RID linear_clamp_sampler;

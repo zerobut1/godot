@@ -189,6 +189,8 @@ bool YutrelOffscreenCaptureBatch::render(RID p_framebuffer, BitField<RD::DrawFla
 		uint32_t active_view = UINT32_MAX;
 		RID bound_pipeline;
 		DrawSets bound;
+		RID bound_vertex_array;
+		RID bound_index_array;
 		for (const DrawItem &item : draws) {
 			if (active_view != item.view_id) {
 				active_view = item.view_id;
@@ -197,7 +199,7 @@ bool YutrelOffscreenCaptureBatch::render(RID p_framebuffer, BitField<RD::DrawFla
 				// RD adds the active viewport origin to the scissor rectangle.
 				rd->draw_list_enable_scissor(list, Rect2(Vector2(), tile.size));
 			}
-			if (bind_draw(list, item, bound_pipeline, bound)) {
+			if (bind_draw(list, item, bound_pipeline, bound, bound_vertex_array, bound_index_array)) {
 				const CaptureDrawData draw = { item.instance_id, item.view_id };
 				rd->draw_list_set_push_constant(list, &draw, sizeof(draw));
 				rd->draw_list_draw(list, item.index_array.is_valid());

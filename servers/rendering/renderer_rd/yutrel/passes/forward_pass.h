@@ -98,12 +98,27 @@ class ForwardPass {
 		}
 	};
 
+	struct CachedForwardMaterial {
+		RID next_pass;
+		RID custom_shader;
+		uint64_t revision = 0;
+		int32_t priority = 0;
+		int mat_id = -1;
+		bool valid = false;
+		bool prepass_enabled = false;
+		bool forward_enabled = false;
+		bool forward_transparent = false;
+	};
+
 	LocalVector<DrawItem> prepass_draws;
 	LocalVector<DrawItem> opaque_draws;
 	LocalVector<DrawItem> transparent_draws;
 	LocalVector<YutrelInstanceData> instances;
 	LocalVector<YutrelMaterialData> materials;
-	HashMap<RID, int> material_ids;
+	HashMap<RID, CachedForwardMaterial> resolved_materials;
+	RID last_resolved_rid;
+	CachedForwardMaterial last_resolved_entry;
+	bool has_last_resolved = false;
 	HashMap<RID, YutrelCustomMaterialData> custom_materials;
 	HashMap<Pair<RID, int>, YutrelCustomProgram *> custom_programs;
 	YutrelStorageBuffer instance_buffer;

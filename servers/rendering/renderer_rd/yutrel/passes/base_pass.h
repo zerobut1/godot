@@ -35,21 +35,41 @@
 namespace RendererSceneRenderImplementation {
 
 class BasePass : public YutrelGeometryBatch {
-	struct FrontToBack {
-		bool operator()(const DrawItem &a, const DrawItem &b) const {
-			if (a.material.alpha_scissor != b.material.alpha_scissor) {
-				return !a.material.alpha_scissor;
+	struct DepthSortKey {
+		uint64_t shader_id = 0;
+		uint64_t pipeline_id = 0;
+		uint64_t material_id = 0;
+		uint64_t vertex_array_id = 0;
+		uint32_t bucket = 0; // Bit 31: alpha_scissor, bits 0..30: coarse front-to-back distance bucket.
+		uint32_t instance_id = 0;
+		uint32_t draw_index = 0;
+	};
+
+	struct ByDepthSortKey {
+		bool operator()(const DepthSortKey &a, const DepthSortKey &b) const {
+			if (a.bucket != b.bucket) {
+				return a.bucket < b.bucket;
 			}
-			if (a.distance != b.distance) {
-				return a.distance < b.distance;
+			if (a.shader_id != b.shader_id) {
+				return a.shader_id < b.shader_id;
+			}
+			if (a.pipeline_id != b.pipeline_id) {
+				return a.pipeline_id < b.pipeline_id;
+			}
+			if (a.material_id != b.material_id) {
+				return a.material_id < b.material_id;
+			}
+			if (a.vertex_array_id != b.vertex_array_id) {
+				return a.vertex_array_id < b.vertex_array_id;
 			}
 			return a.instance_id < b.instance_id;
 		}
 	};
 
-
 	YutrelShaderProgram depth_shader;
 	PipelineTable depth_pipelines;
+	LocalVector<RID> depth_material_sets;
+	LocalVector<DepthSortKey> depth_sort_keys;
 
 	RID _get_frame_set(RID p_shader, RID p_frame_buffer) const;
 	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_material_sampler);

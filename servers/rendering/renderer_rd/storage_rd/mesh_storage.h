@@ -435,6 +435,22 @@ public:
 		return mesh->surfaces[p_surface_index];
 	}
 
+	_FORCE_INLINE_ bool mesh_get_surfaces_if_rigid(RID p_mesh, void *const *&r_surfaces, uint32_t &r_surface_count) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		if (!mesh || mesh->blend_shape_count != 0 || mesh->surface_count == 0) {
+			r_surfaces = nullptr;
+			r_surface_count = 0;
+			return false;
+		}
+		r_surfaces = reinterpret_cast<void *const *>(mesh->surfaces);
+		r_surface_count = mesh->surface_count;
+		return true;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_material(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->material;
+	}
+
 	_FORCE_INLINE_ RID mesh_get_shadow_mesh(RID p_mesh) {
 		Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 		ERR_FAIL_NULL_V(mesh, RID());

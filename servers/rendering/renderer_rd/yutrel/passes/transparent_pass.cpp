@@ -142,7 +142,18 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_targets.scene_color, p_targets.reactive_mask, p_targets.scene_depth);
 	ERR_FAIL_COND(set.is_null() || clustered_set.is_null() || framebuffer.is_null());
 
-	draws.sort_custom<BackToFront>();
+	const uint32_t draw_count = draws.size();
+	transparent_sort_keys.resize_uninitialized(draw_count);
+	TransparentSortKey *keys = transparent_sort_keys.ptr();
+	const DrawItem *draw_ptr = draws.ptr();
+	for (uint32_t i = 0; i < draw_count; i++) {
+		keys[i].priority = draw_ptr[i].material.priority;
+		keys[i].distance = draw_ptr[i].distance;
+		keys[i].instance_id = draw_ptr[i].instance_id;
+		keys[i].draw_index = i;
+	}
+	transparent_sort_keys.sort_custom<ByTransparentSortKey>();
+
 	bindings.frame = std::move(uniforms);
 	bindings.clustered = p_local.get_clustered_uniforms();
 	bindings.builtin = { shader_rid, set, RID(), scene_set, csm_set, clustered_set };
@@ -160,7 +171,7 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 	static_assert(sizeof(draw) == 32);
 
 	const RD::DrawListID list = rd->draw_list_begin(framebuffer, RD::DRAW_CLEAR_COLOR_1, Vector<Color>{ Color(), Color(0, 0, 0, 0) }, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::TRANSPARENT_PASS);
-	draw_range(list, 0, draws.size(), draw, p_render_info);
+	draw_ordered(list, transparent_sort_keys, draw, p_render_info);
 	rd->draw_list_end();
 }
 
