@@ -67,8 +67,11 @@ void compute_main(uint3 id : SV_DispatchThreadID) {
 	CHECK(spirv.size() % sizeof(uint32_t) == 0);
 
 	uint32_t magic = 0;
+	uint32_t version = 0;
 	memcpy(&magic, spirv.ptr(), sizeof(magic));
+	memcpy(&version, spirv.ptr() + sizeof(uint32_t), sizeof(version));
 	CHECK(magic == 0x07230203);
+	CHECK(version == 0x00010600);
 }
 
 TEST_CASE("[Slang] Compile vertex and fragment entry points from one module") {
@@ -103,8 +106,11 @@ float4 fragment_main(Varyings input) : SV_Target0 {
 		REQUIRE(entry_point.spirv.size() >= 20);
 		CHECK(entry_point.spirv.size() % sizeof(uint32_t) == 0);
 		uint32_t magic = 0;
+		uint32_t version = 0;
 		memcpy(&magic, entry_point.spirv.ptr(), sizeof(magic));
+		memcpy(&version, entry_point.spirv.ptr() + sizeof(uint32_t), sizeof(version));
 		CHECK(magic == 0x07230203);
+		CHECK(version == 0x00010600);
 		if (entry_point.stage == Compiler::ShaderStage::VERTEX) {
 			CHECK(entry_point.name == "vertex_main");
 		} else {

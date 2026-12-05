@@ -564,36 +564,43 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	enabled_device_extension_names.clear();
 
 	_register_requested_device_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true);
-	_register_requested_device_extension(VK_KHR_MULTIVIEW_EXTENSION_NAME, false);
+	if (device_api_version < VK_API_VERSION_1_1) {
+		_register_requested_device_extension(VK_KHR_MULTIVIEW_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_STORAGE_BUFFER_STORAGE_CLASS_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_16BIT_STORAGE_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_MAINTENANCE_2_EXTENSION_NAME, false);
+	}
+	if (device_api_version < VK_API_VERSION_1_2) {
+		_register_requested_device_extension(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
+	}
+	if (device_api_version < VK_API_VERSION_1_3) {
+		_register_requested_device_extension(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_EXT_TEXTURE_COMPRESSION_ASTC_HDR_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
+	}
 	_register_requested_device_extension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_FRAGMENT_DENSITY_MAP_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_FRAGMENT_DENSITY_MAP_2_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_QCOM_FRAGMENT_DENSITY_MAP_OFFSET_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_STORAGE_BUFFER_STORAGE_CLASS_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_16BIT_STORAGE_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_MAINTENANCE_2_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_EXT_TEXTURE_COMPRESSION_ASTC_HDR_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_NV_RAY_TRACING_VALIDATION_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME, false);
 
 	// We don't actually use this extension, but some runtime components on some platforms
 	// can and will fill the validation layers with useless info otherwise if not enabled.
 	_register_requested_device_extension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, false);
 
-	if (Engine::get_singleton()->is_generate_spirv_debug_info_enabled()) {
+	if (Engine::get_singleton()->is_generate_spirv_debug_info_enabled() && device_api_version < VK_API_VERSION_1_3) {
 		_register_requested_device_extension(VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, true);
 	}
 
@@ -616,8 +623,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 			_register_requested_device_extension(VK_EXT_DEBUG_MARKER_EXTENSION_NAME, false);
 		}
 	}
-
-	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
 
 	uint32_t device_extension_count = 0;
 	VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
@@ -750,12 +755,12 @@ void RenderingDeviceDriverVulkan::_check_driver_workarounds(const VkPhysicalDevi
 void RenderingDeviceDriverVulkan::_get_device_properties() {
 	const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
 
-	if (functions.GetPhysicalDeviceProperties2 != nullptr && enabled_device_extension_names.has(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME)) {
-		VkPhysicalDeviceProperties2KHR device_props = {};
-		device_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2_KHR;
+	if (functions.GetPhysicalDeviceProperties2 != nullptr && (device_api_version >= VK_API_VERSION_1_2 || enabled_device_extension_names.has(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME))) {
+		VkPhysicalDeviceProperties2 device_props = {};
+		device_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
 
-		VkPhysicalDeviceDriverPropertiesKHR driver_props = {};
-		driver_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES_KHR;
+		VkPhysicalDeviceDriverProperties driver_props = {};
+		driver_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
 		device_props.pNext = &driver_props;
 
 		functions.GetPhysicalDeviceProperties2(physical_device, &device_props);
@@ -881,13 +886,14 @@ static uint32_t _align_up(uint32_t size, uint32_t alignment) {
 }
 
 Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
-	// Fill device family and version.
+	// Fill device family and active effective API version.
 	device_capabilities.device_family = DEVICE_VULKAN;
-	device_capabilities.version_major = VK_API_VERSION_MAJOR(physical_device_properties.apiVersion);
-	device_capabilities.version_minor = VK_API_VERSION_MINOR(physical_device_properties.apiVersion);
+	device_capabilities.version_major = VK_API_VERSION_MAJOR(device_api_version);
+	device_capabilities.version_minor = VK_API_VERSION_MINOR(device_api_version);
 
-	// Cache extension availability we query often.
-	framebuffer_depth_resolve = enabled_device_extension_names.has(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME);
+	// Cache extension / core availability we query often.
+	framebuffer_depth_resolve = device_api_version >= VK_API_VERSION_1_2 || enabled_device_extension_names.has(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME);
+	astc_hdr_support = enabled_device_extension_names.has(VK_EXT_TEXTURE_COMPRESSION_ASTC_HDR_EXTENSION_NAME);
 
 	bool use_fdm_offsets = false;
 	if (VulkanHooks::get_singleton() != nullptr) {
@@ -898,33 +904,44 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 	// https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/VK_KHR_multiview.html
 	// https://www.khronos.org/blog/vulkan-subgroup-tutorial
 	const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
+	const bool use_1_2_features = device_api_version >= VK_API_VERSION_1_2;
+	const bool use_1_3_features = device_api_version >= VK_API_VERSION_1_3;
+	const bool use_1_4_features = device_api_version >= VK_API_VERSION_1_4;
 	if (functions.GetPhysicalDeviceFeatures2 != nullptr) {
-		// We must check that the corresponding extension is present before assuming a feature as enabled.
+		// We must check that the corresponding core version or extension is present before assuming a feature as enabled.
+		// Never chain both VkPhysicalDeviceVulkan1XFeatures and individual promoted extension structs in the same pNext chain.
 		// See also: https://github.com/godotengine/godot/issues/65409
 
 		void *next_features = nullptr;
-		VkPhysicalDeviceVulkan12Features device_features_vk_1_2 = {};
+		supported_vulkan_1_1_features = {};
+		supported_vulkan_1_2_features = {};
+		supported_vulkan_1_3_features = {};
+		supported_vulkan_1_4_features = {};
+
 		VkPhysicalDeviceShaderFloat16Int8FeaturesKHR shader_features = {};
 		VkPhysicalDeviceBufferDeviceAddressFeaturesKHR buffer_device_address_features = {};
 		VkPhysicalDeviceVulkanMemoryModelFeaturesKHR vulkan_memory_model_features = {};
-		VkPhysicalDeviceFragmentShadingRateFeaturesKHR fsr_features = {};
-		VkPhysicalDeviceFragmentDensityMapFeaturesEXT fdm_features = {};
-		VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM fdmo_features_qcom = {};
 		VkPhysicalDevice16BitStorageFeaturesKHR storage_feature = {};
 		VkPhysicalDeviceMultiviewFeatures multiview_features = {};
 		VkPhysicalDevicePipelineCreationCacheControlFeatures pipeline_cache_control_features = {};
-		VkPhysicalDeviceVulkanMemoryModelFeatures memory_model_features = {};
+		VkPhysicalDeviceSynchronization2FeaturesKHR sync_2_features = {};
+
+		VkPhysicalDeviceFragmentShadingRateFeaturesKHR fsr_features = {};
+		VkPhysicalDeviceFragmentDensityMapFeaturesEXT fdm_features = {};
+		VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM fdmo_features_qcom = {};
 		VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure_features = {};
 		VkPhysicalDeviceRayTracingPipelineFeaturesKHR raytracing_pipeline_features = {};
-		VkPhysicalDeviceSynchronization2FeaturesKHR sync_2_features = {};
 		VkPhysicalDeviceRayTracingValidationFeaturesNV raytracing_validation_features = {};
 		VkPhysicalDeviceRayQueryFeaturesKHR ray_query_features = {};
 
-		const bool use_1_2_features = physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
 		if (use_1_2_features) {
-			device_features_vk_1_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-			device_features_vk_1_2.pNext = next_features;
-			next_features = &device_features_vk_1_2;
+			supported_vulkan_1_1_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+			supported_vulkan_1_1_features.pNext = next_features;
+			next_features = &supported_vulkan_1_1_features;
+
+			supported_vulkan_1_2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+			supported_vulkan_1_2_features.pNext = next_features;
+			next_features = &supported_vulkan_1_2_features;
 		} else {
 			if (enabled_device_extension_names.has(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) {
 				shader_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
@@ -941,6 +958,39 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 				vulkan_memory_model_features.pNext = next_features;
 				next_features = &vulkan_memory_model_features;
 			}
+			if (device_api_version >= VK_API_VERSION_1_1 || enabled_device_extension_names.has(VK_KHR_16BIT_STORAGE_EXTENSION_NAME)) {
+				storage_feature.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES_KHR;
+				storage_feature.pNext = next_features;
+				next_features = &storage_feature;
+			}
+			if (device_api_version >= VK_API_VERSION_1_1 || enabled_device_extension_names.has(VK_KHR_MULTIVIEW_EXTENSION_NAME)) {
+				multiview_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES;
+				multiview_features.pNext = next_features;
+				next_features = &multiview_features;
+			}
+		}
+
+		if (use_1_3_features) {
+			supported_vulkan_1_3_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+			supported_vulkan_1_3_features.pNext = next_features;
+			next_features = &supported_vulkan_1_3_features;
+		} else {
+			if (enabled_device_extension_names.has(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME)) {
+				pipeline_cache_control_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES;
+				pipeline_cache_control_features.pNext = next_features;
+				next_features = &pipeline_cache_control_features;
+			}
+			if (enabled_device_extension_names.has(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME)) {
+				sync_2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
+				sync_2_features.pNext = next_features;
+				next_features = &sync_2_features;
+			}
+		}
+
+		if (use_1_4_features) {
+			supported_vulkan_1_4_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES;
+			supported_vulkan_1_4_features.pNext = next_features;
+			next_features = &supported_vulkan_1_4_features;
 		}
 
 		if (enabled_device_extension_names.has(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
@@ -961,30 +1011,6 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			next_features = &fdmo_features_qcom;
 		}
 
-		if (enabled_device_extension_names.has(VK_KHR_16BIT_STORAGE_EXTENSION_NAME)) {
-			storage_feature.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES_KHR;
-			storage_feature.pNext = next_features;
-			next_features = &storage_feature;
-		}
-
-		if (enabled_device_extension_names.has(VK_KHR_MULTIVIEW_EXTENSION_NAME)) {
-			multiview_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES;
-			multiview_features.pNext = next_features;
-			next_features = &multiview_features;
-		}
-
-		if (enabled_device_extension_names.has(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME)) {
-			pipeline_cache_control_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES;
-			pipeline_cache_control_features.pNext = next_features;
-			next_features = &pipeline_cache_control_features;
-		}
-
-		if (enabled_device_extension_names.has(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)) {
-			memory_model_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES;
-			memory_model_features.pNext = next_features;
-			next_features = &memory_model_features;
-		}
-
 		if (enabled_device_extension_names.has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)) {
 			acceleration_structure_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
 			acceleration_structure_features.pNext = next_features;
@@ -1003,12 +1029,6 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			next_features = &raytracing_validation_features;
 		}
 
-		if (enabled_device_extension_names.has(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME)) {
-			sync_2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
-			sync_2_features.pNext = next_features;
-			next_features = &sync_2_features;
-		}
-
 		if (enabled_device_extension_names.has(VK_KHR_RAY_QUERY_EXTENSION_NAME)) {
 			ray_query_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
 			ray_query_features.pNext = next_features;
@@ -1020,22 +1040,33 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		device_features_2.pNext = next_features;
 		functions.GetPhysicalDeviceFeatures2(physical_device, &device_features_2);
 
+		// Clear pNext pointers on stored feature structs so they never reference local stack variables.
+		supported_vulkan_1_1_features.pNext = nullptr;
+		supported_vulkan_1_2_features.pNext = nullptr;
+		supported_vulkan_1_3_features.pNext = nullptr;
+		supported_vulkan_1_4_features.pNext = nullptr;
+
 		if (use_1_2_features) {
-			sampled_image_array_non_uniform_indexing = device_features_vk_1_2.shaderSampledImageArrayNonUniformIndexing;
+			multiview_capabilities.is_supported = supported_vulkan_1_1_features.multiview;
+			multiview_capabilities.geometry_shader_is_supported = supported_vulkan_1_1_features.multiviewGeometryShader;
+			multiview_capabilities.tessellation_shader_is_supported = supported_vulkan_1_1_features.multiviewTessellationShader;
+
+			storage_buffer_capabilities.storage_buffer_16_bit_access_is_supported = supported_vulkan_1_1_features.storageBuffer16BitAccess;
+			storage_buffer_capabilities.uniform_and_storage_buffer_16_bit_access_is_supported = supported_vulkan_1_1_features.uniformAndStorageBuffer16BitAccess;
+			storage_buffer_capabilities.storage_push_constant_16_is_supported = supported_vulkan_1_1_features.storagePushConstant16;
+			storage_buffer_capabilities.storage_input_output_16 = supported_vulkan_1_1_features.storageInputOutput16;
+
+			sampled_image_array_non_uniform_indexing = supported_vulkan_1_2_features.shaderSampledImageArrayNonUniformIndexing;
 #ifdef MACOS_ENABLED
-			ERR_FAIL_COND_V_MSG(!device_features_vk_1_2.shaderSampledImageArrayNonUniformIndexing, ERR_CANT_CREATE, "Your GPU doesn't support shaderSampledImageArrayNonUniformIndexing which is required to use the Vulkan-based renderers in Godot.");
+			ERR_FAIL_COND_V_MSG(!supported_vulkan_1_2_features.shaderSampledImageArrayNonUniformIndexing, ERR_CANT_CREATE, "Your GPU doesn't support shaderSampledImageArrayNonUniformIndexing which is required to use the Vulkan-based renderers in Godot.");
 #endif
-			if (enabled_device_extension_names.has(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) {
-				shader_capabilities.shader_float16_is_supported = device_features_vk_1_2.shaderFloat16;
-				shader_capabilities.shader_int8_is_supported = device_features_vk_1_2.shaderInt8;
-			}
-			if (enabled_device_extension_names.has(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)) {
-				buffer_device_address_support = device_features_vk_1_2.bufferDeviceAddress;
-			}
-			if (enabled_device_extension_names.has(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME)) {
-				vulkan_memory_model_support = device_features_vk_1_2.vulkanMemoryModel;
-				vulkan_memory_model_device_scope_support = device_features_vk_1_2.vulkanMemoryModelDeviceScope;
-			}
+			shader_capabilities.shader_float16_is_supported = supported_vulkan_1_2_features.shaderFloat16;
+			shader_capabilities.shader_int8_is_supported = supported_vulkan_1_2_features.shaderInt8;
+			buffer_device_address_support = supported_vulkan_1_2_features.bufferDeviceAddress;
+			vulkan_memory_model_support = supported_vulkan_1_2_features.vulkanMemoryModel;
+			vulkan_memory_model_device_scope_support = supported_vulkan_1_2_features.vulkanMemoryModel && supported_vulkan_1_2_features.vulkanMemoryModelDeviceScope;
+			scalar_block_layout_support = supported_vulkan_1_2_features.scalarBlockLayout;
+			timeline_semaphore_support = supported_vulkan_1_2_features.timelineSemaphore;
 		} else {
 			if (enabled_device_extension_names.has(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) {
 				shader_capabilities.shader_float16_is_supported = shader_features.shaderFloat16;
@@ -1046,8 +1077,44 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			}
 			if (enabled_device_extension_names.has(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME)) {
 				vulkan_memory_model_support = vulkan_memory_model_features.vulkanMemoryModel;
-				vulkan_memory_model_device_scope_support = vulkan_memory_model_features.vulkanMemoryModelDeviceScope;
+				vulkan_memory_model_device_scope_support = vulkan_memory_model_features.vulkanMemoryModel && vulkan_memory_model_features.vulkanMemoryModelDeviceScope;
 			}
+			if (device_api_version >= VK_API_VERSION_1_1 || enabled_device_extension_names.has(VK_KHR_MULTIVIEW_EXTENSION_NAME)) {
+				multiview_capabilities.is_supported = multiview_features.multiview;
+				multiview_capabilities.geometry_shader_is_supported = multiview_features.multiviewGeometryShader;
+				multiview_capabilities.tessellation_shader_is_supported = multiview_features.multiviewTessellationShader;
+			}
+			if (device_api_version >= VK_API_VERSION_1_1 || enabled_device_extension_names.has(VK_KHR_16BIT_STORAGE_EXTENSION_NAME)) {
+				storage_buffer_capabilities.storage_buffer_16_bit_access_is_supported = storage_feature.storageBuffer16BitAccess;
+				storage_buffer_capabilities.uniform_and_storage_buffer_16_bit_access_is_supported = storage_feature.uniformAndStorageBuffer16BitAccess;
+				storage_buffer_capabilities.storage_push_constant_16_is_supported = storage_feature.storagePushConstant16;
+				storage_buffer_capabilities.storage_input_output_16 = storage_feature.storageInputOutput16;
+			}
+		}
+
+		if (use_1_3_features) {
+			pipeline_cache_control_support = supported_vulkan_1_3_features.pipelineCreationCacheControl;
+			synchronization2_support = supported_vulkan_1_3_features.synchronization2;
+			dynamic_rendering_support = supported_vulkan_1_3_features.dynamicRendering;
+			maintenance4_support = supported_vulkan_1_3_features.maintenance4;
+			astc_hdr_support = supported_vulkan_1_3_features.textureCompressionASTC_HDR;
+			subgroup_capabilities.size_control_is_supported = supported_vulkan_1_3_features.subgroupSizeControl;
+		} else {
+			if (enabled_device_extension_names.has(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME)) {
+				pipeline_cache_control_support = pipeline_cache_control_features.pipelineCreationCacheControl;
+			}
+			if (enabled_device_extension_names.has(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME)) {
+				synchronization2_support = sync_2_features.synchronization2;
+			}
+		}
+
+		if (use_1_4_features) {
+			maintenance5_support = supported_vulkan_1_4_features.maintenance5;
+			maintenance6_support = supported_vulkan_1_4_features.maintenance6;
+			push_descriptor_support = supported_vulkan_1_4_features.pushDescriptor;
+			dynamic_rendering_local_read_support = supported_vulkan_1_4_features.dynamicRenderingLocalRead && dynamic_rendering_support;
+			index_type_uint8_support = supported_vulkan_1_4_features.indexTypeUint8;
+			host_image_copy_support = supported_vulkan_1_4_features.hostImageCopy;
 		}
 
 		if (enabled_device_extension_names.has(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
@@ -1069,23 +1136,6 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		// Multiple VRS techniques can't co-exist during the existence of one device, so we must
 		// choose one at creation time and only report one of them as available.
 		_choose_vrs_capabilities();
-
-		if (enabled_device_extension_names.has(VK_KHR_MULTIVIEW_EXTENSION_NAME)) {
-			multiview_capabilities.is_supported = multiview_features.multiview;
-			multiview_capabilities.geometry_shader_is_supported = multiview_features.multiviewGeometryShader;
-			multiview_capabilities.tessellation_shader_is_supported = multiview_features.multiviewTessellationShader;
-		}
-
-		if (enabled_device_extension_names.has(VK_KHR_16BIT_STORAGE_EXTENSION_NAME)) {
-			storage_buffer_capabilities.storage_buffer_16_bit_access_is_supported = storage_feature.storageBuffer16BitAccess;
-			storage_buffer_capabilities.uniform_and_storage_buffer_16_bit_access_is_supported = storage_feature.uniformAndStorageBuffer16BitAccess;
-			storage_buffer_capabilities.storage_push_constant_16_is_supported = storage_feature.storagePushConstant16;
-			storage_buffer_capabilities.storage_input_output_16 = storage_feature.storageInputOutput16;
-		}
-
-		if (enabled_device_extension_names.has(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME)) {
-			pipeline_cache_control_support = pipeline_cache_control_features.pipelineCreationCacheControl;
-		}
 
 		if (enabled_device_extension_names.has(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
 			device_fault_support = true;
@@ -1112,6 +1162,9 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 
 	if (functions.GetPhysicalDeviceProperties2 != nullptr) {
 		void *next_properties = nullptr;
+		VkPhysicalDeviceVulkan11Properties vulkan_1_1_properties = {};
+		VkPhysicalDeviceVulkan13Properties vulkan_1_3_properties = {};
+		VkPhysicalDeviceVulkan14Properties vulkan_1_4_properties = {};
 		VkPhysicalDeviceFragmentShadingRatePropertiesKHR fsr_properties = {};
 		VkPhysicalDeviceFragmentDensityMapPropertiesEXT fdm_properties = {};
 		VkPhysicalDeviceFragmentDensityMapOffsetPropertiesQCOM fdmo_properties = {};
@@ -1122,12 +1175,29 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		VkPhysicalDeviceRayTracingPipelinePropertiesKHR raytracing_properties = {};
 		VkPhysicalDeviceProperties2 physical_device_properties_2 = {};
 
-		const bool use_1_1_properties = physical_device_properties.apiVersion >= VK_API_VERSION_1_1;
-		if (use_1_1_properties) {
-			subgroup_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
-			subgroup_properties.pNext = next_properties;
-			next_properties = &subgroup_properties;
+		const bool use_1_1_properties = device_api_version >= VK_API_VERSION_1_1;
+		if (use_1_2_features) {
+			vulkan_1_1_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
+			vulkan_1_1_properties.pNext = next_properties;
+			next_properties = &vulkan_1_1_properties;
+		} else {
+			if (use_1_1_properties) {
+				subgroup_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+				subgroup_properties.pNext = next_properties;
+				next_properties = &subgroup_properties;
+			}
+			if (multiview_capabilities.is_supported) {
+				multiview_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES;
+				multiview_properties.pNext = next_properties;
+				next_properties = &multiview_properties;
+			}
+		}
 
+		if (use_1_3_features) {
+			vulkan_1_3_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
+			vulkan_1_3_properties.pNext = next_properties;
+			next_properties = &vulkan_1_3_properties;
+		} else if (use_1_1_properties) {
 			subgroup_capabilities.size_control_is_supported = enabled_device_extension_names.has(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
 			if (subgroup_capabilities.size_control_is_supported) {
 				subgroup_size_control_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
@@ -1136,10 +1206,10 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			}
 		}
 
-		if (multiview_capabilities.is_supported) {
-			multiview_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES;
-			multiview_properties.pNext = next_properties;
-			next_properties = &multiview_properties;
+		if (use_1_4_features) {
+			vulkan_1_4_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_PROPERTIES;
+			vulkan_1_4_properties.pNext = next_properties;
+			next_properties = &vulkan_1_4_properties;
 		}
 
 		if (fsr_capabilities.attachment_supported) {
@@ -1176,20 +1246,45 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		physical_device_properties_2.pNext = next_properties;
 		functions.GetPhysicalDeviceProperties2(physical_device, &physical_device_properties_2);
 
-		subgroup_capabilities.size = subgroup_properties.subgroupSize;
-		subgroup_capabilities.min_size = subgroup_properties.subgroupSize;
-		subgroup_capabilities.max_size = subgroup_properties.subgroupSize;
-		subgroup_capabilities.supported_stages = subgroup_properties.supportedStages;
-		subgroup_capabilities.supported_operations = subgroup_properties.supportedOperations;
+		if (use_1_2_features) {
+			subgroup_capabilities.size = vulkan_1_1_properties.subgroupSize;
+			subgroup_capabilities.min_size = vulkan_1_1_properties.subgroupSize;
+			subgroup_capabilities.max_size = vulkan_1_1_properties.subgroupSize;
+			subgroup_capabilities.supported_stages = vulkan_1_1_properties.subgroupSupportedStages;
+			subgroup_capabilities.supported_operations = vulkan_1_1_properties.subgroupSupportedOperations;
+			subgroup_capabilities.quad_operations_in_all_stages = vulkan_1_1_properties.subgroupQuadOperationsInAllStages;
+		} else {
+			subgroup_capabilities.size = subgroup_properties.subgroupSize;
+			subgroup_capabilities.min_size = subgroup_properties.subgroupSize;
+			subgroup_capabilities.max_size = subgroup_properties.subgroupSize;
+			subgroup_capabilities.supported_stages = subgroup_properties.supportedStages;
+			subgroup_capabilities.supported_operations = subgroup_properties.supportedOperations;
+			// Note: quadOperationsInAllStages will be true if:
+			// - supportedStages has VK_SHADER_STAGE_ALL_GRAPHICS + VK_SHADER_STAGE_COMPUTE_BIT.
+			// - supportedOperations has VK_SUBGROUP_FEATURE_QUAD_BIT.
+			subgroup_capabilities.quad_operations_in_all_stages = subgroup_properties.quadOperationsInAllStages;
+		}
 
-		// Note: quadOperationsInAllStages will be true if:
-		// - supportedStages has VK_SHADER_STAGE_ALL_GRAPHICS + VK_SHADER_STAGE_COMPUTE_BIT.
-		// - supportedOperations has VK_SUBGROUP_FEATURE_QUAD_BIT.
-		subgroup_capabilities.quad_operations_in_all_stages = subgroup_properties.quadOperationsInAllStages;
-
-		if (subgroup_capabilities.size_control_is_supported && (subgroup_size_control_properties.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)) {
+		if (use_1_3_features) {
+			if (subgroup_capabilities.size_control_is_supported && (vulkan_1_3_properties.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)) {
+				subgroup_capabilities.min_size = vulkan_1_3_properties.minSubgroupSize;
+				subgroup_capabilities.max_size = vulkan_1_3_properties.maxSubgroupSize;
+			}
+		} else if (subgroup_capabilities.size_control_is_supported && (subgroup_size_control_properties.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)) {
 			subgroup_capabilities.min_size = subgroup_size_control_properties.minSubgroupSize;
 			subgroup_capabilities.max_size = subgroup_size_control_properties.maxSubgroupSize;
+		}
+
+		if (use_1_4_features) {
+			max_push_descriptors = vulkan_1_4_properties.maxPushDescriptors;
+			print_verbose(vformat("- Vulkan 1.4 core features: maintenance5=%s, maintenance6=%s, pushDescriptor=%s (max=%d), dynamicRenderingLocalRead=%s, indexTypeUint8=%s, hostImageCopy=%s",
+					maintenance5_support ? "yes" : "no",
+					maintenance6_support ? "yes" : "no",
+					push_descriptor_support ? "yes" : "no",
+					max_push_descriptors,
+					dynamic_rendering_local_read_support ? "yes" : "no",
+					index_type_uint8_support ? "yes" : "no",
+					host_image_copy_support ? "yes" : "no"));
 		}
 
 		if (fsr_capabilities.pipeline_supported || fsr_capabilities.primitive_supported || fsr_capabilities.attachment_supported) {
@@ -1253,8 +1348,8 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		}
 
 		if (multiview_capabilities.is_supported) {
-			multiview_capabilities.max_view_count = multiview_properties.maxMultiviewViewCount;
-			multiview_capabilities.max_instance_count = multiview_properties.maxMultiviewInstanceIndex;
+			multiview_capabilities.max_view_count = use_1_2_features ? vulkan_1_1_properties.maxMultiviewViewCount : multiview_properties.maxMultiviewViewCount;
+			multiview_capabilities.max_instance_count = use_1_2_features ? vulkan_1_1_properties.maxMultiviewInstanceIndex : multiview_properties.maxMultiviewInstanceIndex;
 
 			print_verbose("- Vulkan multiview supported:");
 			print_verbose("  max view count: " + itos(multiview_capabilities.max_view_count));
@@ -1352,27 +1447,189 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 
 	void *create_info_next = nullptr;
 	VkPhysicalDeviceShaderFloat16Int8FeaturesKHR shader_features = {};
-	shader_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
-	shader_features.pNext = create_info_next;
-	shader_features.shaderFloat16 = shader_capabilities.shader_float16_is_supported;
-	shader_features.shaderInt8 = shader_capabilities.shader_int8_is_supported;
-	create_info_next = &shader_features;
-
 	VkPhysicalDeviceBufferDeviceAddressFeaturesKHR buffer_device_address_features = {};
-	if (buffer_device_address_support) {
-		buffer_device_address_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR;
-		buffer_device_address_features.pNext = create_info_next;
-		buffer_device_address_features.bufferDeviceAddress = buffer_device_address_support;
-		create_info_next = &buffer_device_address_features;
+	VkPhysicalDeviceVulkanMemoryModelFeaturesKHR vulkan_memory_model_features = {};
+	VkPhysicalDeviceDescriptorIndexingFeatures descriptor_indexing = {};
+	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
+	VkPhysicalDeviceMultiviewFeatures multiview_features = {};
+	VkPhysicalDevicePipelineCreationCacheControlFeatures pipeline_cache_control_features = {};
+	VkPhysicalDeviceSynchronization2FeaturesKHR sync_2_features = {};
+
+	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
+	VkPhysicalDeviceVulkan12Features vulkan_1_2_features = {};
+	VkPhysicalDeviceVulkan13Features vulkan_1_3_features = {};
+	VkPhysicalDeviceVulkan14Features vulkan_1_4_features = {};
+
+	const bool enable_1_2_features = device_api_version >= VK_API_VERSION_1_2;
+	const bool enable_1_3_features = device_api_version >= VK_API_VERSION_1_3;
+	const bool enable_1_4_features = device_api_version >= VK_API_VERSION_1_4;
+
+	if (enable_1_2_features) {
+		vulkan_1_1_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+		vulkan_1_1_features.pNext = create_info_next;
+		vulkan_1_1_features.storageBuffer16BitAccess = storage_buffer_capabilities.storage_buffer_16_bit_access_is_supported;
+		vulkan_1_1_features.uniformAndStorageBuffer16BitAccess = storage_buffer_capabilities.uniform_and_storage_buffer_16_bit_access_is_supported;
+		vulkan_1_1_features.storagePushConstant16 = storage_buffer_capabilities.storage_push_constant_16_is_supported;
+		vulkan_1_1_features.storageInputOutput16 = storage_buffer_capabilities.storage_input_output_16;
+		vulkan_1_1_features.multiview = multiview_capabilities.is_supported;
+		vulkan_1_1_features.multiviewGeometryShader = multiview_capabilities.geometry_shader_is_supported;
+		vulkan_1_1_features.multiviewTessellationShader = multiview_capabilities.tessellation_shader_is_supported;
+		vulkan_1_1_features.variablePointersStorageBuffer = 0;
+		vulkan_1_1_features.variablePointers = 0;
+		vulkan_1_1_features.protectedMemory = 0;
+		vulkan_1_1_features.samplerYcbcrConversion = 0;
+		vulkan_1_1_features.shaderDrawParameters = supported_vulkan_1_1_features.shaderDrawParameters;
+		create_info_next = &vulkan_1_1_features;
+
+		vulkan_1_2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+		vulkan_1_2_features.pNext = create_info_next;
+		vulkan_1_2_features.samplerMirrorClampToEdge = supported_vulkan_1_2_features.samplerMirrorClampToEdge;
+		vulkan_1_2_features.drawIndirectCount = supported_vulkan_1_2_features.drawIndirectCount;
+		vulkan_1_2_features.storageBuffer8BitAccess = supported_vulkan_1_2_features.storageBuffer8BitAccess;
+		vulkan_1_2_features.uniformAndStorageBuffer8BitAccess = supported_vulkan_1_2_features.uniformAndStorageBuffer8BitAccess;
+		vulkan_1_2_features.storagePushConstant8 = supported_vulkan_1_2_features.storagePushConstant8;
+		vulkan_1_2_features.shaderBufferInt64Atomics = supported_vulkan_1_2_features.shaderBufferInt64Atomics && requested_device_features.shaderInt64;
+		vulkan_1_2_features.shaderSharedInt64Atomics = supported_vulkan_1_2_features.shaderSharedInt64Atomics && requested_device_features.shaderInt64;
+		vulkan_1_2_features.shaderFloat16 = shader_capabilities.shader_float16_is_supported;
+		vulkan_1_2_features.shaderInt8 = shader_capabilities.shader_int8_is_supported;
+		vulkan_1_2_features.descriptorIndexing = supported_vulkan_1_2_features.descriptorIndexing;
+		vulkan_1_2_features.shaderInputAttachmentArrayDynamicIndexing = supported_vulkan_1_2_features.shaderInputAttachmentArrayDynamicIndexing;
+		vulkan_1_2_features.shaderUniformTexelBufferArrayDynamicIndexing = supported_vulkan_1_2_features.shaderUniformTexelBufferArrayDynamicIndexing;
+		vulkan_1_2_features.shaderStorageTexelBufferArrayDynamicIndexing = supported_vulkan_1_2_features.shaderStorageTexelBufferArrayDynamicIndexing;
+		vulkan_1_2_features.shaderUniformBufferArrayNonUniformIndexing = supported_vulkan_1_2_features.shaderUniformBufferArrayNonUniformIndexing;
+		vulkan_1_2_features.shaderSampledImageArrayNonUniformIndexing = sampled_image_array_non_uniform_indexing;
+		vulkan_1_2_features.shaderStorageBufferArrayNonUniformIndexing = supported_vulkan_1_2_features.shaderStorageBufferArrayNonUniformIndexing;
+		vulkan_1_2_features.shaderStorageImageArrayNonUniformIndexing = supported_vulkan_1_2_features.shaderStorageImageArrayNonUniformIndexing;
+		vulkan_1_2_features.shaderInputAttachmentArrayNonUniformIndexing = supported_vulkan_1_2_features.shaderInputAttachmentArrayNonUniformIndexing;
+		vulkan_1_2_features.shaderUniformTexelBufferArrayNonUniformIndexing = supported_vulkan_1_2_features.shaderUniformTexelBufferArrayNonUniformIndexing;
+		vulkan_1_2_features.shaderStorageTexelBufferArrayNonUniformIndexing = supported_vulkan_1_2_features.shaderStorageTexelBufferArrayNonUniformIndexing;
+		vulkan_1_2_features.descriptorBindingUniformBufferUpdateAfterBind = supported_vulkan_1_2_features.descriptorBindingUniformBufferUpdateAfterBind;
+		vulkan_1_2_features.descriptorBindingSampledImageUpdateAfterBind = supported_vulkan_1_2_features.descriptorBindingSampledImageUpdateAfterBind;
+		vulkan_1_2_features.descriptorBindingStorageImageUpdateAfterBind = supported_vulkan_1_2_features.descriptorBindingStorageImageUpdateAfterBind;
+		vulkan_1_2_features.descriptorBindingStorageBufferUpdateAfterBind = supported_vulkan_1_2_features.descriptorBindingStorageBufferUpdateAfterBind;
+		vulkan_1_2_features.descriptorBindingUniformTexelBufferUpdateAfterBind = supported_vulkan_1_2_features.descriptorBindingUniformTexelBufferUpdateAfterBind;
+		vulkan_1_2_features.descriptorBindingStorageTexelBufferUpdateAfterBind = supported_vulkan_1_2_features.descriptorBindingStorageTexelBufferUpdateAfterBind;
+		vulkan_1_2_features.descriptorBindingUpdateUnusedWhilePending = supported_vulkan_1_2_features.descriptorBindingUpdateUnusedWhilePending;
+		vulkan_1_2_features.descriptorBindingPartiallyBound = supported_vulkan_1_2_features.descriptorBindingPartiallyBound;
+		vulkan_1_2_features.descriptorBindingVariableDescriptorCount = supported_vulkan_1_2_features.descriptorBindingVariableDescriptorCount;
+		vulkan_1_2_features.runtimeDescriptorArray = supported_vulkan_1_2_features.runtimeDescriptorArray;
+		vulkan_1_2_features.samplerFilterMinmax = supported_vulkan_1_2_features.samplerFilterMinmax;
+		vulkan_1_2_features.scalarBlockLayout = scalar_block_layout_support;
+		vulkan_1_2_features.imagelessFramebuffer = supported_vulkan_1_2_features.imagelessFramebuffer;
+		vulkan_1_2_features.uniformBufferStandardLayout = supported_vulkan_1_2_features.uniformBufferStandardLayout;
+		vulkan_1_2_features.shaderSubgroupExtendedTypes = supported_vulkan_1_2_features.shaderSubgroupExtendedTypes;
+		vulkan_1_2_features.separateDepthStencilLayouts = supported_vulkan_1_2_features.separateDepthStencilLayouts;
+		vulkan_1_2_features.hostQueryReset = supported_vulkan_1_2_features.hostQueryReset;
+		vulkan_1_2_features.timelineSemaphore = timeline_semaphore_support;
+		vulkan_1_2_features.bufferDeviceAddress = buffer_device_address_support;
+		vulkan_1_2_features.vulkanMemoryModel = vulkan_memory_model_support;
+		vulkan_1_2_features.vulkanMemoryModelDeviceScope = vulkan_memory_model_device_scope_support;
+		vulkan_1_2_features.shaderOutputViewportIndex = supported_vulkan_1_2_features.shaderOutputViewportIndex && requested_device_features.multiViewport;
+		vulkan_1_2_features.shaderOutputLayer = supported_vulkan_1_2_features.shaderOutputLayer;
+		vulkan_1_2_features.subgroupBroadcastDynamicId = supported_vulkan_1_2_features.subgroupBroadcastDynamicId;
+		create_info_next = &vulkan_1_2_features;
+	} else {
+		if (enabled_device_extension_names.has(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) {
+			shader_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
+			shader_features.pNext = create_info_next;
+			shader_features.shaderFloat16 = shader_capabilities.shader_float16_is_supported;
+			shader_features.shaderInt8 = shader_capabilities.shader_int8_is_supported;
+			create_info_next = &shader_features;
+		}
+		if (buffer_device_address_support) {
+			buffer_device_address_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR;
+			buffer_device_address_features.pNext = create_info_next;
+			buffer_device_address_features.bufferDeviceAddress = buffer_device_address_support;
+			create_info_next = &buffer_device_address_features;
+		}
+		if (vulkan_memory_model_support && vulkan_memory_model_device_scope_support) {
+			vulkan_memory_model_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES_KHR;
+			vulkan_memory_model_features.pNext = create_info_next;
+			vulkan_memory_model_features.vulkanMemoryModel = vulkan_memory_model_support;
+			vulkan_memory_model_features.vulkanMemoryModelDeviceScope = vulkan_memory_model_device_scope_support;
+			create_info_next = &vulkan_memory_model_features;
+		}
+		if (sampled_image_array_non_uniform_indexing) {
+			descriptor_indexing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+			descriptor_indexing.pNext = create_info_next;
+			descriptor_indexing.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+			create_info_next = &descriptor_indexing;
+		}
+		if (device_api_version >= VK_API_VERSION_1_1 || enabled_device_extension_names.has(VK_KHR_16BIT_STORAGE_EXTENSION_NAME)) {
+			storage_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES_KHR;
+			storage_features.pNext = create_info_next;
+			storage_features.storageBuffer16BitAccess = storage_buffer_capabilities.storage_buffer_16_bit_access_is_supported;
+			storage_features.uniformAndStorageBuffer16BitAccess = storage_buffer_capabilities.uniform_and_storage_buffer_16_bit_access_is_supported;
+			storage_features.storagePushConstant16 = storage_buffer_capabilities.storage_push_constant_16_is_supported;
+			storage_features.storageInputOutput16 = storage_buffer_capabilities.storage_input_output_16;
+			create_info_next = &storage_features;
+		}
+		if (device_api_version >= VK_API_VERSION_1_1 || enabled_device_extension_names.has(VK_KHR_MULTIVIEW_EXTENSION_NAME)) {
+			multiview_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES;
+			multiview_features.pNext = create_info_next;
+			multiview_features.multiview = multiview_capabilities.is_supported;
+			multiview_features.multiviewGeometryShader = multiview_capabilities.geometry_shader_is_supported;
+			multiview_features.multiviewTessellationShader = multiview_capabilities.tessellation_shader_is_supported;
+			create_info_next = &multiview_features;
+		}
 	}
 
-	VkPhysicalDeviceVulkanMemoryModelFeaturesKHR vulkan_memory_model_features = {};
-	if (vulkan_memory_model_support && vulkan_memory_model_device_scope_support) {
-		vulkan_memory_model_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES_KHR;
-		vulkan_memory_model_features.pNext = create_info_next;
-		vulkan_memory_model_features.vulkanMemoryModel = vulkan_memory_model_support;
-		vulkan_memory_model_features.vulkanMemoryModelDeviceScope = vulkan_memory_model_device_scope_support;
-		create_info_next = &vulkan_memory_model_features;
+	if (enable_1_3_features) {
+		vulkan_1_3_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+		vulkan_1_3_features.pNext = create_info_next;
+		vulkan_1_3_features.robustImageAccess = VK_FALSE;
+		vulkan_1_3_features.inlineUniformBlock = supported_vulkan_1_3_features.inlineUniformBlock;
+		vulkan_1_3_features.descriptorBindingInlineUniformBlockUpdateAfterBind = supported_vulkan_1_3_features.inlineUniformBlock && supported_vulkan_1_3_features.descriptorBindingInlineUniformBlockUpdateAfterBind;
+		vulkan_1_3_features.pipelineCreationCacheControl = pipeline_cache_control_support;
+		vulkan_1_3_features.privateData = supported_vulkan_1_3_features.privateData;
+		vulkan_1_3_features.shaderDemoteToHelperInvocation = supported_vulkan_1_3_features.shaderDemoteToHelperInvocation;
+		vulkan_1_3_features.shaderTerminateInvocation = supported_vulkan_1_3_features.shaderTerminateInvocation;
+		vulkan_1_3_features.subgroupSizeControl = subgroup_capabilities.size_control_is_supported;
+		vulkan_1_3_features.computeFullSubgroups = subgroup_capabilities.size_control_is_supported && supported_vulkan_1_3_features.computeFullSubgroups;
+		vulkan_1_3_features.synchronization2 = synchronization2_support;
+		vulkan_1_3_features.textureCompressionASTC_HDR = astc_hdr_support;
+		vulkan_1_3_features.shaderZeroInitializeWorkgroupMemory = supported_vulkan_1_3_features.shaderZeroInitializeWorkgroupMemory;
+		vulkan_1_3_features.dynamicRendering = dynamic_rendering_support;
+		vulkan_1_3_features.shaderIntegerDotProduct = supported_vulkan_1_3_features.shaderIntegerDotProduct;
+		vulkan_1_3_features.maintenance4 = maintenance4_support;
+		create_info_next = &vulkan_1_3_features;
+	} else {
+		if (pipeline_cache_control_support) {
+			pipeline_cache_control_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES;
+			pipeline_cache_control_features.pNext = create_info_next;
+			pipeline_cache_control_features.pipelineCreationCacheControl = pipeline_cache_control_support;
+			create_info_next = &pipeline_cache_control_features;
+		}
+		if (synchronization2_support) {
+			sync_2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
+			sync_2_features.pNext = create_info_next;
+			sync_2_features.synchronization2 = synchronization2_support;
+			create_info_next = &sync_2_features;
+		}
+	}
+
+	if (enable_1_4_features) {
+		vulkan_1_4_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES;
+		vulkan_1_4_features.pNext = create_info_next;
+		vulkan_1_4_features.globalPriorityQuery = supported_vulkan_1_4_features.globalPriorityQuery;
+		vulkan_1_4_features.shaderSubgroupRotate = supported_vulkan_1_4_features.shaderSubgroupRotate;
+		vulkan_1_4_features.shaderSubgroupRotateClustered = supported_vulkan_1_4_features.shaderSubgroupRotate && supported_vulkan_1_4_features.shaderSubgroupRotateClustered;
+		vulkan_1_4_features.shaderFloatControls2 = supported_vulkan_1_4_features.shaderFloatControls2;
+		vulkan_1_4_features.shaderExpectAssume = supported_vulkan_1_4_features.shaderExpectAssume;
+		vulkan_1_4_features.rectangularLines = supported_vulkan_1_4_features.rectangularLines;
+		vulkan_1_4_features.bresenhamLines = supported_vulkan_1_4_features.bresenhamLines;
+		vulkan_1_4_features.smoothLines = supported_vulkan_1_4_features.smoothLines;
+		vulkan_1_4_features.vertexAttributeInstanceRateDivisor = supported_vulkan_1_4_features.vertexAttributeInstanceRateDivisor;
+		vulkan_1_4_features.vertexAttributeInstanceRateZeroDivisor = supported_vulkan_1_4_features.vertexAttributeInstanceRateDivisor && supported_vulkan_1_4_features.vertexAttributeInstanceRateZeroDivisor;
+		vulkan_1_4_features.indexTypeUint8 = index_type_uint8_support;
+		vulkan_1_4_features.dynamicRenderingLocalRead = dynamic_rendering_local_read_support;
+		vulkan_1_4_features.maintenance5 = maintenance5_support;
+		vulkan_1_4_features.maintenance6 = maintenance6_support;
+		vulkan_1_4_features.pipelineProtectedAccess = VK_FALSE;
+		vulkan_1_4_features.pipelineRobustness = VK_FALSE;
+		vulkan_1_4_features.hostImageCopy = host_image_copy_support;
+		vulkan_1_4_features.pushDescriptor = push_descriptor_support;
+		create_info_next = &vulkan_1_4_features;
 	}
 
 	VkPhysicalDeviceFragmentShadingRateFeaturesKHR fsr_features = {};
@@ -1401,14 +1658,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		fdm_offset_features.pNext = create_info_next;
 		fdm_offset_features.fragmentDensityMapOffset = VK_TRUE;
 		create_info_next = &fdm_offset_features;
-	}
-
-	VkPhysicalDevicePipelineCreationCacheControlFeatures pipeline_cache_control_features = {};
-	if (pipeline_cache_control_support) {
-		pipeline_cache_control_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES;
-		pipeline_cache_control_features.pNext = create_info_next;
-		pipeline_cache_control_features.pipelineCreationCacheControl = pipeline_cache_control_support;
-		create_info_next = &pipeline_cache_control_features;
 	}
 
 	VkPhysicalDeviceFaultFeaturesEXT device_fault_features = {};
@@ -1463,56 +1712,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &ray_query_features;
 	}
 
-	VkPhysicalDeviceDescriptorIndexingFeatures descriptor_indexing = {};
-	if (sampled_image_array_non_uniform_indexing) {
-		descriptor_indexing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
-		descriptor_indexing.pNext = create_info_next;
-		descriptor_indexing.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-		create_info_next = &descriptor_indexing;
-	}
-
-	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
-	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
-	VkPhysicalDeviceMultiviewFeatures multiview_features = {};
-	const bool enable_1_2_features = physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
-	if (enable_1_2_features) {
-		// In Vulkan 1.2 and newer we use a newer struct to enable various features.
-		vulkan_1_1_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
-		vulkan_1_1_features.pNext = create_info_next;
-		vulkan_1_1_features.storageBuffer16BitAccess = storage_buffer_capabilities.storage_buffer_16_bit_access_is_supported;
-		vulkan_1_1_features.uniformAndStorageBuffer16BitAccess = storage_buffer_capabilities.uniform_and_storage_buffer_16_bit_access_is_supported;
-		vulkan_1_1_features.storagePushConstant16 = storage_buffer_capabilities.storage_push_constant_16_is_supported;
-		vulkan_1_1_features.storageInputOutput16 = storage_buffer_capabilities.storage_input_output_16;
-		vulkan_1_1_features.multiview = multiview_capabilities.is_supported;
-		vulkan_1_1_features.multiviewGeometryShader = multiview_capabilities.geometry_shader_is_supported;
-		vulkan_1_1_features.multiviewTessellationShader = multiview_capabilities.tessellation_shader_is_supported;
-		vulkan_1_1_features.variablePointersStorageBuffer = 0;
-		vulkan_1_1_features.variablePointers = 0;
-		vulkan_1_1_features.protectedMemory = 0;
-		vulkan_1_1_features.samplerYcbcrConversion = 0;
-		vulkan_1_1_features.shaderDrawParameters = 0;
-		create_info_next = &vulkan_1_1_features;
-	} else {
-		// On Vulkan 1.0 and 1.1 we use our older structs to initialize these features.
-		storage_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES_KHR;
-		storage_features.pNext = create_info_next;
-		storage_features.storageBuffer16BitAccess = storage_buffer_capabilities.storage_buffer_16_bit_access_is_supported;
-		storage_features.uniformAndStorageBuffer16BitAccess = storage_buffer_capabilities.uniform_and_storage_buffer_16_bit_access_is_supported;
-		storage_features.storagePushConstant16 = storage_buffer_capabilities.storage_push_constant_16_is_supported;
-		storage_features.storageInputOutput16 = storage_buffer_capabilities.storage_input_output_16;
-		create_info_next = &storage_features;
-
-		const bool enable_1_1_features = physical_device_properties.apiVersion >= VK_API_VERSION_1_1;
-		if (enable_1_1_features) {
-			multiview_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES;
-			multiview_features.pNext = create_info_next;
-			multiview_features.multiview = multiview_capabilities.is_supported;
-			multiview_features.multiviewGeometryShader = multiview_capabilities.geometry_shader_is_supported;
-			multiview_features.multiviewTessellationShader = multiview_capabilities.tessellation_shader_is_supported;
-			create_info_next = &multiview_features;
-		}
-	}
-
 	VkDeviceCreateInfo create_info = {};
 	create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	create_info.pNext = create_info_next;
@@ -1544,7 +1743,10 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		device_functions.AcquireNextImageKHR = PFN_vkAcquireNextImageKHR(functions.GetDeviceProcAddr(vk_device, "vkAcquireNextImageKHR"));
 		device_functions.QueuePresentKHR = PFN_vkQueuePresentKHR(functions.GetDeviceProcAddr(vk_device, "vkQueuePresentKHR"));
 
-		if (enabled_device_extension_names.has(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) {
+		if (device_api_version >= VK_API_VERSION_1_2) {
+			device_functions.CreateRenderPass2KHR = PFN_vkCreateRenderPass2KHR(functions.GetDeviceProcAddr(vk_device, "vkCreateRenderPass2"));
+			device_functions.EndRenderPass2KHR = PFN_vkCmdEndRenderPass2KHR(functions.GetDeviceProcAddr(vk_device, "vkCmdEndRenderPass2"));
+		} else if (enabled_device_extension_names.has(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) {
 			device_functions.CreateRenderPass2KHR = PFN_vkCreateRenderPass2KHR(functions.GetDeviceProcAddr(vk_device, "vkCreateRenderPass2KHR"));
 			device_functions.EndRenderPass2KHR = PFN_vkCmdEndRenderPass2KHR(functions.GetDeviceProcAddr(vk_device, "vkCmdEndRenderPass2KHR"));
 		}
@@ -1586,8 +1788,8 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	allocator_info.physicalDevice = physical_device;
 	allocator_info.device = vk_device;
 	allocator_info.instance = context_driver->instance_get();
-	const bool use_1_3_features = physical_device_properties.apiVersion >= VK_API_VERSION_1_3;
-	if (use_1_3_features) {
+	allocator_info.vulkanApiVersion = device_api_version;
+	if (maintenance5_support) {
 		allocator_info.flags |= VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE5_BIT;
 	}
 	if (buffer_device_address_support) {
@@ -1869,6 +2071,18 @@ Error RenderingDeviceDriverVulkan::initialize(uint32_t p_device_index, uint32_t 
 	queue_family_properties.resize(queue_family_count);
 	for (uint32_t i = 0; i < queue_family_count; i++) {
 		queue_family_properties[i] = context_driver->queue_family_get(p_device_index, i);
+	}
+
+	vkGetPhysicalDeviceProperties(physical_device, &physical_device_properties);
+	device_api_version = MIN(context_driver->api_version_get(), physical_device_properties.apiVersion);
+	if (device_api_version >= VK_API_VERSION_1_4) {
+		shader_container_format.set_target_versions(SHADER_LANGUAGE_VULKAN_VERSION_1_4, SHADER_SPIRV_VERSION_1_6);
+	} else if (device_api_version >= VK_API_VERSION_1_3) {
+		shader_container_format.set_target_versions(SHADER_LANGUAGE_VULKAN_VERSION_1_3, SHADER_SPIRV_VERSION_1_6);
+	} else if (device_api_version >= VK_API_VERSION_1_2) {
+		shader_container_format.set_target_versions(SHADER_LANGUAGE_VULKAN_VERSION_1_2, SHADER_SPIRV_VERSION_1_5);
+	} else {
+		shader_container_format.set_target_versions(SHADER_LANGUAGE_VULKAN_VERSION_1_1, SHADER_SPIRV_VERSION_1_4);
 	}
 
 	Error err = _initialize_device_extensions();
@@ -2288,7 +2502,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	if (p_format.shareable_formats.size()) {
 		create_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
 
-		if (enabled_device_extension_names.has(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME)) {
+		if (device_api_version >= VK_API_VERSION_1_2 || enabled_device_extension_names.has(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME)) {
 			VkFormat *vk_allowed_formats = ALLOCA_ARRAY(VkFormat, p_format.shareable_formats.size());
 			for (int i = 0; i < p_format.shareable_formats.size(); i++) {
 				vk_allowed_formats[i] = RD_TO_VK_FORMAT[p_format.shareable_formats[i]];
@@ -2537,7 +2751,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create_shared(TextureID p_or
 	image_view_create_info.components.b = (VkComponentSwizzle)p_view.swizzle_b;
 	image_view_create_info.components.a = (VkComponentSwizzle)p_view.swizzle_a;
 
-	if (enabled_device_extension_names.has(VK_KHR_MAINTENANCE_2_EXTENSION_NAME)) {
+	if (device_api_version >= VK_API_VERSION_1_1 || enabled_device_extension_names.has(VK_KHR_MAINTENANCE_2_EXTENSION_NAME)) {
 		// May need to make VK_KHR_maintenance2 mandatory and thus has Vulkan 1.1 be our minimum supported version
 		// if we require setting this information. Vulkan 1.0 may simply not care.
 		if (image_view_create_info.format != owner_tex_info->vk_view_create_info.format) {
@@ -2745,7 +2959,7 @@ Vector<uint8_t> RenderingDeviceDriverVulkan::texture_get_data(TextureID p_textur
 }
 
 BitField<RDD::TextureUsageBits> RenderingDeviceDriverVulkan::texture_get_usages_supported_by_format(DataFormat p_format, bool p_cpu_readable) {
-	if (p_format >= DATA_FORMAT_ASTC_4x4_SFLOAT_BLOCK && p_format <= DATA_FORMAT_ASTC_12x12_SFLOAT_BLOCK && !enabled_device_extension_names.has(VK_EXT_TEXTURE_COMPRESSION_ASTC_HDR_EXTENSION_NAME)) {
+	if (p_format >= DATA_FORMAT_ASTC_4x4_SFLOAT_BLOCK && p_format <= DATA_FORMAT_ASTC_12x12_SFLOAT_BLOCK && !astc_hdr_support) {
 		// Formats that were introduced later with extensions must not reach vkGetPhysicalDeviceFormatProperties if the extension isn't available. This means it's not supported.
 		return 0;
 	}

@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,7 @@ CMAKE_OPTIONS = {
     "SLANG_ENABLE_NVAPI": "OFF",
     "SLANG_ENABLE_OPTIX": "OFF",
     "SLANG_ENABLE_PCH": "ON",
+    "SLANG_ENABLE_RECORD_REPLAY": "OFF",
     "SLANG_ENABLE_RELEASE_DEBUG_INFO": "ON",
     "SLANG_ENABLE_RELEASE_LTO": "OFF",
     "SLANG_ENABLE_REPLAYER": "OFF",
@@ -184,6 +186,58 @@ def get_source_revision() -> str:
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
+def get_expected_slang_version() -> str | None:
+    git = shutil.which("git")
+    if git is None:
+        return None
+    result = subprocess.run(
+        [git, "-C", str(SLANG_SOURCE_DIR), "describe", "--tags", "--match", "v20[2-9][0-9].[0-9]*"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    raw = result.stdout.strip()
+    match = re.match(r"^v(([0-9]+(?:\.[0-9]+)*).*)$", raw)
+    return match.group(1) if match else None
+
+
+def read_generated_slang_version(include_dir: Path) -> str:
+    version_header = include_dir / "slang-tag-version.h"
+    if not version_header.is_file():
+        fail(f"The generated Slang version header is missing: {version_header}")
+    content = version_header.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r'#define\s+SLANG_TAG_VERSION\s+"([^"]+)"', content)
+    if not match:
+        fail(f"Could not parse SLANG_TAG_VERSION from {version_header}")
+    return match.group(1)
+
+
+def detect_stale_build_reason(build_dir: Path, source_revision: str, expected_version: str | None) -> str | None:
+    manifest_path = build_dir / "slang-build.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return "existing slang-build.json is unreadable"
+        previous_revision = manifest.get("source_revision")
+        if previous_revision and previous_revision != source_revision:
+            return f"Slang source revision changed ({previous_revision[:9]} -> {source_revision[:9]})"
+        previous_version = manifest.get("slang_version")
+        if expected_version and previous_version != expected_version:
+            return f"Slang version changed ({previous_version or 'unknown'} -> {expected_version})"
+
+    cmake_cache = build_dir / "CMakeCache.txt"
+    if expected_version and cmake_cache.is_file():
+        cache_text = cmake_cache.read_text(encoding="utf-8", errors="replace")
+        match = re.search(r"^SLANG_VERSION_FULL:STRING=(.*)$", cache_text, re.MULTILINE)
+        if match and match.group(1).strip() != expected_version:
+            return f"cached CMake SLANG_VERSION_FULL is stale ({match.group(1).strip()} != {expected_version})"
+    return None
+
+
 def validate_and_write_manifest(build_dir: Path, config: str) -> Path:
     libraries = {
         filename: str(find_artifact(build_dir, config, filename).resolve())
@@ -202,6 +256,14 @@ def validate_and_write_manifest(build_dir: Path, config: str) -> Path:
     if not generated_slang_header.is_file():
         fail(f"The generated Slang include tree is missing: {generated_slang_header}")
 
+    generated_version = read_generated_slang_version(generated_include_dir)
+    expected_version = get_expected_slang_version()
+    if expected_version and generated_version != expected_version:
+        fail(
+            f'Generated Slang version "{generated_version}" does not match git tag "{expected_version}". '
+            "Re-run with --fresh to discard stale CMake state."
+        )
+
     spirv_tools_include_dir = SPIRV_TOOLS_SOURCE_DIR / "include"
     if not (spirv_tools_include_dir / "spirv-tools" / "optimizer.hpp").is_file():
         fail(f"SPIRV-Tools headers are missing: {spirv_tools_include_dir}")
@@ -209,6 +271,7 @@ def validate_and_write_manifest(build_dir: Path, config: str) -> Path:
     manifest = {
         "schema_version": 1,
         "source_revision": get_source_revision(),
+        "slang_version": generated_version,
         "generator": GENERATOR,
         "platform": PLATFORM,
         "toolset": "Visual Studio 2026 default (MSVC 14.5x)",
@@ -283,11 +346,22 @@ def main() -> int:
     env["PreferredUILang"] = "en-US"
     env["DOTNET_CLI_UI_LANGUAGE"] = "en-US"
 
+    source_revision = get_source_revision()
+    expected_version = get_expected_slang_version()
+    use_fresh = args.fresh
+    if not use_fresh:
+        stale_reason = detect_stale_build_reason(build_dir, source_revision, expected_version)
+        if stale_reason:
+            print(f"Detected stale Slang build ({stale_reason}); enabling --fresh configure.")
+            use_fresh = True
+
     configure_command = [cmake]
-    if args.fresh:
+    if use_fresh:
         configure_command.append("--fresh")
     configure_command.extend(
         [
+            "-USLANG_VERSION_FULL",
+            "-USLANG_VERSION_NUMERIC",
             "-S",
             str(SLANG_SOURCE_DIR),
             "-B",
@@ -306,7 +380,7 @@ def main() -> int:
     spirv_tools_build_dir = build_dir / "spirv-tools"
     spirv_tools_build_dir.mkdir(parents=True, exist_ok=True)
     spirv_tools_configure = [cmake]
-    if args.fresh:
+    if use_fresh:
         spirv_tools_configure.append("--fresh")
     spirv_tools_configure.extend(
         [

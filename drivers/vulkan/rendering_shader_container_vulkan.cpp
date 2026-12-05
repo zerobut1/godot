@@ -97,11 +97,16 @@ Ref<RenderingShaderContainer> RenderingShaderContainerFormatVulkan::create_conta
 }
 
 RenderingDeviceCommons::ShaderLanguageVersion RenderingShaderContainerFormatVulkan::get_shader_language_version() const {
-	return SHADER_LANGUAGE_VULKAN_VERSION_1_1;
+	return shader_language_version;
 }
 
 RenderingDeviceCommons::ShaderSpirvVersion RenderingShaderContainerFormatVulkan::get_shader_spirv_version() const {
-	return SHADER_SPIRV_VERSION_1_4;
+	return shader_spirv_version;
+}
+
+void RenderingShaderContainerFormatVulkan::set_target_versions(ShaderLanguageVersion p_language_version, ShaderSpirvVersion p_spirv_version) {
+	shader_language_version = p_language_version;
+	shader_spirv_version = p_spirv_version;
 }
 
 void RenderingShaderContainerFormatVulkan::set_debug_info_enabled(bool p_debug_info_enabled) {

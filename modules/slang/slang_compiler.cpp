@@ -382,7 +382,7 @@ bool is_spirv_opt_disabled() {
 }
 
 bool optimize_spirv(const uint32_t *p_words, size_t p_word_count, std::vector<uint32_t> &r_optimized, String &r_diagnostics) {
-	spvtools::Optimizer optimizer(SPV_ENV_UNIVERSAL_1_5);
+	spvtools::Optimizer optimizer(SPV_ENV_VULKAN_1_4);
 	optimizer.SetMessageConsumer([&r_diagnostics](spv_message_level_t p_level, const char *, const spv_position_t &, const char *p_message) {
 		if (p_level <= SPV_MSG_WARNING && p_message && *p_message) {
 			if (!r_diagnostics.is_empty() && !r_diagnostics.ends_with("\n")) {
@@ -438,10 +438,10 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 
 	slang::TargetDesc target_desc = {};
 	target_desc.format = SLANG_SPIRV;
-	target_desc.profile = global_session->findProfile("spirv_1_5");
+	target_desc.profile = global_session->findProfile("spirv_1_6");
 	target_desc.flags = SLANG_TARGET_FLAG_GENERATE_SPIRV_DIRECTLY;
 	if (target_desc.profile == SLANG_PROFILE_UNKNOWN) {
-		r_result.diagnostics = "Slang does not provide the spirv_1_5 target profile.";
+		r_result.diagnostics = "Slang does not provide the spirv_1_6 target profile.";
 		return ERR_UNAVAILABLE;
 	}
 

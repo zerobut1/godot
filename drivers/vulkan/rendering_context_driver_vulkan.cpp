@@ -437,8 +437,10 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 		_register_requested_instance_extension(VK_EXT_DEBUG_REPORT_EXTENSION_NAME, false);
 	}
 
-	// This extension allows us to use the properties2 features to query additional device capabilities.
-	_register_requested_instance_extension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, false);
+	// This extension allows us to use the properties2 features to query additional device capabilities on Vulkan 1.0.
+	if (instance_api_version < VK_API_VERSION_1_1) {
+		_register_requested_instance_extension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, false);
+	}
 
 	// This extension allows us to use colorspaces other than SRGB.
 	_register_requested_instance_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME, false);
@@ -692,10 +694,21 @@ Error RenderingContextDriverVulkan::_initialize_instance() {
 		enabled_extension_names.push_back(extension_name.ptr());
 	}
 
-	// We'll set application version to the Vulkan version we're developing against, even if our instance is based on an older Vulkan
-	// version, devices can still support newer versions of Vulkan. The exception is when we're on Vulkan 1.0, we should not set this
-	// to anything but 1.0. Note that this value is only used by validation layers to warn us about version issues.
-	uint32_t application_api_version = instance_api_version == VK_API_VERSION_1_0 ? VK_API_VERSION_1_0 : VK_API_VERSION_1_2;
+	// Request the highest Vulkan core API version supported by both the engine (up to 1.4) and the loader/instance.
+	if (instance_api_version >= VK_API_VERSION_1_4) {
+		application_api_version = VK_API_VERSION_1_4;
+	} else if (instance_api_version >= VK_API_VERSION_1_3) {
+		application_api_version = VK_API_VERSION_1_3;
+	} else if (instance_api_version >= VK_API_VERSION_1_2) {
+		application_api_version = VK_API_VERSION_1_2;
+	} else if (instance_api_version >= VK_API_VERSION_1_1) {
+		application_api_version = VK_API_VERSION_1_1;
+	} else {
+		application_api_version = VK_API_VERSION_1_0;
+	}
+	print_verbose(vformat("Vulkan: Instance API %d.%d.%d, requesting application API %d.%d.",
+			VK_API_VERSION_MAJOR(instance_api_version), VK_API_VERSION_MINOR(instance_api_version), VK_API_VERSION_PATCH(instance_api_version),
+			VK_API_VERSION_MAJOR(application_api_version), VK_API_VERSION_MINOR(application_api_version)));
 
 	CharString cs = GLOBAL_GET("application/config/name").operator String().utf8();
 	VkApplicationInfo app_info = {};
@@ -754,7 +767,7 @@ Error RenderingContextDriverVulkan::_initialize_instance() {
 #endif
 
 	// Physical device.
-	if (enabled_instance_extension_names.has(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {
+	if (application_api_version >= VK_API_VERSION_1_1 || enabled_instance_extension_names.has(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {
 		functions.GetPhysicalDeviceFeatures2 = PFN_vkGetPhysicalDeviceFeatures2(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2"));
 		functions.GetPhysicalDeviceProperties2 = PFN_vkGetPhysicalDeviceProperties2(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
 

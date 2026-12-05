@@ -498,14 +498,17 @@ def stage_unified_project(project_dir: Path, suites: list[str], *, enable_editor
 
 def prepare_helper_spirvs(spirv_dir: Path, suites: list[str]) -> dict[str, str]:
     spirv_dir.mkdir(parents=True, exist_ok=True)
-    newest_shader_ns = max((p.stat().st_mtime_ns for p in SHADERS_DIR.glob("*.slang")), default=0)
+    newest_shader_ns = max(
+        max((p.stat().st_mtime_ns for p in SHADERS_DIR.glob("*.slang")), default=0),
+        Path(__file__).stat().st_mtime_ns,
+    )
     jobs = []
     env_extra: dict[str, str] = {}
     if "rt_reflection" in suites:
         out = spirv_dir / "upsample.spv"
         if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
             jobs.append(["slangc", str(SHADERS_DIR / "rt_reflection_upsample.slang"), "-I", str(SHADERS_DIR),
-                         "-entry", "compute_main", "-target", "spirv", "-profile", "spirv_1_5",
+                         "-entry", "compute_main", "-target", "spirv", "-profile", "spirv_1_6",
                          "-emit-spirv-directly", "-o", str(out)])
         env_extra["YUTREL_REFLECTION_REGION_SPIRV"] = str(out)
     if "upscaler" in suites:
@@ -516,7 +519,7 @@ def prepare_helper_spirvs(spirv_dir: Path, suites: list[str]) -> dict[str, str]:
                 out = vel_dir / f"{shader}-{stage}.spv"
                 if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
                     jobs.append(["slangc", str(SHADERS_DIR / f"{shader}.slang"), "-I", str(SHADERS_DIR),
-                                 "-entry", f"{stage}_main", "-target", "spirv", "-profile", "spirv_1_5",
+                                 "-entry", f"{stage}_main", "-target", "spirv", "-profile", "spirv_1_6",
                                  "-emit-spirv-directly", "-o", str(out)])
         env_extra["YUTREL_VELOCITY_SPIRV_DIR"] = str(vel_dir)
     if jobs:
@@ -547,9 +550,9 @@ def validate_all_spirv_and_embedded_header(work_dir: Path) -> float:
             return 0
         spv = out_dir / f"{src.stem}.spv"
         subprocess.run(["slangc", str(src), "-I", str(SHADERS_DIR),
-                        "-target", "spirv", "-profile", "spirv_1_5",
+                        "-target", "spirv", "-profile", "spirv_1_6",
                         "-emit-spirv-directly", "-o", str(spv)], check=True)
-        subprocess.run(["spirv-val", "--target-env", "vulkan1.2", str(spv)], check=True)
+        subprocess.run(["spirv-val", "--target-env", "vulkan1.4", str(spv)], check=True)
         return len(stages)
 
     with ThreadPoolExecutor(max_workers=min(12, max(1, len(slang_files)))) as pool:

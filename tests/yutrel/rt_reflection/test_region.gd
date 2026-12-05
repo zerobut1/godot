@@ -36,16 +36,16 @@ func run(spirv_path: String) -> bool:
 	var half_size := Vector2i(3, 2)
 	var padded := Vector2i(11, 9)
 	var frame := PackedFloat32Array()
-	frame.resize(108)
-	for i in [0, 5, 10, 15, 16, 21, 26, 31, 44, 49, 54, 59, 60, 65, 70, 75]:
+	frame.resize(128)
+	for i in [0, 5, 10, 15, 16, 21, 26, 31, 32, 37, 42, 47, 48, 53, 58, 63, 64, 69, 74, 79, 80, 85, 90, 95]:
 		frame[i] = 1
-	frame[34] = 2
-	frame[38] = 1
-	frame[40] = origin.x
-	frame[41] = origin.y
-	frame[42] = 1.0 / full.x
-	frame[43] = 1.0 / full.y
-	var ubo := rd.uniform_buffer_create(432, frame.to_byte_array())
+	frame[98] = 2
+	frame[106] = 1
+	frame[108] = origin.x
+	frame[109] = origin.y
+	frame[110] = 1.0 / full.x
+	frame[111] = 1.0 / full.y
+	var ubo := rd.uniform_buffer_create(512, frame.to_byte_array())
 	var normal := Color(0.5, 0.5, 1, 0.02)
 	var shaded := filled(padded, Image.FORMAT_RGBA8, Color.TRANSPARENT)
 	shaded.fill_rect(Rect2i(origin, full), Color.WHITE)

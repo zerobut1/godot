@@ -39,9 +39,9 @@ def _validate_one_shader(source, source_dir, output_dir):
         return 0
     binary = output_dir / f"{source.stem}.spv"
     subprocess.run(["slangc", source, "-I", source_dir,
-                    "-target", "spirv", "-profile", "spirv_1_5", "-emit-spirv-directly",
+                    "-target", "spirv", "-profile", "spirv_1_6", "-emit-spirv-directly",
                     "-o", binary], check=True)
-    subprocess.run(["spirv-val", "--target-env", "vulkan1.2", binary], check=True)
+    subprocess.run(["spirv-val", "--target-env", "vulkan1.4", binary], check=True)
     return len(stages)
 
 

@@ -22,7 +22,7 @@ if __name__ == "__main__":
         for shader in ("base_pass", "skybox"):
             for stage in ("vertex", "fragment"):
                 subprocess.run(["slangc", shaders / f"{shader}.slang", "-I", shaders, "-entry", f"{stage}_main",
-                                "-target", "spirv", "-profile", "spirv_1_5", "-emit-spirv-directly",
+                                "-target", "spirv", "-profile", "spirv_1_6", "-emit-spirv-directly",
                                 "-o", Path(directory) / f"{shader}-{stage}.spv"], check=True)
         os.environ["YUTREL_VELOCITY_SPIRV_DIR"] = directory
         verify_fixture(FIXTURE, __doc__, RELOAD_DEPENDENCIES, embedded_editor=True)

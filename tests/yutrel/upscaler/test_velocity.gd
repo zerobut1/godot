@@ -59,15 +59,15 @@ func run(shader_dir: String) -> bool:
 	var pipeline := keep(rd.render_pipeline_create(shader, rd.framebuffer_get_format(fb), layout, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,
 			RDPipelineRasterizationState.new(), RDPipelineMultisampleState.new(), RDPipelineDepthStencilState.new(), blend))
 	var frame := PackedFloat32Array()
-	frame.resize(108)
-	for offset in [0, 16, 44, 60]:
+	frame.resize(128)
+	for offset in [0, 16, 48, 64]:
 		for i in 4:
 			frame[offset + 5 * i] = 1
 	frame[3] = 0.1 # Jittered raster projection differs from both velocity projections.
-	var frame_buffer := keep(rd.uniform_buffer_create(432, frame.to_byte_array()))
+	var frame_buffer := keep(rd.uniform_buffer_create(512, frame.to_byte_array()))
 	var instance := PackedFloat32Array()
 	instance.resize(48)
-	for offset in [0, 12, 36]:
+	for offset in [0, 12, 24]:
 		for i in 3:
 			instance[offset + 5 * i] = 1
 	var instance_buffer := keep(rd.storage_buffer_create(192, instance.to_byte_array()))
@@ -93,13 +93,13 @@ func run(shader_dir: String) -> bool:
 	clear.fill(Color.WHITE)
 	var valid := true
 	for expected: Vector4 in [Vector4.ZERO, Vector4(0.125, -0.0625, 0.125, 0), Vector4(0, 0, -0.125, 0), Vector4(10, 10, 0, 0)]:
-		instance[39] = 2 * expected.x
-		instance[43] = 2 * expected.y
-		instance[47] = expected.z
+		instance[27] = 2 * expected.x
+		instance[31] = 2 * expected.y
+		instance[35] = expected.z
 		rd.buffer_update(instance_buffer, 0, 192, instance.to_byte_array())
 		if expected.x == 10:
-			frame[75] = 0 # Singular previous clip w uses the positive offscreen sentinel.
-			rd.buffer_update(frame_buffer, 0, 432, frame.to_byte_array())
+			frame[79] = 0 # Singular previous clip w uses the positive offscreen sentinel.
+			rd.buffer_update(frame_buffer, 0, 512, frame.to_byte_array())
 		var list := rd.draw_list_begin(fb, RenderingDevice.DRAW_CLEAR_COLOR_ALL, clear)
 		rd.draw_list_bind_render_pipeline(list, pipeline)
 		rd.draw_list_bind_uniform_set(list, scene_set, 0)
@@ -144,18 +144,18 @@ func check_sky(shader_dir: String, frame_buffer: RID, colors: Array[RID]) -> boo
 	var pipeline := keep(rd.render_pipeline_create(shader, rd.framebuffer_get_format(fb), RenderingDevice.INVALID_ID, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,
 			RDPipelineRasterizationState.new(), RDPipelineMultisampleState.new(), RDPipelineDepthStencilState.new(), blend))
 	var frame := PackedFloat32Array()
-	frame.resize(108)
+	frame.resize(128)
 	# The sampled center (4.5, 4.5) faces -Z in a seven-pixel region at (1,1).
 	frame[16] = 1
 	frame[21] = 1
 	frame[27] = -1
 	frame[30] = 1
-	frame[38] = 1
-	frame[40] = 1
-	frame[41] = 1
-	frame[42] = 1.0 / 7
-	frame[43] = 1.0 / 7
-	for offset in [44, 60]:
+	frame[106] = 1
+	frame[108] = 1
+	frame[109] = 1
+	frame[110] = 1.0 / 7
+	frame[111] = 1.0 / 7
+	for offset in [48, 64]:
 		frame[offset] = 1
 		frame[offset + 5] = 1
 		frame[offset + 11] = 1
@@ -163,14 +163,14 @@ func check_sky(shader_dir: String, frame_buffer: RID, colors: Array[RID]) -> boo
 	var valid := true
 	for mode in 4:
 		if mode == 1:
-			frame[63] = 5 # Previous view translation must drop out of a direction projection.
+			frame[67] = 5 # Previous view translation must drop out of a direction projection.
 		if mode == 2:
-			frame[60] = 0.8
-			frame[62] = 0.6
-			frame[72] = 0.6
-			frame[74] = -0.8
-		frame[39] = 1 if mode == 3 else 0
-		rd.buffer_update(frame_buffer, 0, 432, frame.to_byte_array())
+			frame[64] = 0.8
+			frame[66] = 0.6
+			frame[76] = 0.6
+			frame[78] = -0.8
+		frame[107] = 1 if mode == 3 else 0
+		rd.buffer_update(frame_buffer, 0, 512, frame.to_byte_array())
 		var list := rd.draw_list_begin(fb, RenderingDevice.DRAW_CLEAR_COLOR_ALL, [Color.WHITE, Color.WHITE])
 		rd.draw_list_bind_render_pipeline(list, pipeline)
 		rd.draw_list_bind_uniform_set(list, set0, 0)

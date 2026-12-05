@@ -145,9 +145,14 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	RenderingContextDriver::Device context_device = {};
 	uint32_t frame_count = 1;
 	VkPhysicalDevice physical_device = VK_NULL_HANDLE;
+	uint32_t device_api_version = VK_API_VERSION_1_0;
 	VkPhysicalDeviceProperties physical_device_properties = {};
 	VkPhysicalDeviceFeatures physical_device_features = {};
 	VkPhysicalDeviceFeatures requested_device_features = {};
+	VkPhysicalDeviceVulkan11Features supported_vulkan_1_1_features = {};
+	VkPhysicalDeviceVulkan12Features supported_vulkan_1_2_features = {};
+	VkPhysicalDeviceVulkan13Features supported_vulkan_1_3_features = {};
+	VkPhysicalDeviceVulkan14Features supported_vulkan_1_4_features = {};
 	HashMap<CharString, bool> requested_device_extensions;
 	HashSet<CharString> enabled_device_extension_names;
 	TightLocalVector<TightLocalVector<Queue>> queue_families;
@@ -168,6 +173,19 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool sampled_image_array_non_uniform_indexing = false;
 	RaytracingCapabilities raytracing_capabilities;
 	bool pipeline_cache_control_support = false;
+	bool astc_hdr_support = false;
+	bool scalar_block_layout_support = false;
+	bool timeline_semaphore_support = false;
+	bool synchronization2_support = false;
+	bool dynamic_rendering_support = false;
+	bool maintenance4_support = false;
+	bool maintenance5_support = false;
+	bool maintenance6_support = false;
+	bool push_descriptor_support = false;
+	bool dynamic_rendering_local_read_support = false;
+	bool index_type_uint8_support = false;
+	bool host_image_copy_support = false;
+	uint32_t max_push_descriptors = 0;
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
 #if defined(VK_TRACK_DEVICE_MEMORY)
