@@ -158,4 +158,73 @@ float4 fragment_main() : SV_Target0 { return undefined_tint; }
 	CHECK(result.diagnostics.contains("undefined_tint"));
 }
 
+TEST_CASE("[Slang] Optimize SPIR-V by inlining helper calls") {
+	using Compiler = SlangCompilerService;
+	HashMap<String, String> files;
+	files.insert("opt_test.slang", R"(
+struct Payload {
+	float4 a;
+	float4 b;
+};
+
+Payload make_payload(float x) {
+	Payload p;
+	p.a = float4(x, x * 2.0, x * 3.0, 1.0);
+	p.b = float4(1.0, x + 1.0, x + 2.0, 0.5);
+	return p;
+}
+
+float4 combine_payload(Payload p) {
+	return p.a * p.b + float4(0.25);
+}
+
+RWStructuredBuffer<float4> out_buf;
+
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void compute_main(uint3 id : SV_DispatchThreadID) {
+	Payload p = make_payload(float(id.x));
+	out_buf[id.x] = combine_payload(p);
+}
+)");
+	auto count_op = [](const PackedByteArray &p_spirv, uint16_t p_opcode) -> int {
+		const size_t word_count = p_spirv.size() / sizeof(uint32_t);
+		const uint32_t *words = reinterpret_cast<const uint32_t *>(p_spirv.ptr());
+		int count = 0;
+		for (size_t i = 5; i < word_count;) {
+			const uint32_t insn = words[i];
+			const uint16_t op = uint16_t(insn & 0xFFFFu);
+			const uint16_t len = uint16_t(insn >> 16);
+			if (len == 0) {
+				break;
+			}
+			if (op == p_opcode) {
+				count++;
+			}
+			i += len;
+		}
+		return count;
+	};
+
+	Compiler::SlangCompileRequest unopt_req;
+	unopt_req.module_path = "opt_test.slang";
+	unopt_req.virtual_files = &files;
+	unopt_req.debug_info = false;
+	unopt_req.optimize = false;
+	Compiler::SlangCompileResult unopt_res;
+	REQUIRE(Compiler::compile_slang_to_spirv(unopt_req, unopt_res) == OK);
+	REQUIRE(unopt_res.entry_points.size() == 1);
+
+	Compiler::SlangCompileRequest opt_req = unopt_req;
+	opt_req.optimize = true;
+	Compiler::SlangCompileResult opt_res;
+	REQUIRE(Compiler::compile_slang_to_spirv(opt_req, opt_res) == OK);
+	REQUIRE(opt_res.entry_points.size() == 1);
+
+	// OpFunctionCall = 57.
+	CHECK(count_op(unopt_res.entry_points[0].spirv, 57) > 0);
+	CHECK(count_op(opt_res.entry_points[0].spirv, 57) == 0);
+	CHECK(opt_res.entry_points[0].spirv.size() < unopt_res.entry_points[0].spirv.size());
+}
+
 } // namespace TestSlangCompiler

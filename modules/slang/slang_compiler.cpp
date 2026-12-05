@@ -36,6 +36,7 @@
 #include "core/io/file_access.h"
 #include "core/os/memory.h"
 #include "core/os/mutex.h"
+#include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "core/string/ustring.h"
 #include "core/templates/local_vector.h"
@@ -44,8 +45,10 @@
 
 #include <slang-com-ptr.h>
 #include <slang.h>
+#include <spirv-tools/optimizer.hpp>
 
 #include <cstring>
+#include <vector>
 
 namespace {
 
@@ -373,6 +376,32 @@ String reflect_function_return_type(slang::ISession *p_session, slang::ProgramLa
 
 Mutex slang_service_mutex;
 
+bool is_spirv_opt_disabled() {
+	static const bool disabled = OS::get_singleton() && OS::get_singleton()->get_environment("YUTREL_DISABLE_SPIRV_OPT") == "1";
+	return disabled;
+}
+
+bool optimize_spirv(const uint32_t *p_words, size_t p_word_count, std::vector<uint32_t> &r_optimized, String &r_diagnostics) {
+	spvtools::Optimizer optimizer(SPV_ENV_UNIVERSAL_1_5);
+	optimizer.SetMessageConsumer([&r_diagnostics](spv_message_level_t p_level, const char *, const spv_position_t &, const char *p_message) {
+		if (p_level <= SPV_MSG_WARNING && p_message && *p_message) {
+			if (!r_diagnostics.is_empty() && !r_diagnostics.ends_with("\n")) {
+				r_diagnostics += "\n";
+			}
+			r_diagnostics += String("spirv-opt: ") + String::utf8(p_message);
+		}
+	});
+	// Preserve entry-point interface variables so RenderingDevice reflection stays ABI-compatible with fixed pass bindings.
+	optimizer.RegisterPerformancePasses(true);
+	optimizer.RegisterPass(spvtools::CreateCompactIdsPass());
+
+	spvtools::OptimizerOptions options;
+	// Match Slang's slang-glslang.cpp: intermediate passes on complex shaders can temporarily exceed the default ID bound before CompactIds runs.
+	options.set_max_id_bound(0x3FFFFFFF);
+	options.set_run_validator(false);
+	return optimizer.Run(p_words, p_word_count, &r_optimized, options) && !r_optimized.empty();
+}
+
 } // namespace
 
 slang::IGlobalSession *SlangCompilerService::global_session = nullptr;
@@ -429,9 +458,17 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 		file_system.attach(memnew(OverlaySlangFileSystem(p_request, r_result.dependency_paths)));
 	}
 
-	const slang::CompilerOptionEntry debug_option = {
-		slang::CompilerOptionName::DebugInformation,
-		{ slang::CompilerOptionValueKind::Int, int32_t(p_request.debug_info ? SLANG_DEBUG_INFO_LEVEL_STANDARD : SLANG_DEBUG_INFO_LEVEL_NONE) },
+	const slang::CompilerOptionEntry compiler_options[] = {
+		{
+			slang::CompilerOptionName::DebugInformation,
+			{ slang::CompilerOptionValueKind::Int, int32_t(p_request.debug_info ? SLANG_DEBUG_INFO_LEVEL_STANDARD : SLANG_DEBUG_INFO_LEVEL_NONE) },
+		},
+		{
+			// Slang's own IR optimizations always run; OptimizationLevel only controls downstream spirv-opt loading.
+			// Disable downstream spirv-opt here and run our statically linked SPIRV-Tools-opt directly below.
+			slang::CompilerOptionName::Optimization,
+			{ slang::CompilerOptionValueKind::Int, int32_t(SLANG_OPTIMIZATION_LEVEL_NONE) },
+		},
 	};
 	slang::SessionDesc session_desc = {};
 	session_desc.targets = &target_desc;
@@ -439,8 +476,8 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 	session_desc.searchPaths = search_paths.ptr();
 	session_desc.searchPathCount = search_paths.size();
 	session_desc.fileSystem = file_system.get();
-	session_desc.compilerOptionEntries = &debug_option;
-	session_desc.compilerOptionEntryCount = 1;
+	session_desc.compilerOptionEntries = compiler_options;
+	session_desc.compilerOptionEntryCount = sizeof(compiler_options) / sizeof(compiler_options[0]);
 
 	Slang::ComPtr<slang::ISession> session;
 	SlangResult result = global_session->createSession(session_desc, session.writeRef());
@@ -543,15 +580,34 @@ Error SlangCompilerService::compile_slang_to_spirv(const SlangCompileRequest &p_
 			return ERR_COMPILATION_FAILED;
 		}
 
-		const Error resize_error = entry_point.spirv.resize(code->getBufferSize());
+		const void *final_spirv_ptr = code->getBufferPointer();
+		size_t final_spirv_size = code->getBufferSize();
+		std::vector<uint32_t> optimized_spirv;
+		if (p_request.optimize && !is_spirv_opt_disabled()) {
+			if (final_spirv_size % sizeof(uint32_t) != 0) {
+				r_result.diagnostics += "Slang emitted SPIR-V with a non-word-aligned size.";
+				return ERR_COMPILATION_FAILED;
+			}
+			if (!optimize_spirv(static_cast<const uint32_t *>(final_spirv_ptr), final_spirv_size / sizeof(uint32_t), optimized_spirv, r_result.diagnostics)) {
+				if (!r_result.diagnostics.is_empty() && !r_result.diagnostics.ends_with("\n")) {
+					r_result.diagnostics += "\n";
+				}
+				r_result.diagnostics += vformat("SPIRV-Tools optimization failed for entry point '%s'.", entry_point.name);
+				return ERR_COMPILATION_FAILED;
+			}
+			final_spirv_ptr = optimized_spirv.data();
+			final_spirv_size = optimized_spirv.size() * sizeof(uint32_t);
+		}
+
+		const Error resize_error = entry_point.spirv.resize(final_spirv_size);
 		if (resize_error != OK) {
 			r_result.diagnostics += "Failed to allocate memory for the compiled SPIR-V.";
 			return resize_error;
 		}
-		memcpy(entry_point.spirv.ptrw(), code->getBufferPointer(), code->getBufferSize());
+		memcpy(entry_point.spirv.ptrw(), final_spirv_ptr, final_spirv_size);
 		if (reflect) {
 			SpvReflectShaderModule module_info;
-			if (spvReflectCreateShaderModule(code->getBufferSize(), code->getBufferPointer(), &module_info) != SPV_REFLECT_RESULT_SUCCESS) {
+			if (spvReflectCreateShaderModule(final_spirv_size, final_spirv_ptr, &module_info) != SPV_REFLECT_RESULT_SUCCESS) {
 				r_result.diagnostics += "Could not reflect the linked SPIR-V.";
 				return ERR_INVALID_DATA;
 			}

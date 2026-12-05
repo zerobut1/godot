@@ -42,6 +42,14 @@ include_dir = manifest.get("include_dir", "")
 if not os.path.isfile(os.path.join(include_dir, "slang.h")):
     fail('Slang headers are missing from "{}".'.format(include_dir))
 
+spirv_tools_include_dir = manifest.get("spirv_tools_include_dir", "")
+if not os.path.isfile(os.path.join(spirv_tools_include_dir, "spirv-tools", "optimizer.hpp")):
+    fail(
+        'SPIRV-Tools headers are missing from "{}". Rebuild Slang with "python misc/scripts/build_slang.py".'.format(
+            spirv_tools_include_dir
+        )
+    )
+
 required_libraries = (
     "slang-compiler.lib",
     "compiler-core.lib",
@@ -49,6 +57,8 @@ required_libraries = (
     "miniz.lib",
     "lz4.lib",
     "cmark-gfm.lib",
+    "SPIRV-Tools-opt.lib",
+    "SPIRV-Tools.lib",
 )
 manifest_libraries = manifest.get("libraries", {})
 library_paths = []
@@ -59,7 +69,7 @@ for library_name in required_libraries:
     library_paths.append(library_path)
 
 env_slang = env_modules.Clone()
-env_slang.Prepend(CPPPATH=[include_dir])
+env_slang.Prepend(CPPPATH=[include_dir, spirv_tools_include_dir])
 env_slang.Append(CPPDEFINES=["SLANG_STATIC"])
 
 module_obj = []

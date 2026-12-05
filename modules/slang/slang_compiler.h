@@ -71,6 +71,7 @@ public:
 #else
 		bool debug_info = false;
 #endif
+		bool optimize = true;
 		bool virtual_files_overlay = false;
 		String reflect_parameter_block;
 		String reflect_function;

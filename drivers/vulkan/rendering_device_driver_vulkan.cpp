@@ -57,8 +57,9 @@
 
 #define PRINT_NATIVE_COMMANDS 0
 
-// Enable the use of re-spirv for optimizing shaders after applying specialization constants.
-#define RESPV_ENABLED 1
+// Disabled in Yutrel: Slang shaders already run static SPIRV-Tools-opt, desktop Vulkan drivers fold
+// specialization constants natively, and re-spirv lacks SPIR-V 1.5/1.6 RT ops and mishandles SSA loop OpPhi.
+#define RESPV_ENABLED 0
 
 // Only enable function inlining for re-spirv when dealing with a shader that uses specialization constants.
 #define RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS 1

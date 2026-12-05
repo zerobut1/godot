@@ -16,6 +16,8 @@ import sys
 
 GODOT_ROOT = Path(__file__).resolve().parents[2]
 SLANG_SOURCE_DIR = GODOT_ROOT / "thirdparty" / "slang"
+SPIRV_TOOLS_SOURCE_DIR = SLANG_SOURCE_DIR / "external" / "spirv-tools"
+SPIRV_HEADERS_SOURCE_DIR = SLANG_SOURCE_DIR / "external" / "spirv-headers"
 DEFAULT_BUILD_DIR = GODOT_ROOT / "build" / "slang" / "windows-x86_64-msvc-vs2026"
 
 GENERATOR = "Visual Studio 18 2026"
@@ -64,6 +66,18 @@ CMAKE_OPTIONS = {
     "SLANG_STANDARD_MODULE_DEVELOP_BUILD": "OFF",
 }
 
+SPIRV_TOOLS_CMAKE_OPTIONS = {
+    "BUILD_SHARED_LIBS": "OFF",
+    "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
+    "CMAKE_C_FLAGS": "/utf-8 /MP",
+    "CMAKE_CXX_FLAGS": "/utf-8 /MP /EHsc /D_ITERATOR_DEBUG_LEVEL=0",
+    "SPIRV_TOOLS_BUILD_STATIC": "ON",
+    "SPIRV_SKIP_TESTS": "ON",
+    "SPIRV_SKIP_EXECUTABLES": "ON",
+    "SPIRV_WERROR": "OFF",
+    "SKIP_SPIRV_TOOLS_INSTALL": "ON",
+}
+
 EXPECTED_LIBRARIES = (
     "slang-compiler.lib",
     "compiler-core.lib",
@@ -71,6 +85,8 @@ EXPECTED_LIBRARIES = (
     "miniz.lib",
     "lz4.lib",
     "cmark-gfm.lib",
+    "SPIRV-Tools-opt.lib",
+    "SPIRV-Tools.lib",
 )
 
 FORBIDDEN_RUNTIME_DLLS = (
@@ -78,6 +94,7 @@ FORBIDDEN_RUNTIME_DLLS = (
     "slang-compiler.dll",
     "slang-glslang.dll",
     "slang-glsl-module.dll",
+    "SPIRV-Tools-shared.dll",
 )
 
 
@@ -130,6 +147,9 @@ def validate_source_tree() -> None:
         SLANG_SOURCE_DIR / "external" / "cmark" / "CMakeLists.txt",
         SLANG_SOURCE_DIR / "external" / "lz4" / "build" / "cmake" / "CMakeLists.txt",
         SLANG_SOURCE_DIR / "external" / "miniz" / "CMakeLists.txt",
+        SPIRV_TOOLS_SOURCE_DIR / "CMakeLists.txt",
+        SPIRV_TOOLS_SOURCE_DIR / "include" / "spirv-tools" / "optimizer.hpp",
+        SPIRV_HEADERS_SOURCE_DIR / "CMakeLists.txt",
     )
     missing = [path for path in required_files if not path.is_file()]
     if missing:
@@ -182,6 +202,10 @@ def validate_and_write_manifest(build_dir: Path, config: str) -> Path:
     if not generated_slang_header.is_file():
         fail(f"The generated Slang include tree is missing: {generated_slang_header}")
 
+    spirv_tools_include_dir = SPIRV_TOOLS_SOURCE_DIR / "include"
+    if not (spirv_tools_include_dir / "spirv-tools" / "optimizer.hpp").is_file():
+        fail(f"SPIRV-Tools headers are missing: {spirv_tools_include_dir}")
+
     manifest = {
         "schema_version": 1,
         "source_revision": get_source_revision(),
@@ -193,6 +217,7 @@ def validate_and_write_manifest(build_dir: Path, config: str) -> Path:
         "source_dir": str(SLANG_SOURCE_DIR.resolve()),
         "build_dir": str(build_dir.resolve()),
         "include_dir": str(generated_include_dir.resolve()),
+        "spirv_tools_include_dir": str(spirv_tools_include_dir.resolve()),
         "libraries": libraries,
     }
     manifest_path = build_dir / "slang-build.json"
@@ -278,8 +303,31 @@ def main() -> int:
     print("Configuring static Slang with VS 2026 MSVC and UTF-8 source handling.")
     run(configure_command, cwd=GODOT_ROOT, env=env)
 
+    spirv_tools_build_dir = build_dir / "spirv-tools"
+    spirv_tools_build_dir.mkdir(parents=True, exist_ok=True)
+    spirv_tools_configure = [cmake]
+    if args.fresh:
+        spirv_tools_configure.append("--fresh")
+    spirv_tools_configure.extend(
+        [
+            "-S",
+            str(SPIRV_TOOLS_SOURCE_DIR),
+            "-B",
+            str(spirv_tools_build_dir),
+            "-G",
+            GENERATOR,
+            "-A",
+            PLATFORM,
+            f"-DSPIRV-Headers_SOURCE_DIR={SPIRV_HEADERS_SOURCE_DIR.resolve().as_posix()}",
+        ]
+    )
+    spirv_tools_configure.extend(f"-D{name}={value}" for name, value in SPIRV_TOOLS_CMAKE_OPTIONS.items())
+
+    print("Configuring static SPIRV-Tools-opt with VS 2026 MSVC.")
+    run(spirv_tools_configure, cwd=GODOT_ROOT, env=env)
+
     if args.configure_only:
-        print(f"Slang configuration completed: {build_dir}")
+        print(f"Slang and SPIRV-Tools configuration completed: {build_dir}")
         return 0
 
     build_command = [
@@ -295,6 +343,20 @@ def main() -> int:
     ]
     print(f"Building static Slang ({args.config}).")
     run(build_command, cwd=GODOT_ROOT, env=env)
+
+    spirv_tools_build = [
+        cmake,
+        "--build",
+        str(spirv_tools_build_dir),
+        "--config",
+        args.config,
+        "--target",
+        "SPIRV-Tools-opt",
+        "--parallel",
+        str(args.jobs),
+    ]
+    print(f"Building static SPIRV-Tools-opt ({args.config}).")
+    run(spirv_tools_build, cwd=GODOT_ROOT, env=env)
 
     manifest_path = validate_and_write_manifest(build_dir, args.config)
     print("Static Slang build completed successfully.")
