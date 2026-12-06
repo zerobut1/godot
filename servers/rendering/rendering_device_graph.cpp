@@ -562,10 +562,14 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		bool resource_has_parent = resource_tracker->parent != nullptr;
 		ResourceTracker *search_tracker = resource_has_parent ? resource_tracker->parent : resource_tracker;
 		bool different_usage = resource_tracker->usage != new_resource_usage;
-		bool write_usage_after_write = (write_usage && search_tracker->write_command_or_list_index >= 0);
 		const bool prev_is_write = (resource_tracker->usage != RESOURCE_USAGE_NONE) && _is_write_usage(resource_tracker->usage);
+		const bool write_usage_after_prev_frame_write = write_usage && prev_is_write && search_tracker->write_command_or_list_index < 0 && !search_tracker->previous_frame_write_stages.is_empty();
+		bool write_usage_after_write = write_usage && (search_tracker->write_command_or_list_index >= 0 || write_usage_after_prev_frame_write);
 		const bool buffer_read_after_read = (resource_tracker->buffer_driver_id.id != 0) && !driver_buffers_require_transitions && !write_usage && !prev_is_write;
 		if (different_usage || write_usage_after_write) {
+			if (write_usage_after_prev_frame_write) {
+				r_command->previous_stages = r_command->previous_stages | search_tracker->previous_frame_write_stages;
+			}
 			// A barrier must be pushed if the usage is different of it's a write usage and there was already a command that wrote to this resource previously.
 			if (resource_tracker->texture_driver_id.id != 0) {
 				if (resource_tracker->usage_access.is_empty()) {
@@ -612,7 +616,12 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		}
 		if (write_usage) {
 			search_tracker->write_usage_access = new_usage_access;
-			search_tracker->current_frame_write_stages = r_command->self_stages;
+			if (is_resource_a_slice) {
+				search_tracker->current_frame_write_stages = search_tracker->current_frame_write_stages | r_command->self_stages;
+			} else {
+				search_tracker->current_frame_write_stages = r_command->self_stages;
+				search_tracker->previous_frame_write_stages.clear();
+			}
 		}
 
 		// Always accumulate the stages of the tracker with the commands that use it.

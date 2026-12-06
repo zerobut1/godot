@@ -257,7 +257,7 @@ public struct LumenRadianceCacheRead
 	public Texture3D<uint> indirection;
 	public StructuredBuffer<float4> offsets;
 	public Texture2D<float3> radiance;
-	public Texture2D<uint> depth;
+	[[vk::image_format("r16ui")]] public Texture2D<uint> depth;
 	public SamplerState linear_clamp;
 
 	public RadianceCacheCoverage coverage(float3 world_pos, float dither)
