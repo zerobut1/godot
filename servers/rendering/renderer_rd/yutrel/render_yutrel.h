@@ -73,6 +73,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 		bool has_transform = false;
 		bool has_valid_normal_basis = true;
 		bool teleported = false;
+		mutable YutrelGpuScene::InstanceSyncState gpu_sync;
 
 	public:
 		GeometryInstanceYutrel(RID p_base, RSE::InstanceType p_type) {
@@ -90,8 +91,9 @@ class RenderYutrel : public RendererSceneRenderRD {
 		const Basis &get_cached_normal_basis() const { return cached_normal_basis; }
 		bool has_cached_transform() const { return has_transform; }
 		bool has_cached_valid_normal_basis() const { return has_valid_normal_basis; }
+		YutrelGpuScene::InstanceSyncState &get_gpu_sync() const { return gpu_sync; }
 
-		void _mark_dirty() override {}
+		void _mark_dirty() override { ++gpu_sync.structural_version; }
 		void set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) override {}
 		void set_lightmap_capture(const Color *p_sh9) override {}
 		void clear_light_instances() override {}
@@ -103,6 +105,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	};
 
 	YutrelMaterialBridge material_bridge;
+	YutrelGpuScene gpu_scene;
 	RID frame_buffer;
 	BasePass base_pass;
 	ForwardPass forward_pass;

@@ -89,6 +89,8 @@ public:
 			TYPE_DRAW_INDEXED,
 			TYPE_DRAW_INDIRECT,
 			TYPE_DRAW_INDEXED_INDIRECT,
+			TYPE_DRAW_INDIRECT_COUNT,
+			TYPE_DRAW_INDEXED_INDIRECT_COUNT,
 			TYPE_EXECUTE_COMMANDS,
 			TYPE_NEXT_SUBPASS,
 			TYPE_SET_BLEND_CONSTANTS,
@@ -201,6 +203,8 @@ public:
 		int64_t command_frame = -1;
 		BitField<RDD::PipelineStageBits> previous_frame_stages = {};
 		BitField<RDD::PipelineStageBits> current_frame_stages = {};
+		BitField<RDD::PipelineStageBits> previous_frame_write_stages = {};
+		BitField<RDD::PipelineStageBits> current_frame_write_stages = {};
 		int32_t read_full_command_list_index = -1;
 		int32_t read_slice_command_list_index = -1;
 		int32_t write_command_or_list_index = -1;
@@ -212,6 +216,7 @@ public:
 		ResourceUsage raytracing_list_usage = RESOURCE_USAGE_NONE;
 		ResourceUsage usage = RESOURCE_USAGE_NONE;
 		BitField<RDD::BarrierAccessBits> usage_access = {};
+		BitField<RDD::BarrierAccessBits> write_usage_access = {};
 		RDD::BufferID buffer_driver_id;
 		RDD::TextureID texture_driver_id;
 		RDD::AccelerationStructureID acceleration_structure_driver_id;
@@ -232,6 +237,8 @@ public:
 				command_frame = new_command_frame;
 				previous_frame_stages = current_frame_stages;
 				current_frame_stages.clear();
+				previous_frame_write_stages = current_frame_write_stages;
+				current_frame_write_stages.clear();
 				read_full_command_list_index = -1;
 				read_slice_command_list_index = -1;
 				write_command_or_list_index = -1;
@@ -672,6 +679,24 @@ private:
 		uint32_t stride = 0;
 	};
 
+	struct DrawListDrawIndirectCountInstruction : DrawListInstruction {
+		RDD::BufferID buffer;
+		uint32_t offset = 0;
+		RDD::BufferID count_buffer;
+		uint32_t count_offset = 0;
+		uint32_t max_draw_count = 0;
+		uint32_t stride = 0;
+	};
+
+	struct DrawListDrawIndexedIndirectCountInstruction : DrawListInstruction {
+		RDD::BufferID buffer;
+		uint32_t offset = 0;
+		RDD::BufferID count_buffer;
+		uint32_t count_offset = 0;
+		uint32_t max_draw_count = 0;
+		uint32_t stride = 0;
+	};
+
 	struct DrawListEndRenderPassInstruction : DrawListInstruction {
 		// No contents.
 	};
@@ -1033,6 +1058,8 @@ public:
 	void add_draw_list_draw_indexed(uint32_t p_index_count, uint32_t p_instance_count, uint32_t p_first_index);
 	void add_draw_list_draw_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
 	void add_draw_list_draw_indexed_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
+	void add_draw_list_draw_indirect_count(RDD::BufferID p_buffer, uint32_t p_offset, RDD::BufferID p_count_buffer, uint32_t p_count_offset, uint32_t p_max_draw_count, uint32_t p_stride);
+	void add_draw_list_draw_indexed_indirect_count(RDD::BufferID p_buffer, uint32_t p_offset, RDD::BufferID p_count_buffer, uint32_t p_count_offset, uint32_t p_max_draw_count, uint32_t p_stride);
 	void add_draw_list_execute_commands(RDD::CommandBufferID p_command_buffer);
 	void add_draw_list_next_subpass(RDD::CommandBufferType p_command_buffer_type);
 	void add_draw_list_set_blend_constants(const Color &p_color);

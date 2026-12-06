@@ -41,22 +41,14 @@ func run(shader_dir: String) -> bool:
 		attachments.append(RDPipelineColorBlendStateAttachment.new())
 	blend.attachments = attachments
 	var fb := keep(rd.framebuffer_create(colors))
-	var attributes: Array[RDVertexAttribute] = []
-	var buffers: Array[RID] = []
-	var positions := PackedFloat32Array([-1, -1, 0.5, 1, 3, -1, 0.5, 1, -1, 3, 0.5, 1])
-	for location in [0, 1, 3, 4, 5]:
-		var attr := RDVertexAttribute.new()
-		attr.location = location
-		attr.stride = 16
-		attr.format = RenderingDevice.DATA_FORMAT_R32G32_SFLOAT if location >= 4 else RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
-		attributes.append(attr)
-		var values := positions.duplicate()
-		if location != 0:
-			values.fill(0.5)
-		buffers.append(keep(rd.vertex_buffer_create(48, values.to_byte_array())))
-	var layout := rd.vertex_format_create(attributes)
-	var vertices := keep(rd.vertex_array_create(3, layout, buffers))
-	var pipeline := keep(rd.render_pipeline_create(shader, rd.framebuffer_get_format(fb), layout, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,
+	var positions := PackedFloat32Array([-1, -1, 0.5, 0, 3, -1, 0.5, 0, -1, 3, 0.5, 0])
+	var pos_buffer := keep(rd.storage_buffer_create(48, positions.to_byte_array()))
+	var attribs := PackedFloat32Array()
+	attribs.resize(36) # 3 vertices * 12 floats (48 bytes each)
+	for v in 3:
+		attribs[v * 12 + 2] = 1.0 # normal = (0, 0, 1)
+	var attr_buffer := keep(rd.storage_buffer_create(144, attribs.to_byte_array()))
+	var pipeline := keep(rd.render_pipeline_create(shader, rd.framebuffer_get_format(fb), RenderingDevice.INVALID_FORMAT_ID, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,
 			RDPipelineRasterizationState.new(), RDPipelineMultisampleState.new(), RDPipelineDepthStencilState.new(), blend))
 	var frame := PackedFloat32Array()
 	frame.resize(128)
@@ -79,7 +71,9 @@ func run(shader_dir: String) -> bool:
 		uniform_at(0, RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, frame_buffer),
 		uniform_at(1, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, instance_buffer),
 		uniform_at(2, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, material_buffer),
-		uniform_at(3, RenderingDevice.UNIFORM_TYPE_SAMPLER, sampler)], shader, 0))
+		uniform_at(3, RenderingDevice.UNIFORM_TYPE_SAMPLER, sampler),
+		uniform_at(4, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, pos_buffer),
+		uniform_at(5, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, attr_buffer)], shader, 0))
 	var fmt := RDTextureFormat.new()
 	fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
 	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
@@ -111,9 +105,7 @@ func run(shader_dir: String) -> bool:
 		rd.draw_list_bind_render_pipeline(list, pipeline)
 		rd.draw_list_bind_uniform_set(list, scene_set, 0)
 		rd.draw_list_bind_uniform_set(list, material_set, 1)
-		rd.draw_list_bind_vertex_array(list, vertices)
-		rd.draw_list_set_push_constant(list, PackedByteArray([0, 0, 0, 0]), 4)
-		rd.draw_list_draw(list, false, 1)
+		rd.draw_list_draw(list, false, 1, 3)
 		rd.draw_list_end()
 		rd.submit()
 		rd.sync()

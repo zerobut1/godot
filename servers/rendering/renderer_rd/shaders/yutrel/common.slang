@@ -67,6 +67,33 @@ public struct RasterMaterialData
 	public uint blend_mode;
 };
 
+// Split-stream vertex pulling geometry pool structs (16 B + 48 B = 64 B total).
+// Opaque depth/shadow passes read ONLY GpuVertexPosition (16 B/vert).
+public struct GpuVertexPosition
+{
+	public float3 position;
+	public float tangent_sign; // +1.0, -1.0, or 0.0 when no tangent.
+};
+
+public struct GpuVertexAttributes
+{
+	public float3 normal;
+	public uint color_rgba; // R8G8B8A8_UNORM (0xFFFFFFFF when mesh lacks color).
+	public float3 tangent;
+	public uint flags; // INSTANCE_HAS_TANGENT | INSTANCE_HAS_COLOR | INSTANCE_HAS_UV2.
+	public float2 uv0;
+	public float2 uv1;
+};
+
+public float4 unpack_rgba8_unorm(uint packed)
+{
+	return float4(
+			float(packed & 0xFFu),
+			float((packed >> 8u) & 0xFFu),
+			float((packed >> 16u) & 0xFFu),
+			float((packed >> 24u) & 0xFFu)) * (1.0 / 255.0);
+}
+
 public static const uint INSTANCE_COMPRESSED = 1;
 public static const uint INSTANCE_HAS_TANGENT = 2;
 public static const uint INSTANCE_HAS_COLOR = 4;

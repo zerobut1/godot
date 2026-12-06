@@ -30,63 +30,35 @@
 
 #pragma once
 
-#include "servers/rendering/renderer_rd/yutrel/yutrel_geometry_batch.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
 
 namespace RendererSceneRenderImplementation {
 
-class BasePass : public YutrelGeometryBatch {
-	struct DepthSortKey {
-		uint64_t shader_id = 0;
-		uint64_t pipeline_id = 0;
-		uint64_t material_id = 0;
-		uint64_t vertex_array_id = 0;
-		uint32_t bucket = 0; // Bit 31: alpha_scissor, bits 0..30: coarse front-to-back distance bucket.
-		uint32_t instance_id = 0;
-		uint32_t draw_index = 0;
-		uint8_t cull_key = 0;
-	};
-
-	struct ByDepthSortKey {
-		bool operator()(const DepthSortKey &a, const DepthSortKey &b) const {
-			if (a.bucket != b.bucket) {
-				return a.bucket < b.bucket;
-			}
-			if (a.shader_id != b.shader_id) {
-				return a.shader_id < b.shader_id;
-			}
-			if (a.pipeline_id != b.pipeline_id) {
-				return a.pipeline_id < b.pipeline_id;
-			}
-			if (a.material_id != b.material_id) {
-				return a.material_id < b.material_id;
-			}
-			if (a.cull_key != b.cull_key) {
-				return a.cull_key < b.cull_key;
-			}
-			if (a.vertex_array_id != b.vertex_array_id) {
-				return a.vertex_array_id < b.vertex_array_id;
-			}
-			return a.instance_id < b.instance_id;
-		}
-	};
-
+// GPU-Driven Deferred Depth Prepass + BasePass using Vertex Pulling & vkCmdDrawIndexedIndirectCount.
+class BasePass {
 	YutrelShaderProgram depth_shader;
 	PipelineCacheRD depth_opaque_pipeline;
-	PipelineTemplate depth_template;
-	LocalVector<DepthSortKey> depth_sort_keys;
+	RD::PipelineDepthStencilState depth_state;
+	RD::PipelineColorBlendState depth_blend;
+	RD::PipelineDepthStencilState base_depth_state;
+	RD::PipelineColorBlendState base_blend;
+	bool templates_ready = false;
 
-	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer);
+	HashMap<Pair<RID, int>, YutrelCustomProgram *> programs;
+
+	static void _setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
+	void _evict_stale_programs();
+	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
+	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge);
 
 public:
-	BasePass() : YutrelGeometryBatch(BASE) {}
-	bool has_sss_candidates() const { return (get_visible_shading_models() & YutrelMaterialBridge::SHADING_SSS_MODELS) != 0; }
+	BasePass() = default;
+	~BasePass();
+
 	bool prepare();
-	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
-			YutrelGeometryBatch &p_transparent, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform,
-			const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr) {
-		add_geometry(p_instance, p_camera_mirrored, p_material_bridge, &p_transparent, p_camera_position, p_camera_forward, &p_prev_transform, 0, p_normal_basis, p_determinant);
-	}
-	bool render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_material_sampler, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+	bool render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
+			YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 };
 
 } // namespace RendererSceneRenderImplementation

@@ -180,24 +180,21 @@ struct BridgeMaterialData : MaterialStorage::MaterialData {
 	mutable uint32_t cached_possible_shading_models = 0;
 
 	explicit BridgeMaterialData(MaterialStorage::ShaderData *p_shader) :
-			shader(static_cast<const BridgeShaderData *>(p_shader)) {
-		g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+			shader(static_cast<const BridgeShaderData *>(p_shader)),
+			revision(g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed)) {
 	}
 	void set_render_priority(int p_priority) override {
 		if (priority != p_priority) {
 			priority = p_priority;
-			++revision;
-			g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+			revision = g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
 	void set_next_pass(RID p_pass) override {
-		++revision;
-		g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+		revision = g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
 	}
 	bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) override {
 		if (p_uniform_dirty || p_textures_dirty) {
-			++revision;
-			g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+			revision = g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
 		}
 		return false;
 	}

@@ -144,6 +144,12 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 			last_material_entry = entry;
 			has_last_material = true;
 			return entry;
+		} else if (pass == TRANSPARENT && !material.transparent) {
+			material_indices.insert(p_material, entry);
+			last_material_rid = p_material;
+			last_material_entry = entry;
+			has_last_material = true;
+			return entry;
 		}
 		if (material.custom_shader_rid.is_null()) {
 			material_indices.insert(p_material, entry);

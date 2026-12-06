@@ -234,6 +234,7 @@ void RenderYutrel::GeometryInstanceYutrel::set_transform(const Transform3D &p_tr
 	if (has_valid_normal_basis) {
 		cached_normal_basis = p_transform.basis.inverse().transposed();
 	}
+	++gpu_sync.transform_version;
 	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
 }
 
@@ -241,10 +242,10 @@ void RenderYutrel::GeometryInstanceYutrel::reset_motion_vectors() {
 	prev_transform = transform;
 	teleported = true;
 	prev_transform_change_frame = RSG::rasterizer->get_frame_number();
+	++gpu_sync.transform_version;
 }
 
 void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
-	base_pass.clear();
 	forward_pass.clear();
 	transparent_pass.clear();
 #ifdef TOOLS_ENABLED
@@ -252,13 +253,14 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	const bool editor_view = Engine::get_singleton()->is_editor_hint();
 	constexpr uint32_t scene_layer_mask = (1u << 20) - 1;
 #endif
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	const Transform3D &camera = p_data.scene_data->cam_transform;
+	const bool camera_mirrored = camera.basis.determinant() < 0;
+	gpu_scene.begin_view(frame, camera_mirrored, material_bridge);
 	if (!p_data.instances) {
 		return;
 	}
 
-	const uint64_t frame = RSG::rasterizer->get_frame_number();
-	const Transform3D &camera = p_data.scene_data->cam_transform;
-	const bool camera_mirrored = camera.basis.determinant() < 0;
 	const Vector3 camera_forward = camera.basis.get_column(2).normalized();
 	const bool collect_forward = YutrelMaterialSettings::has_forward_materials();
 	for (uint32_t i = 0; i < p_data.instances->size(); i++) {
@@ -275,13 +277,19 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 			}
 			const real_t det = instance.get_cached_determinant();
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
-			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det);
+			const YutrelGpuScene::AddResult added = gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, &instance.get_cached_normal_basis(), &det, material_bridge);
+			if (unlikely(added.has_transparent)) {
+				transparent_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det);
+			}
 			if (collect_forward) {
 				forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det);
 			}
 		} else {
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
-			base_pass.add(instance, camera_mirrored, material_bridge, transparent_pass, camera.origin, camera_forward, prev_transform);
+			const YutrelGpuScene::AddResult added = gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, nullptr, nullptr, material_bridge);
+			if (unlikely(added.has_transparent)) {
+				transparent_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform);
+			}
 			if (collect_forward) {
 				forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform);
 			}
@@ -430,13 +438,14 @@ bool RenderYutrel::_copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers,
 bool RenderYutrel::_prepare_passes() {
 	// Poll the shared passes even when another pass is unavailable.
 	const bool mask_ready = shadow_mask_pass.prepare();
+	const bool gpu_scene_ready = gpu_scene.prepare();
 	const bool base_ready = base_pass.prepare();
 	skybox_pass.prepare();
 	const bool transparent_ready = transparent_pass.prepare();
 	const bool output_ready = output_pass.prepare();
 	const bool debug_ready = debug_view_pass.prepare();
 	const bool dfg_ready = directional_light_pass.prepare_dfg_lut();
-	return mask_ready && base_ready && transparent_ready && output_ready && debug_ready && dfg_ready;
+	return mask_ready && gpu_scene_ready && base_ready && transparent_ready && output_ready && debug_ready && dfg_ready;
 }
 
 IndirectLightingProvider *RenderYutrel::_select_indirect_provider(YutrelEnvironmentSettings &r_environment) {
@@ -621,9 +630,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 #ifdef TOOLS_ENABLED
 		if (Engine::get_singleton()->is_editor_hint()) {
 			ERR_FAIL_COND(!prepare_opaque_framebuffers(targets));
-			ERR_FAIL_COND(!base_pass.prepare() || !transparent_pass.prepare());
+			ERR_FAIL_COND(!gpu_scene.prepare() || !base_pass.prepare() || !transparent_pass.prepare());
 			_collect_geometry(*p_render_data);
-			ERR_FAIL_COND(!base_pass.render(targets, frame_buffer, material_bridge.get_material_sampler(), p_default_color.srgb_to_linear(), p_render_data->render_info));
+			ERR_FAIL_COND(!base_pass.render(targets, frame_buffer, gpu_scene, material_bridge, p_default_color.srgb_to_linear(), p_render_data->render_info));
 			if (forward_pass.has_prepass_draws()) {
 				ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, material_bridge, p_render_data->render_info));
 			}
@@ -650,7 +659,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 	if (rt_surface_debug) {
 		// Geometry collection resolves material sets for both opaque and transparent batches.
-		ERR_FAIL_COND(!base_pass.prepare() || !transparent_pass.prepare());
+		ERR_FAIL_COND(!gpu_scene.prepare() || !base_pass.prepare() || !transparent_pass.prepare());
 	} else if (!_prepare_passes()) {
 		return;
 	}
@@ -664,7 +673,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
 	const bool draw_forward_transparent = indirect_inputs.is_lighting_view() && forward_pass.has_transparent_draws() &&
 			settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
-	indirect_inputs.has_opaque_draws = base_pass.has_draws() || forward_pass.has_prepass_draws() || forward_pass.has_opaque_draws();
+	indirect_inputs.has_opaque_draws = gpu_scene.has_draws() || forward_pass.has_prepass_draws() || forward_pass.has_opaque_draws();
 	indirect_inputs.has_transparent_draws = transparent_pass.has_draws() && settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
 	indirect_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
 	const bool provider_debug = active_provider->handles_debug_view(settings.debug_view);
@@ -674,7 +683,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->rt_geometry_history.clear();
 	}
 	const bool draw_lighting = (indirect_inputs.is_lighting_view() || provider_debug) && indirect_inputs.has_opaque_draws;
-	const bool sss_active = draw_lighting && !indirect_only && base_pass.has_sss_candidates();
+	const bool sss_active = draw_lighting && !indirect_only && (gpu_scene.get_visible_shading_models() & YutrelMaterialBridge::SHADING_SSS_MODELS) != 0;
 	if (sss_active) {
 		const RD::TextureFormat color_format = rd->texture_get_format(targets.scene_color);
 		const Size2i extent(color_format.width, color_format.height);
@@ -714,7 +723,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, frame.frame_index, material_bridge, frame_buffer));
 	}
 	ERR_FAIL_COND(!upload_directional_lights());
-	if (!base_pass.render(targets, frame_buffer, material_bridge.get_material_sampler(), p_default_color.srgb_to_linear(), p_render_data->render_info)) {
+	if (!base_pass.render(targets, frame_buffer, gpu_scene, material_bridge, p_default_color.srgb_to_linear(), p_render_data->render_info)) {
 		return;
 	}
 	if (forward_pass.has_prepass_draws()) {
@@ -863,7 +872,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		ERR_FAIL_COND(!local_light_pass.build_clusters(*p_render_data, targets.region, projection));
 	}
 	if (draw_local) {
-		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(), opaque_local_rt && rt_ready ? &rt_scene : nullptr, lighting_only && lights.is_empty(), base_pass.get_visible_shading_models());
+		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(), opaque_local_rt && rt_ready ? &rt_scene : nullptr, lighting_only && lights.is_empty(), gpu_scene.get_visible_shading_models());
 	}
 	active_provider->composite_opaque(*custom->indirect_history, indirect_inputs, indirect_outputs);
 	if (sss_active) {
@@ -919,7 +928,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			if (rt_ready) {
 				hash = hash_djb2_one_64(rt_scene.get_scene_hash(), hash);
 			}
-			hash = base_pass.get_render_hash(hash);
+			hash = gpu_scene.get_render_hash(hash);
 			hash = forward_pass.get_render_hash(hash);
 			if (sss_active) {
 				hash = hash_djb2_one_64(YutrelSubsurfaceProfileRegistry::get_revision(), hash);
@@ -1028,6 +1037,7 @@ void RenderYutrel::geometry_instance_free(RenderGeometryInstance *p_geometry_ins
 	ERR_FAIL_NULL(p_geometry_instance);
 	GeometryInstanceYutrel *instance = static_cast<GeometryInstanceYutrel *>(p_geometry_instance);
 	rt_scene.notify_geometry_freed(instance);
+	gpu_scene.notify_geometry_freed(instance->get_gpu_sync());
 	memdelete(instance);
 }
 

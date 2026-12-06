@@ -247,6 +247,32 @@ SurfaceData camera_surface(VertexOutput v, bool front)
 }
 )";
 
+constexpr char pulled_camera_pass[] = R"(
+[[vk::binding(4, 0)]] StructuredBuffer<GpuVertexPosition> mega_positions;
+[[vk::binding(5, 0)]] StructuredBuffer<GpuVertexAttributes> mega_attributes;
+
+[shader("vertex")]
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_StartInstanceLocation)
+{
+	InstanceData instance = instances[draw_id];
+	GpuVertexPosition pos = mega_positions[vertex_id];
+	GpuVertexAttributes attr = mega_attributes[vertex_id];
+	VertexOutput output = transform_pulled_geometry(pos, attr, instance);
+	output.position = clip_position_from_local(pos.position, instance, frame);
+	output.curr_clip = mul_4x4(frame.unjittered_view_projection, float4(output.world_pos, 1));
+	output.prev_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(mul_3x4(instance.prev_model, float4(pos.position, 1.0)), 1));
+	return output;
+}
+
+SurfaceData camera_surface(VertexOutput v, bool front)
+{
+	RasterMaterialData mat = materials[v.material_id];
+	float3 view_dir = frame.camera_forward.w != 0 ? frame.camera_forward.xyz : frame.camera_position.xyz - v.world_pos;
+	return evaluate_custom_surface(v, front, mat, normalize_or(view_dir, float3(0, 0, 1)),
+			frame.frame_index, yutrel_material_sampler, g_material_params[mat.param_index], false, frame.camera_position.w != 0.0);
+}
+)";
+
 String transparent_pass(const char *p_shadow_import, const char *p_shadows, const char *p_indirect_import, const char *p_indirect) {
 	return vformat(R"(
 import surface;
@@ -289,8 +315,7 @@ void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 				source += "import gbuffer;\n";
 			}
 			source += raster_bindings;
-			source += "struct CustomDraw { uint draw_id; };\n[[vk::push_constant]] ConstantBuffer<CustomDraw> draw;\n";
-			source += camera_pass;
+			source += pulled_camera_pass;
 			return source + (p_pass == CustomPass::DEPTH ? depth_fragment : R"(
 [shader("fragment")]
 GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)

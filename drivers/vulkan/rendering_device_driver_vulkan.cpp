@@ -1485,6 +1485,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		vulkan_1_2_features.pNext = create_info_next;
 		vulkan_1_2_features.samplerMirrorClampToEdge = supported_vulkan_1_2_features.samplerMirrorClampToEdge;
 		vulkan_1_2_features.drawIndirectCount = supported_vulkan_1_2_features.drawIndirectCount;
+		draw_indirect_count_support = vulkan_1_2_features.drawIndirectCount;
 		vulkan_1_2_features.storageBuffer8BitAccess = supported_vulkan_1_2_features.storageBuffer8BitAccess;
 		vulkan_1_2_features.uniformAndStorageBuffer8BitAccess = supported_vulkan_1_2_features.uniformAndStorageBuffer8BitAccess;
 		vulkan_1_2_features.storagePushConstant8 = supported_vulkan_1_2_features.storagePushConstant8;
@@ -8039,6 +8040,8 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return device_api_version >= VK_API_VERSION_1_3;
 		case SUPPORTS_PUSH_DESCRIPTOR:
 			return push_descriptor_support && vkCmdPushDescriptorSet != nullptr;
+		case SUPPORTS_DRAW_INDIRECT_COUNT:
+			return draw_indirect_count_support && physical_device_features.drawIndirectFirstInstance;
 		default:
 			return false;
 	}

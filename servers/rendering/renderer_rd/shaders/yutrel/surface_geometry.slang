@@ -43,3 +43,20 @@ public VertexOutput transform_geometry(VertexInput input, InstanceData instance,
 	output.material_id = instance.material_id;
 	return output;
 }
+
+public VertexOutput transform_pulled_geometry(GpuVertexPosition pos, GpuVertexAttributes attr, InstanceData instance)
+{
+	float3 world = mul_3x4(instance.model, float4(pos.position, 1.0));
+	float3 local_binormal = pos.tangent_sign != 0.0 ? cross(attr.normal, attr.tangent) * pos.tangent_sign : float3(0.0);
+
+	VertexOutput output = {};
+	output.world_pos = world;
+	output.normal = normalize(mul_normal_3x3(instance.normal, attr.normal));
+	output.tangent = mul_normal_3x3(instance.model, attr.tangent);
+	output.binormal = mul_normal_3x3(instance.model, local_binormal);
+	output.raw_color = (attr.flags & INSTANCE_HAS_COLOR) != 0 ? unpack_rgba8_unorm(attr.color_rgba) : float4(1.0);
+	output.raw_uv = attr.uv0;
+	output.uv2 = (attr.flags & INSTANCE_HAS_UV2) != 0 ? attr.uv1 : attr.uv0;
+	output.material_id = instance.material_id;
+	return output;
+}

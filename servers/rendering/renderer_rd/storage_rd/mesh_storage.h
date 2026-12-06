@@ -173,6 +173,9 @@ private:
 		RID shadow_mesh;
 		HashSet<Mesh *> shadow_owners;
 
+		uint64_t geometry_version = 1;
+		uint64_t material_version = 1;
+
 		String path;
 
 		Dependency dependency;
@@ -466,6 +469,32 @@ public:
 	_FORCE_INLINE_ uint32_t mesh_surface_get_vertex_count(void *p_surface) {
 		Mesh::Surface *surface = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return surface->vertex_count;
+	}
+
+	_FORCE_INLINE_ uint32_t mesh_surface_get_index_count(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->index_count;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_vertex_buffer(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->vertex_buffer;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_attribute_buffer(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->attribute_buffer;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_index_buffer(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->index_buffer;
+	}
+
+	_FORCE_INLINE_ uint64_t mesh_get_geometry_version(RID p_mesh) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		return mesh ? mesh->geometry_version : 0;
+	}
+
+	_FORCE_INLINE_ uint64_t mesh_get_material_version(RID p_mesh) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		return mesh ? mesh->material_version : 0;
 	}
 
 	_FORCE_INLINE_ bool mesh_surface_has_lod(void *p_surface) const {

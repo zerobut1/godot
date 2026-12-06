@@ -80,6 +80,11 @@ public:
 
 	TransparentPass() : YutrelGeometryBatch(TRANSPARENT) {}
 	~TransparentPass();
+	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
+			const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform,
+			const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr) {
+		add_geometry(p_instance, p_camera_mirrored, p_material_bridge, this, p_camera_position, p_camera_forward, &p_prev_transform, 0, p_normal_basis, p_determinant);
+	}
 	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 			YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi,
 			const TransparentIndirectExtension &p_indirect_extension, RenderingServerTypes::RenderInfo *p_render_info = nullptr);

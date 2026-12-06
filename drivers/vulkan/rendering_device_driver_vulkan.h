@@ -182,6 +182,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool maintenance5_support = false;
 	bool maintenance6_support = false;
 	bool push_descriptor_support = false;
+	bool draw_indirect_count_support = false;
 	bool dynamic_rendering_local_read_support = false;
 	bool index_type_uint8_support = false;
 	bool host_image_copy_support = false;

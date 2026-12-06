@@ -1,0 +1,263 @@
+/**************************************************************************/
+/*  yutrel_gpu_scene.h                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "yutrel_geometry_pool.h"
+#include "yutrel_material_bridge.h"
+
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
+
+class RenderGeometryInstanceBase;
+
+namespace RendererSceneRenderImplementation {
+
+struct alignas(16) YutrelGpuDrawRecord {
+	float local_aabb_center[3] = {};
+	uint32_t first_index = 0;
+	float local_aabb_extent[3] = {};
+	uint32_t index_count = 0;
+	int32_t vertex_offset = 0;
+	uint32_t shader_index = 0;
+	uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor
+	uint32_t _pad = 0;
+};
+
+static_assert(sizeof(YutrelGpuDrawRecord) == 48);
+static_assert(alignof(YutrelGpuDrawRecord) == 16);
+
+// Persistent GPU scene for GPU-Driven Deferred Opaque/Masked rendering.
+// Maintains persistent per-surface GPU instance/draw slots, per-shader MaterialParams SSBOs,
+// split-stream Mega-Buffer geometry via YutrelGeometryPool, and per-view GPU frustum culling
+// + indirect draw bucket compaction.
+class YutrelGpuScene {
+public:
+	static constexpr uint32_t INITIAL_SLOT_CAPACITY = 4096;
+	static constexpr uint32_t INDIRECT_CMD_SIZE = 20; // sizeof(VkDrawIndexedIndirectCommand)
+
+	struct ActiveBucket {
+		uint32_t bucket_id = 0;
+		uint32_t cmd_offset_bytes = 0;
+		uint32_t count_offset_bytes = 0;
+		uint32_t max_draw_count = 0;
+		uint32_t shader_index = 0;
+		RID custom_shader;
+		uint64_t shader_version = 0;
+		RID param_buffer;
+		uint8_t cull_key = 0; // (mirrored ? 2 : 0) | (double_sided ? 1 : 0)
+		bool alpha_scissor = false;
+	};
+
+	struct InstanceSyncState {
+		uint64_t structural_version = 1;
+		uint64_t transform_version = 1;
+		void *record = nullptr;
+	};
+
+	struct AddResult {
+		bool has_transparent = false;
+		bool has_forward = false;
+	};
+
+private:
+	struct ShaderEntry {
+		RID shader_rid;
+		uint64_t shader_version = 0;
+		uint32_t param_stride = 0;
+		uint32_t param_count = 0;
+		LocalVector<uint8_t> param_bytes;
+		YutrelStorageBuffer param_buffer;
+		bool dirty = false;
+	};
+
+	struct MaterialEntry {
+		uint32_t material_id = UINT32_MAX;
+		uint32_t shader_index = UINT32_MAX;
+		uint32_t param_index = 0;
+		uint64_t revision = 0;
+		uint64_t shader_version = 0;
+		uint32_t possible_shading_models = 0;
+		uint32_t structural_flags = 0; // bit 0 = alpha_scissor, bit 1 = double_sided, bit 2 = cull_front
+		bool valid = false;
+		bool is_opaque_deferred = false;
+		bool is_transparent = false;
+		bool is_forward = false;
+	};
+
+	struct SurfaceSlot {
+		uint32_t slot_id = 0;
+		uint32_t material_id = 0;
+		uint32_t shader_index = 0;
+		uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor
+		uint32_t primitive_count = 0;
+		uint32_t surface_index = 0;
+		YutrelGpuDrawRecord draw_record;
+	};
+
+	struct InstanceRecord {
+		const RenderGeometryInstanceBase *owner = nullptr;
+		InstanceSyncState *sync = nullptr;
+		RID mesh_rid;
+		const YutrelGeometryPool::MeshEntry *mesh_entry = nullptr;
+		uint64_t synced_structural_version = 0;
+		uint64_t synced_transform_version = 0;
+		uint64_t synced_pool_version = 0;
+		uint64_t synced_mesh_mat_version = 0;
+		uint64_t synced_mat_structural_version = 0;
+		uint64_t motion_frame = 0;
+		bool has_motion_prev = false;
+		bool mirrored = false;
+		bool has_transparent = false;
+		bool has_forward = false;
+		uint32_t visible_shading_models = 0;
+		LocalVector<SurfaceSlot> slots;
+#ifdef TOOLS_ENABLED
+		uint64_t cached_hash = 0;
+#endif
+	};
+
+	struct DeferredSlotFree {
+		uint32_t slot = 0;
+		uint64_t free_frame = 0;
+	};
+
+	YutrelGeometryPool geometry_pool;
+	YutrelComputeShader scatter_shader;
+	YutrelComputeShader cull_shader;
+
+	// Persistent scene GPU buffers.
+	RID gpu_instances;
+	RID gpu_draws;
+	uint32_t slot_capacity = 0;
+	uint32_t next_slot = 0;
+	LocalVector<uint32_t> free_slots;
+	LocalVector<DeferredSlotFree> deferred_free_slots;
+
+	LocalVector<YutrelRasterMaterialData> cpu_materials;
+	YutrelStorageBuffer gpu_materials;
+	bool materials_dirty = false;
+
+	LocalVector<ShaderEntry *> shaders;
+	HashMap<RID, uint32_t> shader_indices;
+	HashMap<RID, MaterialEntry> material_entries;
+	uint64_t last_bridge_revision = 0;
+	uint64_t last_tex_gen = 0;
+	uint64_t mat_structural_version = 1;
+
+	LocalVector<InstanceRecord *> all_records;
+	LocalVector<uint32_t> dirty_instance_indices;
+	LocalVector<YutrelInstanceData> dirty_instance_data;
+	LocalVector<uint32_t> dirty_draw_indices;
+	LocalVector<YutrelGpuDrawRecord> dirty_draw_data;
+	YutrelStorageBuffer scatter_inst_indices_buf;
+	YutrelStorageBuffer scatter_inst_data_buf;
+	YutrelStorageBuffer scatter_draw_indices_buf;
+	YutrelStorageBuffer scatter_draw_data_buf;
+
+	// Per-view frame culling & indirect buffers.
+	uint64_t current_frame = 0;
+	bool camera_mirrored = false;
+	uint32_t visible_shading_models = 0;
+	uint32_t visible_object_count = 0;
+	uint32_t visible_primitive_count = 0;
+	LocalVector<uint32_t> visible_slots;
+	LocalVector<uint32_t> depth_bucket_max;
+	LocalVector<uint32_t> base_bucket_max;
+	LocalVector<uint32_t> depth_bucket_offsets;
+	LocalVector<uint32_t> base_bucket_offsets;
+	LocalVector<ActiveBucket> active_depth_buckets;
+	LocalVector<ActiveBucket> active_base_buckets;
+#ifdef TOOLS_ENABLED
+	uint64_t frame_render_hash = 0;
+#endif
+
+	YutrelStorageBuffer visible_slots_buf;
+	YutrelStorageBuffer depth_bucket_offsets_buf;
+	YutrelStorageBuffer base_bucket_offsets_buf;
+	RID depth_indirect_cmds_buf;
+	RID base_indirect_cmds_buf;
+	uint32_t indirect_cmd_capacity = 0;
+	RID depth_draw_counts_buf;
+	RID base_draw_counts_buf;
+	uint32_t draw_count_capacity = 0;
+
+	// Small inline cache for mesh material version checks inside tight loop.
+	RID last_checked_mesh_rid;
+	uint64_t last_checked_mesh_mat_ver = 0;
+
+	uint32_t _alloc_slot();
+	void _free_record_slots(InstanceRecord &r_rec);
+	void _reclaim_slots();
+	bool _ensure_slot_buffers(uint32_t p_min_slots);
+	bool _ensure_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts);
+	uint32_t _get_or_create_shader_entry(RID p_shader_rid, uint64_t p_version, uint32_t p_param_stride);
+	const MaterialEntry &_resolve_material(RID p_material_rid, YutrelMaterialBridge &p_bridge);
+	void _refresh_dirty_materials(YutrelMaterialBridge &p_bridge);
+	void _rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance, const Transform3D &p_prev_transform,
+			const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge);
+	void _update_record_transform(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance, const Transform3D &p_prev_transform,
+			const Basis *p_normal_basis, const real_t *p_determinant);
+	void _scatter_updates();
+
+public:
+	YutrelGpuScene() = default;
+	~YutrelGpuScene();
+
+	bool prepare();
+	void begin_view(uint64_t p_frame, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge);
+	AddResult add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
+			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant,
+			YutrelMaterialBridge &p_bridge);
+	void notify_geometry_freed(InstanceSyncState &r_sync);
+	bool finalize_and_cull(RID p_frame_buffer);
+
+	bool has_draws() const { return !visible_slots.is_empty(); }
+	uint32_t get_visible_shading_models() const { return visible_shading_models; }
+	uint32_t get_visible_object_count() const { return visible_object_count; }
+	uint32_t get_visible_primitive_count() const { return visible_primitive_count; }
+	const LocalVector<ActiveBucket> &get_active_depth_buckets() const { return active_depth_buckets; }
+	const LocalVector<ActiveBucket> &get_active_base_buckets() const { return active_base_buckets; }
+
+	RID get_instance_buffer() const { return gpu_instances; }
+	RID get_material_buffer() const { return gpu_materials.get_buffer(); }
+	RID get_position_buffer() const { return geometry_pool.get_position_buffer(); }
+	RID get_attribute_buffer() const { return geometry_pool.get_attribute_buffer(); }
+	RID get_index_array() const { return geometry_pool.get_index_array(); }
+	RID get_depth_indirect_buffer() const { return depth_indirect_cmds_buf; }
+	RID get_depth_count_buffer() const { return depth_draw_counts_buf; }
+	RID get_base_indirect_buffer() const { return base_indirect_cmds_buf; }
+	RID get_base_count_buffer() const { return base_draw_counts_buf; }
+#ifdef TOOLS_ENABLED
+	uint64_t get_render_hash(uint64_t p_hash) const;
+#endif
+};
+
+} // namespace RendererSceneRenderImplementation
