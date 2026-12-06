@@ -10,6 +10,7 @@ import lumen_surface_cache;
 [[vk::binding(7)]] StructuredBuffer<uint> visible_froxels;
 [[vk::binding(26)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(27)]] SamplerState sky_sampler;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 [[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 [[vk::binding(0, 3)]] ParameterBlock<LumenRadianceCacheRead> rc_read;
 
@@ -116,7 +117,7 @@ void TraceTranslucencyVolumeCS(uint3 tid : SV_DispatchThreadID)
 	apply_depth_constraints_to_offset(cell, offset, scene_depth);
 	float depth;
 	float3 world = compute_froxel_world_position(cell, offset, depth);
-	float2 jitter = float2(rand3d_pcg16(uint3(cell.xy, tv.direction_frame)).xy) / 65536.0;
+	float2 jitter = sample_blue_noise_vec2(blue_noise, cell.xy, tv.direction_frame);
 	float3 dir = equi_area_spherical_mapping((oct + jitter) / TV_OCT_RESOLUTION);
 	float cone = acos(1.0 - 1.0 / (TV_OCT_RESOLUTION * TV_OCT_RESOLUTION));
 	float3 radiance = trace_volume_ray(world, dir, cone) * frame.exposure;

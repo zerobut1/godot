@@ -17,6 +17,7 @@ import lumen_screen_probe_common;
 [[vk::binding(27)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> out_normal_history;
 [[vk::binding(28)]] SamplerState point_clamp;
 [[vk::binding(29)]] SamplerState linear_clamp;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 float4 clamp_srao_history(float4 history, int2 center)
 {
@@ -214,7 +215,7 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
 				? pack_shared_short_range_ao(upsample_half_res_srao(pixel, m.scene_z, m.normal))
 				: in_short_range_ao.Load(int3(pixel, 0));
 	}
-	float random_scalar = float(rand3d_pcg16(uint3(pixel, sp.state_frame_index)).x) / 65536.0;
+	float random_scalar = sample_blue_noise_scalar(blue_noise, pixel, sp.state_frame_index);
 
 	// Phase 1: Validate previous-frame taps before loading current lighting buffers
 	// to keep live register count low and avoid thread-private local-memory spills.

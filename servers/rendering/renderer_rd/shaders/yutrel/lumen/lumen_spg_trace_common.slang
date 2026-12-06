@@ -6,6 +6,7 @@ import ibl_common;
 [[vk::binding(27)]] public SamplerState sky_sampler;
 [[vk::binding(28)]] public TextureCube<float4> filtered_sky;
 [[vk::binding(30)]] public ConstantBuffer<LumenRadianceCacheUniforms> rc;
+[[vk::binding(48)]] public Texture2D<float4> blue_noise;
 
 public RadianceCacheCoverage probe_cache_coverage(float3 world)
 {
@@ -48,7 +49,7 @@ public ProbeRay get_probe_ray(uint index, uint2 texel)
 	ray.texel = texel;
 	ray.buffer_coord = ray.atlas * sp.tracing_oct_res + texel;
 	ray.tile = screen_tile(probe_pixel(index));
-	ray.texel_center = get_probe_texel_center(ray.tile);
+	ray.texel_center = get_probe_texel_center(ray.tile, blue_noise);
 	float2 uv = get_probe_tracing_uv(ray_infos.Load(int3(ray.buffer_coord, 0)), ray.texel_center, ray.cone_half_angle, ray.trace_resolution);
 	ray.direction = equi_area_spherical_mapping(uv);
 	ray.world = probe_position.Load(int3(ray.atlas, 0)).xyz;

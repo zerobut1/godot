@@ -79,12 +79,10 @@ public uint2 trace_texel_coord(uint trace_index)
 	return uint2(index % RADIOSITY_HEMISPHERE_RESOLUTION, index / RADIOSITY_HEMISPHERE_RESOLUTION);
 }
 
-public float4 radiosity_ray(RadiosityTexel texel, uint2 trace_coord)
+public float4 radiosity_ray(RadiosityTexel texel, uint2 trace_coord, Texture2D<float4> stbn)
 {
-	uint2 seed = rand3d_pcg16(uint3(texel.card_coord >> PROBE_SHIFT, 0)).xy;
-	// Decouple ray direction temporal sequence (64 phases) from 4-phase probe position jitter
-	// so small lights cannot sit permanently in fixed directional blind spots.
-	float2 jitter = hammersley16(texel.temporal & 63u, 64u, seed);
+	// Match UE 5.8.4 LumenRadiosity.ush:243: STBN vec2 jitter decoupled across 64 temporal phases.
+	float2 jitter = sample_blue_noise_vec2(stbn, texel.card_coord >> PROBE_SHIFT, texel.temporal);
 	float2 uv = (trace_coord + jitter) / RADIOSITY_HEMISPHERE_RESOLUTION;
 	float phi = 2.0 * PI * uv.x;
 	float sin_theta = sqrt(1.0 - uv.y * uv.y);

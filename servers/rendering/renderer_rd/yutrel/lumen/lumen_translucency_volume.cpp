@@ -307,7 +307,7 @@ bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, con
 	if (!dispatch(pool->indirect_args, { buffer(0, pool->visible_count), buffer(1, pool->trace_indirect_args) }, Vector3i(1, 1, 1))) {
 		return false;
 	}
-	if (!dispatch_indirect(pool->hwrt, { tv, frame, hzb, point, texture(4, p_inputs.targets.scene_depth), image(5, pool->trace_radiance[0]), buffer(6, pool->visible_count), buffer(7, pool->visible_froxels), texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear) }, pool->trace_indirect_args, &rc_enabled, sizeof(rc_enabled), rt_set, cache_set, rc_set)) {
+	if (!dispatch_indirect(pool->hwrt, { tv, frame, hzb, point, texture(4, p_inputs.targets.scene_depth), image(5, pool->trace_radiance[0]), buffer(6, pool->visible_count), buffer(7, pool->visible_froxels), texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear), texture(48, p_inputs.blue_noise) }, pool->trace_indirect_args, &rc_enabled, sizeof(rc_enabled), rt_set, cache_set, rc_set)) {
 		return false;
 	}
 	for (uint32_t pass = 0; pass < 3; ++pass) {

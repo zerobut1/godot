@@ -37,6 +37,7 @@
 
 namespace RendererSceneRenderImplementation {
 
+class LumenBlueNoise;
 class LumenMeshCardsCache;
 
 class LumenIndirectProvider : public IndirectLightingProvider {
@@ -65,6 +66,7 @@ class LumenIndirectProvider : public IndirectLightingProvider {
 	// Screen probes and their history belong to the viewport.
 	HashMap<SharedWorldKey, ObjectID> scenario_worlds;
 	std::unique_ptr<LumenMeshCardsCache> mesh_cards_cache;
+	std::unique_ptr<LumenBlueNoise> blue_noise;
 
 	Ref<SharedResources> _acquire_scenario_world(const SharedWorldKey &p_world_key);
 

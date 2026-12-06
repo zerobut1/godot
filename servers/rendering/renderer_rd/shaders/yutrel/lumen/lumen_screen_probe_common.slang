@@ -134,6 +134,10 @@ public int2 adaptive_sample_coord(uint2 tile, uint sample_index)
 	int2 offset = int2(min(hammersley16(sample_index, 8, seed) * sp.downsample_factor, float(sp.downsample_factor - 1u)));
 	return int2(tile * sp.downsample_factor + get_screen_tile_jitter(sp.frame_index_mod8)) - int(sp.downsample_factor >> 1u) + offset;
 }
+public float2 get_probe_texel_center(uint2 tile, Texture2D<float4> stbn)
+{
+	return sample_blue_noise_vec2(stbn, tile, sp.ray_dir_frame_index);
+}
 public float2 get_probe_texel_center(uint2 tile)
 {
 	return hammersley16(sp.ray_dir_frame_index, 8, rand3d_pcg16(uint3(tile, 0)).xy);

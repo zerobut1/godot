@@ -179,11 +179,12 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_cubemap() : RID();
 	const RID cube = sky.is_valid() ? sky : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	const RID sky_sampler = sky.is_valid() ? p_inputs.ibl_pass.get_cube_sampler() : point_sampler;
+	const RD::Uniform stbn = texture(48, p_inputs.blue_noise);
 	bind_tiles(HWRT, probe_count.rid, probe_tiles.rid, { texture(17, cube), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 18, sky_sampler),
-			image(19, trace_radiance_atlas) });
-	bind_tiles(SPATIAL_FILTER, probe_count.rid, probe_tiles.rid, { texture(8, trace_radiance_atlas), image(9, filtered_trace_radiance_atlas) });
+			image(19, trace_radiance_atlas), stbn });
+	bind_tiles(SPATIAL_FILTER, probe_count.rid, probe_tiles.rid, { texture(8, trace_radiance_atlas), image(9, filtered_trace_radiance_atlas), stbn });
 	bind_tiles(CONVERT_SH, probe_count.rid, probe_tiles.rid, { texture(8, filtered_trace_radiance_atlas), image(9, probe_sh_red_atlas),
-			image(10, probe_sh_green_atlas), image(11, probe_sh_blue_atlas) });
+			image(10, probe_sh_green_atlas), image(11, probe_sh_blue_atlas), stbn });
 	bind_tiles(INTEGRATE, card_count.rid, card_tiles.rid, { texture(8, probe_sh_red_atlas), texture(9, probe_sh_green_atlas),
 			texture(10, probe_sh_blue_atlas), image(11, p_cache.get_indirect_lighting()), image(12, p_cache.get_radiosity_num_frames()) });
 	const RID hwrt_shader = shaders[HWRT].shader.get_shader();

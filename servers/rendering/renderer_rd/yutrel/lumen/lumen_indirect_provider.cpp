@@ -30,6 +30,7 @@
 
 #include "lumen_indirect_provider.h"
 
+#include "lumen_blue_noise.h"
 #include "lumen_constants.h"
 #include "lumen_radiance_cache.h"
 #include "lumen_radiosity.h"
@@ -175,6 +176,7 @@ void run_l1_self_tests(const IndirectLightingInputs &p_inputs, bool &r_pending) 
 LumenIndirectProvider::LumenIndirectProvider() {
 	GLOBAL_DEF("rendering/yutrel/lumen/mesh_cards_disk_cache", true);
 	mesh_cards_cache = std::make_unique<LumenMeshCardsCache>();
+	blue_noise = std::make_unique<LumenBlueNoise>();
 	YutrelViewportSettings::register_debug_view_section(TTRC("Lumen"), LUMEN_DEBUG_VIEWS);
 }
 
@@ -399,7 +401,12 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 		return outputs;
 	}
 
-	outputs.transparent_indirect = history.resources->prepare(p_inputs, lighting, *mesh_cards_cache);
+	IndirectLightingInputs lumen_inputs = p_inputs;
+	if (lighting) {
+		lumen_inputs.blue_noise = blue_noise->get_texture();
+		ERR_FAIL_COND_V(lumen_inputs.blue_noise.is_null(), outputs);
+	}
+	outputs.transparent_indirect = history.resources->prepare(lumen_inputs, lighting, *mesh_cards_cache);
 	if (history.resources->reflections.is_ready()) {
 		outputs.specular_hit_distance = history.resources->reflections.get_specular_hit_distance();
 		outputs.specular_hit_in_alpha = false;

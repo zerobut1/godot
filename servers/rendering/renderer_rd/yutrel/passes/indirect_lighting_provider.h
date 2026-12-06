@@ -83,6 +83,7 @@ struct IndirectLightingInputs {
 	YutrelFrameHistoryView frame_history = {};
 	HZBPass::View hzb = {};
 	RID dfg_lut = RID();
+	RID blue_noise = RID();
 	bool has_opaque_draws = false;
 	bool has_transparent_draws = false;
 	bool ibl_ready = false;

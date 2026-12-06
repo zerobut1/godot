@@ -6,6 +6,7 @@ import ibl_common;
 [[vk::binding(17)]] TextureCube<float4> sky_cube;
 [[vk::binding(18)]] SamplerState sky_sampler;
 [[vk::binding(19)]] RWTexture2D<float4> trace_radiance_atlas;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 [[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 
 struct TraceParams { YutrelSkyParams sky; float max_trace_distance; float max_ray_intensity; };
@@ -73,7 +74,7 @@ void LumenRadiosityHardwareRayTracingCS(uint3 group : SV_GroupID, uint lane : SV
 	float3 radiance = 0;
 	if (texel.valid)
 	{
-		radiance = trace_radiosity(texel, radiosity_ray(texel, coord).xyz);
+		radiance = trace_radiosity(texel, radiosity_ray(texel, coord, blue_noise).xyz);
 		float peak = max(radiance.x, max(radiance.y, radiance.z));
 		if (peak > params.max_ray_intensity)
 			radiance *= params.max_ray_intensity / peak;

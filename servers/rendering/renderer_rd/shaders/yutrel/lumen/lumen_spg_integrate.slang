@@ -13,12 +13,13 @@ import shading_models;
 [[vk::binding(23)]] RWTexture2D<float> out_light_is_moving;
 [[vk::binding(24)]] Texture2D<uint> raw_short_range_ao;
 [[vk::binding(25)]] Texture2D<float4> gbuffer_d;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 float2 full_res_jitter(uint2 pixel, ProbeMaterial m)
 {
 	float fade = saturate((m.scene_z - SPG_FULL_RES_JITTER_FADE_DIST_M) / SPG_FULL_RES_JITTER_FADE_DIST_M);
 	float width = sp.full_res_jitter_width * lerp(1.0, 0.5, fade);
-	float2 e = float2(rand3d_pcg16(uint3(pixel, sp.state_frame_index)).xy) * (1.0 / 65536.0);
+	float2 e = sample_blue_noise_vec2(blue_noise, pixel, sp.state_frame_index);
 	float2 offset = (e * 2.0 - 1.0) * float(sp.downsample_factor) * width;
 	uint2 jittered = uint2(clamp(float2(pixel) + offset, 0.0, float2(sp.viewport_size - 1u)));
 	float device_z = scene_depth.Load(int3(jittered + sp.viewport_origin, 0));
@@ -71,9 +72,8 @@ float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, P
 	float3 tangent = float3(1.0 + sign_z * a * n.x * n.x, sign_z * b, -sign_z * n.x);
 	float3 bitangent = float3(b, sign_z + a * n.y * n.y, -n.y);
 	float3 tangent_v = float3(dot(tangent, v), dot(bitangent, v), max(dot(n, v), 1e-4));
-	uint3 pcg = rand3d_pcg16(uint3(pixel, sp.frame_index_mod8));
-	uint2 seed = pcg.xy;
-	float rand_p = float(pcg.z) * (1.0 / 65536.0);
+	uint2 seed = rand3d_pcg16(uint3(pixel, sp.frame_index_mod8)).xy;
+	float rand_p = sample_blue_noise_scalar(blue_noise, pixel, sp.state_frame_index);
 	float2 alpha = float2(roughness * roughness);
 	float3 sum = 0;
 	float occlusion = 1.0;
@@ -189,8 +189,8 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		float roughness = max(rough_spec_roughness, SPG_ROUGH_SPECULAR_MIN_ROUGHNESS);
 		specular = lerp(integrate_rough_specular(pixel, m, roughness, probes, ao, bent_normal), raw_diffuse, diffuse_lerp);
 	}
-	uint3 seed = uint3(pixel, sp.frame_index_mod8);
-	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, seed, sp.quantization_error), 0);
-	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, seed, sp.quantization_error), 0);
+	float random_scalar = sample_blue_noise_scalar(blue_noise, pixel, sp.frame_index_mod8);
+	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
+	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
 	out_light_is_moving[pixel] = valid ? max(moving, 0.004) : 0.0;
 }

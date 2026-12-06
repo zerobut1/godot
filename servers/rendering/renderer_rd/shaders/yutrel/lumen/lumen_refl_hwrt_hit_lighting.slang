@@ -39,8 +39,8 @@ float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, fl
 			float3 shadow_dir = L;
 			if (light.direction.w > 0.0)
 			{
-				uint2 sun_seed = rand3d_pcg16(uint3(px, rf.state_frame_index * 8u + bounce * 2u + i)).xy;
-				shadow_dir = sample_directional_disk(L, tan(light.direction.w), float2(sun_seed) * (1.0 / 65536.0));
+				float2 sun_u = sample_blue_noise_vec2(blue_noise, px, rf.state_frame_index * 8u + bounce * 2u + i);
+				shadow_dir = sample_directional_disk(L, tan(light.direction.w), sun_u);
 			}
 			bool occluded = dot(shadow.normal, shadow_dir) <= 0.0 ||
 					trace_shadow_ray(shadow.origin, shadow_dir, shadow.t_min, rf.max_trace_distance);
@@ -152,9 +152,9 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		throughput *= spec_response * next_alpha;
 		if (max(throughput.x, max(throughput.y, throughput.z)) < 0.01)
 			break;
-		uint2 seed = rand3d_pcg16(uint3(px, rf.state_frame_index * 4u + bounce + 1u)).xy;
+		float2 bounce_e = sample_blue_noise_vec2(blue_noise, px, rf.state_frame_index * 4u + bounce + 1u);
 		float unused_cone;
-		float3 next_dir = sample_reflection_direction(N, V, surface.roughness, seed, unused_cone);
+		float3 next_dir = sample_reflection_direction(N, V, surface.roughness, bounce_e, unused_cone);
 		if (dot(next_dir, hit.geom_normal) <= 0)
 			break;
 		ray_cone.y = clamp(ray_cone.y + surface.roughness * 0.5, 0.001, 0.5);

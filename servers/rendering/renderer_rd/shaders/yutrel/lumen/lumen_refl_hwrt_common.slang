@@ -14,6 +14,7 @@ import ibl_common;
 [[vk::binding(28)]] public StructuredBuffer<float4> sky_sh;
 [[vk::binding(0, 2)]] public ParameterBlock<LumenSurfaceLookup> surface_cache;
 [[vk::binding(0, 3)]] public ParameterBlock<LumenRadianceCacheRead> rc_read;
+[[vk::binding(48)]] public Texture2D<float4> blue_noise;
 [[vk::binding(49)]] public RWStructuredBuffer<uint> feedback_allocator;
 [[vk::binding(50)]] public RWStructuredBuffer<uint2> feedback_data;
 [[vk::binding(51)]] public RWStructuredBuffer<uint> last_used;
@@ -117,7 +118,7 @@ public float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, i
 {
 	if (use_rc && rf.rc_enabled != 0)
 	{
-		float dither = rand3d_pcg16(uint3(px, rf.state_frame_index)).z / 65536.0;
+		float dither = sample_blue_noise_scalar(blue_noise, px, rf.state_frame_index);
 		RadianceCacheCoverage coverage = rc_read.coverage_checked(world, dither);
 		if (coverage.valid)
 		{

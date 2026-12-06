@@ -28,6 +28,7 @@ struct SraoUniforms
 [[vk::binding(5)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_short_range_ao;
 [[vk::binding(6)]] Texture2D<float> furthest_hzb;
 [[vk::binding(7)]] SamplerState point_clamp;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 float3 to_view_basis(float3 direction)
 {
@@ -111,7 +112,7 @@ void ScreenSpaceShortRangeAOCS(uint3 tid : SV_DispatchThreadID)
 	float3 view_vector = srao.is_ortho != 0 ? float3(0, 0, -1) : normalize_or(-view_pos, float3(0, 0, -1));
 	float3 view_normal = normalize_or(to_view_basis(world_normal), float3(0, 0, -1));
 	float3x3 rotation = build_rotation_matrix(float3(0, 0, -1), view_vector);
-	float2 uniform_random = float2(rand3d_pcg16(uint3(ds_coord, srao.state_frame_index)).xy) * (1.0 / 65536.0);
+	float2 uniform_random = sample_blue_noise_vec2(blue_noise, ds_coord, srao.state_frame_index);
 	float visibility = 0, correction = 0;
 	float3 view_bent_normal = 0;
 	float inv_slice_count = rcp(srao.slice_count);

@@ -302,6 +302,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	ERR_FAIL_COND_V(rc_ubo.is_null() || rc_indirection_rid.is_null(), false);
 	const RD::Uniform rc = ubo(30, rc_ubo);
 	const RD::Uniform rc_ind = texture(31, rc_indirection_rid);
+	const RD::Uniform stbn = texture(48, p_inputs.blue_noise);
 	const RD::Uniform out_radiance = image(11, pool->trace_radiance), out_hit = image(12, pool->trace_hit);
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
 	const uint32_t setup_tiles = 1, setup_rays = 0;
@@ -309,7 +310,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	if (!pool->dispatch(CLASSIFY, { rf, z, d, c, args, buffer(9, pool->active_tiles), buffer(10, pool->clear_tiles) }, DIRECT) ||
 			!pool->dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_tiles, sizeof(setup_tiles)) ||
 			!pool->dispatch(CLEAR_TILES, { rf, buffer(5, pool->clear_tiles), counts, image(8, pool->ray_depth), image(9, pool->specular_and_second_moment[dst]), image(10, pool->num_frames_history[dst]), image(11, pool->final_specular), image(12, pool->resolved_radiance), image(13, pool->resolved_hit_distance) }, CLEAR_LIST) ||
-			!pool->dispatch(GENERATE_RAYS, { rf, frame, z, d, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc, rc_ind }, ACTIVE_TILES)) {
+			!pool->dispatch(GENERATE_RAYS, { rf, frame, z, d, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc, rc_ind, stbn }, ACTIVE_TILES)) {
 		return false;
 	}
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -346,7 +347,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	LocalVector<RD::Uniform> hwrt_uniforms = {
 		rf, frame, z, b, counts, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit,
 		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear),
-		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : r_scene.get_mesh_buffer()),
+		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : r_scene.get_mesh_buffer()), stbn,
 		buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true))
 	};
 	if (hit_lighting) {

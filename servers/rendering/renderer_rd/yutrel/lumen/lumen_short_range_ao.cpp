@@ -154,6 +154,7 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, raw_bent_normal),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_inputs.hzb.is_valid() ? p_inputs.hzb.furthest_hzb : targets.scene_depth),
 		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, point_clamp),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 48, p_inputs.blue_noise),
 	};
 	const YutrelScopedLabel label("Lumen Short Range AO Horizon Search");
 	const RD::ComputeListID list = rd->compute_list_begin();

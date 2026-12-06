@@ -103,12 +103,20 @@ public ScreenTraceHit trace_hzb(float3 origin, float3 direction, float max_dista
 	}
 	if (result.hit && certainty_steps > 0)
 	{
-		float t = min(length(dir.xy * sp.hzb_base_texel_size * certainty_steps) / max(length(end.xy - ray_uv.xy), 1e-20), 1.0);
-		for (uint i = 0; i < certainty_steps; ++i)
+		float dir_len = length(dir.xy);
+		float rem_len = length(end.xy - ray_uv.xy);
+		if (dir_len > 1e-20 && rem_len > 1e-20)
 		{
-			float3 sample_uv = lerp(ray_uv, end, (float(i) / certainty_steps) * t);
-			if (all(sample_uv.xy > 0) && all(sample_uv.xy < sp.hzb_uv_factor))
-				result.uncertain = result.uncertain || sample_uv.z > closest_hzb.SampleLevel(point_clamp, sample_uv.xy, 0);
+			// Normalize dir.xy so certainty_steps always marches certainty_steps HZB mip-0 texels
+			// along the screen ray regardless of how short max_distance is (e.g. Radiance Cache limit).
+			float2 unit_dir_xy = dir.xy / dir_len;
+			float t = min(length(unit_dir_xy * sp.hzb_base_texel_size * float(certainty_steps)) / rem_len, 1.0);
+			for (uint i = 0; i < certainty_steps; ++i)
+			{
+				float3 sample_uv = lerp(ray_uv, end, (float(i) / float(certainty_steps)) * t);
+				if (all(sample_uv.xy > 0) && all(sample_uv.xy < sp.hzb_uv_factor))
+					result.uncertain = result.uncertain || sample_uv.z > closest_hzb.SampleLevel(point_clamp, sample_uv.xy, 0);
+			}
 		}
 	}
 	result.uvz = float3(ray_uv.xy * sp.hzb_inv_uv_factor, ray_uv.z);

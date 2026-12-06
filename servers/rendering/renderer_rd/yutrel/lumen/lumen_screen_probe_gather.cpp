@@ -444,9 +444,10 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	const RID sky_rc_set = p_radiance_cache.get_read_uniform_set(shaders[APPLY_SKY].shader.get_shader(), updated_radiance_cache);
 	ERR_FAIL_COND_V(rc_ubo.is_null() || pdf_rc_set.is_null() || sky_rc_set.is_null(), false);
 	const RD::Uniform rc = ubo(30, rc_ubo);
+	const RD::Uniform stbn = texture(48, p_inputs.blue_noise);
 	const RD::Uniform write_radiance = image(13, o.trace_radiance), write_hit = image(14, o.trace_hit);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG RayGen");
-	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, pool->probe_depth[prev_slot]), texture(15, pool->probe_position[prev_slot]), texture(16, pool->probe_radiance_history) },
+	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, pool->probe_depth[prev_slot]), texture(15, pool->probe_position[prev_slot]), texture(16, pool->probe_radiance_history), stbn },
 				{}, args, GROUP_PER_PROBE, RID(), nullptr, 0, RID(), pdf_rc_set) ||
 			!dispatch(GENERATE_RAYS, { sp, depth, count, buffer(13, o.brdf_pdf_sh), texture(14, o.lighting_pdf), image(15, o.structured_is_ray_infos) },
 					{}, args, GROUP_PER_PROBE) ||
@@ -455,7 +456,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	}
 	if (!p_inputs.reset && settings.screen_traces_enabled && p_inputs.frame_history.valid && p_inputs.hzb.is_valid()) {
 		RENDER_TIMESTAMP("Yutrel Lumen SPG Screen Trace");
-		if (!dispatch(TRACE_SCREEN, { sp, frame, depth, position, normal, speed, count, adaptive, rays, z, velocity, write_radiance, write_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, p_inputs.frame_history.prev_scene_color), texture(17, p_inputs.frame_history.prev_scene_depth), sampler(19, pool->hzb_sampler), sky_texture, sky_sampler, filtered_sky, rc }, {}, args, THREAD_PER_TRACE)) {
+		if (!dispatch(TRACE_SCREEN, { sp, frame, depth, position, normal, speed, count, adaptive, rays, z, velocity, write_radiance, write_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, p_inputs.frame_history.prev_scene_color), texture(17, p_inputs.frame_history.prev_scene_depth), sampler(19, pool->hzb_sampler), sky_texture, sky_sampler, filtered_sky, rc, stbn }, {}, args, THREAD_PER_TRACE)) {
 			return false;
 		}
 	}
@@ -470,13 +471,13 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	}
 	const auto feedback_params = feedback.get_params(p_scene.get_update_frame_index());
 	const RD::Uniform compact_count = buffer(20, o.compacted_trace_allocator), compact_data = buffer(21, o.compacted_trace_data);
-	if (!dispatch(HWRT, { sp, frame, depth, position, normal, speed, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, buffer(22, pool->resume_distances), buffer(23, pool->previous_models.get_buffer()), sky_texture, sky_sampler, filtered_sky, rc, buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
+	if (!dispatch(HWRT, { sp, frame, depth, position, normal, speed, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, buffer(22, pool->resume_distances), buffer(23, pool->previous_models.get_buffer()), sky_texture, sky_sampler, filtered_sky, rc, stbn, buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
 				{}, o.compacted_trace_indirect_args, 0, rt_set, &feedback_params, sizeof(feedback_params), cache_set) ||
 			!compact(true)) {
 		return false;
 	}
 	RENDER_TIMESTAMP("Yutrel Lumen SPG Apply Sky");
-	ready = dispatch(APPLY_SKY, { sp, frame, position, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, sky_texture, sky_sampler, filtered_sky },
+	ready = dispatch(APPLY_SKY, { sp, frame, position, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, sky_texture, sky_sampler, filtered_sky, stbn },
 			{}, o.compacted_trace_indirect_args, 0, RID(), nullptr, 0, RID(), sky_rc_set);
 	return ready;
 }
@@ -494,15 +495,16 @@ bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, cons
 	const Outputs &o = outputs;
 	const RD::Uniform sp = ubo(0, o.uniform_buffer), depth = texture(2, o.screen_probe_scene_depth);
 	const RD::Uniform count = buffer(6, o.num_adaptive_probes), adaptive = buffer(7, o.adaptive_probe_data);
+	const RD::Uniform stbn = texture(48, p_inputs.blue_noise);
 	const RID args = o.probe_indirect_args;
 	RENDER_TIMESTAMP("Yutrel Lumen SPG Filter");
-	if (!dispatch(COMPOSITE_TRACES, { sp, depth, count, adaptive, texture(8, o.structured_is_ray_infos), texture(13, o.trace_radiance), texture(14, o.trace_hit), image(15, pool->gather_radiance[0]), image(16, pool->hit_distance), image(17, pool->trace_moving) }, {}, args, GROUP_PER_PROBE) ||
+	if (!dispatch(COMPOSITE_TRACES, { sp, depth, count, adaptive, texture(8, o.structured_is_ray_infos), texture(13, o.trace_radiance), texture(14, o.trace_hit), image(15, pool->gather_radiance[0]), image(16, pool->hit_distance), image(17, pool->trace_moving), stbn }, {}, args, GROUP_PER_PROBE) ||
 			!dispatch(CALCULATE_MOVING, { sp, depth, count, texture(13, pool->trace_moving), image(14, pool->probe_moving) }, {}, args, GROUP_PER_PROBE)) {
 		return false;
 	}
 	uint32_t src = 0;
 	for (uint32_t pass = 0; pass < SPG_SPATIAL_FILTER_PASSES; ++pass) {
-		if (!dispatch(FILTER_TRACES, { sp, depth, texture(3, o.screen_probe_world_position), count, adaptive, texture(13, pool->gather_radiance[src]), texture(14, pool->hit_distance), texture(15, pool->probe_moving), image(16, pool->gather_radiance[src ^ 1u]), texture(17, pool->probe_disocclusion) },
+		if (!dispatch(FILTER_TRACES, { sp, depth, texture(3, o.screen_probe_world_position), count, adaptive, texture(13, pool->gather_radiance[src]), texture(14, pool->hit_distance), texture(15, pool->probe_moving), image(16, pool->gather_radiance[src ^ 1u]), texture(17, pool->probe_disocclusion), stbn },
 					{}, args, THREAD_PER_GATHER, {}, &pass, sizeof(pass))) {
 			return false;
 		}
@@ -553,15 +555,16 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	params.srao_downsample_factor = srao_ds;
 	constexpr uint32_t srao_offset = offsetof(ScreenProbeUniformsGPU, srao_enabled);
 	ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(o.uniform_buffer, srao_offset, sizeof(params) - srao_offset, &params.srao_enabled) != OK, false);
+	const RD::Uniform stbn = texture(48, p_inputs.blue_noise);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG Integrate");
-	if (!dispatch(INTEGRATE, { sp, frame, texture(3, o.screen_probe_world_position), buffer(7, o.adaptive_probe_data), z, c, b, texture(13, pool->sh_ambient), texture(14, pool->sh_directional), texture(15, targets.gbuffer_a), texture(16, pool->probe_moving), texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices), texture(19, pool->radiance_with_border), sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving), texture(24, raw_srao), texture(25, targets.gbuffer_d) }, groups)) {
+	if (!dispatch(INTEGRATE, { sp, frame, texture(3, o.screen_probe_world_position), buffer(7, o.adaptive_probe_data), z, c, b, texture(13, pool->sh_ambient), texture(14, pool->sh_directional), texture(15, targets.gbuffer_a), texture(16, pool->probe_moving), texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices), texture(19, pool->radiance_with_border), sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving), texture(24, raw_srao), texture(25, targets.gbuffer_d), stbn }, groups)) {
 		return false;
 	}
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
 	const RID prev_z = p_inputs.frame_history.valid ? p_inputs.frame_history.prev_scene_depth : targets.scene_depth;
 	const RID point = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG Temporal");
-	if (!dispatch(TEMPORAL, { sp, frame, z, c, b, texture(12, targets.velocity), texture(13, pool->raw_diffuse), texture(14, pool->raw_rough_specular), texture(15, pool->light_is_moving), texture(16, prev_z), texture(17, pool->diffuse_history[src]), texture(18, pool->rough_specular_history[src]), texture(19, pool->num_frames_history[src]), image(20, pool->diffuse_history[dst]), image(21, pool->rough_specular_history[dst]), image(22, pool->num_frames_history[dst]), texture(23, raw_srao), texture(24, pool->short_range_ao_history[src]), image(25, pool->short_range_ao_history[dst]), texture(26, pool->normal_history[src]), image(27, pool->normal_history[dst]), sampler(28, point), sampler(29, linear) }, groups)) {
+	if (!dispatch(TEMPORAL, { sp, frame, z, c, b, texture(12, targets.velocity), texture(13, pool->raw_diffuse), texture(14, pool->raw_rough_specular), texture(15, pool->light_is_moving), texture(16, prev_z), texture(17, pool->diffuse_history[src]), texture(18, pool->rough_specular_history[src]), texture(19, pool->num_frames_history[src]), image(20, pool->diffuse_history[dst]), image(21, pool->rough_specular_history[dst]), image(22, pool->num_frames_history[dst]), texture(23, raw_srao), texture(24, pool->short_range_ao_history[src]), image(25, pool->short_range_ao_history[dst]), texture(26, pool->normal_history[src]), image(27, pool->normal_history[dst]), sampler(28, point), sampler(29, linear), stbn }, groups)) {
 		return false;
 	}
 	diffuse_indirect = pool->diffuse_history[dst];

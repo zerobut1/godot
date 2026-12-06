@@ -7,6 +7,7 @@ import lumen_lighting_common;
 [[vk::binding(5)]] [[vk::image_format("r16ui")]] Texture2D<uint> depth_probe_atlas;
 [[vk::binding(6)]] RWTexture2D<float4> temp_radiance_atlas;
 [[vk::binding(7)]] StructuredBuffer<uint> last_traced;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 bool can_see_ray_origin(uint2 base, float3 delta)
 {
@@ -61,5 +62,6 @@ void FilterProbeRadianceWithGatherCS(uint3 id : SV_DispatchThreadID)
 		weight_sum += weight;
 	}
 	uint2 temp_pixel = temp_probe_coord(rc, trace_index) * RC_PROBE_RESOLUTION + id.xy;
-	temp_radiance_atlas[temp_pixel] = float4(quantize_for_float_render_target(lighting / weight_sum, uint3(pixel, rc.frame_index_mod8), rc.quantization_error), 0);
+	float noise = sample_blue_noise_scalar(blue_noise, pixel, rc.frame_index_mod8);
+	temp_radiance_atlas[temp_pixel] = float4(quantize_for_float_render_target(lighting / weight_sum, noise, rc.quantization_error), 0);
 }

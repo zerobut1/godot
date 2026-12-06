@@ -4,6 +4,7 @@ import lumen_radiosity_common;
 [[vk::binding(9)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> probe_sh_red_atlas;
 [[vk::binding(10)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> probe_sh_green_atlas;
 [[vk::binding(11)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> probe_sh_blue_atlas;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -23,7 +24,7 @@ void LumenRadiosityConvertToSH(uint3 group : SV_GroupID, uint lane : SV_GroupInd
 			for (uint x = 0; x < RADIOSITY_HEMISPHERE_RESOLUTION; ++x)
 			{
 				uint2 coord = uint2(x, y);
-				float4 ray = radiosity_ray(texel, coord);
+				float4 ray = radiosity_ray(texel, coord, blue_noise);
 				float3 radiance = filtered_trace_radiance_atlas.Load(int3(pixel * RADIOSITY_HEMISPHERE_RESOLUTION + coord, 0)) / ray.w;
 				float4 basis = two_band_sh_basis(ray.xyz);
 				red += basis * radiance.r;

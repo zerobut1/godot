@@ -274,6 +274,30 @@ public uint3 rand3d_pcg16(uint3 seed)
 	return v >> 16u;
 }
 
+public static const uint BLUE_NOISE_DIM_XY = 128u;
+public static const uint BLUE_NOISE_DIM_Z = 64u;
+public static const uint BLUE_NOISE_MASK_XY = BLUE_NOISE_DIM_XY - 1u;
+public static const uint BLUE_NOISE_MASK_Z = BLUE_NOISE_DIM_Z - 1u;
+
+// Matches UE 5.8.4 BlueNoiseCommon.ush (128x128x64 stacked 2D STBN texture: .rg = Vec2, .b = Scalar).
+public float2 sample_blue_noise_vec2(Texture2D<float4> stbn, uint2 coord, uint frame_index)
+{
+	uint3 p = uint3(coord & BLUE_NOISE_MASK_XY, frame_index & BLUE_NOISE_MASK_Z);
+	return stbn.Load(int3(int(p.x), int((p.z << 7u) | p.y), 0)).rg;
+}
+
+public float sample_blue_noise_scalar(Texture2D<float4> stbn, uint2 coord, uint frame_index)
+{
+	uint3 p = uint3(coord & BLUE_NOISE_MASK_XY, frame_index & BLUE_NOISE_MASK_Z);
+	return stbn.Load(int3(int(p.x), int((p.z << 7u) | p.y), 0)).b;
+}
+
+public float lumen_interleaved_gradient_noise(float2 pixel, uint temporal_index)
+{
+	pixel += float(temporal_index) * (float2(47.0, 17.0) * 0.695);
+	return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
 public float3 quantize_for_float_render_target(float3 color, float noise, float3 quantization_error)
 {
 	// Vulkan desktop GPUs round-to-nearest-even when storing to B10G11R11_UFLOAT_PACK32;

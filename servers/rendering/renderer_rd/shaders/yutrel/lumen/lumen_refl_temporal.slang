@@ -120,7 +120,7 @@ void temporal(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint inde
 		if (surf_reproj.valid && surf_reproj.device_z > 0.0)
 		{
 			float depth = previous_view_depth(surf_reproj.uv, surf_reproj.device_z);
-			float noise = rand3d_pcg16(uint3(px, rf.frame_index_mod8)).x / 65536.0;
+			float noise = lumen_interleaved_gradient_noise(float2(px), rf.frame_index_mod8);
 			float tolerance = depth * REFLECTION_HISTORY_DISTANCE_THRESHOLD * lerp(0.5, 1.5, noise) / clamp(dot(normal_at(px), v), 0.1, 1.0);
 			surface = gather_history(surf_reproj.uv, true, depth, tolerance);
 		}

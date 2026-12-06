@@ -7,6 +7,7 @@ import lumen_radiance_cache_common;
 [[vk::binding(12)]] [[vk::image_format("r32f")]] RWTexture2D<float> out_trace_hit;
 [[vk::binding(30)]] ConstantBuffer<LumenRadianceCacheUniforms> rc;
 [[vk::binding(31)]] Texture3D<uint> rc_indirection;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -25,15 +26,16 @@ void generate_rays(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	}
 	float roughness = lobe.roughness;
 	float3 world = world_at(px), n = lobe.normal, v = view_dir(world);
-	uint3 seed = rand3d_pcg16(uint3(px, rf.state_frame_index));
+	float2 e = sample_blue_noise_vec2(blue_noise, px, rf.state_frame_index & 1023u);
 	float cone;
-	float3 direction = sample_reflection_direction(n, v, roughness, seed.xy, cone);
+	float3 direction = sample_reflection_direction(n, v, roughness, e, cone);
 	float dist = rf.max_trace_distance;
 	bool use_rc = false;
-	float rc_roughness = roughness + seed.z / 65536.0 * REFLECTION_RC_ROUGHNESS_FADE_LENGTH;
+	float rc_roughness = roughness + sample_blue_noise_scalar(blue_noise, px, rf.state_frame_index) * REFLECTION_RC_ROUGHNESS_FADE_LENGTH;
 	if (rf.rc_enabled != 0 && rc_roughness > REFLECTION_RC_MIN_ROUGHNESS)
 	{
-		RadianceCacheCoverage coverage = get_radiance_cache_coverage_with_indirection(rc, rc_indirection, world, seed.z / 65536.0);
+		float dither = lumen_interleaved_gradient_noise(float2(px), rf.frame_index_mod8);
+		RadianceCacheCoverage coverage = get_radiance_cache_coverage_with_indirection(rc, rc_indirection, world, dither);
 		use_rc = coverage.valid;
 		if (use_rc)
 		{

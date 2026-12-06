@@ -89,7 +89,7 @@ void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, ui
 			if (coverage.valid)
 			{
 				uint2 tile = screen_tile(probe_pixel(probe_index(atlas)));
-				float3 direction = equi_area_spherical_mapping((lane.xy + get_probe_texel_center(tile)) / res);
+				float3 direction = equi_area_spherical_mapping((lane.xy + get_probe_texel_center(tile, blue_noise)) / res);
 				lighting += rc_read.sample_interpolated(coverage, world, direction).radiance * (frame.exposure * transparency);
 			}
 			else

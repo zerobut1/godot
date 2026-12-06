@@ -5,6 +5,7 @@ import lumen_screen_probe_common;
 [[vk::binding(15)]] Texture2D<float> probe_moving;
 [[vk::binding(16)]] RWTexture2D<float4> out_radiance;
 [[vk::binding(17)]] Texture2D<float> probe_disocclusion;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 struct FilterParams { uint pass_index; };
 [[vk::push_constant]] ConstantBuffer<FilterParams> params;
 
@@ -52,7 +53,7 @@ void ScreenProbeFilterGatherTracesCS(uint3 tid : SV_DispatchThreadID)
 	}
 	uint2 texel = pixel % sp.gather_oct_res;
 	uint2 tile = screen_tile(probe_pixel(probe_index(atlas)));
-	float3 dir = equi_area_spherical_mapping((texel + get_probe_texel_center(tile)) / float(sp.gather_oct_res));
+	float3 dir = equi_area_spherical_mapping((texel + get_probe_texel_center(tile, blue_noise)) / float(sp.gather_oct_res));
 	float3 world = probe_position.Load(int3(atlas, 0)).xyz;
 	float center_hit = decode_probe_hit_distance_for_filtering(hit_distance.Load(int3(pixel, 0)));
 	float total_weight = center_hit >= 0.0 ? 1.0 : 0.0;
@@ -69,5 +70,6 @@ void ScreenProbeFilterGatherTracesCS(uint3 tid : SV_DispatchThreadID)
 
 	if (total_weight > 0.0)
 		radiance /= total_weight;
-	out_radiance[pixel] = float4(quantize_for_float_render_target(radiance, uint3(pixel, sp.frame_index_mod8 + params.pass_index + 11u), sp.quantization_error), 0);
+	float noise = sample_blue_noise_scalar(blue_noise, pixel, sp.frame_index_mod8 + params.pass_index + 11u);
+	out_radiance[pixel] = float4(quantize_for_float_render_target(radiance, noise, sp.quantization_error), 0);
 }

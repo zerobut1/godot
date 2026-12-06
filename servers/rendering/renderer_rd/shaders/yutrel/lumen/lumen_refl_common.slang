@@ -165,7 +165,7 @@ public float4 importance_sample_visible_ggx_pdf(float2 e, float alpha, float3 ta
 	float pdf = (2.0 * d_ggx(a2, h.z) * VoH) / max(k * NoV + len_v, 1e-12);
 	return float4(h, pdf);
 }
-public float3 sample_reflection_direction(float3 n, float3 v, float roughness, uint2 seed, out float cone)
+public float3 sample_reflection_direction(float3 n, float3 v, float roughness, float2 e, out float cone)
 {
 	float3 h = n;
 	cone = 1e-5;
@@ -173,13 +173,16 @@ public float3 sample_reflection_direction(float3 n, float3 v, float roughness, u
 	{
 		float3 tangent = normalize(cross(abs(n.z) < 0.999 ? float3(0,0,1) : float3(1,0,0), n));
 		float3 bitangent = cross(n, tangent);
-		float2 e = seed / 65536.0;
 		e.y *= 1.0 - REFLECTION_GGX_SAMPLING_BIAS;
 		float4 sample = importance_sample_visible_ggx_pdf(e, roughness * roughness, float3(dot(v,tangent), dot(v,bitangent), dot(v,n)));
 		h = tangent * sample.x + bitangent * sample.y + n * sample.z;
 		cone = max(rcp(max(sample.w, 1e-4)), 1e-5);
 	}
 	return reflect(-v, h);
+}
+public float3 sample_reflection_direction(float3 n, float3 v, float roughness, uint2 seed, out float cone)
+{
+	return sample_reflection_direction(n, v, roughness, float2(seed) / 65536.0, cone);
 }
 public float3 clamp_ray_intensity(float3 radiance)
 {

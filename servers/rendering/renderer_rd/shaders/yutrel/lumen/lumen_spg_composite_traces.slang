@@ -5,6 +5,7 @@ import lumen_screen_probe_common;
 [[vk::binding(15)]] RWTexture2D<float4> out_radiance;
 [[vk::binding(16)]] RWTexture2D<float> out_hit_distance;
 [[vk::binding(17)]] RWTexture2D<float> out_trace_moving;
+[[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 groupshared uint shared_acc[16 * 16][6];
 
@@ -46,8 +47,8 @@ void ScreenProbeCompositeTracesWithScatterCS(uint3 group : SV_GroupID, uint2 lan
 	// quantized contributions still fit in the shared integer accumulator.
 	float max_value_per_thread = float(0xFFFFFF00u) / float(sp.tracing_oct_res * sp.tracing_oct_res);
 	uint2 tile = screen_tile(probe_pixel(probe_index(atlas)));
-	float2 center = get_probe_texel_center(tile);
-	float2 random_offset = float2(rand3d_pcg16(uint3(tile, sp.ray_dir_frame_index + 32u)).xy) / 65536.0;
+	float2 center = get_probe_texel_center(tile, blue_noise);
+	float2 random_offset = sample_blue_noise_vec2(blue_noise, tile, sp.ray_dir_frame_index + (BLUE_NOISE_DIM_Z / 2u));
 	for (uint y = lane.y; y < sp.tracing_oct_res; y += 8)
 	{
 		for (uint x = lane.x; x < sp.tracing_oct_res; x += 8)
