@@ -320,14 +320,18 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 import surface_geometry;
 [[vk::binding(1, 0)]] StructuredBuffer<InstanceData> instances;
 [[vk::binding(2, 0)]] StructuredBuffer<RasterMaterialData> materials;
-struct CustomDraw { float4 vp[4]; uint draw_id; uint frame_index; };
-[[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
+[[vk::binding(4, 0)]] StructuredBuffer<GpuVertexPosition> mega_positions;
+[[vk::binding(5, 0)]] StructuredBuffer<GpuVertexAttributes> mega_attributes;
+struct ShadowDraw { float4 vp[4]; uint frame_index; uint _pad; };
+[[vk::push_constant]] ConstantBuffer<ShadowDraw> draw;
 
 [shader("vertex")]
-VertexOutput vertex_main(VertexInput input)
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_StartInstanceLocation)
 {
-	InstanceData instance = instances[draw.draw_id];
-	VertexOutput v = transform_geometry(input, instance, unpack_position(input.position, instance));
+	InstanceData instance = instances[draw_id];
+	GpuVertexPosition pos = mega_positions[vertex_id];
+	GpuVertexAttributes attr = mega_attributes[vertex_id];
+	VertexOutput v = transform_pulled_geometry(pos, attr, instance);
 	v.position = mul_4x4(draw.vp, float4(v.world_pos, 1));
 	v.position.z = min(v.position.z, v.position.w);
 	return v;

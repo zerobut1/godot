@@ -8,7 +8,7 @@ public struct GpuDrawRecord
 	public uint index_count;
 	public int vertex_offset;
 	public uint shader_index;
-	public uint flags; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor
+	public uint flags; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided
 	public uint _pad;
 };
 
@@ -37,13 +37,13 @@ struct DrawIndexedIndirectCommand
 
 struct CullParams
 {
-	float4 hzb_vp[4]; // Phase 1: prev_vp (jittered); Phase 2: curr_vp (jittered)
+	float4 hzb_vp[4];        // Phase 0/1/2: HZB VP; Phase 3 (CSM): Cascade Light VP
 	uint visible_count;
-	uint camera_mirrored;
-	uint depth_bucket_count;
-	uint base_bucket_count;
-	uint phase;        // 0 = Opaque Phase 1 (or single), 1 = Opaque Phase 2 rescue, 2 = Transparent order-preserving cull
-	uint use_hzb;      // 1 = run HZB occlusion test against hzb_tex using hzb_vp
+	uint camera_mirrored;    // Phase 3: cascade_mirrored
+	uint depth_bucket_count; // Phase 3: shadow_bucket_count per cascade
+	uint base_bucket_count;  // Phase 3: cascade_cmd_base_offset
+	uint phase;              // 0 = Opaque P1, 1 = Opaque P2, 2 = Transparent, 3 = CSM Shadow
+	uint use_hzb;            // Phase 0/1/2: enable HZB; Phase 3: cascade_count_base_offset
 	uint hzb_mip_count;
 	uint _pad0;
 	uint view_width;
@@ -65,7 +65,7 @@ float4 mul_vp_vec(float4 vp[4], float3 d)
 	return float4(dot(vp[0].xyz, d), dot(vp[1].xyz, d), dot(vp[2].xyz, d), dot(vp[3].xyz, d));
 }
 
-bool aabb_in_frustum(float3 center, float3 extent, float4 vp[4])
+bool aabb_in_frustum(float3 center, float3 extent, float4 vp[4], bool skip_near_plane = false)
 {
 	// Reverse-Z Vulkan clip volume: x,y in [-w, w], z in [0, w].
 	float4 planes[6];
@@ -76,8 +76,8 @@ bool aabb_in_frustum(float3 center, float3 extent, float4 vp[4])
 	planes[4] = vp[2];         // Far  (z >= 0)
 	planes[5] = vp[3] - vp[2]; // Near (z <= w)
 
-	[unroll]
-	for (int i = 0; i < 6; ++i)
+	int plane_count = skip_near_plane ? 5 : 6;
+	for (int i = 0; i < plane_count; ++i)
 	{
 		float4 p = planes[i];
 		float len2 = dot(p.xyz, p.xyz);
@@ -279,7 +279,7 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		}
 		emit_draw(slot_id, rec);
 	}
-	else
+	else if (params.phase == 2u)
 	{
 		// Phase 2 (Transparent): order-preserving Frustum + current-frame Opaque HZB occlusion cull.
 		// Writes cmd[tid] in-place with instance_count = 0 when culled so MultiDrawIndirect stays back-to-front.
@@ -313,5 +313,49 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 			cmd.instance_count = visible ? 1u : 0u;
 		}
 		depth_indirect_cmds[tid] = cmd;
+	}
+	else
+	{
+		// Phase 3 (CSM Shadow): 5-plane ortho frustum cull (skip Near plane z <= w for depth pancaking)
+		// + per-cascade bucket compaction into sliced shadow indirect/count buffers.
+		if (tid >= params.visible_count)
+		{
+			return;
+		}
+		uint slot_id = visible_slots[tid];
+		GpuDrawRecord rec = draw_records[slot_id];
+		if (rec.index_count == 0u)
+		{
+			return;
+		}
+		InstanceData inst = instances[slot_id];
+		float3 world_center = mul_3x4(inst.model, float4(rec.local_aabb_center, 1.0));
+		float3 world_extent = float3(
+				dot(abs(inst.model[0].xyz), rec.local_aabb_extent),
+				dot(abs(inst.model[1].xyz), rec.local_aabb_extent),
+				dot(abs(inst.model[2].xyz), rec.local_aabb_extent));
+
+		if (!aabb_in_frustum(world_center, world_extent, params.hzb_vp, true))
+		{
+			return;
+		}
+
+		bool shadow_ds = (rec.flags & 8u) != 0u;
+		uint eff_cull = ((rec.flags & 2u) ^ (params.camera_mirrored != 0u ? 2u : 0u)) | (shadow_ds ? 1u : 0u);
+		bool alpha_scissor = (rec.flags & 4u) != 0u;
+		uint shadow_bucket = alpha_scissor ? (4u + rec.shader_index * 4u + eff_cull) : eff_cull;
+		if (shadow_bucket < params.depth_bucket_count)
+		{
+			DrawIndexedIndirectCommand cmd;
+			cmd.index_count = rec.index_count;
+			cmd.instance_count = 1u;
+			cmd.first_index = rec.first_index;
+			cmd.vertex_offset = rec.vertex_offset;
+			cmd.first_instance = slot_id;
+
+			uint s_local;
+			InterlockedAdd(depth_draw_counts[params.use_hzb + shadow_bucket], 1u, s_local);
+			depth_indirect_cmds[params.base_bucket_count + depth_bucket_offsets[shadow_bucket] + s_local] = cmd;
+		}
 	}
 }

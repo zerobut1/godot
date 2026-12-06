@@ -61,7 +61,7 @@
 namespace {
 
 constexpr char DISK_CACHE_MAGIC[8] = { 'Y', 'S', 'P', 'V', 'C', 'A', 'C', 'H' };
-constexpr uint32_t DISK_CACHE_FORMAT_VERSION = 4;
+constexpr uint32_t DISK_CACHE_FORMAT_VERSION = 5;
 constexpr uint32_t SPIRV_MAGIC_WORD = 0x07230203u;
 
 struct TrackedDependency {

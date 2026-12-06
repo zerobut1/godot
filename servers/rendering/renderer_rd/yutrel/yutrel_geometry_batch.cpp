@@ -126,14 +126,22 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 	BatchMaterial entry;
 	YutrelMaterialBridge::Material material;
 	if (p_bridge.get_material(p_material, material, false, false)) {
-		if (material.is_forward()) {
-			if (pass != SHADOW || !material.render_config.cast_shadow) {
+		if (pass == SHADOW) {
+			const bool fwd_custom_shadow = material.is_forward() && material.render_config.cast_shadow &&
+					(material.render_config.has_custom_vertex || material.render_config.has_custom_prepass);
+			if (!fwd_custom_shadow) {
 				material_indices.insert(p_material, entry);
 				last_material_rid = p_material;
 				last_material_entry = entry;
 				has_last_material = true;
 				return entry;
 			}
+		} else if (material.is_forward()) {
+			material_indices.insert(p_material, entry);
+			last_material_rid = p_material;
+			last_material_entry = entry;
+			has_last_material = true;
+			return entry;
 		} else if (material.transparent && !p_transparent) {
 			if (pass == OFFSCREEN) {
 				// A later capture view may explicitly include this material.

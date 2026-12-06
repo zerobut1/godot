@@ -96,6 +96,11 @@ public:
 		uint8_t blend_bucket = 0; // 0 = MIX/ADD (premultiplied), 1 = SUB, 2 = MUL
 	};
 
+	struct ShadowCascadeView {
+		Projection vp;
+		bool mirrored = false;
+	};
+
 	struct CullHZBParams {
 		RID furthest_hzb;
 		Size2i hzb_size;
@@ -140,18 +145,21 @@ private:
 		bool is_opaque_deferred = false;
 		bool is_transparent = false;
 		bool is_forward = false;
+		bool is_forward_opaque_shadow = false;
+		bool is_forward_custom_shadow = false;
 	};
 
 	struct SurfaceSlot {
 		uint32_t slot_id = 0;
 		uint32_t material_id = 0;
 		uint32_t shader_index = 0;
-		uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor
+		uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided
 		uint32_t primitive_count = 0;
 		uint32_t surface_index = 0;
 		int32_t priority = 0;
 		uint8_t blend_bucket = 0;
 		bool is_transparent = false;
+		bool is_shadow_only = false;
 		Vector3 world_aabb_center;
 		YutrelGpuDrawRecord draw_record;
 	};
@@ -188,10 +196,13 @@ private:
 		uint64_t synced_mesh_mat_version = 0;
 		uint64_t synced_mat_structural_version = 0;
 		uint64_t motion_frame = 0;
+		uint64_t shadow_seen_serial = 0;
 		bool has_motion_prev = false;
 		bool mirrored = false;
+		bool cast_double_sided_shadows = false;
 		bool has_transparent = false;
 		bool has_forward = false;
+		bool has_forward_custom_shadow = false;
 		uint32_t visible_shading_models = 0;
 		LocalVector<SurfaceSlot> slots;
 #ifdef TOOLS_ENABLED
@@ -254,6 +265,15 @@ private:
 	LocalVector<TransparentSortItem> transparent_items;
 	LocalVector<uint32_t> trans_sorted_slots;
 	LocalVector<TransparentRun> transparent_runs;
+
+	// Per-frame CSM shadow culling & multi-cascade indirect buffers.
+	uint64_t shadow_pass_serial = 0;
+	uint32_t shadow_layer_cmd_stride = 0;
+	uint32_t shadow_layer_bucket_count = 0;
+	LocalVector<uint32_t> shadow_slots;
+	LocalVector<uint32_t> shadow_bucket_max;
+	LocalVector<uint32_t> shadow_bucket_offsets;
+	LocalVector<ActiveBucket> active_shadow_buckets;
 #ifdef TOOLS_ENABLED
 	uint64_t frame_render_hash = 0;
 #endif
@@ -262,16 +282,22 @@ private:
 	YutrelStorageBuffer depth_bucket_offsets_buf;
 	YutrelStorageBuffer base_bucket_offsets_buf;
 	YutrelStorageBuffer trans_sorted_slots_buf;
+	YutrelStorageBuffer shadow_slots_buf;
+	YutrelStorageBuffer shadow_bucket_offsets_buf;
 	RID depth_indirect_cmds_buf;
 	RID base_indirect_cmds_buf;
 	RID phase2_candidates_buf;
 	uint32_t indirect_cmd_capacity = 0;
 	RID trans_indirect_cmds_buf;
 	uint32_t trans_indirect_capacity = 0;
+	RID shadow_indirect_cmds_buf;
+	uint32_t shadow_indirect_capacity = 0;
 	RID depth_draw_counts_buf;
 	RID base_draw_counts_buf;
 	RID phase2_count_buf;
 	uint32_t draw_count_capacity = 0;
+	RID shadow_draw_counts_buf;
+	uint32_t shadow_draw_count_capacity = 0;
 
 	// Small inline cache for mesh material version checks inside tight loop.
 	RID last_checked_mesh_rid;
@@ -288,7 +314,10 @@ private:
 	bool _ensure_slot_buffers(uint32_t p_min_slots);
 	bool _ensure_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts);
 	bool _ensure_transparent_indirect_buffer(uint32_t p_min_cmds);
+	bool _ensure_shadow_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts);
 	bool _sync_scene_buffers();
+	InstanceRecord *_sync_record(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
+			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge);
 	uint32_t _get_or_create_shader_entry(RID p_shader_rid, uint64_t p_version, uint32_t p_param_stride);
 	const MaterialEntry &_resolve_material(RID p_material_rid, YutrelMaterialBridge &p_bridge);
 	void _refresh_dirty_materials(YutrelMaterialBridge &p_bridge);
@@ -312,17 +341,28 @@ public:
 	bool cull_phase2(RID p_frame_buffer, const CullHZBParams &p_curr_hzb);
 	bool cull_transparent(RID p_frame_buffer, const CullHZBParams &p_opaque_hzb = {});
 
+	void begin_shadow_pass();
+	// Registers/updates a shadow caster and returns true if it needs CustomPass::FORWARD_SHADOW fallback.
+	bool add_shadow_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
+			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant,
+			YutrelMaterialBridge &p_bridge);
+	bool cull_shadow_cascades(RID p_frame_buffer, const LocalVector<ShadowCascadeView> &p_cascades);
+
 	bool has_draws() const { return !visible_slots.is_empty(); }
 	bool has_transparent_draws() const { return !transparent_items.is_empty(); }
+	bool has_shadow_draws() const { return !shadow_slots.is_empty(); }
 	bool is_camera_mirrored() const { return camera_mirrored; }
 	uint32_t get_visible_shading_models() const { return visible_shading_models; }
 	uint32_t get_visible_object_count() const { return visible_object_count; }
 	uint32_t get_visible_primitive_count() const { return visible_primitive_count; }
 	uint32_t get_transparent_object_count() const { return transparent_object_count; }
 	uint32_t get_transparent_primitive_count() const { return transparent_primitive_count; }
+	uint32_t get_shadow_layer_cmd_stride_bytes() const { return shadow_layer_cmd_stride * INDIRECT_CMD_SIZE; }
+	uint32_t get_shadow_layer_count_stride_bytes() const { return shadow_layer_bucket_count * sizeof(uint32_t); }
 	const LocalVector<ActiveBucket> &get_active_depth_buckets() const { return active_depth_buckets; }
 	const LocalVector<ActiveBucket> &get_active_base_buckets() const { return active_base_buckets; }
 	const LocalVector<TransparentRun> &get_transparent_runs() const { return transparent_runs; }
+	const LocalVector<ActiveBucket> &get_active_shadow_buckets() const { return active_shadow_buckets; }
 
 	RID get_instance_buffer() const { return gpu_instances; }
 	RID get_material_buffer() const { return gpu_materials.get_buffer(); }
@@ -334,6 +374,8 @@ public:
 	RID get_base_indirect_buffer() const { return base_indirect_cmds_buf; }
 	RID get_base_count_buffer() const { return base_draw_counts_buf; }
 	RID get_transparent_indirect_buffer() const { return trans_indirect_cmds_buf; }
+	RID get_shadow_indirect_buffer() const { return shadow_indirect_cmds_buf; }
+	RID get_shadow_count_buffer() const { return shadow_draw_counts_buf; }
 #ifdef TOOLS_ENABLED
 	uint64_t get_render_hash(uint64_t p_hash) const;
 #endif

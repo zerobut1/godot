@@ -719,7 +719,18 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 	if (!want_rt_shadow && !rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel CSM Shadows");
-		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, frame.frame_index, material_bridge, frame_buffer));
+		const auto sync_shadow_caster = [](const RenderGeometryInstanceBase &p_base, uint64_t p_frame, YutrelGpuScene &r_gpu_scene, YutrelMaterialBridge &r_bridge) -> bool {
+			const auto &inst = static_cast<const GeometryInstanceYutrel &>(p_base);
+			if (inst.has_cached_transform()) {
+				if (!inst.has_cached_valid_normal_basis()) {
+					return false;
+				}
+				const real_t det = inst.get_cached_determinant();
+				return r_gpu_scene.add_shadow_instance(inst, inst.get_gpu_sync(), inst.get_prev_transform(p_frame), &inst.get_cached_normal_basis(), &det, r_bridge);
+			}
+			return r_gpu_scene.add_shadow_instance(inst, inst.get_gpu_sync(), inst.get_prev_transform(p_frame), nullptr, nullptr, r_bridge);
+		};
+		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, frame.frame_index, gpu_scene, material_bridge, frame_buffer, sync_shadow_caster));
 	}
 	ERR_FAIL_COND(!upload_directional_lights());
 	BasePass::TwoPhaseHZB hzb_ctx;
