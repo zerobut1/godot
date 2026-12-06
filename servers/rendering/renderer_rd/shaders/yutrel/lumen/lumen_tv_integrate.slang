@@ -18,7 +18,7 @@ void IntegrateTranslucencyVolumeCS(uint3 cell : SV_DispatchThreadID)
 	bool new_valid = is_froxel_visible(cell);
 	if (new_valid)
 	{
-		float scale = 4.0 * PI / (TV_OCT_RESOLUTION * TV_OCT_RESOLUTION * frame.pre_exposure);
+		float scale = 4.0 * PI / (TV_OCT_RESOLUTION * TV_OCT_RESOLUTION * max(frame.exposure, 1e-4));
 		for (uint y = 0; y < TV_OCT_RESOLUTION; ++y)
 		for (uint x = 0; x < TV_OCT_RESOLUTION; ++x)
 		{

@@ -149,7 +149,7 @@ void trace_screen(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 			float history_z = prev_depth[prev_px];
 			hit = history_z > 0 && abs(history_z - reproj.device_z) < SPG_HISTORY_DEPTH_THICKNESS * rf.depth_thickness_scale * lerp(0.5, 2.0, noise);
 			if (hit)
-				out_trace_radiance[px] = float4(clamp_ray_intensity(prev_color[prev_px].rgb * (frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6))), 0);
+				out_trace_radiance[px] = float4(clamp_ray_intensity(prev_color[prev_px].rgb * (frame.exposure / max(frame.prev_pre_exposure, 1e-6))), 0);
 		}
 	}
 	float3 uvz = result.hit && !hit ? result.last_visible_uvz : result.uvz;

@@ -52,8 +52,9 @@ constexpr uint32_t GROUP_PER_CARD_TILE = 1;
 struct TraceParams {
 	YutrelSkyParams sky;
 	float max_trace_distance;
+	float max_ray_intensity;
 };
-static_assert(sizeof(TraceParams) == 16);
+static_assert(sizeof(TraceParams) == 20);
 
 struct RadiosityQuantizationParams {
 	float quantization_error[3];
@@ -193,7 +194,11 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 	const YutrelScopedLabel label("Lumen Card Radiosity");
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(rd->buffer_clear(card_count.rid, 0, 4) != OK || rd->buffer_clear(probe_count.rid, 0, 4) != OK, false);
-	const TraceParams trace_params = { p_inputs.sky_params, p_inputs.environment.lumen.max_trace_distance };
+	const TraceParams trace_params = {
+		p_inputs.sky_params,
+		p_inputs.environment.lumen.max_trace_distance,
+		LumenConstants::RADIOSITY_MAX_RAY_INTENSITY / MAX(p_inputs.frame.exposure, 1e-4f),
+	};
 	const bool packed = p_cache.uses_packed_lighting();
 	const RadiosityQuantizationParams quant_params = {
 		{ packed ? 1.0f / 64 : 1.0f / 1024, packed ? 1.0f / 64 : 1.0f / 1024, packed ? 1.0f / 32 : 1.0f / 1024 },

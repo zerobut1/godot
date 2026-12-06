@@ -78,6 +78,7 @@ constexpr uint32_t RADIOSITY_UPDATE_FACTOR = 64;
 constexpr uint32_t RADIOSITY_PROBE_SPACING = 4;
 constexpr uint32_t RADIOSITY_HEMISPHERE_RESOLUTION = 4;
 constexpr uint32_t RADIOSITY_MAX_FRAMES_ACCUMULATED = 4;
+constexpr float RADIOSITY_MAX_RAY_INTENSITY = 40.0f;
 
 // World-space radiance cache
 constexpr uint32_t RC_NUM_CLIPMAPS = 4;

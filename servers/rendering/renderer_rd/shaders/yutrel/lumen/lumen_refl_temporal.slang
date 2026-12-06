@@ -31,6 +31,8 @@ HistorySample gather_history(float2 uv, bool test_depth, float expected_depth, f
 	float2 f = frac(coord);
 	float total = 0, max_weight = 0;
 	float3 denoised = 0;
+	float exposure = frame.exposure / max(frame.prev_exposure, 1e-6);
+	bool rescaled = abs(exposure - 1.0) > 1e-5;
 	for (uint i = 0; i < 4; ++i)
 	{
 		int2 offset = int2(i & 1u, i >> 1);
@@ -46,17 +48,25 @@ HistorySample gather_history(float2 uv, bool test_depth, float expected_depth, f
 			continue;
 		float2 w = select(offset != 0, f, 1.0 - f);
 		float weight = w.x * w.y;
-		denoised += rgb_to_denoiser_space(sample.rgb) * weight;
-		result.moment += sample.w * weight;
+		float3 sample_denoised = rgb_to_denoiser_space(sample.rgb * exposure);
+		float moment_scale = 1.0;
+		if (rescaled)
+		{
+			float old_luma = luma(rgb_to_denoiser_space(sample.rgb));
+			moment_scale = old_luma > 1e-6
+					? luma(sample_denoised) / old_luma
+					: exposure / (1.0 + sqrt(max(sample.w, 0.0)) * exposure * rf.one_over_tonemap_range);
+		}
+		denoised += sample_denoised * weight;
+		result.moment += sample.w * (moment_scale * moment_scale) * weight;
 		result.frames += unpack_num_frames(history_frames[tap]) * weight;
 		total += weight;
 		max_weight = max(max_weight, weight);
 	}
 	if (max_weight > 0.01 && total > 0.01)
 	{
-		float exposure = frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6);
-		result.ycocg = rgb_to_ycocg(denoised * (exposure / total));
-		result.moment *= exposure * exposure / total;
+		result.ycocg = rgb_to_ycocg(denoised / total);
+		result.moment /= total;
 		result.frames /= total;
 		result.valid = true;
 	}

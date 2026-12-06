@@ -278,7 +278,7 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
 				}
 			}
 		}
-		float exposure_corr = frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6);
+		float exposure_corr = frame.exposure / max(frame.prev_exposure, 1e-6);
 		diffuse = lerp(hist_diffuse * exposure_corr, diffuse, alpha);
 		specular = lerp(hist_specular * exposure_corr, specular, alpha);
 	}

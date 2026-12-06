@@ -32,9 +32,28 @@
 
 #include "screen_space_compute.h"
 
+#include "core/object/callable_mp.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
+
+void AutoExposurePass::ReadbackState::complete(const PackedByteArray &p_data, Ref<ReadbackState> p_state) {
+	if (p_state.is_null()) {
+		return;
+	}
+	MutexLock lock(p_state->mutex);
+	if (p_state->pending > 0) {
+		--p_state->pending;
+	}
+	if (p_data.size() >= int(sizeof(float))) {
+		float value = 0.0f;
+		memcpy(&value, p_data.ptr(), sizeof(float));
+		if (Math::is_finite(value) && value > 0.0f) {
+			p_state->last_exposure = MAX(value, 1e-4f);
+			p_state->has_value = true;
+		}
+	}
+}
 
 void AutoExposurePass::History::clear() {
 	for (RID resource : { histogram_buffer, exposure_texture }) {
@@ -44,6 +63,7 @@ void AutoExposurePass::History::clear() {
 	}
 	histogram_buffer = RID();
 	exposure_texture = RID();
+	readback_state.unref();
 	initialized = false;
 }
 
@@ -60,7 +80,7 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 	if (h.exposure_texture.is_null()) {
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R32G32_SFLOAT;
-		format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+		format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 		h.exposure_texture = rd->texture_create(format, {});
 		ERR_FAIL_COND_V(h.exposure_texture.is_null(), false);
 		rd->set_resource_name(h.exposure_texture, "Yutrel AutoExposure");
@@ -86,6 +106,23 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 		p_environment.auto_exposure_low_percent, p_environment.auto_exposure_high_percent, !h.initialized };
 	static_assert(sizeof(AdaptParams) == 36 && sizeof(Rect2i) == 16);
 	ScreenSpaceCompute::dispatch_push("Auto Exposure Adapt", adapt.pipeline, adapt_uniforms, params, Size2i(256, 1), RID(), Color(0.9, 0.75, 0.35));
+	if (p_environment.auto_exposure_enabled) {
+		if (h.readback_state.is_null()) {
+			h.readback_state.instantiate();
+		}
+		bool should_submit = false;
+		{
+			MutexLock lock(h.readback_state->mutex);
+			should_submit = h.readback_state->pending < 4;
+		}
+		if (should_submit) {
+			const Callable callback = callable_mp_static(&ReadbackState::complete).bind(h.readback_state);
+			if (rd->texture_get_data_async(h.exposure_texture, 0, callback) == OK) {
+				MutexLock lock(h.readback_state->mutex);
+				++h.readback_state->pending;
+			}
+		}
+	}
 	h.initialized = true;
 	return true;
 }

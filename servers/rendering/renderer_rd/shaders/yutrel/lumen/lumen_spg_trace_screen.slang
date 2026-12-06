@@ -47,7 +47,7 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 		if (hit)
 		{
 			float3 lighting = prev_color.Load(int3(pixel_from_uv(prev_uv), 0)).rgb;
-			lighting = max(sanitize_finite(lighting), 0.0) * (frame.pre_exposure / frame.prev_pre_exposure) + skylight_leaking(ray.direction, distance) * frame.pre_exposure;
+			lighting = max(sanitize_finite(lighting), 0.0) * (frame.exposure / max(frame.prev_pre_exposure, 1e-6)) + skylight_leaking(ray.direction, distance) * frame.exposure;
 			out_radiance[tid.xy] = float4(quantize_for_float_render_target(lighting, noise, sp.quantization_error), 0);
 			moving = is_trace_moving(atlas, get_screen_probe_depth(atlas, probe_depth),
 					hit_world - reconstruct_prev_world_position(prev_uv, prev_z, frame));

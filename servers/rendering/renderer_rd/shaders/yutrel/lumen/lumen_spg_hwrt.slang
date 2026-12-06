@@ -96,7 +96,7 @@ void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint l
 			moving = is_trace_moving(probe.atlas, get_screen_probe_depth(probe.atlas, probe_depth), world - prev_world);
 			float3 lighting = sample_final_lighting(instance, world, normal, probe.tile, tan(probe.cone_half_angle) * distance);
 			lighting = (distance >= 0.10 && (front || (flags & DOUBLE_SIDED) != 0) ? lighting : float3(0)) + skylight_leaking(ray.Direction, distance);
-			out_radiance[probe.buffer_coord] = float4(quantize_for_float_render_target(lighting * frame.pre_exposure,
+			out_radiance[probe.buffer_coord] = float4(quantize_for_float_render_target(lighting * frame.exposure,
 					probe.texel_center.y, sp.quantization_error), 0);
 		}
 	}

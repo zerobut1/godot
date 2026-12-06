@@ -66,7 +66,7 @@ float3 lighting_from_history(uint2 atlas, uint2 texel, float depth, out float tr
 		}
 	}
 	transparency = 1.0 - saturate(weight * 0.25);
-	return lighting * (frame.pre_exposure / frame.prev_pre_exposure) / max(weight, 1.0);
+	return lighting * (frame.exposure / max(frame.prev_exposure, 1e-6)) / max(weight, 1.0);
 }
 
 void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, uint3 lane)
@@ -90,7 +90,7 @@ void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, ui
 			{
 				uint2 tile = screen_tile(probe_pixel(probe_index(atlas)));
 				float3 direction = equi_area_spherical_mapping((lane.xy + get_probe_texel_center(tile)) / res);
-				lighting += rc_read.sample_interpolated(coverage, world, direction).radiance * transparency;
+				lighting += rc_read.sample_interpolated(coverage, world, direction).radiance * (frame.exposure * transparency);
 			}
 			else
 				lighting = 1;

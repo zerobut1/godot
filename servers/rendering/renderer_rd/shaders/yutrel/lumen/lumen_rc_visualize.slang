@@ -65,7 +65,7 @@ SpherePixel fragment_main(Vertex input)
 	if (depth < scene_depth.Load(int3(pixel, 0)))
 		discard;
 	float3 normal = normalize(position - input.sphere.xyz);
-	float3 radiance = max(sanitize_finite(rc_read.sample_probe(input.probe_index, normal).radiance), 0.0);
+	float3 radiance = max(sanitize_finite(rc_read.sample_probe(input.probe_index, normal).radiance), 0.0) * frame.exposure;
 	float3 color = linear_to_srgb(radiance / (1.0 + radiance));
 	SpherePixel output = { float4(params.output_linear != 0 ? srgb_to_linear(color) : color, 1), depth };
 	return output;

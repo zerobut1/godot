@@ -567,7 +567,14 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const Projection projection = correction * scene.cam_projection;
 	const Projection vp = projection * view;
 	const Projection inv_vp = vp.inverse();
-	const YutrelFrameData frame = build_frame_data(scene, targets.region, projection, vp, inv_vp, unjittered, jitter_uv, environment.exposure, *custom.ptr(), reset, history_valid, active);
+	float active_exposure = environment.exposure;
+	if (environment.auto_exposure_enabled) {
+		const float lo_ev = MIN(environment.auto_exposure_min_ev, environment.auto_exposure_max_ev);
+		const float hi_ev = MAX(environment.auto_exposure_min_ev, environment.auto_exposure_max_ev);
+		const float fallback_ev = CLAMP(environment.auto_exposure_compensation, lo_ev, hi_ev);
+		active_exposure = custom->auto_exposure_history.get_last_exposure(Math::pow(2.0f, fallback_ev));
+	}
+	const YutrelFrameData frame = build_frame_data(scene, targets.region, projection, vp, inv_vp, unjittered, jitter_uv, active_exposure, *custom.ptr(), reset, history_valid, active);
 	const UpscalerPass::Camera camera = { scene.cam_projection, reset ? scene.cam_projection : custom->prev_cam_projection,
 		scene.cam_transform, reset ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, reset, frame.pre_exposure, scene.flip_y };
 #ifdef TOOLS_ENABLED

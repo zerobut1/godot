@@ -80,7 +80,7 @@ void LumenRadianceCacheHardwareRayTracingCS(uint3 group : SV_GroupID, uint3 lane
 	float3 radiance = trace_probe_ray(ray, resolution, depth);
 	uint scale = RC_PROBE_RESOLUTION / resolution;
 	uint2 base = probe_atlas_coord(probe.probe_index) * RC_PROBE_RESOLUTION + texel * scale;
-	float3 lighting = quantize_for_float_render_target(radiance, uint3(base / scale, rc.frame_index_mod8), rc.quantization_error);
+	float3 lighting = quantize_for_float_render_target(radiance * SURFACE_CACHE_EXPOSURE, uint3(base / scale, rc.frame_index_mod8), rc.quantization_error);
 	uint encoded_depth = encode_probe_depth(depth);
 	for (uint y = 0; y < scale; ++y)
 		for (uint x = 0; x < scale; ++x)

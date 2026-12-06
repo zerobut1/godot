@@ -160,6 +160,6 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		ray_cone.y = clamp(ray_cone.y + surface.roughness * 0.5, 0.001, 0.5);
 		ray = { hit_origin, 0.002, next_dir, rf.max_trace_distance };
 	}
-	out_trace_radiance[px] = float4(clamp_ray_intensity(total_radiance * frame.pre_exposure), 0);
+	out_trace_radiance[px] = float4(clamp_ray_intensity(total_radiance * frame.exposure), 0);
 	out_trace_hit[px] = encode_ray_distance(first_hit_dist, first_hit);
 }

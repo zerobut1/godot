@@ -221,7 +221,9 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			if (fade_alpha > 0.0)
 				specular_lighting += lumen_reflections.Load(local_px).rgb * fade_alpha;
 			float3 specular = specular_lighting * response * material_specular_ao;
-			return Output::pack({ (diffuse + specular) * params.indirect_intensity, float3(0.0) }, 0.0);
+			// SPG and Lumen Reflections store PreExposed radiance (frame.exposure); convert back to physical HDR.
+			float lumen_scale = params.indirect_intensity * rcp(max(frame.exposure, 1e-4));
+			return Output::pack({ (diffuse + specular) * lumen_scale, float3(0.0) }, 0.0);
 		}
 		float3 n = inverse_sky_rotation(N, params.sky.sin_rot, params.sky.cos_rot);
 		float3 diffuse = evaluate_sh3(sky_sh, n) * (saturate(1.0 - response) * surface.material_ao) * base_diffuse;
@@ -250,12 +252,13 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), srao_ao);
 			specular_occlusion = calculate_specular_occlusion(p.N, p.perceptual_roughness, srao_ao, p.V, srao_bent_normal);
 		}
+		float lumen_scale = params.indirect_intensity * rcp(max(frame.exposure, 1e-4));
 		if (p.shading_model_id == SHADING_HAIR)
 		{
 			float3 env_L;
 			float3 env_weight = evaluate_env_hair(p.diffuse, p.hair_roughness, p.hair_specular, p.hair_scatter, p.hair_tangent, p.N, p.V, env_L);
 			float3 hair_indirect = diffuse_indirect.Load(local_px).rgb * diffuse_occlusion * env_weight;
-			LightingContribution value = { hair_indirect * params.indirect_intensity, float3(0.0) };
+			LightingContribution value = { hair_indirect * lumen_scale, float3(0.0) };
 			return Output::pack(value, 0.0);
 		}
 		// Screen probe integration already applied material AO to diffuse irradiance.
@@ -292,8 +295,8 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 				split_eye_probe_irradiance(uint2(local_px.xy), world, p.N, p.iris_normal, p.iris_mask, raw_diffuse, iris_irr, sclera_irr);
 			}
 			LightingContribution value = route_eye_lighting(specular, iris_irr, sclera_irr, p.diffuse, p.iris_mask, p.is_subsurface);
-			value.scene_color *= params.indirect_intensity;
-			value.sss_diffuse *= params.indirect_intensity;
+			value.scene_color *= lumen_scale;
+			value.sss_diffuse *= lumen_scale;
 			return Output::pack(value, 0.0);
 		}
 		float3 diffuse = raw_diffuse * p.diffuse;
@@ -321,7 +324,7 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			specular = specular * coat_trans + cc_lighting * (p.clear_coat_response * cc_spec_ao);
 		}
 		DirectLighting lighting = { diffuse, specular };
-		return lumen_lighting_targets<Output>(lighting, p.is_subsurface, params.indirect_intensity);
+		return lumen_lighting_targets<Output>(lighting, p.is_subsurface, lumen_scale);
 	}
 	if (p.shading_model_id == SHADING_HAIR)
 	{

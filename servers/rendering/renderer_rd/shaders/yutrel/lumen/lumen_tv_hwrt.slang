@@ -119,7 +119,7 @@ void TraceTranslucencyVolumeCS(uint3 tid : SV_DispatchThreadID)
 	float2 jitter = float2(rand3d_pcg16(uint3(cell.xy, tv.direction_frame)).xy) / 65536.0;
 	float3 dir = equi_area_spherical_mapping((oct + jitter) / TV_OCT_RESOLUTION);
 	float cone = acos(1.0 - 1.0 / (TV_OCT_RESOLUTION * TV_OCT_RESOLUTION));
-	float3 radiance = trace_volume_ray(world, dir, cone) * frame.pre_exposure;
+	float3 radiance = trace_volume_ray(world, dir, cone) * frame.exposure;
 	radiance *= TV_MAX_RAY_INTENSITY / max(TV_MAX_RAY_INTENSITY, max(radiance.x, max(radiance.y, radiance.z)));
 	out_trace_radiance[write_coord] = float4(quantize_for_float_render_target(radiance, volume_noise_seed(write_coord, write_coord.z), tv.quantization_error), 0);
 }

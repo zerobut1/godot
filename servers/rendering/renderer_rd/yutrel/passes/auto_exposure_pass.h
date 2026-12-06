@@ -41,15 +41,35 @@ class AutoExposurePass {
 	PipelineCacheRD debug_pipeline;
 
 public:
+	struct ReadbackState : public RefCounted {
+		GDSOFTCLASS(ReadbackState, RefCounted);
+
+	public:
+		Mutex mutex;
+		float last_exposure = 0.0f;
+		bool has_value = false;
+		uint32_t pending = 0;
+
+		static void complete(const PackedByteArray &p_data, Ref<ReadbackState> p_state);
+	};
+
 	struct History {
 	private:
 		friend class AutoExposurePass;
 		RID histogram_buffer, exposure_texture;
+		Ref<ReadbackState> readback_state;
 		bool initialized = false;
 
 	public:
 		bool is_ready() const { return initialized; }
 		RID get_exposure_texture() const { return is_ready() ? exposure_texture : RID(); }
+		float get_last_exposure(float p_fallback) const {
+			if (readback_state.is_null()) {
+				return p_fallback;
+			}
+			MutexLock lock(readback_state->mutex);
+			return readback_state->has_value ? readback_state->last_exposure : p_fallback;
+		}
 		void clear();
 		~History() { clear(); }
 	};
