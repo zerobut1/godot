@@ -36,38 +36,30 @@
 #include "local_light_pass.h"
 
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_geometry_batch.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
 
 namespace RendererSceneRenderImplementation {
 
 class YutrelRayTracingScene;
 
-class TransparentPass : public YutrelGeometryBatch {
-	struct TransparentSortKey {
-		int32_t priority = 0;
-		float distance = 0.0f;
-		uint32_t instance_id = 0;
-		uint32_t draw_index = 0;
-	};
+// GPU-Driven Forward Transparent pass using Mega-Buffer Vertex Pulling, Opaque HZB culling,
+// software backface culling, Premultiplied Alpha (MIX+ADD) coalescing, and MultiDrawIndirect.
+class TransparentPass {
+	static constexpr uint32_t BLEND_BUCKET_COUNT = 3; // 0 = MIX/ADD (premultiplied), 1 = SUB, 2 = MUL
 
-	struct ByTransparentSortKey {
-		bool operator()(const TransparentSortKey &a, const TransparentSortKey &b) const {
-			if (a.priority != b.priority) {
-				return a.priority < b.priority;
-			}
-			if (a.distance != b.distance) {
-				return a.distance > b.distance;
-			}
-			return a.instance_id < b.instance_id;
-		}
-	};
+	RD::PipelineDepthStencilState depth_state;
+	RD::PipelineColorBlendState blends[BLEND_BUCKET_COUNT];
+	bool templates_ready = false;
 
-	LocalVector<TransparentSortKey> transparent_sort_keys;
+	HashMap<Pair<RID, int>, YutrelCustomProgram *> programs;
 	YutrelStorageBuffer light_buffer;
 	YutrelStorageBuffer shadow_buffer;
 	RID fallback_depth;
 	RID fallback_sh;
 
+	void _evict_stale_programs();
+	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
 	bool _upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene);
 	void _build_csm_bindings(RID p_shadow_array, RID p_comparison_sampler, LocalVector<RD::Uniform> &r_bindings);
 
@@ -78,16 +70,17 @@ public:
 		return p_material_textures + 3 + p_indirect_textures;
 	}
 
-	TransparentPass() : YutrelGeometryBatch(TRANSPARENT) {}
+	uint32_t get_max_material_textures() const { return YutrelMaterialBridge::MAX_BINDLESS_TEXTURES; }
+
+	TransparentPass() = default;
 	~TransparentPass();
-	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
-			const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform,
-			const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr) {
-		add_geometry(p_instance, p_camera_mirrored, p_material_bridge, this, p_camera_position, p_camera_forward, &p_prev_transform, 0, p_normal_basis, p_determinant);
-	}
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
-			YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi,
-			const TransparentIndirectExtension &p_indirect_extension, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+
+	bool prepare();
+	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge,
+			const YutrelGpuScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
+			YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
+			const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
+			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 };
 
 } // namespace RendererSceneRenderImplementation

@@ -99,6 +99,7 @@ public static const uint INSTANCE_HAS_TANGENT = 2;
 public static const uint INSTANCE_HAS_COLOR = 4;
 public static const uint INSTANCE_HAS_UV2 = 8;
 public static const uint INSTANCE_NO_NORMAL = 16;
+public static const uint INSTANCE_MIRRORED = 32;
 
 public static const uint HAS_NORMAL_MAP = 1;
 public static const uint ALPHA_SCISSOR = 2;

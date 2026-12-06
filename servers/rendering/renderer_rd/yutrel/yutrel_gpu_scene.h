@@ -83,8 +83,17 @@ public:
 	};
 
 	struct AddResult {
-		bool has_transparent = false;
 		bool has_forward = false;
+	};
+
+	struct TransparentRun {
+		uint32_t first_cmd = 0;
+		uint32_t cmd_count = 0;
+		uint32_t shader_index = 0;
+		RID custom_shader;
+		uint64_t shader_version = 0;
+		RID param_buffer;
+		uint8_t blend_bucket = 0; // 0 = MIX/ADD (premultiplied), 1 = SUB, 2 = MUL
 	};
 
 	struct CullHZBParams {
@@ -125,6 +134,8 @@ private:
 		uint64_t shader_version = 0;
 		uint32_t possible_shading_models = 0;
 		uint32_t structural_flags = 0; // bit 0 = alpha_scissor, bit 1 = double_sided, bit 2 = cull_front
+		int32_t priority = 0;
+		uint8_t blend_mode = 0;
 		bool valid = false;
 		bool is_opaque_deferred = false;
 		bool is_transparent = false;
@@ -138,7 +149,32 @@ private:
 		uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor
 		uint32_t primitive_count = 0;
 		uint32_t surface_index = 0;
+		int32_t priority = 0;
+		uint8_t blend_bucket = 0;
+		bool is_transparent = false;
+		Vector3 world_aabb_center;
 		YutrelGpuDrawRecord draw_record;
+	};
+
+	struct TransparentSortItem {
+		int32_t priority = 0;
+		float distance = 0.0f;
+		uint32_t state_key = 0; // (shader_index << 2) | blend_bucket
+		uint32_t slot_id = 0;
+		uint32_t shader_index = 0;
+		uint8_t blend_bucket = 0;
+	};
+
+	struct ByTransparentSortItem {
+		bool operator()(const TransparentSortItem &a, const TransparentSortItem &b) const {
+			if (a.priority != b.priority) {
+				return a.priority < b.priority;
+			}
+			if (a.distance != b.distance) {
+				return a.distance > b.distance;
+			}
+			return a.slot_id < b.slot_id;
+		}
 	};
 
 	struct InstanceRecord {
@@ -201,9 +237,13 @@ private:
 	// Per-view frame culling & indirect buffers.
 	uint64_t current_frame = 0;
 	bool camera_mirrored = false;
+	Vector3 camera_position;
+	Vector3 camera_forward;
 	uint32_t visible_shading_models = 0;
 	uint32_t visible_object_count = 0;
 	uint32_t visible_primitive_count = 0;
+	uint32_t transparent_object_count = 0;
+	uint32_t transparent_primitive_count = 0;
 	LocalVector<uint32_t> visible_slots;
 	LocalVector<uint32_t> depth_bucket_max;
 	LocalVector<uint32_t> base_bucket_max;
@@ -211,6 +251,9 @@ private:
 	LocalVector<uint32_t> base_bucket_offsets;
 	LocalVector<ActiveBucket> active_depth_buckets;
 	LocalVector<ActiveBucket> active_base_buckets;
+	LocalVector<TransparentSortItem> transparent_items;
+	LocalVector<uint32_t> trans_sorted_slots;
+	LocalVector<TransparentRun> transparent_runs;
 #ifdef TOOLS_ENABLED
 	uint64_t frame_render_hash = 0;
 #endif
@@ -218,10 +261,13 @@ private:
 	YutrelStorageBuffer visible_slots_buf;
 	YutrelStorageBuffer depth_bucket_offsets_buf;
 	YutrelStorageBuffer base_bucket_offsets_buf;
+	YutrelStorageBuffer trans_sorted_slots_buf;
 	RID depth_indirect_cmds_buf;
 	RID base_indirect_cmds_buf;
 	RID phase2_candidates_buf;
 	uint32_t indirect_cmd_capacity = 0;
+	RID trans_indirect_cmds_buf;
+	uint32_t trans_indirect_capacity = 0;
 	RID depth_draw_counts_buf;
 	RID base_draw_counts_buf;
 	RID phase2_count_buf;
@@ -241,6 +287,8 @@ private:
 	void _release_material_slots(MaterialEntry &r_entry);
 	bool _ensure_slot_buffers(uint32_t p_min_slots);
 	bool _ensure_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts);
+	bool _ensure_transparent_indirect_buffer(uint32_t p_min_cmds);
+	bool _sync_scene_buffers();
 	uint32_t _get_or_create_shader_entry(RID p_shader_rid, uint64_t p_version, uint32_t p_param_stride);
 	const MaterialEntry &_resolve_material(RID p_material_rid, YutrelMaterialBridge &p_bridge);
 	void _refresh_dirty_materials(YutrelMaterialBridge &p_bridge);
@@ -255,20 +303,26 @@ public:
 	~YutrelGpuScene();
 
 	bool prepare();
-	void begin_view(uint64_t p_frame, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge);
+	void begin_view(uint64_t p_frame, bool p_camera_mirrored, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, YutrelMaterialBridge &p_bridge);
 	AddResult add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
 			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant,
 			YutrelMaterialBridge &p_bridge);
 	void notify_geometry_freed(InstanceSyncState &r_sync);
 	bool finalize_and_cull_phase1(RID p_frame_buffer, const CullHZBParams &p_prev_hzb = {});
 	bool cull_phase2(RID p_frame_buffer, const CullHZBParams &p_curr_hzb);
+	bool cull_transparent(RID p_frame_buffer, const CullHZBParams &p_opaque_hzb = {});
 
 	bool has_draws() const { return !visible_slots.is_empty(); }
+	bool has_transparent_draws() const { return !transparent_items.is_empty(); }
+	bool is_camera_mirrored() const { return camera_mirrored; }
 	uint32_t get_visible_shading_models() const { return visible_shading_models; }
 	uint32_t get_visible_object_count() const { return visible_object_count; }
 	uint32_t get_visible_primitive_count() const { return visible_primitive_count; }
+	uint32_t get_transparent_object_count() const { return transparent_object_count; }
+	uint32_t get_transparent_primitive_count() const { return transparent_primitive_count; }
 	const LocalVector<ActiveBucket> &get_active_depth_buckets() const { return active_depth_buckets; }
 	const LocalVector<ActiveBucket> &get_active_base_buckets() const { return active_base_buckets; }
+	const LocalVector<TransparentRun> &get_transparent_runs() const { return transparent_runs; }
 
 	RID get_instance_buffer() const { return gpu_instances; }
 	RID get_material_buffer() const { return gpu_materials.get_buffer(); }
@@ -279,6 +333,7 @@ public:
 	RID get_depth_count_buffer() const { return depth_draw_counts_buf; }
 	RID get_base_indirect_buffer() const { return base_indirect_cmds_buf; }
 	RID get_base_count_buffer() const { return base_draw_counts_buf; }
+	RID get_transparent_indirect_buffer() const { return trans_indirect_cmds_buf; }
 #ifdef TOOLS_ENABLED
 	uint64_t get_render_hash(uint64_t p_hash) const;
 #endif

@@ -101,6 +101,7 @@ struct alignas(16) YutrelInstanceData {
 		HAS_COLOR = 4,
 		HAS_UV2 = 8,
 		NO_NORMAL = 16,
+		MIRRORED = 32,
 	};
 
 	float model[3][4] = {};

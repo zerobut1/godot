@@ -32,7 +32,7 @@ public interface ITransparentIndirect
 
 public struct DrawData
 {
-	public uint draw_id;
+	public uint camera_mirrored;
 	public uint light_count;
 	public uint has_ibl;
 	public float sky_intensity;
@@ -43,11 +43,6 @@ public struct DrawData
 };
 [[vk::push_constant]] public ConstantBuffer<DrawData> draw;
 [[vk::constant_id(0)]] const bool multiply = false;
-
-public VertexOutput transparent_vertex(VertexInput input)
-{
-	return transform_vertex(input, draw.draw_id);
-}
 
 public struct TransparentTargets
 {
@@ -90,10 +85,29 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 		color += indirect.evaluate(p, surface.material_ao, world, input.position.xy);
 	}
 	color = clamp(sanitize_finite(color), 0.0, 65504.0);
-	// DST_COLOR / ZERO blends this factor directly into the destination.
+	uint blend_mode = material_blend_mode(input.material_id);
 	TransparentTargets result;
-	result.color = float4(multiply ? lerp(1.0, color, surface.alpha) : color, surface.alpha);
-	result.reactive = material_blend_mode(input.material_id) == 0 ? saturate(surface.alpha * 0.9)
+	if (multiply)
+	{
+		// MUL pipeline (DST_COLOR / ZERO) blends this factor directly into destination.
+		result.color = float4(lerp(1.0, color, surface.alpha), surface.alpha);
+	}
+	else if (blend_mode == 0u)
+	{
+		// MIX via Premultiplied Alpha (ONE / ONE_MINUS_SRC_ALPHA): color * a + dst * (1 - a).
+		result.color = float4(color * surface.alpha, surface.alpha);
+	}
+	else if (blend_mode == 1u)
+	{
+		// ADD via Premultiplied Alpha (ONE / ONE_MINUS_SRC_ALPHA): color * a + dst * 1.
+		result.color = float4(color * surface.alpha, 0.0);
+	}
+	else
+	{
+		// SUB pipeline (SRC_ALPHA / ONE / REVERSE_SUBTRACT): dst - color * a.
+		result.color = float4(color, surface.alpha);
+	}
+	result.reactive = blend_mode == 0u ? saturate(surface.alpha * 0.9)
 			: clamp(max(surface.alpha, max(color.r, max(color.g, color.b))) * 0.9, 0.25, 0.9);
 	return result;
 }

@@ -249,7 +249,6 @@ void RenderYutrel::GeometryInstanceYutrel::reset_motion_vectors() {
 
 void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	forward_pass.clear();
-	transparent_pass.clear();
 #ifdef TOOLS_ENABLED
 	editor_gizmos.clear();
 	const bool editor_view = Engine::get_singleton()->is_editor_hint();
@@ -258,12 +257,12 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	const Transform3D &camera = p_data.scene_data->cam_transform;
 	const bool camera_mirrored = camera.basis.determinant() < 0;
-	gpu_scene.begin_view(frame, camera_mirrored, material_bridge);
+	const Vector3 camera_forward = camera.basis.get_column(2).normalized();
+	gpu_scene.begin_view(frame, camera_mirrored, camera.origin, camera_forward, material_bridge);
 	if (!p_data.instances) {
 		return;
 	}
 
-	const Vector3 camera_forward = camera.basis.get_column(2).normalized();
 	const bool collect_forward = YutrelMaterialSettings::has_forward_materials();
 	for (uint32_t i = 0; i < p_data.instances->size(); i++) {
 		const auto &instance = *static_cast<const GeometryInstanceYutrel *>((*p_data.instances)[i]);
@@ -279,19 +278,13 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 			}
 			const real_t det = instance.get_cached_determinant();
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
-			const YutrelGpuScene::AddResult added = gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, &instance.get_cached_normal_basis(), &det, material_bridge);
-			if (unlikely(added.has_transparent)) {
-				transparent_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det);
-			}
+			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, &instance.get_cached_normal_basis(), &det, material_bridge);
 			if (collect_forward) {
 				forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det);
 			}
 		} else {
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
-			const YutrelGpuScene::AddResult added = gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, nullptr, nullptr, material_bridge);
-			if (unlikely(added.has_transparent)) {
-				transparent_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform);
-			}
+			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, nullptr, nullptr, material_bridge);
 			if (collect_forward) {
 				forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform);
 			}
@@ -680,7 +673,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool draw_forward_transparent = indirect_inputs.is_lighting_view() && forward_pass.has_transparent_draws() &&
 			settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
 	indirect_inputs.has_opaque_draws = gpu_scene.has_draws() || forward_pass.has_prepass_draws() || forward_pass.has_opaque_draws();
-	indirect_inputs.has_transparent_draws = transparent_pass.has_draws() && settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
+	indirect_inputs.has_transparent_draws = gpu_scene.has_transparent_draws() && settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
 	indirect_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
 	const bool provider_debug = active_provider->handles_debug_view(settings.debug_view);
 	const bool any_provider_debug = provider_debug || _is_provider_debug_view(settings.debug_view);
@@ -913,8 +906,21 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (draw_transparent) {
 		RENDER_TIMESTAMP("Yutrel Transparent");
 		ERR_FAIL_COND(!indirect_outputs.transparent_indirect.is_valid() && indirect_outputs.world_gi.uniform_buffer.is_null());
-		transparent_pass.render(targets, frame_buffer, lights, local_light_pass, (needs_rt_shadow || transparent_local_rt) && rt_ready ? &rt_scene : nullptr, csm_shadow_pass.get_depth_array(), shadow_mask_pass.get_comparison_sampler(),
-				directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, indirect_outputs.world_gi, indirect_outputs.transparent_indirect, p_render_data->render_info);
+		YutrelGpuScene::CullHZBParams opaque_hzb;
+		if (custom->has_prev_hzb) {
+			const HZBPass::View hzb_view = custom->hzb_history.get_view();
+			if (hzb_view.is_valid() && hzb_view.view_size == targets.region.size) {
+				opaque_hzb.furthest_hzb = hzb_view.furthest_hzb;
+				opaque_hzb.hzb_size = hzb_view.hzb_size;
+				opaque_hzb.view_size = hzb_view.view_size;
+				opaque_hzb.mip_count = hzb_view.mip_count;
+				opaque_hzb.vp = vp;
+			}
+		}
+		transparent_pass.render(targets, frame_buffer, gpu_scene, material_bridge, opaque_hzb, lights, local_light_pass,
+				(needs_rt_shadow || transparent_local_rt) && rt_ready ? &rt_scene : nullptr, csm_shadow_pass.get_depth_array(),
+				shadow_mask_pass.get_comparison_sampler(), directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params,
+				indirect_outputs.world_gi, indirect_outputs.transparent_indirect, p_render_data->render_info);
 	}
 	if (draw_forward_transparent) {
 		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
@@ -946,7 +952,6 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			if (sss_active) {
 				hash = hash_djb2_one_64(YutrelSubsurfaceProfileRegistry::get_revision(), hash);
 			}
-			hash = transparent_pass.get_render_hash(hash);
 			for (const auto &light : lights) {
 				hash = rt_hash_bytes(hash, &light.params, sizeof(light.params));
 			}

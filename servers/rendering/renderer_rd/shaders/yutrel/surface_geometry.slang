@@ -22,6 +22,7 @@ public struct VertexOutput
 	[[vk::location(7)]] public float4 prev_clip : TEXCOORD3;
 	[[vk::location(8)]] public float2 uv2 : TEXCOORD4;
 	[[vk::location(9)]] public float3 world_pos : TEXCOORD5;
+	[[vk::location(10)]] public nointerpolation uint instance_flags : TEXCOORD6;
 };
 
 public VertexOutput transform_geometry(VertexInput input, InstanceData instance, float3 local)
@@ -41,6 +42,7 @@ public VertexOutput transform_geometry(VertexInput input, InstanceData instance,
 	output.raw_uv = uv0_raw;
 	output.uv2 = uv1_raw;
 	output.material_id = instance.material_id;
+	output.instance_flags = instance.flags;
 	return output;
 }
 
@@ -58,5 +60,6 @@ public VertexOutput transform_pulled_geometry(GpuVertexPosition pos, GpuVertexAt
 	output.raw_uv = attr.uv0;
 	output.uv2 = (attr.flags & INSTANCE_HAS_UV2) != 0 ? attr.uv1 : attr.uv0;
 	output.material_id = instance.material_id;
+	output.instance_flags = instance.flags;
 	return output;
 }

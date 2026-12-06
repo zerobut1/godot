@@ -42,7 +42,7 @@ struct CullParams
 	uint camera_mirrored;
 	uint depth_bucket_count;
 	uint base_bucket_count;
-	uint phase;        // 0 = Phase 1 (or single-phase when use_hzb == 0), 1 = Phase 2 rescue
+	uint phase;        // 0 = Opaque Phase 1 (or single), 1 = Opaque Phase 2 rescue, 2 = Transparent order-preserving cull
 	uint use_hzb;      // 1 = run HZB occlusion test against hzb_tex using hzb_vp
 	uint hzb_mip_count;
 	uint _pad0;
@@ -258,7 +258,7 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 
 		emit_draw(slot_id, rec);
 	}
-	else
+	else if (params.phase == 1u)
 	{
 		uint candidate_count = phase2_count[0];
 		if (tid >= candidate_count)
@@ -278,5 +278,40 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 			return;
 		}
 		emit_draw(slot_id, rec);
+	}
+	else
+	{
+		// Phase 2 (Transparent): order-preserving Frustum + current-frame Opaque HZB occlusion cull.
+		// Writes cmd[tid] in-place with instance_count = 0 when culled so MultiDrawIndirect stays back-to-front.
+		if (tid >= params.visible_count)
+		{
+			return;
+		}
+		uint slot_id = visible_slots[tid];
+		GpuDrawRecord rec = draw_records[slot_id];
+		DrawIndexedIndirectCommand cmd;
+		cmd.index_count = rec.index_count;
+		cmd.instance_count = 0u;
+		cmd.first_index = rec.first_index;
+		cmd.vertex_offset = rec.vertex_offset;
+		cmd.first_instance = slot_id;
+
+		if (rec.index_count != 0u)
+		{
+			InstanceData inst = instances[slot_id];
+			float3 world_center = mul_3x4(inst.model, float4(rec.local_aabb_center, 1.0));
+			float3 world_extent = float3(
+					dot(abs(inst.model[0].xyz), rec.local_aabb_extent),
+					dot(abs(inst.model[1].xyz), rec.local_aabb_extent),
+					dot(abs(inst.model[2].xyz), rec.local_aabb_extent));
+
+			bool visible = aabb_in_frustum(world_center, world_extent, frame.view_projection);
+			if (visible && params.use_hzb != 0u)
+			{
+				visible = !is_occluded_by_hzb(rec.local_aabb_center, rec.local_aabb_extent, inst.model, params.hzb_vp, false);
+			}
+			cmd.instance_count = visible ? 1u : 0u;
+		}
+		depth_indirect_cmds[tid] = cmd;
 	}
 }

@@ -231,22 +231,6 @@ void YutrelShaderRegistry::poll() {
 
 #ifdef MODULE_SLANG_ENABLED
 namespace {
-constexpr char camera_pass[] = R"(
-[shader("vertex")]
-VertexOutput vertex_main(VertexInput input)
-{
-	return transform_vertex(input, draw.draw_id);
-}
-
-SurfaceData camera_surface(VertexOutput v, bool front)
-{
-	RasterMaterialData mat = materials[v.material_id];
-	float3 view_dir = frame.camera_forward.w != 0 ? frame.camera_forward.xyz : frame.camera_position.xyz - v.world_pos;
-	return evaluate_custom_surface(v, front, mat, normalize_or(view_dir, float3(0, 0, 1)),
-			frame.frame_index, yutrel_material_sampler, g_material_params[mat.param_index], false, frame.camera_position.w != 0.0);
-}
-)";
-
 constexpr char pulled_camera_pass[] = R"(
 [[vk::binding(4, 0)]] StructuredBuffer<GpuVertexPosition> mega_positions;
 [[vk::binding(5, 0)]] StructuredBuffer<GpuVertexAttributes> mega_attributes;
@@ -286,11 +270,16 @@ TransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
 	%s
 	RasterMaterialData mat = materials[v.material_id];
-	SurfaceData s = camera_surface(v, front);
+	bool inst_mirrored = (v.instance_flags & INSTANCE_MIRRORED) != 0;
+	bool geom_mirrored = inst_mirrored != (draw.camera_mirrored != 0);
+	bool eff_mirrored = geom_mirrored != ((mat.flags & CULL_FRONT) != 0);
+	bool eff_front = eff_mirrored ? !front : front;
+	if ((mat.flags & DOUBLE_SIDED) == 0 && !eff_front) discard;
+	SurfaceData s = camera_surface(v, eff_front);
 	if (s.alpha <= 0.0 || ((mat.flags & ALPHA_SCISSOR) != 0 && s.alpha < mat.alpha_scissor_threshold)) discard;
 	return shade_transparent_surface(v, s, v.world_pos, shadows, %s);
 }
-)", p_shadow_import, p_indirect_import, camera_pass, p_shadows, p_indirect);
+)", p_shadow_import, p_indirect_import, pulled_camera_pass, p_shadows, p_indirect);
 }
 
 String custom_pass_source(CustomPass p_pass) {
