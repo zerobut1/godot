@@ -7,7 +7,7 @@ public struct MaterialParams
 	public float specular = 0.5;
 };
 
-public StandardSurface evaluate_material(SurfaceInput input, ParameterBlock<MaterialParams> params)
+public StandardSurface evaluate_material(SurfaceInput input, MaterialParams params)
 {
 	StandardSurface s = default_standard(input);
 	s.base_color = params.albedo;

@@ -55,7 +55,7 @@ static_assert(offsetof(YutrelCaptureView, frame_index) == 84);
 class YutrelOffscreenCaptureBatch : private YutrelGeometryBatch {
 public:
 	struct Config {
-		const char *shader_path = nullptr; // Defaults to offscreen_surface_capture.slang.
+		CustomPass pass_type = CustomPass::CAPTURE;
 		uint32_t color_attachment_count = 3;
 		bool enable_depth_test = true;
 		bool enable_depth_write = true;
@@ -98,11 +98,12 @@ private:
 
 	CustomPass capture_pass = CustomPass::CAPTURE;
 	Config pipeline_config;
+	bool prepared = false;
 	LocalVector<YutrelCaptureView> views;
 	LocalVector<ViewRegion> view_regions;
 	YutrelStorageBuffer view_buffer;
 
-	bool _resolve_capture_draws(RID p_framebuffer);
+	bool _validate_capture_views(RID p_framebuffer) const;
 };
 
 } // namespace RendererSceneRenderImplementation

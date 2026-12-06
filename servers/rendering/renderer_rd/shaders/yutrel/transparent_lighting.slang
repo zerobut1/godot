@@ -98,8 +98,3 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 	return result;
 }
 
-public TransparentTargets shade_transparent<S : ITransparentShadows, I : ITransparentIndirect>(
-		VertexOutput input, bool is_front_face, float3 world, S shadows, I indirect)
-{
-	return shade_transparent_surface(input, sample_surface(input, is_front_face, true), world, shadows, indirect);
-}

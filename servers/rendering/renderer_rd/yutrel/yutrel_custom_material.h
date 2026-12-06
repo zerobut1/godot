@@ -71,17 +71,23 @@ class YutrelShaderRegistry {
 	};
 	static inline HashMap<RID, Entry> sources;
 	static inline HashMap<RID, HashMap<String, uint64_t>> watched;
+	static inline RID standard_shader_rid;
+	static inline RID (*standard_shader_provider)() = nullptr;
 
 public:
 	static void publish(RID p_id, const YutrelShaderSource &p_source, const CompileResult &p_initial, CustomPass p_initial_pass = CustomPass::BASE);
 	static Error compile_pass(RID p_id, const YutrelShaderSource &p_source, CustomPass p_pass, CompileResult &r_result);
 	static bool get(RID p_id, YutrelShaderSource &r_source);
+	static uint64_t get_version(RID p_id);
+	static bool get_reflection(RID p_id, SlangCompilerService::SlangMaterialReflection &r_reflection, uint64_t &r_version);
+	static void set_standard_shader_rid(RID p_id);
+	static void set_standard_shader_provider(RID (*p_provider)());
+	static RID get_standard_shader_rid();
+	static bool load_builtin_material_source(const char *p_filename, String &r_code, String &r_path);
 	static void erase(RID p_id);
 	static void watch(RID p_id, const Vector<String> &p_paths, uint64_t p_version = 0);
 	static void poll();
 };
-
-void free_custom_material_buffer(RID p_material);
 
 struct YutrelForwardDynamicStateTracker {
 	bool initialized = false;
@@ -106,11 +112,14 @@ struct YutrelCustomProgram {
 	SlangCompilerService::SlangMaterialReflection reflection;
 	PipelineCacheRD pipelines[YutrelMaterialBridge::BLEND_MODE_COUNT];
 	HashMap<uint64_t, RID> state_pipelines;
+	mutable RID cached_material_set;
+	mutable RID cached_param_buffer;
+	mutable uint64_t cached_texture_gen = 0;
 	bool compile(const YutrelShaderSource &p_source, CustomPass p_pass, RID p_id);
 	RID get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,
 			const YutrelPassRenderState &p_state, uint32_t p_color_attachment_count, bool p_transparent_reactive = false);
 	static void apply_forward_dynamic_state(RD::DrawListID p_list, const YutrelPassRenderState &p_state, bool p_mirrored, YutrelForwardDynamicStateTracker &r_tracker);
-	RID material_set(RID p_id, const YutrelCustomMaterialData &p_data, YutrelMaterialBridge &p_bridge) const;
+	RID material_set(RID p_param_buffer, YutrelMaterialBridge &p_bridge) const;
 	RID uniform_set(uint32_t p_set, const LocalVector<RD::Uniform> &p_uniforms) const;
 	~YutrelCustomProgram();
 };

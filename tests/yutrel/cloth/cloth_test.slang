@@ -12,7 +12,7 @@ public struct MaterialParams
 	public float alpha_value = 1.0;
 };
 
-public ClothSurface evaluate_material(SurfaceInput input, ParameterBlock<MaterialParams> params)
+public ClothSurface evaluate_material(SurfaceInput input, MaterialParams params)
 {
 	ClothSurface s = default_cloth(input);
 	s.base_color = params.albedo;

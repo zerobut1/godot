@@ -175,13 +175,13 @@ func native_layers() -> void:
 	var point := Vector3(0, 0, -4)
 	var size := Vector2(3, 3)
 	var back := YutrelMaterial.new()
-	back.shading_model = YutrelMaterial.SHADING_MODEL_UNLIT
-	back.base_color = Color.BLUE
+	back.set_shader_parameter("shading_model", 1)
+	back.set_shader_parameter("base_color", Color.BLUE)
 	quad(point + Vector3.FORWARD, size, back)
 	var layer := YutrelMaterial.new()
-	layer.base_color = Color(0, 0, 0, 0.5)
-	layer.emissive_color = Color.GREEN
-	layer.emissive_strength = 0.75
+	layer.set_shader_parameter("base_color", Color(0, 0, 0, 0.5))
+	layer.set_shader_parameter("emissive_color", Color.GREEN)
+	layer.set_shader_parameter("emissive_strength", 0.75)
 	var pane := quad(point, size, layer)
 	check_rgb(probe(await snapshot(), point), Color.GREEN * 0.75, "Opaque ignores base alpha and preserves emission")
 	layer.alpha_mode = YutrelMaterial.ALPHA_MODE_MASK
@@ -192,16 +192,16 @@ func native_layers() -> void:
 	layer.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
 	check_rgb(probe(await snapshot(48), point, 5), Color(0, 0.375, 0.5), "Half-alpha green emission over opaque blue", 0.035)
 	var front := YutrelMaterial.new()
-	front.shading_model = YutrelMaterial.SHADING_MODEL_UNLIT
-	front.base_color = Color(1, 0, 0, 0.5)
+	front.set_shader_parameter("shading_model", 1)
+	front.set_shader_parameter("base_color", Color(1, 0, 0, 0.5))
 	var top := quad(point + Vector3.BACK, size, front)
 	front.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
 	check_rgb(probe(await snapshot(48), point, 5), Color(0.5, 0.1875, 0.25), "Stacked translucent layers", 0.035)
 	top.free()
 
 	# Default-lit emission exercises the reflected and straight-through branches.
-	back.base_color = Color(0.7, 0.7, 0.7)
-	var bg := back.base_color.srgb_to_linear()
+	back.set_shader_parameter("base_color", Color(0.7, 0.7, 0.7))
+	var bg := Color(back.get_shader_parameter("base_color")).srgb_to_linear()
 	layer.alpha_mode = YutrelMaterial.ALPHA_MODE_OPAQUE
 	for mode in [YutrelMaterial.BLEND_MODE_ADD, YutrelMaterial.BLEND_MODE_SUB, YutrelMaterial.BLEND_MODE_MUL]:
 		layer.blend_mode = mode
@@ -234,18 +234,18 @@ func native_orm() -> void:
 	var reference := probe(await snapshot(), point)
 	check(reference.r > 0.01, "Packed ORM reference receives directional light")
 	var native := YutrelMaterial.new()
-	native.base_color = legacy.albedo_color
-	native.metallic_texture = packed
-	check(native.metallic == 0.0, "Scripted texture assignment preserves a zero metallic factor")
-	native.metallic = 1.0
-	native.roughness_texture = packed
-	native.occlusion_texture = packed
+	native.set_shader_parameter("base_color", legacy.albedo_color)
+	native.set_shader_parameter("metallic_texture", packed)
+	check(float(native.get_shader_parameter("metallic")) == 0.0, "Scripted texture assignment preserves a zero metallic factor")
+	native.set_shader_parameter("metallic", 1.0)
+	native.set_shader_parameter("roughness_texture", packed)
+	native.set_shader_parameter("occlusion_texture", packed)
 	pane.material_override = native
 	check_rgb(probe(await snapshot(), point), reference, "Native packed ORM matches the legacy bridge")
-	native.metallic_channel = YutrelMaterial.TEXTURE_CHANNEL_RED
+	native.set_shader_parameter("metallic_channel", 0)
 	var red_metallic := probe(await snapshot(), point)
 	check(absf(red_metallic.r - reference.r) > 0.01, "Metallic channel selection changes the BRDF")
-	native.roughness_channel = YutrelMaterial.TEXTURE_CHANNEL_RED
+	native.set_shader_parameter("roughness_channel", 0)
 	var red_roughness := probe(await snapshot(), point)
 	check(absf(red_roughness.r - red_metallic.r) > 0.01, "Roughness channel selection changes the BRDF")
 	var channels := texels.get_pixel(0, 0)

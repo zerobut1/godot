@@ -25,7 +25,7 @@ public struct ForwardDrawData
 
 [[vk::binding(0, 0)]] public ConstantBuffer<FrameData> yutrel_frame;
 [[vk::binding(1, 0)]] public StructuredBuffer<InstanceData> yutrel_instances;
-[[vk::binding(2, 0)]] public StructuredBuffer<MaterialData> yutrel_materials;
+[[vk::binding(2, 0)]] public StructuredBuffer<RasterMaterialData> yutrel_materials;
 [[vk::binding(3, 0)]] public StructuredBuffer<ForwardDirectionalLight> yutrel_directional_lights;
 [[vk::binding(4, 0)]] public Texture2D<float> yutrel_primary_shadow_mask;
 [[vk::binding(5, 0)]] public Texture2D<float> yutrel_scene_depth_copy;
@@ -89,7 +89,7 @@ public VertexTransformOutput default_vertex_transform(VertexTransformInput input
 	return o;
 }
 
-public VertexTransformInput make_vertex_transform_input(VertexInput input, InstanceData instance, MaterialData material, FrameData frame)
+public VertexTransformInput make_vertex_transform_input(VertexInput input, InstanceData instance, RasterMaterialData material, FrameData frame)
 {
 	VertexTransformInput o;
 	o.position_os = unpack_position(input.position, instance);
@@ -116,9 +116,7 @@ public VertexOutput pack_vertex_transform_output(VertexTransformOutput v, Instan
 	o.binormal = v.binormal_ws;
 	o.raw_color = v.vertex_color;
 	o.raw_uv = v.uv0;
-	o.uv = v.uv0;
 	o.uv2 = v.uv1;
-	o.scissor_alpha = 1.0;
 	o.material_id = instance.material_id;
 	if (v.use_custom_clip)
 	{

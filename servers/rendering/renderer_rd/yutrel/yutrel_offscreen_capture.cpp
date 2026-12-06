@@ -33,7 +33,6 @@
 #include "yutrel_scene_snapshot.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -65,37 +64,30 @@ static bool same_blend_state(const RD::PipelineColorBlendState &p_a, const RD::P
 }
 
 bool YutrelOffscreenCaptureBatch::prepare(const Config &p_config) {
-	ERR_FAIL_COND_V(p_config.shader_path && !p_config.shader_path[0], false);
 	ERR_FAIL_COND_V(p_config.color_attachment_count > RD::get_singleton()->limit_get(RD::LIMIT_MAX_FRAMEBUFFER_COLOR_ATTACHMENTS), false);
 	const RD::PipelineColorBlendState &blend = p_config.blend_state;
 	ERR_FAIL_COND_V(!blend.attachments.is_empty() && blend.attachments.size() != int(p_config.color_attachment_count), false);
+	ERR_FAIL_COND_V(!RD::get_singleton()->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), false);
 
-	const uint64_t version = shader.get_version();
-	shader.load(p_config.shader_path ? p_config.shader_path : "offscreen_surface_capture.slang");
-	shader.poll_hot_reload();
-	ERR_FAIL_COND_V(shader.get_shader().is_null(), false);
-
-	if (shader.get_version() != version) {
-		// RD invalidates sets dependent on the old shader. Keep the submitted geometry and texture bindings.
-		material_sets.clear();
-	} else if (pipeline_config.color_attachment_count == p_config.color_attachment_count &&
+	if (prepared && pipeline_config.pass_type == p_config.pass_type &&
+			pipeline_config.color_attachment_count == p_config.color_attachment_count &&
 			pipeline_config.enable_depth_test == p_config.enable_depth_test && pipeline_config.enable_depth_write == p_config.enable_depth_write &&
 			pipeline_config.depth_compare == p_config.depth_compare && pipeline_config.specialize_alpha_scissor == p_config.specialize_alpha_scissor &&
 			same_blend_state(pipeline_config.blend_state, blend)) {
 		return true;
 	}
 
-	ERR_FAIL_COND_V(!RD::get_singleton()->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), false);
-	RD::PipelineDepthStencilState depth;
-	depth.enable_depth_test = p_config.enable_depth_test;
-	depth.enable_depth_write = p_config.enable_depth_write;
-	depth.depth_compare_operator = p_config.depth_compare;
-	setup_pipeline(pipelines[YutrelMaterialBridge::BLEND_MIX], shader.get_shader(), depth,
-			blend.attachments.is_empty() ? RD::PipelineColorBlendState::create_disabled(int(p_config.color_attachment_count)) : blend);
+	pipeline_template.depth.enable_depth_test = p_config.enable_depth_test;
+	pipeline_template.depth.enable_depth_write = p_config.enable_depth_write;
+	pipeline_template.depth.depth_compare_operator = p_config.depth_compare;
+	pipeline_template.blends[0] = blend.attachments.is_empty()
+			? RD::PipelineColorBlendState::create_disabled(int(p_config.color_attachment_count))
+			: blend;
+	pipeline_template.mode_count = 1;
 	clear_programs();
-	capture_pass = p_config.shader_path && String(p_config.shader_path) == "lumen/lumen_card_capture.slang" ? CustomPass::CARD : CustomPass::CAPTURE;
+	capture_pass = p_config.pass_type;
 	pipeline_config = p_config;
-	pipeline_config.shader_path = nullptr; // YutrelShaderProgram owns the module path.
+	prepared = true;
 	return true;
 }
 
@@ -146,17 +138,12 @@ bool YutrelOffscreenCaptureBatch::add_instance(uint32_t p_view_id, const YutrelS
 	return p_snapshot.active && p_snapshot.geometry != nullptr && add_instance(p_view_id, *p_snapshot.geometry, p_bridge, p_include_transparent);
 }
 
-bool YutrelOffscreenCaptureBatch::_resolve_capture_draws(RID p_framebuffer) {
+bool YutrelOffscreenCaptureBatch::_validate_capture_views(RID p_framebuffer) const {
 	RD *rd = RD::get_singleton();
 	const Size2i size = rd->framebuffer_get_size(p_framebuffer);
 	for (const DrawItem &item : draws) {
 		const Rect2i &tile = view_regions[item.view_id].viewport;
 		ERR_FAIL_COND_V(tile.position.x > size.x - tile.size.x || tile.position.y > size.y - tile.size.y, false);
-	}
-	while (material_sets.size() < material_bindings.size()) {
-		const RID set = YutrelMaterialBridge::get_uniform_set(shader.get_shader(), material_bindings[material_sets.size()]);
-		ERR_FAIL_COND_V(set.is_null(), false);
-		material_sets.push_back(set);
 	}
 	return true;
 }
@@ -167,16 +154,10 @@ bool YutrelOffscreenCaptureBatch::render(RID p_framebuffer, BitField<RD::DrawFla
 	}
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(!rd->framebuffer_is_valid(p_framebuffer), false);
-	RID capture_set;
 	if (has_draws()) {
-		ERR_FAIL_COND_V(shader.get_shader().is_null() || !_resolve_capture_draws(p_framebuffer), false);
+		ERR_FAIL_COND_V(!prepared || !_validate_capture_views(p_framebuffer), false);
 		ERR_FAIL_COND_V(!view_buffer.upload(views, "Yutrel Capture View SSBO") || !upload_geometry(), false);
-		capture_set = UniformSetCacheRD::get_singleton()->get_cache(shader.get_shader(), 0,
-				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, view_buffer.get_buffer()),
-				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
-				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()));
-		ERR_FAIL_COND_V(capture_set.is_null(), false);
-		resolve_pass(rd->framebuffer_get_format(p_framebuffer), capture_pass, pipelines, geometry_bindings(shader.get_shader(), capture_set, view_buffer.get_buffer()), material_sets, pipeline_config.specialize_alpha_scissor);
+		resolve_pass(rd->framebuffer_get_format(p_framebuffer), capture_pass, pipeline_template, geometry_bindings(view_buffer.get_buffer()), pipeline_config.specialize_alpha_scissor);
 		for (const DrawItem &item : draws) {
 			ERR_FAIL_COND_V(item.pipeline.is_null() || item.vertex_array.is_null(), false);
 		}

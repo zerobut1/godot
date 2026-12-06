@@ -17,7 +17,7 @@ public struct MaterialParams
 	public bool split_iris_normal = false;
 };
 
-public EyeSurface evaluate_material(SurfaceInput input, ParameterBlock<MaterialParams> params)
+public EyeSurface evaluate_material(SurfaceInput input, MaterialParams params)
 {
 	EyeSurface s = default_eye(input);
 	bool left = input.world_pos.x < 0.0;

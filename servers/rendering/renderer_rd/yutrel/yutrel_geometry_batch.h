@@ -47,10 +47,23 @@ protected:
 	};
 	const Pass pass;
 
+	struct PipelineTemplate {
+		RD::PipelineDepthStencilState depth;
+		RD::PipelineColorBlendState blends[YutrelMaterialBridge::BLEND_MODE_COUNT];
+		int mode_count = 1;
+	};
+
+	struct ShaderParamPool {
+		LocalVector<uint8_t> bytes;
+		YutrelStorageBuffer buffer;
+		uint32_t count = 0;
+	};
+
 	struct BatchMaterial {
 		int id = -1;
 		RID rid;
 		RID custom_shader;
+		uint64_t shader_version = 0;
 		uint64_t revision = 0;
 		bool transparent = false;
 		bool alpha_scissor = false;
@@ -69,7 +82,9 @@ protected:
 	};
 
 	struct PassBindings {
-		DrawSets builtin;
+		RID opaque_shader;
+		RID opaque_frame;
+		PipelineCacheRD *opaque_pipeline = nullptr;
 		LocalVector<RD::Uniform> frame;
 		LocalVector<RD::Uniform> shadows;
 		LocalVector<RD::Uniform> clustered;
@@ -161,24 +176,20 @@ protected:
 		bool specialize = false;
 	};
 
-	YutrelShaderProgram shader;
-	using PipelineTable = PipelineCacheRD[YutrelMaterialBridge::BLEND_MODE_COUNT];
-	PipelineTable pipelines;
+	PipelineTemplate pipeline_template;
+	bool pipeline_template_ready = false;
 	HashMap<Pair<RID, int>, YutrelCustomProgram *> custom_programs;
-	HashMap<RID, YutrelCustomMaterialData> custom_materials;
+	HashMap<RID, ShaderParamPool> shader_param_pools;
 	YutrelMaterialBridge *material_bridge = nullptr;
 	void clear_programs();
-	YutrelCustomProgram *get_program(const BatchMaterial &p_material, CustomPass p_pass, PipelineTable &p_pipelines);
-	void resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, PipelineTable &p_pipelines, const PassBindings &p_bindings, const LocalVector<RID> &p_sets, bool p_scissor = true);
-	PassBindings geometry_bindings(RID p_shader, RID p_frame, RID p_view_buffer = RID()) const;
+	YutrelCustomProgram *get_program(const BatchMaterial &p_material, CustomPass p_pass, const PipelineTemplate &p_template);
+	void resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, const PipelineTemplate &p_template, const PassBindings &p_bindings, bool p_scissor = true);
+	PassBindings geometry_bindings(RID p_view_buffer = RID()) const;
 	YutrelStorageBuffer instance_buffer;
 	YutrelStorageBuffer material_buffer;
 	LocalVector<DrawItem> draws;
 	LocalVector<YutrelInstanceData> instances;
-	LocalVector<YutrelMaterialData> materials;
-	LocalVector<RID> material_sets;
-	LocalVector<YutrelMaterialBridge::Bindings> material_bindings; // Rebuild offscreen sets after a shader change.
-	LocalVector<RID> material_albedos; // Depth-only descriptors use white for solid surfaces.
+	LocalVector<YutrelRasterMaterialData> materials;
 	HashMap<RID, BatchMaterial> material_indices;
 	RID last_material_rid;
 	BatchMaterial last_material_entry;
@@ -194,8 +205,8 @@ protected:
 
 	explicit YutrelGeometryBatch(Pass p_pass) : pass(p_pass) {}
 	bool upload_geometry();
-	bool prepare_shader(YutrelShaderProgram &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path = false);
 	static void setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
+	static PipelineTemplate make_pass_template(Pass p_pass);
 	BatchMaterial resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, YutrelGeometryBatch *p_transparent);
 	void add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge,
 			YutrelGeometryBatch *p_transparent = nullptr, const Vector3 &p_camera_position = {}, const Vector3 &p_camera_forward = {}, const Transform3D *p_prev_transform = nullptr, uint32_t p_view_id = 0,
@@ -259,19 +270,12 @@ public:
 	~YutrelGeometryBatch();
 	bool prepare();
 	void clear();
+	bool has_draws() const { return !draws.is_empty(); }
+	uint32_t get_visible_shading_models() const { return visible_shading_models; }
+	uint32_t get_max_material_textures() const { return YutrelMaterialBridge::MAX_BINDLESS_TEXTURES; }
 #ifdef TOOLS_ENABLED
 	uint64_t get_render_hash(uint64_t p_hash) const;
 #endif
-	bool has_draws() const { return !draws.is_empty(); }
-	bool has_custom_materials() const { return !custom_materials.is_empty(); }
-	uint32_t get_visible_shading_models() const { return visible_shading_models; }
-	uint32_t get_max_material_textures() const {
-		uint32_t max_textures = YutrelMaterialBridge::TEXTURE_COUNT;
-		for (const KeyValue<RID, YutrelCustomMaterialData> &entry : custom_materials) {
-			max_textures = MAX(max_textures, uint32_t(entry.value.custom_textures.size()));
-		}
-		return max_textures;
-	}
 };
 
 } // namespace RendererSceneRenderImplementation

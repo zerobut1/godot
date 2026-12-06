@@ -47,7 +47,7 @@ bool YutrelRayTracingScene::is_supported(uint32_t p_pass_textures) {
 	return rd->has_feature(RD::SUPPORTS_RAY_QUERY) &&
 			rd->has_feature(RD::SUPPORTS_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING) &&
 			rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE) >= MAX_TEXTURES + p_pass_textures &&
-			rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_UNIFORM_SET) >= MAX_TEXTURES + p_pass_textures;
+			rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_UNIFORM_SET) >= MAX_TEXTURES;
 }
 
 RID YutrelRayTracingScene::get_scenario(const RenderDataRD &p_data) {

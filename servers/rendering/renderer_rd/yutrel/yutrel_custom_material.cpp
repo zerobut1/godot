@@ -73,6 +73,79 @@ bool YutrelShaderRegistry::get(RID p_id, YutrelShaderSource &r_source) {
 	return source != nullptr;
 }
 
+uint64_t YutrelShaderRegistry::get_version(RID p_id) {
+	MutexLock lock(mutex);
+	const Entry *entry = sources.getptr(p_id);
+	return entry ? entry->source.version : 0;
+}
+
+bool YutrelShaderRegistry::get_reflection(RID p_id, SlangCompilerService::SlangMaterialReflection &r_reflection, uint64_t &r_version) {
+	MutexLock lock(mutex);
+	const Entry *entry = sources.getptr(p_id);
+	if (!entry || entry->passes.is_empty()) {
+		return false;
+	}
+	r_version = entry->source.version;
+	if (const CompileResult *base = entry->passes.getptr(CustomPass::BASE)) {
+		r_reflection = base->reflection;
+		return true;
+	}
+	r_reflection = entry->passes.begin()->value.reflection;
+	return true;
+}
+
+void YutrelShaderRegistry::set_standard_shader_rid(RID p_id) {
+	MutexLock lock(mutex);
+	standard_shader_rid = p_id;
+}
+
+void YutrelShaderRegistry::set_standard_shader_provider(RID (*p_provider)()) {
+	MutexLock lock(mutex);
+	standard_shader_provider = p_provider;
+}
+
+RID YutrelShaderRegistry::get_standard_shader_rid() {
+	RID (*provider)() = nullptr;
+	{
+		MutexLock lock(mutex);
+		if (standard_shader_rid.is_valid()) {
+			return standard_shader_rid;
+		}
+		provider = standard_shader_provider;
+	}
+	if (provider) {
+		return provider();
+	}
+	return RID();
+}
+
+bool YutrelShaderRegistry::load_builtin_material_source(const char *p_filename, String &r_code, String &r_path) {
+	ERR_FAIL_COND_V(!p_filename || !p_filename[0], false);
+	const String rel_path = String("materials").path_join(p_filename);
+#ifdef YUTREL_SHADER_SOURCE_DIR
+	static const bool force_embedded = OS::get_singleton()->get_environment("YUTREL_FORCE_EMBEDDED_SHADERS") == "1";
+	const String disk_path = String::utf8(YUTREL_SHADER_SOURCE_DIR).path_join(rel_path);
+	if (!force_embedded && FileAccess::exists(disk_path)) {
+		Error err = OK;
+		r_code = FileAccess::get_file_as_string(disk_path, &err);
+		if (err == OK) {
+			r_path = disk_path;
+			return true;
+		}
+	}
+#endif
+#ifdef MODULE_SLANG_ENABLED
+	for (const auto &file : YutrelEmbeddedShaders::files) {
+		if (String::utf8(file.path) == rel_path) {
+			r_code = String::utf8(reinterpret_cast<const char *>(file.source), file.size);
+			r_path = rel_path;
+			return true;
+		}
+	}
+#endif
+	return false;
+}
+
 Error YutrelShaderRegistry::compile_pass(RID p_id, const YutrelShaderSource &p_source, CustomPass p_pass, CompileResult &r_result) {
 	{
 		MutexLock lock(mutex);
@@ -167,9 +240,10 @@ VertexOutput vertex_main(VertexInput input)
 
 SurfaceData camera_surface(VertexOutput v, bool front)
 {
+	RasterMaterialData mat = materials[v.material_id];
 	float3 view_dir = frame.camera_forward.w != 0 ? frame.camera_forward.xyz : frame.camera_position.xyz - v.world_pos;
-	return evaluate_custom_surface(v, front, materials[v.material_id], normalize_or(view_dir, float3(0, 0, 1)),
-			frame.frame_index, yutrel_material_sampler, g_material, false, frame.camera_position.w != 0.0);
+	return evaluate_custom_surface(v, front, mat, normalize_or(view_dir, float3(0, 0, 1)),
+			frame.frame_index, yutrel_material_sampler, g_material_params[mat.param_index], false, frame.camera_position.w != 0.0);
 }
 )";
 
@@ -185,8 +259,9 @@ import %s;
 TransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
 	%s
+	RasterMaterialData mat = materials[v.material_id];
 	SurfaceData s = camera_surface(v, front);
-	if (s.alpha <= 0) discard;
+	if (s.alpha <= 0.0 || ((mat.flags & ALPHA_SCISSOR) != 0 && s.alpha < mat.alpha_scissor_threshold)) discard;
 	return shade_transparent_surface(v, s, v.world_pos, shadows, %s);
 }
 )", p_shadow_import, p_indirect_import, camera_pass, p_shadows, p_indirect);
@@ -230,7 +305,7 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 			return String(raster_bindings) + R"(
 import surface_geometry;
 [[vk::binding(1, 0)]] StructuredBuffer<InstanceData> instances;
-[[vk::binding(2, 0)]] StructuredBuffer<MaterialData> materials;
+[[vk::binding(2, 0)]] StructuredBuffer<RasterMaterialData> materials;
 struct CustomDraw { float4 vp[4]; uint draw_id; uint frame_index; };
 [[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
 
@@ -238,7 +313,7 @@ struct CustomDraw { float4 vp[4]; uint draw_id; uint frame_index; };
 VertexOutput vertex_main(VertexInput input)
 {
 	InstanceData instance = instances[draw.draw_id];
-	VertexOutput v = transform_geometry(input, instance, materials[instance.material_id], unpack_position(input.position, instance), false);
+	VertexOutput v = transform_geometry(input, instance, unpack_position(input.position, instance));
 	v.position = mul_4x4(draw.vp, float4(v.world_pos, 1));
 	v.position.z = min(v.position.z, v.position.w);
 	return v;
@@ -247,9 +322,9 @@ VertexOutput vertex_main(VertexInput input)
 [shader("fragment")]
 void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
-	MaterialData material = materials[v.material_id];
+	RasterMaterialData material = materials[v.material_id];
 	SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(draw.vp[2].xyz, float3(0, 0, 1)),
-			draw.frame_index, yutrel_material_sampler, g_material);
+			draw.frame_index, yutrel_material_sampler, g_material_params[material.param_index]);
 	if (s.alpha < material.alpha_scissor_threshold) discard;
 }
 )";
@@ -276,7 +351,7 @@ struct CustomDraw { uint draw_id; uint view_id; };
 VertexOutput vertex_main(VertexInput input)
 {
 	InstanceData instance = instances[draw.draw_id];
-	VertexOutput v = transform_geometry(input, instance, materials[instance.material_id], unpack_position(input.position, instance), false);
+	VertexOutput v = transform_geometry(input, instance, unpack_position(input.position, instance));
 	v.position = mul_4x4(capture_views[draw.view_id].view_projection, float4(v.world_pos, 1));
 	return v;
 }
@@ -285,9 +360,9 @@ VertexOutput vertex_main(VertexInput input)
 CaptureTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
 	CaptureView view = capture_views[draw.view_id];
-	MaterialData material = materials[v.material_id];
+	RasterMaterialData material = materials[v.material_id];
 	SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(view.view_projection[2].xyz, float3(0, 0, 1)),
-			view.frame_index, yutrel_material_sampler, g_material, true);
+			view.frame_index, yutrel_material_sampler, g_material_params[material.param_index], true);
 	if (scissor && s.alpha < material.alpha_scissor_threshold) discard;
 	%s
 }
@@ -309,12 +384,12 @@ bool is_forward_pass(CustomPass p_pass) {
 }
 
 String forward_pass_source(CustomPass p_pass, const YutrelShaderRenderConfig &p_cfg) {
-	const String vertex_call = p_cfg.has_custom_vertex ? "evaluate_vertex(vin, g_material)" : "default_vertex_transform(vin)";
+	const String vertex_call = p_cfg.has_custom_vertex ? "evaluate_vertex(vin, g_material_params[material.param_index])" : "default_vertex_transform(vin)";
 	const String vertex_helper = vformat(R"(
 VertexOutput forward_transform_vertex(VertexInput input, uint draw_id)
 {
 	InstanceData instance = yutrel_instances[draw_id];
-	MaterialData material = yutrel_materials[instance.material_id];
+	RasterMaterialData material = yutrel_materials[instance.material_id];
 	VertexTransformInput vin = make_vertex_transform_input(input, instance, material, yutrel_frame);
 	VertexTransformOutput vout = %s;
 	return pack_vertex_transform_output(vout, instance, yutrel_frame);
@@ -323,7 +398,7 @@ VertexOutput forward_transform_vertex(VertexInput input, uint draw_id)
 
 	switch (p_pass) {
 		case CustomPass::FORWARD_PREPASS: {
-			const String prepass_call = p_cfg.has_custom_prepass ? "evaluate_prepass(s_in, g_material)" : "default_forward_prepass(s_in)";
+			const String prepass_call = p_cfg.has_custom_prepass ? "evaluate_prepass(s_in, g_material_params[yutrel_materials[v.material_id].param_index])" : "default_forward_prepass(s_in)";
 			return String("import gbuffer;\n") + vertex_helper + vformat(R"(
 struct CustomDraw { uint draw_id; };
 [[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
@@ -435,7 +510,7 @@ ForwardInput make_forward_input(VertexOutput v, bool front)
 [shader("fragment")]
 ForwardTransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
-	float4 color = evaluate_forward(make_forward_input(v, front), g_material);
+	float4 color = evaluate_forward(make_forward_input(v, front), g_material_params[yutrel_materials[v.material_id].param_index]);
 	color.rgb = clamp(sanitize_finite(color.rgb), 0.0, 65504.0);
 	color.a = saturate(color.a);
 	ForwardTransparentTargets out_t;
@@ -445,7 +520,7 @@ ForwardTransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontF
 })" : R"([shader("fragment")]
 float4 fragment_main(VertexOutput v, bool front : SV_IsFrontFace) : SV_Target0
 {
-	float4 color = evaluate_forward(make_forward_input(v, front), g_material);
+	float4 color = evaluate_forward(make_forward_input(v, front), g_material_params[yutrel_materials[v.material_id].param_index]);
 	color.rgb = clamp(sanitize_finite(color.rgb), 0.0, 65504.0);
 	color.a = saturate(color.a);
 	return color;
@@ -471,7 +546,7 @@ float4 fragment_main(VertexOutput v, bool front : SV_IsFrontFace) : SV_Target0
 	s_in.is_capture = false;
 	s_in.has_temporal_aa = false;
 	s_in.sampler = yutrel_linear_repeat;
-	ForwardPrepassOutput p = evaluate_prepass(s_in, g_material);
+	ForwardPrepassOutput p = evaluate_prepass(s_in, g_material_params[yutrel_materials[v.material_id].param_index]);
 	if (p.discard_pixel)
 	{
 		discard;
@@ -511,7 +586,7 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	HashMap<String, String> files;
 	const bool forward = is_forward_pass(p_pass);
 	request.module_path = "yutrel_pass_wrapper.slang";
-	request.reflect_parameter_block = "g_material";
+	request.reflect_parameter_block = "g_material_params";
 	request.reflect_function = forward ? "" : "evaluate_material";
 	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	request.virtual_files = &files;
@@ -524,6 +599,9 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 			dir = native_path.get_base_dir();
 		}
 	}
+	if (dir.is_empty()) {
+		dir = ".";
+	}
 	files.insert(dir.path_join("yutrel_user_material.slang").simplify_path(), p_source.code);
 	request.search_paths.push_back(dir);
 
@@ -533,6 +611,7 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	if (!force_embedded && FileAccess::exists(engine_dir.path_join("custom_material_pass.slang"))) {
 		request.search_paths.push_back(engine_dir);
 		request.search_paths.push_back(engine_dir.path_join("lumen"));
+		request.search_paths.push_back(engine_dir.path_join("materials"));
 	} else
 #endif
 	{
@@ -541,20 +620,21 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 		}
 		request.search_paths.push_back(".");
 		request.search_paths.push_back("lumen");
+		request.search_paths.push_back("materials");
 	}
 
 	if (forward) {
 		const String wrapper = R"(import common;
 import yutrel_forward;
 import yutrel_user_material;
-[[vk::binding(0, 1)]] ParameterBlock<MaterialParams> g_material;
+[[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
 )";
 		files.insert(request.module_path, wrapper + forward_pass_source(p_pass, p_source.render_config));
 	} else {
 		const String wrapper = R"(import common;
 import yutrel_user_material;
 import custom_material_pass;
-[[vk::binding(0, 1)]] ParameterBlock<MaterialParams> g_material;
+[[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
 )";
 		files.insert(request.module_path, wrapper + custom_pass_source(p_pass));
 	}
@@ -563,39 +643,6 @@ import custom_material_pass;
 	r_result.diagnostics = "Custom materials require the Slang compiler.";
 	return ERR_UNAVAILABLE;
 #endif
-}
-
-namespace {
-struct CustomBuffer {
-	RID rid;
-	PackedByteArray bytes;
-};
-// Accessed exclusively on the render thread, including the queued destruction callback.
-HashMap<RID, CustomBuffer> buffers;
-
-RID material_buffer(RID p_id, const PackedByteArray &p_bytes) {
-	CustomBuffer &buffer = buffers[p_id];
-	RD *rd = RD::get_singleton();
-	if (buffer.rid.is_null() || buffer.bytes.size() != p_bytes.size()) {
-		if (buffer.rid.is_valid()) {
-			rd->free_rid(buffer.rid);
-		}
-		buffer.rid = rd->uniform_buffer_create(p_bytes.size(), p_bytes);
-	} else if (buffer.bytes != p_bytes) {
-		ERR_FAIL_COND_V(rd->buffer_update(buffer.rid, 0, p_bytes.size(), p_bytes.ptr()) != OK, RID());
-	}
-	buffer.bytes = p_bytes;
-	return buffer.rid;
-}
-} // namespace
-
-void free_custom_material_buffer(RID p_material) {
-	if (const auto *buffer = buffers.getptr(p_material)) {
-		if (buffer->rid.is_valid() && RD::get_singleton()) {
-			RD::get_singleton()->free_rid(buffer->rid);
-		}
-		buffers.erase(p_material);
-	}
 }
 
 bool YutrelCustomProgram::compile(const YutrelShaderSource &p_source, CustomPass p_pass, RID p_id) {
@@ -894,51 +941,50 @@ RID YutrelCustomProgram::uniform_set(uint32_t p_set, const LocalVector<RD::Unifo
 	return active.is_empty() ? RID() : UniformSetCacheRD::get_singleton()->get_cache_vec(shader, p_set, active);
 }
 
-RID YutrelCustomProgram::material_set(RID p_id, const YutrelCustomMaterialData &p_data, YutrelMaterialBridge &p_bridge) const {
+RID YutrelCustomProgram::material_set(RID p_param_buffer, YutrelMaterialBridge &p_bridge) const {
+	const bool uses_params = reflection.uses(1, 0);
+	const bool uses_textures = reflection.uses(1, 1);
+	if (!uses_params && !uses_textures) {
+		return RID();
+	}
+	RD *rd = RD::get_singleton();
+	const uint64_t tex_gen = uses_textures ? p_bridge.get_bindless_texture_generation() : 0;
+	const RID effective_buf = uses_params ? p_param_buffer : RID();
+	if (cached_material_set.is_valid() && cached_param_buffer == effective_buf && cached_texture_gen == tex_gen && rd->uniform_set_is_valid(cached_material_set)) {
+		return cached_material_set;
+	}
+	if (cached_material_set.is_valid()) {
+		if (rd->uniform_set_is_valid(cached_material_set)) {
+			rd->free_rid(cached_material_set);
+		}
+		cached_material_set = RID();
+	}
 	LocalVector<RD::Uniform> uniforms;
-	if (reflection.has_ubo && reflection.uses(1, reflection.ubo_binding)) {
-		ERR_FAIL_COND_V(uint32_t(p_data.custom_ubo_bytes.size()) != reflection.ubo_size, RID());
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, reflection.ubo_binding, material_buffer(p_id, p_data.custom_ubo_bytes)));
+	if (uses_params) {
+		ERR_FAIL_COND_V(effective_buf.is_null(), RID());
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, effective_buf));
 	}
-	auto *storage = RendererRD::TextureStorage::get_singleton();
-	for (const auto &texture : reflection.textures) {
-		if (!reflection.uses(1, texture.binding)) {
-			continue;
+	if (uses_textures) {
+		RD::Uniform tex_uniform;
+		tex_uniform.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		tex_uniform.binding = 1;
+		for (const RID &tex : p_bridge.get_bindless_textures()) {
+			tex_uniform.append_id(tex);
 		}
-		RID rd_texture;
-		for (const CustomTextureBinding &binding : p_data.custom_textures) {
-			if (binding.name == texture.name && binding.texture_rid.is_valid()) {
-				rd_texture = storage->texture_get_rd_texture(binding.texture_rid, binding.srgb);
-				if (rd_texture.is_valid()) {
-					p_bridge.warn_if_missing_mipmaps(binding.texture_rid, rd_texture, texture.name);
-				}
-#ifdef TOOLS_ENABLED
-				storage->texture_trigger_detect_3d(binding.texture_rid);
-#endif
-				break;
-			}
-		}
-		if (rd_texture.is_null()) {
-			rd_texture = texture.name.containsn("normal") ? p_bridge.get_flat_normal_texture() : p_bridge.get_white_texture();
-		}
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, texture.binding, rd_texture));
+		uniforms.push_back(std::move(tex_uniform));
 	}
-	for (const auto &sampler : reflection.samplers) {
-		if (reflection.uses(1, sampler.binding)) {
-			RID s = p_bridge.get_material_sampler();
-			if (sampler.name.containsn("point")) {
-				s = p_bridge.get_point_clamp_sampler();
-			} else if (sampler.name.containsn("clamp")) {
-				s = p_bridge.get_linear_clamp_sampler();
-			}
-			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, sampler.binding, s));
-		}
-	}
-	return uniforms.is_empty() ? RID() : UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 1, uniforms);
+	cached_material_set = rd->uniform_set_create(uniforms, shader, 1);
+	cached_param_buffer = effective_buf;
+	cached_texture_gen = tex_gen;
+	return cached_material_set;
 }
 
 YutrelCustomProgram::~YutrelCustomProgram() {
 	if (RD *rd = RD::get_singleton()) {
+		if (cached_material_set.is_valid() && rd->uniform_set_is_valid(cached_material_set)) {
+			rd->free_rid(cached_material_set);
+		}
+		cached_material_set = RID();
 		for (const KeyValue<uint64_t, RID> &E : state_pipelines) {
 			if (E.value.is_valid()) {
 				rd->free_rid(E.value);

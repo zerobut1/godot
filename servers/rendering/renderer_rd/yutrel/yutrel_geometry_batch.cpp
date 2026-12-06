@@ -34,35 +34,24 @@
 
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 namespace RendererSceneRenderImplementation {
 
-bool YutrelGeometryBatch::prepare() {
-	ERR_FAIL_COND_V(pass == OFFSCREEN, false); // Capture supplies its own shader and pipeline state.
-	static constexpr const char *shaders[] = { "base_pass.slang", "shadow_caster.slang", "transparent.slang" };
-	return prepare_shader(shader, pipelines, shaders[pass]);
-}
+YutrelGeometryBatch::PipelineTemplate YutrelGeometryBatch::make_pass_template(Pass p_pass) {
+	PipelineTemplate t;
+	static constexpr int attachment_count[] = { 6, 0, 2, 3 };
+	t.depth.enable_depth_test = true;
+	t.depth.enable_depth_write = p_pass == SHADOW;
+	t.depth.depth_compare_operator = p_pass == BASE ? RD::COMPARE_OP_EQUAL : RD::COMPARE_OP_GREATER_OR_EQUAL;
 
-bool YutrelGeometryBatch::prepare_shader(YutrelShaderProgram &r_shader, PipelineTable &r_pipelines, const char *p_path, bool p_variable_path) {
-	ERR_FAIL_COND_V(pass == OFFSCREEN, false);
-	ERR_FAIL_COND_V(!RD::get_singleton()->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), false);
-	if (!refresh_shader(r_shader, p_path, p_variable_path)) {
-		return r_shader.get_shader().is_valid();
-	}
-	static constexpr int attachment_count[] = { 6, 0, 2 };
-	RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled(attachment_count[pass]);
-	RD::PipelineDepthStencilState depth;
-	depth.enable_depth_test = true;
-	depth.enable_depth_write = pass == SHADOW;
-	depth.depth_compare_operator = pass == BASE ? RD::COMPARE_OP_EQUAL : RD::COMPARE_OP_GREATER_OR_EQUAL;
 	using ShaderData = RendererRD::MaterialStorage::ShaderData;
 	static constexpr ShaderData::BlendMode modes[YutrelMaterialBridge::BLEND_MODE_COUNT] = {
 		ShaderData::BLEND_MODE_MIX, ShaderData::BLEND_MODE_ADD, ShaderData::BLEND_MODE_SUB, ShaderData::BLEND_MODE_MUL
 	};
-	const int mode_count = pass == TRANSPARENT ? YutrelMaterialBridge::BLEND_MODE_COUNT : 1;
-	for (int mode = 0; mode < mode_count; mode++) {
-		if (pass == TRANSPARENT) {
+	t.mode_count = p_pass == TRANSPARENT ? YutrelMaterialBridge::BLEND_MODE_COUNT : 1;
+	for (int mode = 0; mode < t.mode_count; mode++) {
+		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled(attachment_count[p_pass]);
+		if (p_pass == TRANSPARENT) {
 			auto attachment = ShaderData::blend_mode_to_blend_attachment(modes[mode]);
 			attachment.write_a = false;
 			blend.attachments.write[0] = attachment;
@@ -72,9 +61,19 @@ bool YutrelGeometryBatch::prepare_shader(YutrelShaderProgram &r_shader, Pipeline
 			reactive.src_color_blend_factor = reactive.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
 			reactive.src_alpha_blend_factor = reactive.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
 		}
-		setup_pipeline(r_pipelines[mode], r_shader.get_shader(), depth, blend);
+		t.blends[mode] = blend;
 	}
-	return r_shader.get_shader().is_valid();
+	return t;
+}
+
+bool YutrelGeometryBatch::prepare() {
+	ERR_FAIL_COND_V(pass == OFFSCREEN, false); // Capture supplies its own pipeline state.
+	ERR_FAIL_COND_V(!RD::get_singleton()->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), false);
+	if (!pipeline_template_ready) {
+		pipeline_template = make_pass_template(pass);
+		pipeline_template_ready = true;
+	}
+	return true;
 }
 
 void YutrelGeometryBatch::setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend) {
@@ -90,21 +89,20 @@ void YutrelGeometryBatch::clear() {
 	for (auto it = custom_programs.begin(); it;) {
 		const auto entry = it;
 		++it;
-		YutrelShaderSource source;
-		if (!entry->value || !YutrelShaderRegistry::get(entry->key.first, source) || source.version != entry->value->version) {
+		if (!entry->value || YutrelShaderRegistry::get_version(entry->key.first) != entry->value->version) {
 			if (entry->value) {
 				memdelete(entry->value);
 			}
 			custom_programs.remove(entry);
 		}
 	}
-	custom_materials.clear();
+	for (auto &kv : shader_param_pools) {
+		kv.value.bytes.clear();
+		kv.value.count = 0;
+	}
 	draws.clear();
 	instances.clear();
 	materials.clear();
-	material_sets.clear();
-	material_bindings.clear();
-	material_albedos.clear();
 	material_indices.clear();
 	last_material_rid = RID();
 	has_last_material = false;
@@ -127,7 +125,7 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 	}
 	BatchMaterial entry;
 	YutrelMaterialBridge::Material material;
-	if (p_bridge.get_material(p_material, material)) {
+	if (p_bridge.get_material(p_material, material, false, false)) {
 		if (material.is_forward()) {
 			if (pass != SHADOW || !material.render_config.cast_shadow) {
 				material_indices.insert(p_material, entry);
@@ -147,43 +145,55 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 			has_last_material = true;
 			return entry;
 		}
+		if (material.custom_shader_rid.is_null()) {
+			material_indices.insert(p_material, entry);
+			last_material_rid = p_material;
+			last_material_entry = entry;
+			has_last_material = true;
+			return entry;
+		}
 		const bool to_transparent = !material.is_forward() && material.transparent;
 		YutrelGeometryBatch &batch = to_transparent ? *p_transparent : *this;
 		batch.visible_shading_models |= material.possible_shading_models;
 		entry.rid = p_material;
 		const bool use_forward_shadow = material.is_forward() && (material.render_config.has_custom_vertex || material.render_config.has_custom_prepass);
 		entry.forward_shadow = use_forward_shadow;
-		entry.custom_shader = material.is_forward() ? (use_forward_shadow ? material.custom_shader_rid : RID()) : material.custom_shader_rid;
+		entry.custom_shader = material.custom_shader_rid;
+		entry.shader_version = material.custom_shader_version;
 		entry.revision = material.revision;
-		if (entry.custom_shader.is_valid()) {
-			batch.custom_materials.insert(p_material, material);
-		}
 		batch.material_bridge = &p_bridge;
 		entry.id = batch.materials.size();
 		entry.transparent = to_transparent;
 		entry.alpha_scissor = use_forward_shadow || (material.data.flags & YutrelMaterialData::ALPHA_SCISSOR) != 0;
 		entry.priority = material.render_priority;
 		entry.blend = material.blend_mode;
-		batch.materials.push_back(material.data);
-		if (entry.custom_shader.is_valid() && (pass != SHADOW || entry.alpha_scissor) && pass != OFFSCREEN) {
-			batch.material_sets.push_back(RID());
-			if (batch.pass == BASE) {
-				batch.material_albedos.push_back(p_bridge.get_white_texture());
-			}
-		} else if (pass == SHADOW) {
-			// Opaque specialization never samples; all opaque materials share one descriptor.
-			const RID albedo = entry.alpha_scissor ? material.textures[YutrelMaterialBridge::ALBEDO] : p_bridge.get_white_texture();
-			const RID sampler = p_bridge.get_material_sampler();
-			batch.material_sets.push_back(UniformSetCacheRD::get_singleton()->get_cache(shader.get_shader(), 1,
-					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, albedo), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, sampler)));
-		} else if (pass == OFFSCREEN) {
-			batch.material_bindings.push_back(p_bridge.get_bindings(material));
-		} else {
-			batch.material_sets.push_back(p_bridge.get_uniform_set(batch.shader.get_shader(), material));
-			if (batch.pass == BASE) {
-				batch.material_albedos.push_back(entry.alpha_scissor ? material.textures[YutrelMaterialBridge::ALBEDO] : p_bridge.get_white_texture());
+
+		uint32_t param_index = 0;
+		const uint32_t param_size = uint32_t(material.custom_ubo_bytes.size());
+		if (param_size > 0) {
+			ShaderParamPool &pool = batch.shader_param_pools[entry.custom_shader];
+			param_index = pool.count++;
+			const uint32_t byte_offset = pool.bytes.size();
+			pool.bytes.resize_uninitialized(byte_offset + param_size);
+			uint8_t *dst = pool.bytes.ptr() + byte_offset;
+			memcpy(dst, material.custom_ubo_bytes.ptr(), param_size);
+			for (const CustomTextureBinding &tex : material.custom_textures) {
+				if (tex.param_offset + sizeof(uint32_t) > param_size) {
+					continue;
+				}
+				const uint32_t packed = tex.is_rd_texture
+						? p_bridge.resolve_bindless_rd_texture(tex.texture_rid, tex.is_normal_hint)
+						: p_bridge.resolve_bindless_texture(tex.texture_rid, tex.srgb, tex.is_normal_hint, &tex.name);
+				memcpy(dst + tex.param_offset, &packed, sizeof(uint32_t));
 			}
 		}
+
+		YutrelRasterMaterialData raster_mat;
+		raster_mat.param_index = param_index;
+		raster_mat.flags = material.data.flags;
+		raster_mat.alpha_scissor_threshold = material.data.alpha_scissor_threshold;
+		raster_mat.blend_mode = uint32_t(material.blend_mode);
+		batch.materials.push_back(raster_mat);
 	}
 	material_indices.insert(p_material, entry);
 	last_material_rid = p_material;
@@ -250,7 +260,7 @@ void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_insta
 			continue;
 		}
 		YutrelGeometryBatch &batch = entry.transparent ? *p_transparent : *this;
-		const YutrelMaterialData &material = batch.materials[entry.id];
+		const YutrelRasterMaterialData &material = batch.materials[entry.id];
 
 		const uint32_t instance_id = batch.instances.size();
 		if (surface_count == 1) {
@@ -324,21 +334,34 @@ static uint64_t batch_hash_bytes_u64(uint64_t p_hash, const void *p_data, size_t
 
 uint64_t YutrelGeometryBatch::get_render_hash(uint64_t p_hash) const {
 	p_hash = batch_hash_bytes_u64(p_hash, instances.ptr(), instances.size() * sizeof(YutrelInstanceData));
-	p_hash = batch_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(YutrelMaterialData));
+	p_hash = batch_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(YutrelRasterMaterialData));
+	for (const KeyValue<RID, ShaderParamPool> &kv : shader_param_pools) {
+		if (!kv.value.bytes.is_empty()) {
+			p_hash = hash_djb2_one_64(kv.key.get_id(), p_hash);
+			p_hash = batch_hash_bytes_u64(p_hash, kv.value.bytes.ptr(), kv.value.bytes.size());
+		}
+	}
 	for (const DrawItem &item : draws) {
 		p_hash = hash_djb2_one_64(uintptr_t(item.surface), p_hash);
-		if (item.material.custom_shader.is_valid()) {
-			p_hash = hash_djb2_one_64(item.material.rid.get_id(), p_hash);
-			p_hash = hash_djb2_one_64(item.material.revision, p_hash);
-		}
-		p_hash = hash_djb2_one_64(material_sets[item.material.id].get_id(), p_hash);
+		p_hash = hash_djb2_one_64(item.material.custom_shader.get_id(), p_hash);
+		p_hash = hash_djb2_one_64(item.material.rid.get_id(), p_hash);
+		p_hash = hash_djb2_one_64(item.material.revision, p_hash);
 	}
 	return p_hash;
 }
 #endif
 
 bool YutrelGeometryBatch::upload_geometry() {
-	return instance_buffer.upload(instances, "Yutrel Instance SSBO") && material_buffer.upload(materials, "Yutrel Material SSBO");
+	if (!instance_buffer.upload(instances, "Yutrel Instance SSBO") ||
+			!material_buffer.upload(materials, "Yutrel Raster Material SSBO")) {
+		return false;
+	}
+	for (KeyValue<RID, ShaderParamPool> &kv : shader_param_pools) {
+		if (!kv.value.bytes.is_empty() && !kv.value.buffer.upload(kv.value.bytes, "Yutrel Material Params SSBO")) {
+			return false;
+		}
+	}
+	return true;
 }
 
 void YutrelGeometryBatch::clear_programs() {
@@ -352,10 +375,10 @@ YutrelGeometryBatch::~YutrelGeometryBatch() {
 	clear_programs();
 }
 
-YutrelCustomProgram *YutrelGeometryBatch::get_program(const BatchMaterial &p_material, CustomPass p_pass, PipelineTable &p_pipelines) {
+YutrelCustomProgram *YutrelGeometryBatch::get_program(const BatchMaterial &p_material, CustomPass p_pass, const PipelineTemplate &p_template) {
 	const RID id = p_material.custom_shader;
 	const Pair<RID, int> key(id, int(p_pass));
-	const uint64_t version = custom_materials[p_material.rid].custom_shader_version;
+	const uint64_t version = p_material.shader_version;
 	if (YutrelCustomProgram **cached = custom_programs.getptr(key); cached && *cached && (*cached)->version == version) {
 		return (*cached)->shader.is_valid() ? *cached : nullptr;
 	}
@@ -372,20 +395,14 @@ YutrelCustomProgram *YutrelGeometryBatch::get_program(const BatchMaterial &p_mat
 	if (!program->compile(source, p_pass, id)) {
 		return nullptr;
 	}
-	const int modes = pass == TRANSPARENT ? YutrelMaterialBridge::BLEND_MODE_COUNT : 1;
-	for (int mode = 0; mode < modes; mode++) {
-		program->pipelines[mode].setup_with_shader(p_pipelines[mode], program->shader);
+	for (int mode = 0; mode < p_template.mode_count; mode++) {
+		setup_pipeline(program->pipelines[mode], program->shader, p_template.depth, p_template.blends[mode]);
 	}
 	return program;
 }
 
-YutrelGeometryBatch::PassBindings YutrelGeometryBatch::geometry_bindings(RID p_shader, RID p_frame, RID p_view_buffer) const {
+YutrelGeometryBatch::PassBindings YutrelGeometryBatch::geometry_bindings(RID p_view_buffer) const {
 	PassBindings bindings;
-	bindings.builtin.shader = p_shader;
-	bindings.builtin.frame = p_frame;
-	if (custom_materials.is_empty()) {
-		return bindings;
-	}
 	if (p_view_buffer.is_valid()) {
 		bindings.frame.push_back(RD::Uniform(pass == OFFSCREEN ? RD::UNIFORM_TYPE_STORAGE_BUFFER : RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_view_buffer));
 	}
@@ -394,13 +411,13 @@ YutrelGeometryBatch::PassBindings YutrelGeometryBatch::geometry_bindings(RID p_s
 	return bindings;
 }
 
-void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, PipelineTable &p_pipelines, const PassBindings &p_bindings, const LocalVector<RID> &p_sets, bool p_scissor) {
+void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, const PipelineTemplate &p_template, const PassBindings &p_bindings, bool p_scissor) {
 	if (draws.is_empty()) {
 		return;
 	}
 	RD *rd = RD::get_singleton();
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
-	const uint64_t builtin_vertex_mask = p_bindings.builtin.shader.is_valid() ? rd->shader_get_vertex_input_attribute_mask(p_bindings.builtin.shader) : 0;
+	const uint64_t opaque_vertex_mask = p_bindings.opaque_shader.is_valid() ? rd->shader_get_vertex_input_attribute_mask(p_bindings.opaque_shader) : 0;
 
 	if (surface_vertex_cache.size() != SURFACE_VERTEX_CACHE_SIZE) {
 		surface_vertex_cache.resize_initialized(SURFACE_VERTEX_CACHE_SIZE);
@@ -422,79 +439,90 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 	SurfaceVertexCacheEntry *surface_cache = surface_vertex_cache.ptr();
 	LocalPipelineCacheEntry *pipeline_cache_entries = local_pipeline_cache.ptr();
 
-	struct CustomShaderSets {
+	struct ResolvedShaderSets {
 		DrawSets sets;
 		uint64_t vertex_mask = 0;
 	};
-	HashMap<RID, CustomShaderSets> shader_sets;
-	HashMap<RID, RID> custom_sets;
-	const bool has_custom = !custom_materials.is_empty();
+	HashMap<RID, ResolvedShaderSets> shader_sets;
 	const bool masked_only = p_pass == CustomPass::DEPTH || p_pass == CustomPass::SHADOW;
-	const RID *set_ptr = p_sets.ptr();
+	RID last_custom_shader;
+	uint64_t last_shader_version = 0;
+	CustomPass last_effective_pass = p_pass;
+	YutrelCustomProgram *last_program = nullptr;
+	const ResolvedShaderSets *last_sets = nullptr;
 
 	for (DrawItem &item : draws) {
 		const auto mode = pass == TRANSPARENT ? item.material.blend : YutrelMaterialBridge::BLEND_MIX;
 		const bool specialize = pass == TRANSPARENT ? mode == YutrelMaterialBridge::BLEND_MUL : p_scissor && item.material.alpha_scissor;
-		PipelineTable *table = &p_pipelines;
-		uint64_t vertex_mask = builtin_vertex_mask;
-		item.sets = p_bindings.builtin;
-		if (has_custom && item.material.custom_shader.is_valid() && (!masked_only || item.material.alpha_scissor)) {
+		PipelineCacheRD *pipeline_cache = nullptr;
+		uint64_t vertex_mask = 0;
+
+		if (masked_only && !item.material.alpha_scissor && !item.material.forward_shadow && p_bindings.opaque_shader.is_valid()) {
+			item.sets = {};
+			item.sets.shader = p_bindings.opaque_shader;
+			item.sets.frame = p_bindings.opaque_frame;
+			vertex_mask = opaque_vertex_mask;
+			pipeline_cache = p_bindings.opaque_pipeline;
+		} else {
 			const CustomPass effective_pass = (p_pass == CustomPass::SHADOW && item.material.forward_shadow) ? CustomPass::FORWARD_SHADOW : p_pass;
-			YutrelCustomProgram *program = get_program(item.material, effective_pass, p_pipelines);
-			if (!program) {
-				item.pipeline = RID();
-				continue;
-			}
-			table = &program->pipelines;
-			CustomShaderSets *sets = shader_sets.getptr(program->shader);
-			if (!sets) {
-				CustomShaderSets custom;
-				custom.sets.shader = program->shader;
-				custom.vertex_mask = rd->shader_get_vertex_input_attribute_mask(program->shader);
-				LocalVector<RD::Uniform> frame(p_bindings.frame);
-				if (effective_pass == CustomPass::FORWARD_SHADOW) {
-					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, material_bridge->get_linear_clamp_sampler()));
-					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, material_bridge->get_material_sampler()));
-					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, material_bridge->get_point_clamp_sampler()));
-				} else {
-					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, pass == TRANSPARENT ? 31 : 3, material_bridge->get_material_sampler()));
-				}
-				custom.sets.frame = program->uniform_set(0, frame);
-				custom.sets.shadows = program->uniform_set(3, p_bindings.shadows);
-				custom.sets.clustered = program->uniform_set(4, p_bindings.clustered);
-				if (p_bindings.rt_scene && program->reflection.active_bindings.has(2)) {
-					custom.sets.scene = p_bindings.rt_scene->get_uniform_set(program->shader, 2);
-				}
-				const bool missing_required =
-						(program->reflection.active_bindings.has(0) && custom.sets.frame.is_null()) ||
-						(program->reflection.active_bindings.has(2) && custom.sets.scene.is_null()) ||
-						(program->reflection.active_bindings.has(3) && custom.sets.shadows.is_null()) ||
-						(program->reflection.active_bindings.has(4) && custom.sets.clustered.is_null());
-				if (missing_required) {
-					custom.sets.frame = RID();
-				}
-				sets = &shader_sets.insert(program->shader, custom)->value;
-			}
-			item.sets = sets->sets;
-			vertex_mask = sets->vertex_mask;
-			if (item.sets.frame.is_null()) {
-				item.pipeline = RID();
-				continue;
-			}
-			if (program->reflection.active_bindings.has(1)) {
-				RID *set = custom_sets.getptr(item.material.rid);
-				if (!set) {
-					set = &custom_sets.insert(item.material.rid, program->material_set(item.material.rid, custom_materials[item.material.rid], *material_bridge))->value;
-				}
-				item.sets.material = *set;
-				if (set->is_null()) {
+			YutrelCustomProgram *program = nullptr;
+			const ResolvedShaderSets *sets = nullptr;
+			if (last_program && item.material.custom_shader == last_custom_shader &&
+					item.material.shader_version == last_shader_version && effective_pass == last_effective_pass) {
+				program = last_program;
+				sets = last_sets;
+			} else {
+				program = get_program(item.material, effective_pass, p_template);
+				if (!program) {
 					item.pipeline = RID();
 					continue;
 				}
+				ResolvedShaderSets *found = shader_sets.getptr(program->shader);
+				if (!found) {
+					ResolvedShaderSets resolved;
+					resolved.sets.shader = program->shader;
+					resolved.vertex_mask = rd->shader_get_vertex_input_attribute_mask(program->shader);
+					LocalVector<RD::Uniform> frame(p_bindings.frame);
+					if (effective_pass == CustomPass::FORWARD_SHADOW) {
+						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, material_bridge->get_linear_clamp_sampler()));
+						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, material_bridge->get_material_sampler()));
+						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, material_bridge->get_point_clamp_sampler()));
+					} else {
+						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, pass == TRANSPARENT ? 31 : 3, material_bridge->get_material_sampler()));
+					}
+					resolved.sets.frame = program->uniform_set(0, frame);
+					resolved.sets.shadows = program->uniform_set(3, p_bindings.shadows);
+					resolved.sets.clustered = program->uniform_set(4, p_bindings.clustered);
+					if (p_bindings.rt_scene && program->reflection.active_bindings.has(2)) {
+						resolved.sets.scene = p_bindings.rt_scene->get_uniform_set(program->shader, 2);
+					}
+					if (program->reflection.active_bindings.has(1)) {
+						const ShaderParamPool *pool = shader_param_pools.getptr(item.material.custom_shader);
+						const RID param_buf = pool ? pool->buffer.get_buffer() : RID();
+						resolved.sets.material = program->material_set(param_buf, *material_bridge);
+					}
+					const bool missing_required =
+							(program->reflection.active_bindings.has(0) && resolved.sets.frame.is_null()) ||
+							(program->reflection.active_bindings.has(1) && resolved.sets.material.is_null()) ||
+							(program->reflection.active_bindings.has(2) && resolved.sets.scene.is_null()) ||
+							(program->reflection.active_bindings.has(3) && resolved.sets.shadows.is_null()) ||
+							(program->reflection.active_bindings.has(4) && resolved.sets.clustered.is_null());
+					if (missing_required) {
+						resolved.sets.frame = RID();
+					}
+					found = &shader_sets.insert(program->shader, resolved)->value;
+				}
+				sets = found;
+				last_custom_shader = item.material.custom_shader;
+				last_shader_version = item.material.shader_version;
+				last_effective_pass = effective_pass;
+				last_program = program;
+				last_sets = sets;
 			}
-		} else {
-			item.sets.material = set_ptr[item.material.id];
-			if (item.sets.material.is_null()) {
+			pipeline_cache = &program->pipelines[mode];
+			item.sets = sets->sets;
+			vertex_mask = sets->vertex_mask;
+			if (item.sets.frame.is_null()) {
 				item.pipeline = RID();
 				continue;
 			}
@@ -515,16 +543,16 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 			se.generation = cache_gen;
 		}
 
-		PipelineCacheRD &pipeline_cache = (*table)[mode];
-		const uint32_t pslot = (uint32_t(uintptr_t(&pipeline_cache) >> 5) ^ uint32_t(uint64_t(vertex_format) * 2654435761u) ^ uint32_t(specialize)) & (LOCAL_PIPELINE_CACHE_SIZE - 1);
+		const bool use_spec = (masked_only && !item.material.alpha_scissor && !item.material.forward_shadow) ? false : specialize;
+		const uint32_t pslot = (uint32_t(uintptr_t(pipeline_cache) >> 5) ^ uint32_t(uint64_t(vertex_format) * 2654435761u) ^ uint32_t(use_spec)) & (LOCAL_PIPELINE_CACHE_SIZE - 1);
 		LocalPipelineCacheEntry &pe = pipeline_cache_entries[pslot];
-		if (pe.generation == cache_gen && pe.cache == &pipeline_cache && pe.vertex_format == vertex_format && pe.specialize == specialize) {
+		if (pe.generation == cache_gen && pe.cache == pipeline_cache && pe.vertex_format == vertex_format && pe.specialize == use_spec) {
 			item.pipeline = pe.pipeline;
 		} else {
-			item.pipeline = pipeline_cache.get_render_pipeline(vertex_format, p_format, false, 0, specialize);
-			pe.cache = &pipeline_cache;
+			item.pipeline = pipeline_cache->get_render_pipeline(vertex_format, p_format, false, 0, use_spec);
+			pe.cache = pipeline_cache;
 			pe.vertex_format = vertex_format;
-			pe.specialize = specialize;
+			pe.specialize = use_spec;
 			pe.pipeline = item.pipeline;
 			pe.generation = cache_gen;
 		}
@@ -581,11 +609,14 @@ bool YutrelGeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_ite
 		if (sets.clustered.is_valid()) {
 			rd->draw_list_bind_uniform_set(p_list, sets.clustered, 4);
 		}
-	}
-	if (sets.material.is_valid() && (shader_changed || sets.material != r_bound.material)) {
+		if (sets.material.is_valid()) {
+			rd->draw_list_bind_uniform_set(p_list, sets.material, 1);
+		}
+		r_bound = sets;
+	} else if (sets.material.is_valid() && sets.material != r_bound.material) {
 		rd->draw_list_bind_uniform_set(p_list, sets.material, 1);
+		r_bound.material = sets.material;
 	}
-	r_bound = sets;
 	if (p_item.vertex_array != r_bound_vertex_array) {
 		rd->draw_list_bind_vertex_array(p_list, p_item.vertex_array);
 		r_bound_vertex_array = p_item.vertex_array;

@@ -100,7 +100,7 @@ public:
 		struct ReflectedTexture {
 			String name;
 			uint32_t set;
-			uint32_t binding;
+			uint32_t offset;
 		};
 		using ReflectedSampler = ReflectedTexture;
 		bool has_ubo = false;

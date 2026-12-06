@@ -89,11 +89,21 @@ static_assert(offsetof(YutrelMaterialData, flags) == 116);
 static_assert(offsetof(YutrelMaterialData, ao_strength) == 120);
 static_assert(offsetof(YutrelMaterialData, blend_mode) == 124);
 
+struct YutrelRasterMaterialData {
+	uint32_t param_index = 0;
+	uint32_t flags = 0;
+	float alpha_scissor_threshold = 0.5f;
+	uint32_t blend_mode = 0;
+};
+static_assert(sizeof(YutrelRasterMaterialData) == 16);
+
 struct CustomTextureBinding {
 	String name;
 	RID texture_rid;
+	uint32_t param_offset = 0;
 	bool srgb = false;
 	bool is_normal_hint = false;
+	bool is_rd_texture = false;
 };
 
 enum class YutrelShaderDomain : uint8_t {
@@ -306,11 +316,6 @@ public:
 		bool is_forward() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::FORWARD; }
 	};
 
-	struct Bindings {
-		RID textures[TEXTURE_COUNT];
-		RID sampler;
-	};
-
 #ifdef TOOLS_ENABLED
 	enum GizmoFlags : uint32_t {
 		VERTEX_COLOR = 1 << 0,
@@ -334,6 +339,11 @@ public:
 	static const GizmoStyle *get_gizmo_style(RID p_material, int32_t &r_priority);
 #endif
 
+	static constexpr uint32_t MAX_BINDLESS_TEXTURES = 2048;
+	static constexpr uint32_t BINDLESS_SLOT_WHITE = 0;
+	static constexpr uint32_t BINDLESS_SLOT_FLAT_NORMAL = 1;
+	static constexpr uint32_t BINDLESS_BOUND_BIT = 0x80000000u;
+
 	YutrelMaterialBridge();
 	~YutrelMaterialBridge();
 
@@ -341,19 +351,25 @@ public:
 	static RID get_surface_material_from_surface(const RenderGeometryInstanceBase &p_instance, void *p_surface, int p_surface_index);
 	uint64_t get_change_revision() const;
 	RID get_white_texture();
-	RID get_flat_normal_texture() const { return flat_normal_texture; }
+	RID get_flat_normal_texture();
+	void begin_frame();
+	uint32_t resolve_bindless_texture(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name = nullptr);
+	uint32_t resolve_bindless_rd_texture(RID p_rd_texture, bool p_is_normal_hint);
+	const Vector<RID> &get_bindless_textures();
+	uint64_t get_bindless_texture_generation() const { return bindless_texture_generation; }
 	void set_sampler_state(float p_mip_lod_bias, float p_anisotropy_max);
 	RID get_material_sampler() const;
 	RID get_linear_clamp_sampler();
 	RID get_point_clamp_sampler();
 	void warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const String &p_slot_name);
 	void warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const char *p_slot_name);
-	bool get_material(RID p_material, Material &r_material, bool p_fetch_next_pass = false);
-	Bindings get_bindings(const Material &p_material) const;
-	static RID get_uniform_set(RID p_shader, const Bindings &p_bindings);
-	RID get_uniform_set(RID p_shader, const Material &p_material) const { return get_uniform_set(p_shader, get_bindings(p_material)); }
+	bool get_material(RID p_material, Material &r_material, bool p_fetch_next_pass = false, bool p_resolve_proxy_textures = true);
 
 private:
+	void _ensure_bindless_initialized();
+	void _prune_dead_bindless_textures();
+	void _pack_standard_material(const YutrelMaterialData &p_data, const RID (&p_rd_textures)[TEXTURE_COUNT], Material &r_material);
+
 	HashMap<uint64_t, RID> material_samplers;
 	HashSet<RID> checked_mipmap_textures;
 #ifdef TOOLS_ENABLED
@@ -367,6 +383,37 @@ private:
 	RID point_clamp_sampler;
 	RID white_texture;
 	RID flat_normal_texture;
+	Vector<RID> bindless_textures;
+	HashMap<RID, uint32_t> bindless_texture_slots;
+	uint32_t bindless_used_count = 0;
+	uint64_t bindless_texture_generation = 1;
+	uint64_t standard_layout_version = 0;
+	uint32_t standard_param_size = 0;
+	struct StandardFieldOffsets {
+		uint32_t shading_model = UINT32_MAX;
+		uint32_t vertex_color_use_as_albedo = UINT32_MAX;
+		uint32_t vertex_color_is_srgb = UINT32_MAX;
+		uint32_t base_color = UINT32_MAX;
+		uint32_t base_color_texture = UINT32_MAX;
+		uint32_t metallic = UINT32_MAX;
+		uint32_t metallic_texture = UINT32_MAX;
+		uint32_t metallic_channel = UINT32_MAX;
+		uint32_t roughness = UINT32_MAX;
+		uint32_t roughness_texture = UINT32_MAX;
+		uint32_t roughness_channel = UINT32_MAX;
+		uint32_t specular = UINT32_MAX;
+		uint32_t normal_texture = UINT32_MAX;
+		uint32_t normal_scale = UINT32_MAX;
+		uint32_t occlusion_texture = UINT32_MAX;
+		uint32_t occlusion_strength = UINT32_MAX;
+		uint32_t occlusion_channel = UINT32_MAX;
+		uint32_t emissive_color = UINT32_MAX;
+		uint32_t emissive_strength = UINT32_MAX;
+		uint32_t emissive_texture = UINT32_MAX;
+		uint32_t emission_operator = UINT32_MAX;
+		uint32_t uv_scale = UINT32_MAX;
+		uint32_t uv_offset = UINT32_MAX;
+	} standard_offsets;
 };
 
 } // namespace RendererSceneRenderImplementation

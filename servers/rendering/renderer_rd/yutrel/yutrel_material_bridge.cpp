@@ -30,6 +30,7 @@
 
 #include "yutrel_material_bridge.h"
 
+#include "yutrel_custom_material.h"
 #include "yutrel_material_settings.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
@@ -358,6 +359,268 @@ RID YutrelMaterialBridge::get_white_texture() {
 	return white_texture;
 }
 
+RID YutrelMaterialBridge::get_flat_normal_texture() {
+	if (flat_normal_texture.is_null()) {
+		flat_normal_texture = make_fallback({ 128, 128, 255, 255 }, "Yutrel Flat Normal");
+	}
+	return flat_normal_texture;
+}
+
+void YutrelMaterialBridge::_ensure_bindless_initialized() {
+	if (!bindless_textures.is_empty()) {
+		return;
+	}
+	const RID white = get_white_texture();
+	const RID flat_normal = get_flat_normal_texture();
+	ERR_FAIL_COND(white.is_null() || flat_normal.is_null());
+	bindless_textures.resize(MAX_BINDLESS_TEXTURES);
+	RID *dst = bindless_textures.ptrw();
+	dst[BINDLESS_SLOT_WHITE] = white;
+	dst[BINDLESS_SLOT_FLAT_NORMAL] = flat_normal;
+	for (uint32_t i = 2; i < MAX_BINDLESS_TEXTURES; ++i) {
+		dst[i] = white;
+	}
+	bindless_texture_slots.clear();
+	bindless_used_count = 2;
+	++bindless_texture_generation;
+}
+
+void YutrelMaterialBridge::_prune_dead_bindless_textures() {
+	_ensure_bindless_initialized();
+	RD *rd = RD::get_singleton();
+	const RID white = get_white_texture();
+	RID *dst = bindless_textures.ptrw();
+	uint32_t write_idx = 2;
+	bool changed = false;
+	for (uint32_t i = 2; i < bindless_used_count; ++i) {
+		const RID tex = dst[i];
+		if (tex.is_valid() && rd->texture_is_valid(tex)) {
+			if (write_idx != i) {
+				dst[write_idx] = tex;
+				changed = true;
+			}
+			++write_idx;
+		} else {
+			changed = true;
+		}
+	}
+	if (!changed) {
+		return;
+	}
+	for (uint32_t i = write_idx; i < bindless_used_count; ++i) {
+		dst[i] = white;
+	}
+	bindless_used_count = write_idx;
+	bindless_texture_slots.clear();
+	for (uint32_t i = 2; i < bindless_used_count; ++i) {
+		bindless_texture_slots.insert(dst[i], i);
+	}
+	++bindless_texture_generation;
+}
+
+void YutrelMaterialBridge::begin_frame() {
+	_ensure_bindless_initialized();
+	RD *rd = RD::get_singleton();
+	const RID *tex_ptr = bindless_textures.ptr();
+	for (uint32_t i = 2; i < bindless_used_count; ++i) {
+		if (!rd->texture_is_valid(tex_ptr[i])) {
+			_prune_dead_bindless_textures();
+			break;
+		}
+	}
+}
+
+uint32_t YutrelMaterialBridge::resolve_bindless_rd_texture(RID p_rd_texture, bool p_is_normal_hint) {
+	_ensure_bindless_initialized();
+	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
+	if (p_rd_texture.is_null() || p_rd_texture == white_texture || p_rd_texture == flat_normal_texture) {
+		return fallback;
+	}
+	if (const uint32_t *existing = bindless_texture_slots.getptr(p_rd_texture)) {
+		return BINDLESS_BOUND_BIT | *existing;
+	}
+	if (bindless_used_count >= MAX_BINDLESS_TEXTURES) {
+		_prune_dead_bindless_textures();
+		if (const uint32_t *existing = bindless_texture_slots.getptr(p_rd_texture)) {
+			return BINDLESS_BOUND_BIT | *existing;
+		}
+		if (bindless_used_count >= MAX_BINDLESS_TEXTURES) {
+			WARN_PRINT_ONCE("Yutrel: Bindless material texture table reached MAX_BINDLESS_TEXTURES (2048); additional textures will fall back to default.");
+			return fallback;
+		}
+	}
+	const uint32_t slot = bindless_used_count++;
+	bindless_textures.write[slot] = p_rd_texture;
+	bindless_texture_slots.insert(p_rd_texture, slot);
+	++bindless_texture_generation;
+	return BINDLESS_BOUND_BIT | slot;
+}
+
+uint32_t YutrelMaterialBridge::resolve_bindless_texture(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name) {
+	_ensure_bindless_initialized();
+	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
+	if (p_rs_texture.is_null()) {
+		return fallback;
+	}
+	auto *storage = TextureStorage::get_singleton();
+	const RID rd_tex = storage->texture_get_rd_texture(p_rs_texture, p_srgb);
+	if (rd_tex.is_null()) {
+		return fallback;
+	}
+	if (p_slot_name && !checked_mipmap_textures.has(rd_tex)) {
+		warn_if_missing_mipmaps(p_rs_texture, rd_tex, *p_slot_name);
+	}
+#ifdef TOOLS_ENABLED
+	if (!detected_3d_textures.has(p_rs_texture)) {
+		detected_3d_textures.insert(p_rs_texture);
+		storage->texture_trigger_detect_3d(p_rs_texture);
+	}
+	if (p_is_normal_hint && !detected_normal_textures.has(p_rs_texture)) {
+		detected_normal_textures.insert(p_rs_texture);
+		storage->texture_trigger_detect_normal(p_rs_texture);
+	}
+#endif
+	return resolve_bindless_rd_texture(rd_tex, p_is_normal_hint);
+}
+
+const Vector<RID> &YutrelMaterialBridge::get_bindless_textures() {
+	_ensure_bindless_initialized();
+	return bindless_textures;
+}
+
+static int channel_index_from_mask(const float (&p_mask)[4]) {
+	if (p_mask[0] > 0.5f) {
+		return 0;
+	}
+	if (p_mask[1] > 0.5f) {
+		return 1;
+	}
+	if (p_mask[2] > 0.5f) {
+		return 2;
+	}
+	if (p_mask[3] > 0.5f) {
+		return 3;
+	}
+	return 4; // Gray
+}
+
+void YutrelMaterialBridge::_pack_standard_material(const YutrelMaterialData &p_data, const RID (&p_rd_textures)[TEXTURE_COUNT], Material &r_material) {
+	const RID std_shader_rid = YutrelShaderRegistry::get_standard_shader_rid();
+	ERR_FAIL_COND(std_shader_rid.is_null());
+	uint64_t version = YutrelShaderRegistry::get_version(std_shader_rid);
+	ERR_FAIL_COND(version == 0);
+
+	if (standard_layout_version != version) {
+		SlangCompilerService::SlangMaterialReflection refl;
+		ERR_FAIL_COND(!YutrelShaderRegistry::get_reflection(std_shader_rid, refl, version));
+		standard_offsets = {};
+		standard_param_size = refl.ubo_size;
+		for (const auto &f : refl.fields) {
+			if (f.name == "shading_model") {
+				standard_offsets.shading_model = f.offset;
+			} else if (f.name == "vertex_color_use_as_albedo") {
+				standard_offsets.vertex_color_use_as_albedo = f.offset;
+			} else if (f.name == "vertex_color_is_srgb") {
+				standard_offsets.vertex_color_is_srgb = f.offset;
+			} else if (f.name == "base_color") {
+				standard_offsets.base_color = f.offset;
+			} else if (f.name == "metallic") {
+				standard_offsets.metallic = f.offset;
+			} else if (f.name == "metallic_channel") {
+				standard_offsets.metallic_channel = f.offset;
+			} else if (f.name == "roughness") {
+				standard_offsets.roughness = f.offset;
+			} else if (f.name == "roughness_channel") {
+				standard_offsets.roughness_channel = f.offset;
+			} else if (f.name == "specular") {
+				standard_offsets.specular = f.offset;
+			} else if (f.name == "normal_scale") {
+				standard_offsets.normal_scale = f.offset;
+			} else if (f.name == "occlusion_strength") {
+				standard_offsets.occlusion_strength = f.offset;
+			} else if (f.name == "occlusion_channel") {
+				standard_offsets.occlusion_channel = f.offset;
+			} else if (f.name == "emissive_color") {
+				standard_offsets.emissive_color = f.offset;
+			} else if (f.name == "emissive_strength") {
+				standard_offsets.emissive_strength = f.offset;
+			} else if (f.name == "emission_operator") {
+				standard_offsets.emission_operator = f.offset;
+			} else if (f.name == "uv_scale") {
+				standard_offsets.uv_scale = f.offset;
+			} else if (f.name == "uv_offset") {
+				standard_offsets.uv_offset = f.offset;
+			}
+		}
+		for (const auto &t : refl.textures) {
+			if (t.name == "base_color_texture") {
+				standard_offsets.base_color_texture = t.offset;
+			} else if (t.name == "metallic_texture") {
+				standard_offsets.metallic_texture = t.offset;
+			} else if (t.name == "roughness_texture") {
+				standard_offsets.roughness_texture = t.offset;
+			} else if (t.name == "normal_texture") {
+				standard_offsets.normal_texture = t.offset;
+			} else if (t.name == "occlusion_texture") {
+				standard_offsets.occlusion_texture = t.offset;
+			} else if (t.name == "emissive_texture") {
+				standard_offsets.emissive_texture = t.offset;
+			}
+		}
+		standard_layout_version = version;
+	}
+
+	r_material.custom_shader_rid = std_shader_rid;
+	r_material.custom_shader_version = version;
+	r_material.render_config = {};
+	r_material.custom_ubo_bytes.resize_initialized(standard_param_size);
+	uint8_t *dst = r_material.custom_ubo_bytes.ptrw();
+	auto write_u32 = [&](uint32_t p_off, uint32_t p_val) {
+		if (p_off + sizeof(uint32_t) <= standard_param_size) {
+			memcpy(dst + p_off, &p_val, sizeof(uint32_t));
+		}
+	};
+	auto write_bytes = [&](uint32_t p_off, const void *p_src, size_t p_sz) {
+		if (p_off + p_sz <= standard_param_size) {
+			memcpy(dst + p_off, p_src, p_sz);
+		}
+	};
+
+	write_u32(standard_offsets.shading_model, (p_data.flags & YutrelMaterialData::UNLIT) ? 1u : 0u);
+	write_u32(standard_offsets.vertex_color_use_as_albedo, (p_data.flags & YutrelMaterialData::VERTEX_COLOR) ? 1u : 0u);
+	write_u32(standard_offsets.vertex_color_is_srgb, (p_data.flags & YutrelMaterialData::SRGB_VERTEX_COLOR) ? 1u : 0u);
+	write_bytes(standard_offsets.base_color, p_data.albedo, sizeof(p_data.albedo));
+	write_bytes(standard_offsets.metallic, &p_data.metallic, sizeof(float));
+	write_u32(standard_offsets.metallic_channel, uint32_t(channel_index_from_mask(p_data.metallic_channel)));
+	write_bytes(standard_offsets.roughness, &p_data.roughness, sizeof(float));
+	write_u32(standard_offsets.roughness_channel, uint32_t(channel_index_from_mask(p_data.roughness_channel)));
+	write_bytes(standard_offsets.specular, &p_data.specular, sizeof(float));
+	write_bytes(standard_offsets.normal_scale, &p_data.normal_scale, sizeof(float));
+	write_bytes(standard_offsets.occlusion_strength, &p_data.ao_strength, sizeof(float));
+	write_u32(standard_offsets.occlusion_channel, uint32_t(channel_index_from_mask(p_data.ao_channel)));
+	write_bytes(standard_offsets.emissive_color, p_data.emission, sizeof(p_data.emission));
+	write_bytes(standard_offsets.emissive_strength, &p_data.emission_energy, sizeof(float));
+	write_u32(standard_offsets.emission_operator, (p_data.flags & YutrelMaterialData::EMISSION_OP_MULTIPLY) ? 0u : 1u);
+	write_bytes(standard_offsets.uv_scale, &p_data.uv_transform[0], 2 * sizeof(float));
+	write_bytes(standard_offsets.uv_offset, &p_data.uv_transform[2], 2 * sizeof(float));
+
+	r_material.custom_textures.clear();
+	auto add_rd_tex = [&](const char *p_name, RID p_rd_tex, uint32_t p_off, bool p_srgb, bool p_normal) {
+		if (p_off == UINT32_MAX) {
+			return;
+		}
+		const RID fallback = p_normal ? flat_normal_texture : white_texture;
+		const RID effective = (p_rd_tex.is_valid() && p_rd_tex != fallback) ? p_rd_tex : RID();
+		r_material.custom_textures.push_back({ p_name, effective, p_off, p_srgb, p_normal, true });
+	};
+	add_rd_tex("base_color_texture", p_rd_textures[ALBEDO], standard_offsets.base_color_texture, true, false);
+	add_rd_tex("metallic_texture", p_rd_textures[METALLIC], standard_offsets.metallic_texture, false, false);
+	add_rd_tex("roughness_texture", p_rd_textures[ROUGHNESS], standard_offsets.roughness_texture, false, false);
+	add_rd_tex("normal_texture", p_rd_textures[NORMAL], standard_offsets.normal_texture, false, true);
+	add_rd_tex("occlusion_texture", p_rd_textures[AO], standard_offsets.occlusion_texture, false, false);
+	add_rd_tex("emissive_texture", p_rd_textures[EMISSION], standard_offsets.emissive_texture, true, false);
+}
+
 void YutrelMaterialBridge::warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const String &p_slot_name) {
 	if (p_rd_texture.is_null() || p_rd_texture == white_texture || p_rd_texture == flat_normal_texture) {
 		return;
@@ -400,26 +663,34 @@ void YutrelMaterialBridge::warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_t
 	warn_if_missing_mipmaps(p_texture_rid, p_rd_texture, String(p_slot_name));
 }
 
-bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bool p_fetch_next_pass) {
+bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bool p_fetch_next_pass, bool p_resolve_proxy_textures) {
 	get_white_texture();
 	if (flat_normal_texture.is_null()) {
 		flat_normal_texture = make_fallback({ 128, 128, 255, 255 }, "Yutrel Flat Normal");
 	}
 	ERR_FAIL_COND_V(white_texture.is_null() || flat_normal_texture.is_null(), false);
 
-	for (int i = 0; i < TEXTURE_COUNT; ++i) {
-		r_material.textures[i] = i == NORMAL ? flat_normal_texture : white_texture;
+	if (p_resolve_proxy_textures) {
+		for (int i = 0; i < TEXTURE_COUNT; ++i) {
+			r_material.textures[i] = i == NORMAL ? flat_normal_texture : white_texture;
+		}
 	}
 	if (p_material.is_null()) {
+		if (!p_resolve_proxy_textures) {
+			for (int i = 0; i < TEXTURE_COUNT; ++i) {
+				r_material.textures[i] = i == NORMAL ? flat_normal_texture : white_texture;
+			}
+		}
 		r_material.possible_shading_models = shading_model_bit(SHADING_STANDARD);
 		r_material.next_pass = RID();
+		r_material.data.flags = YutrelMaterialData::EMISSION_OP_MULTIPLY;
+		_pack_standard_material(r_material.data, r_material.textures, r_material);
 		return true;
 	}
 	r_material.next_pass = p_fetch_next_pass ? MaterialStorage::get_singleton()->material_get_next_pass(p_material) : RID();
 	YutrelMaterialSettings native;
 	if (YutrelMaterialSettings::get(p_material, native)) {
-		auto *textures = TextureStorage::get_singleton();
-		static_cast<YutrelCustomMaterialData &>(r_material) = native;
+		static_cast<YutrelCustomMaterialData &>(r_material) = std::move(static_cast<YutrelCustomMaterialData &>(native));
 		r_material.data = native.data;
 		if (r_material.is_forward()) {
 			r_material.possible_shading_models = shading_model_bit(SHADING_UNLIT);
@@ -432,41 +703,49 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bo
 		}
 		r_material.blend_mode = BlendMode(native.data.blend_mode);
 		r_material.render_priority = native.render_priority;
-		for (int i = 0; i < TEXTURE_COUNT; i++) {
-			if (native.textures[i].is_valid()) {
-				const RID texture = textures->texture_get_rd_texture(native.textures[i], (i == ALBEDO && native.albedo_srgb) || i == EMISSION);
-				if (texture.is_valid()) {
-					r_material.textures[i] = texture;
-					warn_if_missing_mipmaps(native.textures[i], texture, texture_slot_name(i));
-				}
+		if (p_resolve_proxy_textures) {
+			auto *textures = TextureStorage::get_singleton();
+			for (int i = 0; i < TEXTURE_COUNT; i++) {
+				if (native.textures[i].is_valid()) {
+					const RID texture = textures->texture_get_rd_texture(native.textures[i], (i == ALBEDO && native.albedo_srgb) || i == EMISSION);
+					if (texture.is_valid()) {
+						r_material.textures[i] = texture;
+						warn_if_missing_mipmaps(native.textures[i], texture, texture_slot_name(i));
+					}
 #ifdef TOOLS_ENABLED
-				if (!detected_3d_textures.has(native.textures[i])) {
-					detected_3d_textures.insert(native.textures[i]);
-					textures->texture_trigger_detect_3d(native.textures[i]);
-				}
-				if (i == NORMAL && !detected_normal_textures.has(native.textures[i])) {
-					detected_normal_textures.insert(native.textures[i]);
-					textures->texture_trigger_detect_normal(native.textures[i]);
-				}
+					if (!detected_3d_textures.has(native.textures[i])) {
+						detected_3d_textures.insert(native.textures[i]);
+						textures->texture_trigger_detect_3d(native.textures[i]);
+					}
+					if (i == NORMAL && !detected_normal_textures.has(native.textures[i])) {
+						detected_normal_textures.insert(native.textures[i]);
+						textures->texture_trigger_detect_normal(native.textures[i]);
+					}
 #endif
+				}
 			}
-		}
 #ifdef TOOLS_ENABLED
-		if (native.textures[ROUGHNESS].is_valid() && native.textures[NORMAL].is_valid() && !detected_roughness_textures.has(native.textures[ROUGHNESS])) {
-			detected_roughness_textures.insert(native.textures[ROUGHNESS]);
-			RSE::TextureDetectRoughnessChannel channel = RSE::TEXTURE_DETECT_ROUGHNESS_R;
-			if (native.data.roughness_channel[1] > 0.5f) {
-				channel = RSE::TEXTURE_DETECT_ROUGHNESS_G;
-			} else if (native.data.roughness_channel[2] > 0.5f) {
-				channel = RSE::TEXTURE_DETECT_ROUGHNESS_B;
-			} else if (native.data.roughness_channel[3] > 0.5f) {
-				channel = RSE::TEXTURE_DETECT_ROUGHNESS_A;
+			if (native.textures[ROUGHNESS].is_valid() && native.textures[NORMAL].is_valid() && !detected_roughness_textures.has(native.textures[ROUGHNESS])) {
+				detected_roughness_textures.insert(native.textures[ROUGHNESS]);
+				RSE::TextureDetectRoughnessChannel channel = RSE::TEXTURE_DETECT_ROUGHNESS_R;
+				if (native.data.roughness_channel[1] > 0.5f) {
+					channel = RSE::TEXTURE_DETECT_ROUGHNESS_G;
+				} else if (native.data.roughness_channel[2] > 0.5f) {
+					channel = RSE::TEXTURE_DETECT_ROUGHNESS_B;
+				} else if (native.data.roughness_channel[3] > 0.5f) {
+					channel = RSE::TEXTURE_DETECT_ROUGHNESS_A;
+				}
+				textures->texture_trigger_detect_roughness(native.textures[ROUGHNESS], native.textures[NORMAL], channel);
 			}
-			textures->texture_trigger_detect_roughness(native.textures[ROUGHNESS], native.textures[NORMAL], channel);
-		}
 #endif
-		finalize_texture_flags(r_material, white_texture);
+			finalize_texture_flags(r_material, white_texture);
+		}
 		return true;
+	}
+	if (!p_resolve_proxy_textures) {
+		for (int i = 0; i < TEXTURE_COUNT; ++i) {
+			r_material.textures[i] = i == NORMAL ? flat_normal_texture : white_texture;
+		}
 	}
 	const BridgeMaterialData *source = get_bridge_data(p_material);
 	if (!source || !source->shader->standard) {
@@ -601,6 +880,8 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bo
 		data.flags |= YutrelMaterialData::HAS_EMISSION_TEXTURE;
 	}
 	finalize_texture_flags(r_material, white_texture);
+	r_material.revision = source->revision ^ (shader.revision << 32);
+	_pack_standard_material(r_material.data, r_material.textures, r_material);
 	return true;
 }
 
@@ -651,26 +932,6 @@ RID YutrelMaterialBridge::get_point_clamp_sampler() {
 		point_clamp_sampler = RD::get_singleton()->sampler_create(state);
 	}
 	return point_clamp_sampler;
-}
-
-YutrelMaterialBridge::Bindings YutrelMaterialBridge::get_bindings(const Material &p_material) const {
-	Bindings bindings;
-	for (int i = 0; i < TEXTURE_COUNT; i++) {
-		bindings.textures[i] = p_material.textures[i];
-	}
-	bindings.sampler = get_material_sampler();
-	return bindings;
-}
-
-RID YutrelMaterialBridge::get_uniform_set(RID p_shader, const Bindings &p_bindings) {
-	return UniformSetCacheRD::get_singleton()->get_cache(p_shader, 1,
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, ALBEDO, p_bindings.textures[ALBEDO]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, NORMAL, p_bindings.textures[NORMAL]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, ROUGHNESS, p_bindings.textures[ROUGHNESS]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, METALLIC, p_bindings.textures[METALLIC]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, AO, p_bindings.textures[AO]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, EMISSION, p_bindings.textures[EMISSION]),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, TEXTURE_COUNT, p_bindings.sampler));
 }
 
 } // namespace RendererSceneRenderImplementation

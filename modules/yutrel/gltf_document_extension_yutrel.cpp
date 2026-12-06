@@ -56,63 +56,63 @@ static Ref<YutrelMaterial> import_material(const Ref<GLTFState> &p_state, const 
 
 	const Dictionary extensions = p_material.get("extensions", Dictionary());
 	if (extensions.has("KHR_materials_unlit")) {
-		material->set_shading_model(YutrelMaterial::SHADING_MODEL_UNLIT);
+		material->set_shader_parameter("shading_model", 1);
 	}
 	const Dictionary strength = extensions.get("KHR_materials_emissive_strength", Dictionary());
 	if (strength.has("emissiveStrength")) {
-		material->set_emissive_strength(strength["emissiveStrength"]);
+		material->set_shader_parameter("emissive_strength", float(strength["emissiveStrength"]));
 	}
 
 	const Ref<BaseMaterial3D> converted = p_old_material;
 	if (extensions.has("KHR_materials_pbrSpecularGlossiness") && converted.is_valid()) {
 		// GLTFDocument already converted this legacy workflow, including its textures.
-		material->set_base_color(converted->get_albedo());
-		material->set_base_color_texture(converted->get_texture(BaseMaterial3D::TEXTURE_ALBEDO));
-		material->set_metallic(converted->get_metallic());
-		material->set_metallic_texture(converted->get_texture(BaseMaterial3D::TEXTURE_METALLIC));
-		material->set_roughness(converted->get_roughness());
-		material->set_roughness_texture(converted->get_texture(BaseMaterial3D::TEXTURE_ROUGHNESS));
+		material->set_shader_parameter("base_color", converted->get_albedo());
+		material->set_shader_parameter("base_color_texture", converted->get_texture(BaseMaterial3D::TEXTURE_ALBEDO));
+		material->set_shader_parameter("metallic", converted->get_metallic());
+		material->set_shader_parameter("metallic_texture", converted->get_texture(BaseMaterial3D::TEXTURE_METALLIC));
+		material->set_shader_parameter("roughness", converted->get_roughness());
+		material->set_shader_parameter("roughness_texture", converted->get_texture(BaseMaterial3D::TEXTURE_ROUGHNESS));
 	} else {
 		const Dictionary pbr = p_material.get("pbrMetallicRoughness", Dictionary());
 		const Array color = pbr.get("baseColorFactor", Array());
 		if (color.size() == 4) {
-			material->set_base_color(Color(color[0], color[1], color[2], color[3]).linear_to_srgb());
+			material->set_shader_parameter("base_color", Color(color[0], color[1], color[2], color[3]).linear_to_srgb());
 		}
 		const Dictionary base_texture = pbr.get("baseColorTexture", Dictionary());
-		material->set_base_color_texture(get_gltf_texture(p_state, base_texture));
+		material->set_shader_parameter("base_color_texture", get_gltf_texture(p_state, base_texture));
 		const Dictionary texture_extensions = base_texture.get("extensions", Dictionary());
 		const Dictionary transform = texture_extensions.get("KHR_texture_transform", Dictionary());
 		const Array offset = transform.get("offset", Array());
 		if (offset.size() == 2) {
-			material->set_uv_offset(Vector2(offset[0], offset[1]));
+			material->set_shader_parameter("uv_offset", Vector2(offset[0], offset[1]));
 		}
 		const Array scale = transform.get("scale", Array());
 		if (scale.size() == 2) {
-			material->set_uv_scale(Vector2(scale[0], scale[1]));
+			material->set_shader_parameter("uv_scale", Vector2(scale[0], scale[1]));
 		}
 
-		material->set_metallic(pbr.get("metallicFactor", 1.0));
-		material->set_roughness(pbr.get("roughnessFactor", 1.0));
+		material->set_shader_parameter("metallic", float(pbr.get("metallicFactor", 1.0)));
+		material->set_shader_parameter("roughness", float(pbr.get("roughnessFactor", 1.0)));
 		const Ref<Texture2D> metal_rough = get_gltf_texture(p_state, pbr.get("metallicRoughnessTexture", Dictionary()));
-		material->set_metallic_texture(metal_rough);
-		material->set_roughness_texture(metal_rough);
+		material->set_shader_parameter("metallic_texture", metal_rough);
+		material->set_shader_parameter("roughness_texture", metal_rough);
 	}
-	material->set_metallic_channel(YutrelMaterial::TEXTURE_CHANNEL_BLUE);
-	material->set_roughness_channel(YutrelMaterial::TEXTURE_CHANNEL_GREEN);
+	material->set_shader_parameter("metallic_channel", 2);
+	material->set_shader_parameter("roughness_channel", 1);
 
 	const Dictionary normal = p_material.get("normalTexture", Dictionary());
-	material->set_normal_texture(get_gltf_texture(p_state, normal));
-	material->set_normal_scale(normal.get("scale", 1.0));
+	material->set_shader_parameter("normal_texture", get_gltf_texture(p_state, normal));
+	material->set_shader_parameter("normal_scale", float(normal.get("scale", 1.0)));
 	const Dictionary occlusion = p_material.get("occlusionTexture", Dictionary());
-	material->set_occlusion_texture(get_gltf_texture(p_state, occlusion));
-	material->set_occlusion_strength(occlusion.get("strength", 1.0));
-	material->set_occlusion_channel(YutrelMaterial::TEXTURE_CHANNEL_RED);
+	material->set_shader_parameter("occlusion_texture", get_gltf_texture(p_state, occlusion));
+	material->set_shader_parameter("occlusion_strength", float(occlusion.get("strength", 1.0)));
+	material->set_shader_parameter("occlusion_channel", 0);
 
 	const Array emission = p_material.get("emissiveFactor", Array());
 	if (emission.size() == 3) {
-		material->set_emissive_color(Color(emission[0], emission[1], emission[2]).linear_to_srgb());
+		material->set_shader_parameter("emissive_color", Color(emission[0], emission[1], emission[2]).linear_to_srgb());
 	}
-	material->set_emissive_texture(get_gltf_texture(p_state, p_material.get("emissiveTexture", Dictionary())));
+	material->set_shader_parameter("emissive_texture", get_gltf_texture(p_state, p_material.get("emissiveTexture", Dictionary())));
 
 	const String alpha_mode = p_material.get("alphaMode", "OPAQUE");
 	if (alpha_mode == "MASK") {
@@ -165,7 +165,7 @@ Error GLTFDocumentExtensionYutrel::import_post_parse(Ref<GLTFState> p_state) {
 			} else {
 				// A primitive without a material uses glTF's white, fully metallic default.
 				material.instantiate();
-				material->set_metallic(1.0f);
+				material->set_shader_parameter("metallic", 1.0f);
 			}
 
 			const Ref<BaseMaterial3D> base = old;
@@ -173,8 +173,8 @@ Error GLTFDocumentExtensionYutrel::import_post_parse(Ref<GLTFState> p_state) {
 			const Variant &colors = arrays[Mesh::ARRAY_COLOR];
 			if ((base.is_valid() && base->get_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR)) ||
 					(colors.get_type() == Variant::PACKED_COLOR_ARRAY && !PackedColorArray(colors).is_empty())) {
-				material->set_vertex_color_use_as_albedo(true);
-				material->set_vertex_color_is_srgb(false);
+				material->set_shader_parameter("vertex_color_use_as_albedo", true);
+				material->set_shader_parameter("vertex_color_is_srgb", false);
 			}
 			mesh->set_surface_material(s, material);
 			instance_materials[s] = material;

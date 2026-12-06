@@ -7,7 +7,7 @@ var sky: YutrelEnvironment
 var sun: DirectionalLight3D
 var plane: MeshInstance3D
 var blocker: MeshInstance3D
-var hair_mat := YutrelShaderMaterial.new()
+var hair_mat := YutrelMaterial.new()
 var failures := 0
 
 
@@ -257,7 +257,7 @@ func test_temporal_dither() -> void:
 	set_sun_dir(Vector3(0.0, 0.0, 1.0))
 	sun.show()
 	blocker.show() # Dark backdrop behind masked hair quad.
-	hair_mat.alpha_mode = YutrelShaderMaterial.ALPHA_MODE_MASK
+	hair_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_MASK
 	hair_mat.alpha_cutoff = 0.35
 	hair_mat.set_shader_parameter("albedo", Vector3(0.9, 0.9, 0.9))
 	hair_mat.set_shader_parameter("scatter", 1.0)
@@ -277,7 +277,7 @@ func test_temporal_dither() -> void:
 	print("HAIR dither no_taa=%s with_taa=%s" % [no_taa, with_taa])
 	check(is_finite(with_taa.r) and with_taa.r > no_taa.r + 0.01,
 			"dither_alpha_mask stays hard-cutoff without TAA and resolves partial coverage under FSR2")
-	hair_mat.alpha_mode = YutrelShaderMaterial.ALPHA_MODE_OPAQUE
+	hair_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_OPAQUE
 	sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
 	blocker.hide()
 
@@ -316,7 +316,7 @@ func run_test() -> void:
 	view.add_child(sun)
 
 	hair_mat.shader = load("res://hair_test.slang")
-	hair_mat.cull_mode = YutrelShaderMaterial.CULL_MODE_DISABLED
+	hair_mat.cull_mode = YutrelMaterial.CULL_MODE_DISABLED
 	check(hair_mat.shader != null and hair_mat.shader.get_last_error().is_empty(), "Compile HairSurface shader")
 
 	plane = MeshInstance3D.new()
@@ -332,7 +332,7 @@ func run_test() -> void:
 	wall.size = Vector3(4.0, 4.0, 0.1)
 	blocker.mesh = wall
 	var wall_mat := YutrelMaterial.new()
-	wall_mat.base_color = Color(0.2, 0.2, 0.2, 1.0)
+	wall_mat.set_shader_parameter("base_color", Color(0.2, 0.2, 0.2, 1.0))
 	blocker.material_override = wall_mat
 	blocker.position = Vector3(0.0, 0.0, -0.3)
 	blocker.hide()

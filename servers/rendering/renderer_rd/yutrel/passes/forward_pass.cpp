@@ -51,13 +51,16 @@ void ForwardPass::clear() {
 	for (auto it = custom_programs.begin(); it;) {
 		const auto entry = it;
 		++it;
-		YutrelShaderSource source;
-		if (!entry->value || !YutrelShaderRegistry::get(entry->key.first, source) || source.version != entry->value->version) {
+		if (!entry->value || YutrelShaderRegistry::get_version(entry->key.first) != entry->value->version) {
 			if (entry->value) {
 				memdelete(entry->value);
 			}
 			custom_programs.remove(entry);
 		}
+	}
+	for (auto &kv : shader_param_pools) {
+		kv.value.bytes.clear();
+		kv.value.count = 0;
 	}
 	prepass_draws.clear();
 	opaque_draws.clear();
@@ -134,7 +137,7 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 				has_last_resolved = true;
 			} else {
 				YutrelMaterialBridge::Material material;
-				if (p_material_bridge.get_material(mat_rid, material, true)) {
+				if (p_material_bridge.get_material(mat_rid, material, true, false)) {
 					cached.valid = true;
 					cached.next_pass = material.next_pass;
 					if (material.is_forward()) {
@@ -145,7 +148,33 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 						cached.prepass_enabled = material.render_config.prepass.enabled;
 						cached.forward_enabled = material.render_config.forward.enabled;
 						cached.forward_transparent = material.render_config.queue == YutrelForwardQueue::TRANSPARENT;
-						materials.push_back(material.data);
+
+						uint32_t param_index = 0;
+						const uint32_t param_size = uint32_t(material.custom_ubo_bytes.size());
+						if (param_size > 0) {
+							ShaderParamPool &pool = shader_param_pools[material.custom_shader_rid];
+							param_index = pool.count++;
+							const uint32_t byte_offset = pool.bytes.size();
+							pool.bytes.resize_uninitialized(byte_offset + param_size);
+							uint8_t *dst = pool.bytes.ptr() + byte_offset;
+							memcpy(dst, material.custom_ubo_bytes.ptr(), param_size);
+							for (const CustomTextureBinding &tex : material.custom_textures) {
+								if (tex.param_offset + sizeof(uint32_t) > param_size) {
+									continue;
+								}
+								const uint32_t packed = tex.is_rd_texture
+										? p_material_bridge.resolve_bindless_rd_texture(tex.texture_rid, tex.is_normal_hint)
+										: p_material_bridge.resolve_bindless_texture(tex.texture_rid, tex.srgb, tex.is_normal_hint, &tex.name);
+								memcpy(dst + tex.param_offset, &packed, sizeof(uint32_t));
+							}
+						}
+
+						YutrelRasterMaterialData raster_mat;
+						raster_mat.param_index = param_index;
+						raster_mat.flags = material.data.flags;
+						raster_mat.alpha_scissor_threshold = material.data.alpha_scissor_threshold;
+						raster_mat.blend_mode = uint32_t(material.blend_mode);
+						materials.push_back(raster_mat);
 						custom_materials.insert(mat_rid, material);
 					}
 				}
@@ -255,9 +284,17 @@ bool ForwardPass::_ensure_geometry_uploaded() {
 	if (geometry_uploaded) {
 		return true;
 	}
-	geometry_uploaded = instance_buffer.upload(instances, "Yutrel Forward Instance SSBO") &&
-			material_buffer.upload(materials, "Yutrel Forward Material SSBO");
-	return geometry_uploaded;
+	if (!instance_buffer.upload(instances, "Yutrel Forward Instance SSBO") ||
+			!material_buffer.upload(materials, "Yutrel Forward Raster Material SSBO")) {
+		return false;
+	}
+	for (KeyValue<RID, ShaderParamPool> &kv : shader_param_pools) {
+		if (!kv.value.bytes.is_empty() && !kv.value.buffer.upload(kv.value.bytes, "Yutrel Forward Material Params SSBO")) {
+			return false;
+		}
+	}
+	geometry_uploaded = true;
+	return true;
 }
 
 bool ForwardPass::_ensure_lights_uploaded(const LocalVector<DirectionalLightItem> &p_lights) {
@@ -288,10 +325,10 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 	RD *rd = RD::get_singleton();
 	struct CachedShaderState {
 		RID frame_set;
+		RID material_set;
 		uint64_t vertex_mask = 0;
 	};
 	HashMap<RID, CachedShaderState> shader_states;
-	HashMap<RID, RID> mat_sets;
 
 	for (DrawItem &item : r_draws) {
 		YutrelCustomProgram *program = _get_program(item.custom_shader, item.material_rid, p_pass);
@@ -305,22 +342,18 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 		if (!cached_shader) {
 			CachedShaderState state;
 			state.frame_set = program->uniform_set(0, p_frame_uniforms);
+			if (program->reflection.active_bindings.has(1)) {
+				const ShaderParamPool *pool = shader_param_pools.getptr(item.custom_shader);
+				const RID param_buf = pool ? pool->buffer.get_buffer() : RID();
+				state.material_set = program->material_set(param_buf, p_bridge);
+			}
 			state.vertex_mask = rd->shader_get_vertex_input_attribute_mask(program->shader);
 			cached_shader = &shader_states.insert(program->shader, state)->value;
 		}
 		item.frame_set = cached_shader->frame_set;
-		if (program->reflection.active_bindings.has(0) && item.frame_set.is_null()) {
-			item.pipeline = RID();
-			continue;
-		}
-
-		RID *cached_mat = mat_sets.getptr(item.material_rid);
-		if (!cached_mat) {
-			RID mset = program->material_set(item.material_rid, custom_materials[item.material_rid], p_bridge);
-			cached_mat = &mat_sets.insert(item.material_rid, mset)->value;
-		}
-		item.material_set = *cached_mat;
-		if (program->reflection.active_bindings.has(1) && item.material_set.is_null()) {
+		item.material_set = cached_shader->material_set;
+		if ((program->reflection.active_bindings.has(0) && item.frame_set.is_null()) ||
+				(program->reflection.active_bindings.has(1) && item.material_set.is_null())) {
 			item.pipeline = RID();
 			continue;
 		}
@@ -644,7 +677,13 @@ uint64_t ForwardPass::get_render_hash(uint64_t p_hash) const {
 		p_hash = forward_hash_bytes_u64(p_hash, instances.ptr(), instances.size() * sizeof(YutrelInstanceData));
 	}
 	if (!materials.is_empty()) {
-		p_hash = forward_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(YutrelMaterialData));
+		p_hash = forward_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(YutrelRasterMaterialData));
+	}
+	for (const KeyValue<RID, ShaderParamPool> &kv : shader_param_pools) {
+		if (!kv.value.bytes.is_empty()) {
+			p_hash = hash_djb2_one_64(kv.key.get_id(), p_hash);
+			p_hash = forward_hash_bytes_u64(p_hash, kv.value.bytes.ptr(), kv.value.bytes.size());
+		}
 	}
 	auto hash_draws = [&](const LocalVector<DrawItem> &p_list) {
 		for (const DrawItem &item : p_list) {

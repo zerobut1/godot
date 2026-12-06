@@ -79,8 +79,7 @@ SUITES = {
     "transparent": {
         "has_editor": True, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {
-            "csm.slang": ["shadow_mask.slang", "transparent.slang"],
-            "transparent.slang": ["transparent.slang"],
+            "csm.slang": ["shadow_mask.slang"],
         },
     },
     "local_lights": {
@@ -98,10 +97,8 @@ SUITES = {
             "rt_geometry_prepare.slang": ["rt_geometry_prepare.slang"],
             "rt_shadow_common.slang": list(RT_SHADOW_STAGES),
             **{s: [s] for s in RT_SHADOW_STAGES},
-            "rt_scene_core.slang": ["rt_shadow_trace.slang", "transparent_rt.slang"],
+            "rt_scene_core.slang": ["rt_shadow_trace.slang"],
             "rt_scene.slang": ["rt_shadow_trace.slang"],
-            "transparent_lighting.slang": ["transparent.slang", "transparent_rt.slang"],
-            "transparent_rt.slang": ["transparent_rt.slang"],
         },
     },
     "rtao": {
@@ -125,7 +122,7 @@ SUITES = {
         "reload_deps": {
             "ddgi_common.slang": [
                 "ddgi_probe_trace.slang", "ddgi_blend_irradiance.slang", "ddgi_blend_distance.slang",
-                "ddgi_probe_relocation.slang", "ddgi_probe_classification.slang", "ibl.slang", "transparent.slang",
+                "ddgi_probe_relocation.slang", "ddgi_probe_classification.slang", "ibl.slang",
             ],
             "ddgi_probe_trace.slang": ["ddgi_probe_trace.slang"],
             "ddgi_blend_irradiance.slang": ["ddgi_blend_irradiance.slang"],
@@ -158,7 +155,7 @@ SUITES = {
     "upscaler": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": False,
         "reload_deps": {
-            m: [m] for m in ("depth_prepass.slang", "base_pass.slang", "skybox.slang", "transparent_rt.slang")
+            m: [m] for m in ("depth_prepass.slang", "skybox.slang")
         },
     },
     "pathtracer": {
@@ -514,13 +511,46 @@ def prepare_helper_spirvs(spirv_dir: Path, suites: list[str]) -> dict[str, str]:
     if "upscaler" in suites:
         vel_dir = spirv_dir / "velocity"
         vel_dir.mkdir(parents=True, exist_ok=True)
-        for shader in ("base_pass", "skybox"):
-            for stage in ("vertex", "fragment"):
-                out = vel_dir / f"{shader}-{stage}.spv"
-                if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
-                    jobs.append(["slangc", str(SHADERS_DIR / f"{shader}.slang"), "-I", str(SHADERS_DIR),
-                                 "-entry", f"{stage}_main", "-target", "spirv", "-profile", "spirv_1_6",
-                                 "-emit-spirv-directly", "-o", str(out)])
+        std_wrap_dir = vel_dir / "_std_wrap"
+        std_wrap_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SHADERS_DIR / "materials" / "standard_pbr.slang", std_wrap_dir / "yutrel_user_material.slang")
+        std_wrapper = std_wrap_dir / "base_pass_wrapper.slang"
+        std_wrapper.write_text(
+            "import common;\n"
+            "import yutrel_user_material;\n"
+            "import custom_material_pass;\n"
+            "import surface;\n"
+            "import gbuffer;\n"
+            "[[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;\n"
+            "[[vk::binding(3, 0)]] SamplerState yutrel_material_sampler;\n"
+            "[[vk::constant_id(0)]] const bool scissor = false;\n"
+            "struct CustomDraw { uint draw_id; };\n"
+            "[[vk::push_constant]] ConstantBuffer<CustomDraw> draw;\n"
+            "[shader(\"vertex\")] VertexOutput vertex_main(VertexInput input) { return transform_vertex(input, draw.draw_id); }\n"
+            "SurfaceData camera_surface(VertexOutput v, bool front) {\n"
+            "    RasterMaterialData mat = materials[v.material_id];\n"
+            "    float3 view_dir = frame.camera_forward.w != 0 ? frame.camera_forward.xyz : frame.camera_position.xyz - v.world_pos;\n"
+            "    return evaluate_custom_surface(v, front, mat, normalize_or(view_dir, float3(0, 0, 1)),\n"
+            "            frame.frame_index, yutrel_material_sampler, g_material_params[mat.param_index], false, frame.camera_position.w != 0.0);\n"
+            "}\n"
+            "[shader(\"fragment\")] GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace) {\n"
+            "    SurfaceData s = camera_surface(v, front);\n"
+            "    if (scissor && s.alpha < materials[v.material_id].alpha_scissor_threshold) discard;\n"
+            "    return encode_gbuffer(s, motion_vector_3d(v.curr_clip, v.prev_clip));\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        for stage in ("vertex", "fragment"):
+            out = vel_dir / f"base_pass-{stage}.spv"
+            if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
+                jobs.append(["slangc", str(std_wrapper), "-I", str(std_wrap_dir), "-I", str(SHADERS_DIR),
+                             "-entry", f"{stage}_main", "-target", "spirv", "-profile", "spirv_1_6",
+                             "-emit-spirv-directly", "-o", str(out)])
+            out_sky = vel_dir / f"skybox-{stage}.spv"
+            if not out_sky.exists() or out_sky.stat().st_mtime_ns < newest_shader_ns:
+                jobs.append(["slangc", str(SHADERS_DIR / "skybox.slang"), "-I", str(SHADERS_DIR),
+                             "-entry", f"{stage}_main", "-target", "spirv", "-profile", "spirv_1_6",
+                             "-emit-spirv-directly", "-o", str(out_sky)])
         env_extra["YUTREL_VELOCITY_SPIRV_DIR"] = str(vel_dir)
     if jobs:
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:

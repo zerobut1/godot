@@ -38,6 +38,14 @@
 
 namespace RendererSceneRenderImplementation {
 
+bool CSMShadowPass::prepare() {
+	const bool ready = YutrelGeometryBatch::prepare();
+	if (refresh_shader(shadow_shader, "shadow_caster.slang")) {
+		setup_pipeline(shadow_opaque_pipeline, shadow_shader.get_shader(), pipeline_template.depth, pipeline_template.blends[0]);
+	}
+	return ready && shadow_shader.get_shader().is_valid();
+}
+
 CSMShadowPass::~CSMShadowPass() {
 	if (depth_array.is_valid()) {
 		RD::get_singleton()->free_rid(depth_array);
@@ -150,14 +158,17 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 	ERR_FAIL_COND_V(!_ensure_array(p_resolution, layers), false);
 	const YutrelScopedLabel pass_label("Yutrel CSMShadowPass", Color(0.3, 0.4, 0.7));
 	RD *rd = RD::get_singleton();
-	RID set;
 	if (has_draws()) {
 		ERR_FAIL_COND_V(!upload_geometry(), false);
-		set = UniformSetCacheRD::get_singleton()->get_cache(shader.get_shader(), 0,
-				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
-				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()));
-		ERR_FAIL_COND_V(set.is_null(), false);
-		resolve_pass(rd->framebuffer_get_format(framebuffers[0]), CustomPass::SHADOW, pipelines, geometry_bindings(shader.get_shader(), set, p_frame_buffer), material_sets);
+		const RID opaque_shader = shadow_shader.get_shader();
+		const RID opaque_set = UniformSetCacheRD::get_singleton()->get_cache(opaque_shader, 0,
+				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()));
+		ERR_FAIL_COND_V(opaque_set.is_null(), false);
+		PassBindings bindings = geometry_bindings(p_frame_buffer);
+		bindings.opaque_shader = opaque_shader;
+		bindings.opaque_frame = opaque_set;
+		bindings.opaque_pipeline = &shadow_opaque_pipeline;
+		resolve_pass(rd->framebuffer_get_format(framebuffers[0]), CustomPass::SHADOW, pipeline_template, bindings);
 	}
 
 	uint32_t begin = 0;

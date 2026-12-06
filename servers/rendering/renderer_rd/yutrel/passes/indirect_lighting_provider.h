@@ -124,11 +124,9 @@ struct IndirectLightingRequirements {
 };
 
 struct TransparentIndirectExtension {
-	const char *shader_path = nullptr;
-	const char *rt_shader_path = nullptr;
 	LocalVector<RD::Uniform> uniforms;
 
-	bool is_valid() const { return shader_path && rt_shader_path && !uniforms.is_empty(); }
+	bool is_valid() const { return !uniforms.is_empty(); }
 };
 
 struct IndirectLightingOutputs {

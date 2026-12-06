@@ -46,6 +46,7 @@ void YutrelShader::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_last_error"), &YutrelShader::get_last_error);
 	ClassDB::bind_method(D_METHOD("reload_from_file"), &YutrelShader::reload_from_file);
 	ClassDB::bind_method(D_METHOD("_reload_material", "source_changed"), &YutrelShader::_reload_material);
+	ClassDB::bind_static_method("YutrelShader", D_METHOD("get_standard_shader"), &YutrelShader::get_standard_shader);
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "code", PROPERTY_HINT_MULTILINE_TEXT), "set_code", "get_code");
 }
 
@@ -352,7 +353,11 @@ void YutrelShader::_reflect(const Reflection &p_reflection) {
 		def.default_value = field_default(def.property.type, String(), f.size / 4);
 	}
 	for (const auto &t : p_reflection.textures) {
-		fields[t.name].property = PropertyInfo(Variant::OBJECT, t.name, PROPERTY_HINT_RESOURCE_TYPE, "Texture2D");
+		ParamDef &def = fields[t.name];
+		def.property = PropertyInfo(Variant::OBJECT, t.name, PROPERTY_HINT_RESOURCE_TYPE, "Texture2D");
+		def.offset = t.offset;
+		def.size = sizeof(uint32_t);
+		def.is_normal = t.name.containsn("normal");
 	}
 	// Reflection owns types and offsets. Read annotations and literal defaults in declaration order.
 	auto body = RegEx::create_from_string(R"(\bstruct\s+MaterialParams\s*\{([^}]*)\})")->search(code);
@@ -361,6 +366,7 @@ void YutrelShader::_reflect(const Reflection &p_reflection) {
 		auto declarations = RegEx::create_from_string(R"((?:(?://[^\n]*\n)[ \t]*)*(?:public\s+)?\w+(?:\s*<[^>;]+>)?\s+(\w+)\s*(?:=\s*([^;]+))?;[ \t]*(?://[^\n]*)?)");
 		auto group_tag = RegEx::create_from_string(R"TAG(@group\s*\(\s*"([^"]*)"\s*\))TAG");
 		auto range_tag = RegEx::create_from_string(R"(@range\s*\(([^)]*)\))");
+		auto enum_tag = RegEx::create_from_string(R"TAG(@enum\s*\(\s*"([^"]*)"\s*\))TAG");
 		for (Ref<RegExMatch> match : declarations->search_all(body->get_string(1))) {
 			const String param_name = match->get_string(1);
 			ParamDef *def = fields.getptr(param_name);
@@ -374,11 +380,22 @@ void YutrelShader::_reflect(const Reflection &p_reflection) {
 			def->group = group;
 			if (def->property.type == Variant::OBJECT) {
 				def->srgb = declaration.contains("@srgb");
+				if (declaration.contains("@normal")) {
+					def->is_normal = true;
+				}
 			} else {
 				if (declaration.contains("@color") && (def->property.type == Variant::VECTOR3 || def->property.type == Variant::VECTOR4)) {
 					def->property.type = Variant::COLOR;
 					def->property.hint = def->size == 12 ? PROPERTY_HINT_COLOR_NO_ALPHA : PROPERTY_HINT_NONE;
-				} else if (def->property.type == Variant::FLOAT || def->property.type == Variant::INT) {
+				} else if (def->property.type == Variant::INT) {
+					if (Ref<RegExMatch> tag = enum_tag->search(declaration); tag.is_valid()) {
+						def->property.hint = PROPERTY_HINT_ENUM;
+						def->property.hint_string = tag->get_string(1);
+					} else if (Ref<RegExMatch> rtag = range_tag->search(declaration); rtag.is_valid()) {
+						def->property.hint = PROPERTY_HINT_RANGE;
+						def->property.hint_string = rtag->get_string(1).replace(" ", "");
+					}
+				} else if (def->property.type == Variant::FLOAT) {
 					if (Ref<RegExMatch> tag = range_tag->search(declaration); tag.is_valid()) {
 						def->property.hint = PROPERTY_HINT_RANGE;
 						def->property.hint_string = tag->get_string(1).replace(" ", "");
@@ -438,22 +455,71 @@ void YutrelShader::_compile(const String &p_code, const String &p_path) {
 }
 
 void YutrelShader::_reload_material(bool p_source_changed) {
+	if (p_source_changed && !source_path.is_empty() && FileAccess::exists(source_path)) {
+		Error error;
+		String source = FileAccess::get_file_as_string(source_path, &error);
+		if (error == OK) {
+			_compile(source, source_path);
+			return;
+		}
+	}
 	if (p_source_changed && get_path().get_extension().to_lower() == "slang") {
 		reload_from_file();
 	} else {
-		set_code(code);
+		_compile(code, source_path);
 	}
 }
 
 void YutrelShader::reload_from_file() {
 	Error error;
-	String source = FileAccess::get_file_as_string(get_path(), &error);
+	const String load_path = get_path().is_empty() ? source_path : get_path();
+	String source = FileAccess::get_file_as_string(load_path, &error);
 	if (error == OK) {
-		set_code(source);
+		_compile(source, load_path);
 	} else {
-		last_error = "Could not read " + get_path();
+		last_error = "Could not read " + load_path;
 		emit_changed();
 	}
+}
+
+static Mutex g_standard_shader_mutex;
+static Ref<YutrelShader> g_standard_shader;
+static bool g_standard_shader_shutdown = false;
+
+Ref<YutrelShader> YutrelShader::get_standard_shader() {
+	MutexLock lock(g_standard_shader_mutex);
+	if (g_standard_shader_shutdown) {
+		return Ref<YutrelShader>();
+	}
+	if (g_standard_shader.is_valid()) {
+		return g_standard_shader;
+	}
+	String builtin_code;
+	String builtin_path;
+	if (!YutrelShaderRegistry::load_builtin_material_source("standard_pbr.slang", builtin_code, builtin_path)) {
+		ERR_PRINT("Yutrel: Failed to load built-in materials/standard_pbr.slang shader.");
+		return Ref<YutrelShader>();
+	}
+	Ref<YutrelShader> created;
+	created.instantiate();
+	created->set_name("StandardPBR");
+	created->_compile(builtin_code, builtin_path);
+	ERR_FAIL_COND_V_MSG(created->get_version() == 0, Ref<YutrelShader>(), "Yutrel: Failed to compile built-in standard_pbr.slang shader.");
+	g_standard_shader = created;
+	YutrelShaderRegistry::set_standard_shader_rid(created->get_rid());
+	return g_standard_shader;
+}
+
+RID YutrelShader::get_standard_shader_rid() {
+	Ref<YutrelShader> std_shader = get_standard_shader();
+	return std_shader.is_valid() ? std_shader->get_rid() : RID();
+}
+
+void YutrelShader::clear_standard_shader() {
+	MutexLock lock(g_standard_shader_mutex);
+	g_standard_shader_shutdown = true;
+	YutrelShaderRegistry::set_standard_shader_rid(RID());
+	g_standard_shader.unref();
 }
 
 YutrelShader::~YutrelShader() {

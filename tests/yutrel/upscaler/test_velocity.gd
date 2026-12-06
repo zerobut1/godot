@@ -71,23 +71,30 @@ func run(shader_dir: String) -> bool:
 		for i in 3:
 			instance[offset + 5 * i] = 1
 	var instance_buffer := keep(rd.storage_buffer_create(192, instance.to_byte_array()))
-	var material := PackedFloat32Array()
-	material.resize(32)
-	material[3] = 1
-	var material_buffer := keep(rd.storage_buffer_create(128, material.to_byte_array()))
+	var material := PackedByteArray()
+	material.resize(16)
+	var material_buffer := keep(rd.storage_buffer_create(16, material))
+	var sampler := keep(rd.sampler_create(RDSamplerState.new()))
 	var scene_set := keep(rd.uniform_set_create([
 		uniform_at(0, RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, frame_buffer),
 		uniform_at(1, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, instance_buffer),
-		uniform_at(2, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, material_buffer)], shader, 0))
+		uniform_at(2, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, material_buffer),
+		uniform_at(3, RenderingDevice.UNIFORM_TYPE_SAMPLER, sampler)], shader, 0))
 	var fmt := RDTextureFormat.new()
 	fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
 	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
 	var white := keep(rd.texture_create(fmt, RDTextureView.new(), [PackedByteArray([255, 255, 255, 255])]))
-	var textures: Array[RDUniform] = []
-	for i in 6:
-		textures.append(uniform_at(i, RenderingDevice.UNIFORM_TYPE_TEXTURE, white))
-	textures.append(uniform_at(6, RenderingDevice.UNIFORM_TYPE_SAMPLER, keep(rd.sampler_create(RDSamplerState.new()))))
-	var material_set := keep(rd.uniform_set_create(textures, shader, 1))
+	var params := PackedByteArray()
+	params.resize(144)
+	var param_buffer := keep(rd.storage_buffer_create(144, params))
+	var tex_uniform := RDUniform.new()
+	tex_uniform.binding = 1
+	tex_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_TEXTURE
+	for _i in 2048:
+		tex_uniform.add_id(white)
+	var material_set := keep(rd.uniform_set_create([
+		uniform_at(0, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, param_buffer),
+		tex_uniform], shader, 1))
 	var clear := PackedColorArray()
 	clear.resize(6)
 	clear.fill(Color.WHITE)

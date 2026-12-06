@@ -63,25 +63,18 @@ class TransparentPass : public YutrelGeometryBatch {
 	};
 
 	LocalVector<TransparentSortKey> transparent_sort_keys;
-
-	YutrelShaderProgram rt_shader;
-	PipelineTable rt_pipelines;
-	YutrelShaderProgram extension_shader;
-	PipelineTable extension_pipelines;
-	YutrelShaderProgram extension_rt_shader;
-	PipelineTable extension_rt_pipelines;
 	YutrelStorageBuffer light_buffer;
 	YutrelStorageBuffer shadow_buffer;
 	RID fallback_depth;
 	RID fallback_sh;
 
 	bool _upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene);
-	RID _get_csm_set(RID p_shader, RID p_shadow_array, RID p_comparison_sampler, LocalVector<RD::Uniform> &r_bindings);
+	void _build_csm_bindings(RID p_shadow_array, RID p_comparison_sampler, LocalVector<RD::Uniform> &r_bindings);
 
 public:
-	// Material maps, DFG, prefiltered sky, the CSM atlas and the active indirect textures.
+	// Bindless material table, DFG, prefiltered sky, the CSM atlas and the active indirect textures.
 	static constexpr uint32_t get_rt_sampled_images(uint32_t p_indirect_textures = WorldGIBindings::TEXTURE_COUNT,
-			uint32_t p_material_textures = YutrelMaterialBridge::TEXTURE_COUNT) {
+			uint32_t p_material_textures = YutrelMaterialBridge::MAX_BINDLESS_TEXTURES) {
 		return p_material_textures + 3 + p_indirect_textures;
 	}
 

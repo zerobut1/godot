@@ -7,7 +7,7 @@ FIXTURE = Path(__file__).resolve().parent
 RELOAD_DEPENDENCIES = {
     "ddgi_common.slang": [
         "ddgi_probe_trace.slang", "ddgi_blend_irradiance.slang", "ddgi_blend_distance.slang",
-        "ddgi_probe_relocation.slang", "ddgi_probe_classification.slang", "ibl.slang", "transparent.slang",
+        "ddgi_probe_relocation.slang", "ddgi_probe_classification.slang", "ibl.slang",
     ],
     "ddgi_probe_trace.slang": ["ddgi_probe_trace.slang"],
     "ddgi_blend_irradiance.slang": ["ddgi_blend_irradiance.slang"],

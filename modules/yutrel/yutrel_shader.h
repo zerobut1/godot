@@ -49,6 +49,7 @@ public:
 		uint32_t offset = 0;
 		uint32_t size = 0;
 		bool srgb = false;
+		bool is_normal = false;
 	};
 
 private:
@@ -82,6 +83,9 @@ public:
 	uint32_t get_shading_model_mask() const { return shading_model_mask; }
 	const RenderConfig &get_render_config() const { return render_config; }
 	const Vector<ParamDef> &get_parameters() const { return parameters; }
+	static Ref<YutrelShader> get_standard_shader();
+	static RID get_standard_shader_rid();
+	static void clear_standard_shader();
 	~YutrelShader();
 };
 

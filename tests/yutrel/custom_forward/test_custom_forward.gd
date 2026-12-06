@@ -64,21 +64,21 @@ func test_opaque_shadows_and_ibl() -> void:
 	set_sun_dir(Vector3(0.707, 0.0, 0.707))
 
 	var floor_mat := YutrelMaterial.new()
-	floor_mat.base_color = Color(1.0, 1.0, 1.0)
-	floor_mat.roughness = 1.0
-	floor_mat.metallic = 0.0
+	floor_mat.set_shader_parameter("base_color", Color(1.0, 1.0, 1.0))
+	floor_mat.set_shader_parameter("roughness", 1.0)
+	floor_mat.set_shader_parameter("metallic", 0.0)
 
-	var fwd_mat := YutrelShaderMaterial.new()
+	var fwd_mat := YutrelMaterial.new()
 	fwd_mat.shader = lit_shader
 	fwd_mat.set_shader_parameter("albedo", Vector3(0.8, 0.2, 0.1))
 	fwd_mat.set_shader_parameter("unlit_mode", 0.0)
 	fwd_mat.set_shader_parameter("ambient_scale", 0.0)
 
 	var occ_mat := YutrelMaterial.new()
-	occ_mat.base_color = Color(0.5, 0.5, 0.5)
-	occ_mat.roughness = 1.0
+	occ_mat.set_shader_parameter("base_color", Color(0.5, 0.5, 0.5))
+	occ_mat.set_shader_parameter("roughness", 1.0)
 
-	var nocast_mat := YutrelShaderMaterial.new()
+	var nocast_mat := YutrelMaterial.new()
 	nocast_mat.shader = mul_shader
 	nocast_mat.set_shader_parameter("tint", Vector3(1.0, 1.0, 1.0))
 
@@ -145,18 +145,18 @@ func test_stencil_overrides_and_multiply() -> void:
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	sun.hide()
 
-	var face_mat := YutrelShaderMaterial.new()
+	var face_mat := YutrelMaterial.new()
 	face_mat.shader = lit_shader
 	face_mat.set_shader_parameter("albedo", Vector3(1.0, 1.0, 1.0))
 	face_mat.set_shader_parameter("unlit_mode", 1.0)
 
-	var eye_mat := YutrelShaderMaterial.new()
+	var eye_mat := YutrelMaterial.new()
 	eye_mat.shader = lit_shader
 	eye_mat.set_shader_parameter("albedo", Vector3(1.0, 1.0, 1.0))
 	eye_mat.set_shader_parameter("unlit_mode", 1.0)
 	eye_mat.stencil_ref_override = 52
 
-	var overlay_mat := YutrelShaderMaterial.new()
+	var overlay_mat := YutrelMaterial.new()
 	overlay_mat.shader = mul_shader
 	overlay_mat.set_shader_parameter("tint", Vector3(0.25, 0.25, 0.25))
 	overlay_mat.render_priority = 10
@@ -180,7 +180,7 @@ func test_stencil_overrides_and_multiply() -> void:
 
 	# Test prepass-only shader (color_write=false, forward(enabled=false), stencil_ref=64)
 	# Placed over right half of Face (priority=5 so it runs after Face prepass): overwrites stencil to 64 -> rejects overlay!
-	var pp_mat := YutrelShaderMaterial.new()
+	var pp_mat := YutrelMaterial.new()
 	pp_mat.shader = prepass_only_shader
 	pp_mat.render_priority = 5
 	var pp_mi := make_quad(0.3, 0.3, Vector3(0.3, 0.0, 0.06), pp_mat)
@@ -193,13 +193,13 @@ func test_stencil_overrides_and_multiply() -> void:
 	# Test cull_mode_override on Face quad.
 	eye_mi.hide()
 	overlay_mi.hide()
-	face_mat.cull_mode_override = YutrelShaderMaterial.CULL_OVERRIDE_FRONT
+	face_mat.cull_mode_override = YutrelMaterial.CULL_OVERRIDE_FRONT
 	var c_cull_front := (await snapshot(3)).get_pixelv(CENTER)
-	face_mat.cull_mode_override = YutrelShaderMaterial.CULL_OVERRIDE_BACK
+	face_mat.cull_mode_override = YutrelMaterial.CULL_OVERRIDE_BACK
 	var c_cull_back := (await snapshot(3)).get_pixelv(CENTER)
 	face_mi.rotation.y = PI
 	var c_rot_back := (await snapshot(3)).get_pixelv(CENTER)
-	face_mat.cull_mode_override = YutrelShaderMaterial.CULL_OVERRIDE_DISABLED
+	face_mat.cull_mode_override = YutrelMaterial.CULL_OVERRIDE_DISABLED
 	var c_rot_off := (await snapshot(3)).get_pixelv(CENTER)
 	print("CUSTOM_FORWARD cull front=%s back=%s rot_back=%s rot_off=%s" % [c_cull_front, c_cull_back, c_rot_back, c_rot_off])
 	check(c_cull_front.r < 0.02 and c_cull_back.r > 0.95, "cull_mode_override FRONT culls front face, BACK keeps it")
@@ -216,12 +216,12 @@ func test_vertex_extrusion_and_next_pass() -> void:
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	sun.hide()
 
-	var base_mat := YutrelShaderMaterial.new()
+	var base_mat := YutrelMaterial.new()
 	base_mat.shader = lit_shader
 	base_mat.set_shader_parameter("albedo", Vector3(0.1, 0.2, 0.9))
 	base_mat.set_shader_parameter("unlit_mode", 1.0)
 
-	var outline_mat := YutrelShaderMaterial.new()
+	var outline_mat := YutrelMaterial.new()
 	outline_mat.shader = outline_shader
 	outline_mat.set_shader_parameter("outline_color", Vector3(0.1, 0.9, 0.2))
 	outline_mat.set_shader_parameter("extrude_scale", 1.6)
@@ -247,7 +247,7 @@ func test_depth_copy_and_prepass_aux() -> void:
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	sun.hide()
 
-	var aux_mat := YutrelShaderMaterial.new()
+	var aux_mat := YutrelMaterial.new()
 	aux_mat.shader = depth_aux_shader
 	aux_mat.set_shader_parameter("aux_values", Vector3(0.333333, 0.666667, 0.25))
 
@@ -268,12 +268,12 @@ func test_transparent_queue_and_lumen() -> void:
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	sun.hide()
 
-	var back_mat := YutrelShaderMaterial.new()
+	var back_mat := YutrelMaterial.new()
 	back_mat.shader = lit_shader
 	back_mat.set_shader_parameter("albedo", Vector3(1.0, 0.0, 0.0))
 	back_mat.set_shader_parameter("unlit_mode", 1.0)
 
-	var front_mat := YutrelShaderMaterial.new()
+	var front_mat := YutrelMaterial.new()
 	front_mat.shader = trans_shader
 	front_mat.set_shader_parameter("color", Vector3(0.0, 1.0, 0.0))
 	front_mat.set_shader_parameter("alpha", 0.5)
@@ -291,9 +291,9 @@ func test_transparent_queue_and_lumen() -> void:
 	sky.sky_intensity = 0.5
 	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
 	var floor_mat := YutrelMaterial.new()
-	floor_mat.base_color = Color(0.8, 0.8, 0.8)
-	floor_mat.roughness = 0.1
-	floor_mat.metallic = 0.0
+	floor_mat.set_shader_parameter("base_color", Color(0.8, 0.8, 0.8))
+	floor_mat.set_shader_parameter("roughness", 0.1)
+	floor_mat.set_shader_parameter("metallic", 0.0)
 	var floor_mi := make_quad(2.0, 1.4, Vector3(0.0, 0.0, -0.5), floor_mat)
 	var img_lumen := await snapshot(8)
 	var cl := img_lumen.get_pixelv(CENTER)

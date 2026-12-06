@@ -61,7 +61,7 @@
 namespace {
 
 constexpr char DISK_CACHE_MAGIC[8] = { 'Y', 'S', 'P', 'V', 'C', 'A', 'C', 'H' };
-constexpr uint32_t DISK_CACHE_FORMAT_VERSION = 1;
+constexpr uint32_t DISK_CACHE_FORMAT_VERSION = 2;
 constexpr uint32_t SPIRV_MAGIC_WORD = 0x07230203u;
 
 struct TrackedDependency {
@@ -358,35 +358,29 @@ bool reflect_material(slang::ProgramLayout *p_layout, const String &p_name, Slan
 	auto &out = r_result.reflection;
 	for (unsigned i = 0; i < p_layout->getParameterCount(); i++) {
 		auto *param = p_layout->getParameterByIndex(i);
-		if (String::utf8(param->getName()) != p_name || param->getTypeLayout()->getKind() != Type::Kind::ParameterBlock) {
+		auto *param_type = param->getTypeLayout();
+		if (String::utf8(param->getName()) != p_name ||
+				param_type->getKind() != Type::Kind::Resource ||
+				param_type->getResourceShape() != SLANG_STRUCTURED_BUFFER) {
 			continue;
 		}
-		auto *block = param->getTypeLayout();
-		auto *element = block->getElementTypeLayout(); // Includes the container's descriptor offset.
-		if (element->getFieldCount() == 0) {
-			return true; // Empty structs have neither storage nor a descriptor set.
+		auto *element = param_type->getElementTypeLayout();
+		if (!element || element->getFieldCount() == 0) {
+			return true; // Empty MaterialParams struct needs no parameter buffer.
 		}
 		out.ubo_set = param->getOffset(Category::SubElementRegisterSpace);
-		out.ubo_binding = block->getContainerVarLayout()->getOffset(Category::DescriptorTableSlot);
-		out.ubo_size = element->getSize(SLANG_PARAMETER_CATEGORY_UNIFORM);
+		out.ubo_binding = param->getOffset(Category::DescriptorTableSlot);
+		const size_t elem_size = element->getSize(SLANG_PARAMETER_CATEGORY_UNIFORM);
+		const size_t elem_stride = element->getStride(SLANG_PARAMETER_CATEGORY_UNIFORM);
+		out.ubo_size = uint32_t(MAX(elem_size, elem_stride));
 		out.has_ubo = out.ubo_size > 0;
 		for (unsigned j = 0; j < element->getFieldCount(); j++) {
 			auto *field = element->getFieldByIndex(j);
 			auto *type = field->getTypeLayout();
 			const String name = String::utf8(field->getName());
-			const uint32_t binding = field->getOffset(Category::DescriptorTableSlot);
-			if (type->getKind() == Type::Kind::Resource && type->getResourceShape() == SLANG_TEXTURE_2D && type->getResourceAccess() == SLANG_RESOURCE_ACCESS_READ) {
-				slang::TypeReflection *result_type = type->getResourceResultType();
-				const auto scalar = result_type ? result_type->getScalarType() : Type::Float32;
-				if (scalar != Type::Float32 && scalar != Type::Float16 && scalar != Type::Float64) {
-					r_result.diagnostics += "Unsupported non-float texture parameter: " + name;
-					return false;
-				}
-				out.textures.push_back({ name, out.ubo_set, binding });
-				continue;
-			}
-			if (type->getKind() == Type::Kind::SamplerState) {
-				out.samplers.push_back({ name, out.ubo_set, binding });
+			const uint32_t field_offset = uint32_t(field->getOffset(Category::Uniform));
+			if (type->getKind() == Type::Kind::Struct && type->getName() && String::utf8(type->getName()) == "Tex2D") {
+				out.textures.push_back({ name, out.ubo_set, field_offset });
 				continue;
 			}
 			Reflection::FieldKind kind;
@@ -404,11 +398,11 @@ bool reflect_material(slang::ProgramLayout *p_layout, const String &p_name, Slan
 				r_result.diagnostics += "Unsupported material field: " + name;
 				return false;
 			}
-			out.fields.push_back({ name, kind, uint32_t(field->getOffset(Category::Uniform)), uint32_t(type->getSize(SLANG_PARAMETER_CATEGORY_UNIFORM)) });
+			out.fields.push_back({ name, kind, field_offset, uint32_t(type->getSize(SLANG_PARAMETER_CATEGORY_UNIFORM)) });
 		}
 		return true;
 	}
-	r_result.diagnostics += "Missing ParameterBlock: " + p_name;
+	r_result.diagnostics += "Missing StructuredBuffer: " + p_name;
 	return false;
 }
 
@@ -798,7 +792,7 @@ bool try_load_disk_cache(
 	}
 	for (uint32_t i = 0; i < tex_count; ++i) {
 		SlangCompilerService::SlangMaterialReflection::ReflectedTexture tex;
-		if (!reader.read_string(tex.name) || !reader.read_u32(tex.set) || !reader.read_u32(tex.binding)) {
+		if (!reader.read_string(tex.name) || !reader.read_u32(tex.set) || !reader.read_u32(tex.offset)) {
 			remove_cache_file(p_cache_dir, filename);
 			return false;
 		}
@@ -812,7 +806,7 @@ bool try_load_disk_cache(
 	}
 	for (uint32_t i = 0; i < sampler_count; ++i) {
 		SlangCompilerService::SlangMaterialReflection::ReflectedSampler smp;
-		if (!reader.read_string(smp.name) || !reader.read_u32(smp.set) || !reader.read_u32(smp.binding)) {
+		if (!reader.read_string(smp.name) || !reader.read_u32(smp.set) || !reader.read_u32(smp.offset)) {
 			remove_cache_file(p_cache_dir, filename);
 			return false;
 		}
@@ -903,14 +897,14 @@ void save_disk_cache(
 	for (const auto &tex : p_result.reflection.textures) {
 		payload.write_string(tex.name);
 		payload.write_u32(tex.set);
-		payload.write_u32(tex.binding);
+		payload.write_u32(tex.offset);
 	}
 
 	payload.write_u32(uint32_t(p_result.reflection.samplers.size()));
 	for (const auto &smp : p_result.reflection.samplers) {
 		payload.write_string(smp.name);
 		payload.write_u32(smp.set);
-		payload.write_u32(smp.binding);
+		payload.write_u32(smp.offset);
 	}
 
 	payload.write_u32(uint32_t(p_result.reflection.active_bindings.size()));

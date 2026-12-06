@@ -15,14 +15,14 @@ slang_files = [
 embedded_header = env.SLANG_EMBEDDED_HEADER("yutrel_embedded_shaders.gen.h", slang_files)
 env.Depends(embedded_header, "#slang_builders.py")
 
-# The embedder stores source. Compile the reference capture stages in dev builds with the Vulkan SDK.
+# The embedder stores source. Compile the opaque depth prepass stages in dev builds with the Vulkan SDK.
 if env.dev_build and (slangc := which("slangc")):
     for stage in ("vertex", "fragment"):
         spirv = env.Command(
-            f"#bin/obj/servers/rendering/renderer_rd/shaders/yutrel/offscreen_surface_capture.{stage}.spv",
-            "offscreen_surface_capture.slang",
+            f"#bin/obj/servers/rendering/renderer_rd/shaders/yutrel/depth_prepass.{stage}.spv",
+            "depth_prepass.slang",
             f'"{slangc}" "$SOURCE" -I "{shader_dir}" -entry {stage}_main -stage {stage} '
             '-target spirv -profile spirv_1_6 -emit-spirv-directly -o "$TARGET"',
         )
-        env.Depends(spirv, ["capture_surface.slang", "surface_evaluation.slang", "common.slang"])
+        env.Depends(spirv, ["common.slang"])
         env.Requires(embedded_header, spirv)

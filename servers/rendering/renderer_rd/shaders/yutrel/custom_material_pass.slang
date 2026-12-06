@@ -2,8 +2,8 @@ import surface_geometry;
 import yutrel_material;
 import yutrel_user_material;
 
-public SurfaceData evaluate_custom_surface(VertexOutput v, bool front, MaterialData material, float3 view_dir_ws,
-		uint frame_index, SamplerState material_sampler, ParameterBlock<MaterialParams> params,
+public SurfaceData evaluate_custom_surface(VertexOutput v, bool front, RasterMaterialData material, float3 view_dir_ws,
+		uint frame_index, SamplerState material_sampler, MaterialParams params,
 		bool is_capture = false, bool has_temporal_aa = false)
 {
 	SurfaceInput input;

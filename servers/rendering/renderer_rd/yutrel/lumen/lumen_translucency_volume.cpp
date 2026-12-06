@@ -274,7 +274,7 @@ TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(c
 	ERR_FAIL_COND_V(rc_ubo.is_null() || rc_indirection.is_null(), {});
 	const uint32_t last_dst = pool->temporal_slot ^ 1u;
 	using TextureStorage = RendererRD::TextureStorage;
-	return { "lumen/lumen_transparent.slang", "lumen/lumen_transparent_rt.slang", {
+	return { {
 			ubo(20, pool->sample_uniform_buffer),
 			texture(21, pool->sh_history0[last_dst]),
 			texture(22, pool->sh_history1[last_dst]),

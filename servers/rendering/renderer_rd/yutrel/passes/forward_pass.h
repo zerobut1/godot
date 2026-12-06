@@ -111,11 +111,18 @@ class ForwardPass {
 		bool forward_transparent = false;
 	};
 
+	struct ShaderParamPool {
+		LocalVector<uint8_t> bytes;
+		YutrelStorageBuffer buffer;
+		uint32_t count = 0;
+	};
+
 	LocalVector<DrawItem> prepass_draws;
 	LocalVector<DrawItem> opaque_draws;
 	LocalVector<DrawItem> transparent_draws;
 	LocalVector<YutrelInstanceData> instances;
-	LocalVector<YutrelMaterialData> materials;
+	LocalVector<YutrelRasterMaterialData> materials;
+	HashMap<RID, ShaderParamPool> shader_param_pools;
 	HashMap<RID, CachedForwardMaterial> resolved_materials;
 	RID last_resolved_rid;
 	CachedForwardMaterial last_resolved_entry;

@@ -82,9 +82,9 @@ func blending() -> void:
 	red.material_override.render_priority = 0
 	var legacy := red.material_override
 	var native := YutrelMaterial.new()
-	native.shading_model = YutrelMaterial.SHADING_MODEL_UNLIT
+	native.set_shader_parameter("shading_model", 1)
 	native.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
-	native.base_color = Color(1, 0, 0, 0.35)
+	native.set_shader_parameter("base_color", Color(1, 0, 0, 0.35))
 	red.material_override = native
 	close_rgb(await center(), red_mix.lerp(Color.GREEN, 0.5), "Native blend follows depth at default priority")
 	native.render_priority = 1
@@ -152,15 +152,15 @@ func lighting() -> void:
 	check(indirect.r > 0.1, "Transparent-only scene receives IBL")
 	var native := YutrelMaterial.new()
 	native.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
-	native.base_color = mat.albedo_color
+	native.set_shader_parameter("base_color", mat.albedo_color)
 	native.cull_mode = YutrelMaterial.CULL_MODE_DISABLED
 	receiver.material_override = native
 	close_rgb(await center(), indirect, "Native forward material matches legacy indirect light")
 	var ao := Image.create_empty(1, 1, false, Image.FORMAT_RGBA8)
 	ao.fill(Color(0, 1, 1))
-	native.occlusion_texture = ImageTexture.create_from_image(ao)
+	native.set_shader_parameter("occlusion_texture", ImageTexture.create_from_image(ao))
 	close_rgb(await center(), Color.BLACK, "Native AO uses the packed red channel")
-	native.occlusion_strength = 0.0
+	native.set_shader_parameter("occlusion_strength", 0.0)
 	close_rgb(await center(), indirect, "Zero AO strength restores indirect light")
 	receiver.material_override = mat
 	view.transparent_bg = true

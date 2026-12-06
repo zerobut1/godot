@@ -12,7 +12,7 @@ public struct MaterialParams
 	public float dither_strength = 0.0;
 };
 
-public HairSurface evaluate_material(SurfaceInput input, ParameterBlock<MaterialParams> params)
+public HairSurface evaluate_material(SurfaceInput input, MaterialParams params)
 {
 	HairSurface s = default_hair(input);
 	s.normal_ws = input.normal_ws;

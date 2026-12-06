@@ -37,6 +37,8 @@
 namespace RendererSceneRenderImplementation {
 
 class CSMShadowPass : private YutrelGeometryBatch {
+	YutrelShaderProgram shadow_shader;
+	PipelineCacheRD shadow_opaque_pipeline;
 	RID depth_array;
 	LocalVector<RID> framebuffers;
 	uint32_t resolution = 0;
@@ -45,7 +47,7 @@ class CSMShadowPass : private YutrelGeometryBatch {
 
 public:
 	CSMShadowPass() : YutrelGeometryBatch(SHADOW) {}
-	using YutrelGeometryBatch::prepare;
+	bool prepare();
 	bool render(const RenderDataRD &p_data, LocalVector<DirectionalLightItem> &r_lights, uint32_t p_resolution, uint32_t p_frame_index, YutrelMaterialBridge &p_bridge, RID p_frame_buffer = RID());
 	RID get_depth_array() const { return depth_array; }
 	~CSMShadowPass();

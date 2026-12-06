@@ -32,7 +32,6 @@
 
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 namespace RendererSceneRenderImplementation {
@@ -62,7 +61,7 @@ bool TransparentPass::_upload_lights(const LocalVector<DirectionalLightItem> &p_
 	return shadow_buffer.upload(shadows, "Yutrel Transparent CSM");
 }
 
-RID TransparentPass::_get_csm_set(RID p_shader, RID p_shadow_array, RID p_comparison_sampler, LocalVector<RD::Uniform> &r_bindings) {
+void TransparentPass::_build_csm_bindings(RID p_shadow_array, RID p_comparison_sampler, LocalVector<RD::Uniform> &r_bindings) {
 	RD *rd = RD::get_singleton();
 	if (p_shadow_array.is_null()) {
 		if (fallback_depth.is_null()) {
@@ -72,7 +71,7 @@ RID TransparentPass::_get_csm_set(RID p_shader, RID p_shadow_array, RID p_compar
 			format.width = format.height = format.array_layers = 1;
 			format.usage_bits = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 			fallback_depth = rd->texture_create(format, {});
-			ERR_FAIL_COND_V(fallback_depth.is_null(), RID());
+			ERR_FAIL_COND(fallback_depth.is_null());
 			rd->set_resource_name(fallback_depth, "Yutrel Empty CSM Array");
 		}
 		p_shadow_array = fallback_depth;
@@ -82,32 +81,17 @@ RID TransparentPass::_get_csm_set(RID p_shader, RID p_shadow_array, RID p_compar
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_shadow_array),
 		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 2, p_comparison_sampler)
 	};
-	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, 3, r_bindings);
 }
 
 void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi,
 		const TransparentIndirectExtension &p_indirect_extension, RenderingServerTypes::RenderInfo *p_render_info) {
 	const bool use_extension = p_indirect_extension.is_valid();
-	YutrelShaderProgram *active_shader = &shader;
-	PipelineTable *active_pipelines = &pipelines;
-	if (use_extension) {
-		active_shader = p_rt_scene ? &extension_rt_shader : &extension_shader;
-		active_pipelines = p_rt_scene ? &extension_rt_pipelines : &extension_pipelines;
-		const char *path = p_rt_scene ? p_indirect_extension.rt_shader_path : p_indirect_extension.shader_path;
-		ERR_FAIL_COND(!prepare_shader(*active_shader, *active_pipelines, path, true));
-	} else if (p_rt_scene) {
-		active_shader = &rt_shader;
-		active_pipelines = &rt_pipelines;
-		ERR_FAIL_COND(!prepare_shader(rt_shader, rt_pipelines, "transparent_rt.slang"));
-	}
 	const YutrelScopedLabel pass_label("Yutrel TransparentPass", Color(0.5, 0.7, 0.9));
 	ERR_FAIL_COND(!upload_geometry() || !_upload_lights(p_lights, p_rt_scene));
-	const RID shader_rid = active_shader->get_shader();
-	const RID scene_set = p_rt_scene ? p_rt_scene->get_uniform_set(shader_rid, 2) : RID();
 	PassBindings bindings;
-	const RID csm_set = _get_csm_set(shader_rid, p_shadow_array, p_comparison_sampler, bindings.shadows);
-	ERR_FAIL_COND(csm_set.is_null() || (p_rt_scene && scene_set.is_null()));
+	_build_csm_bindings(p_shadow_array, p_comparison_sampler, bindings.shadows);
+	ERR_FAIL_COND(bindings.shadows.is_empty());
 	RD *rd = RD::get_singleton();
 	if (!p_has_ibl && fallback_sh.is_null()) {
 		fallback_sh = rd->storage_buffer_create(9 * 4 * sizeof(float));
@@ -137,10 +121,8 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 		ERR_FAIL_COND(p_world_gi.uniform_buffer.is_null());
 		p_world_gi.append_uniforms(uniforms, 12);
 	}
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shader_rid, 0, uniforms);
-	const RID clustered_set = p_local.get_clustered_set(shader_rid, 4);
 	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_targets.scene_color, p_targets.reactive_mask, p_targets.scene_depth);
-	ERR_FAIL_COND(set.is_null() || clustered_set.is_null() || framebuffer.is_null());
+	ERR_FAIL_COND(framebuffer.is_null());
 
 	const uint32_t draw_count = draws.size();
 	transparent_sort_keys.resize_uninitialized(draw_count);
@@ -156,10 +138,9 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 
 	bindings.frame = std::move(uniforms);
 	bindings.clustered = p_local.get_clustered_uniforms();
-	bindings.builtin = { shader_rid, set, RID(), scene_set, csm_set, clustered_set };
 	bindings.rt_scene = p_rt_scene;
 	const CustomPass variant = use_extension ? (p_rt_scene ? CustomPass::TRANSPARENT_LUMEN_RT : CustomPass::TRANSPARENT_LUMEN) : (p_rt_scene ? CustomPass::TRANSPARENT_RT : CustomPass::TRANSPARENT);
-	resolve_pass(rd->framebuffer_get_format(framebuffer), variant, *active_pipelines, bindings, material_sets);
+	resolve_pass(rd->framebuffer_get_format(framebuffer), variant, pipeline_template, bindings);
 	struct {
 		uint32_t draw_id;
 		uint32_t light_count;

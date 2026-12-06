@@ -8,7 +8,7 @@ var camera: Camera3D
 var sky: YutrelEnvironment
 var sun: DirectionalLight3D
 var profile := YutrelSubsurfaceProfile.new()
-var material := YutrelShaderMaterial.new()
+var material := YutrelMaterial.new()
 var failures := 0
 var material_changes := 0
 
@@ -255,7 +255,7 @@ func test_transmission(plane: MeshInstance3D) -> void:
 	wall_mesh.size = Vector3(2.0, 2.0, 0.05)
 	blocker.mesh = wall_mesh
 	var wall_mat := YutrelMaterial.new()
-	wall_mat.base_color = Color(0.2, 0.2, 0.2, 1.0)
+	wall_mat.set_shader_parameter("base_color", Color(0.2, 0.2, 0.2, 1.0))
 	blocker.material_override = wall_mat
 	blocker.position = Vector3(0.0, 0.0, -0.2)
 	blocker.hide()

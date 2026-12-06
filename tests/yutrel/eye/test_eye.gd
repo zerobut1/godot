@@ -10,9 +10,9 @@ var sun: DirectionalLight3D
 var plane: MeshInstance3D
 var profile_a := YutrelSubsurfaceProfile.new()
 var profile_b := YutrelSubsurfaceProfile.new()
-var eye_mat := YutrelShaderMaterial.new()
-var mix_mat := YutrelShaderMaterial.new()
-var std_mat := YutrelShaderMaterial.new()
+var eye_mat := YutrelMaterial.new()
+var mix_mat := YutrelMaterial.new()
+var std_mat := YutrelMaterial.new()
 var failures := 0
 
 
@@ -69,18 +69,18 @@ func reset_eye_params() -> void:
 
 
 func test_standard_reflection() -> void:
-	# Verify StandardSurface custom material matches builtin YutrelMaterial (no SSS overhead).
+	# Verify StandardSurface custom material matches default StandardPBR YutrelMaterial (no SSS overhead).
 	var builtin := YutrelMaterial.new()
-	builtin.base_color = Color(0.5, 0.4, 0.3).linear_to_srgb()
-	builtin.roughness = 0.4
-	builtin.specular = 0.5
+	builtin.set_shader_parameter("base_color", Color(0.5, 0.4, 0.3).linear_to_srgb())
+	builtin.set_shader_parameter("roughness", 0.4)
+	builtin.set_shader_parameter("specular", 0.5)
 	plane.material_override = builtin
 	var ref_img := await snapshot()
 	plane.material_override = std_mat
 	var custom_img := await snapshot()
 	var err := image_error(ref_img, custom_img)
 	print("EYE standard_reflection max_rgb_error=%.7f" % err)
-	check(err < 0.002, "StandardSurface custom material matches builtin YutrelMaterial")
+	check(err < 0.002, "StandardSurface custom material matches default StandardPBR YutrelMaterial")
 	plane.material_override = eye_mat
 
 
@@ -287,9 +287,9 @@ func test_lighting_paths() -> void:
 	em_mesh.size = Vector3(0.2, 4.0, 4.0)
 	emitter.mesh = em_mesh
 	var em_mat := YutrelMaterial.new()
-	em_mat.base_color = Color.BLACK
-	em_mat.emissive_color = Color(1.0, 0.2, 0.1)
-	em_mat.emissive_strength = 12.0
+	em_mat.set_shader_parameter("base_color", Color.BLACK)
+	em_mat.set_shader_parameter("emissive_color", Color(1.0, 0.2, 0.1))
+	em_mat.set_shader_parameter("emissive_strength", 12.0)
 	emitter.material_override = em_mat
 	emitter.position = Vector3(1.5, 0.0, 1.0)
 	view.add_child(emitter)

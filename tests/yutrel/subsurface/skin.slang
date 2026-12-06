@@ -12,7 +12,7 @@ public struct MaterialParams
 	public uint alt_profile_id = 0;
 };
 
-public SurfaceData evaluate_material(SurfaceInput input, ParameterBlock<MaterialParams> params)
+public SurfaceData evaluate_material(SurfaceInput input, MaterialParams params)
 {
 	bool left = input.world_pos.x < 0.0;
 	// Flip the shading normal on half of a planar receiver to get an exact lighting step

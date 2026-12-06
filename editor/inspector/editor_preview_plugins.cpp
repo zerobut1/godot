@@ -52,7 +52,6 @@
 #include "modules/modules_enabled.gen.h"
 #ifdef MODULE_YUTREL_ENABLED
 #include "modules/yutrel/yutrel_material.h"
-#include "modules/yutrel/yutrel_shader_material.h"
 #endif
 
 void post_process_preview(Ref<Image> p_image) {
@@ -350,10 +349,8 @@ Ref<Texture2D> EditorMaterialPreviewPlugin::generate(const Ref<Resource> &p_from
 		bool transparent_bg = true;
 		if (OS::get_singleton()->get_current_rendering_method() == "yutrel") {
 #ifdef MODULE_YUTREL_ENABLED
-			if (const YutrelMaterial *ym = Object::cast_to<YutrelMaterial>(material.ptr())) {
-				transparent_bg = ym->get_alpha_mode() != YutrelMaterial::ALPHA_MODE_BLEND;
-			} else if (const YutrelShaderMaterial *ysm = Object::cast_to<YutrelShaderMaterial>(material.ptr())) {
-				transparent_bg = ysm->get_alpha_mode() != YutrelShaderMaterial::ALPHA_MODE_BLEND;
+			if (const YutrelMaterial *ysm = Object::cast_to<YutrelMaterial>(material.ptr())) {
+				transparent_bg = ysm->get_alpha_mode() != YutrelMaterial::ALPHA_MODE_BLEND;
 			} else
 #endif
 			if (const BaseMaterial3D *bm = Object::cast_to<BaseMaterial3D>(material.ptr())) {

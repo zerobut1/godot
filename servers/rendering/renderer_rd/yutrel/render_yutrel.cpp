@@ -595,6 +595,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		Math::sin(environment.sky_rotation_radians),
 		Math::cos(environment.sky_rotation_radians),
 	};
+	material_bridge.begin_frame();
 	IndirectLightingInputs indirect_inputs = {
 		*p_render_data, targets, frame_buffer, frame, environment, settings.debug_view,
 		light_snapshot, ibl_pass, sky_params, rt_scene, reset, &material_bridge,
@@ -1014,7 +1015,7 @@ bool RenderYutrel::is_directional_shadow_culling_needed(RID p_environment, const
 		return true;
 	}
 	// If RT shadows are supported even with worst-case transparent RT textures, CSM will not execute.
-	return !YutrelRayTracingScene::is_supported(TransparentPass::get_rt_sampled_images(8, 16));
+	return !YutrelRayTracingScene::is_supported(TransparentPass::get_rt_sampled_images(8, YutrelMaterialBridge::MAX_BINDLESS_TEXTURES));
 }
 
 RenderGeometryInstance *RenderYutrel::geometry_instance_create(RID p_base) {

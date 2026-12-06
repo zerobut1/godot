@@ -6,8 +6,7 @@ from pathlib import Path
 FIXTURE = Path(__file__).resolve().parent
 
 RELOAD_DEPENDENCIES = {
-    "csm.slang": ["shadow_mask.slang", "transparent.slang"],
-    "transparent.slang": ["transparent.slang"],
+    "csm.slang": ["shadow_mask.slang"],
 }
 
 

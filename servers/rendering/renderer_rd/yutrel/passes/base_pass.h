@@ -71,12 +71,11 @@ class BasePass : public YutrelGeometryBatch {
 	};
 
 	YutrelShaderProgram depth_shader;
-	PipelineTable depth_pipelines;
-	LocalVector<RID> depth_material_sets;
+	PipelineCacheRD depth_opaque_pipeline;
+	PipelineTemplate depth_template;
 	LocalVector<DepthSortKey> depth_sort_keys;
 
-	RID _get_frame_set(RID p_shader, RID p_frame_buffer) const;
-	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_material_sampler);
+	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer);
 
 public:
 	BasePass() : YutrelGeometryBatch(BASE) {}

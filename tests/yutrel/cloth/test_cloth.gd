@@ -8,8 +8,8 @@ var camera: Camera3D
 var sky: YutrelEnvironment
 var sun: DirectionalLight3D
 var sphere: MeshInstance3D
-var cloth_mat := YutrelShaderMaterial.new()
-var std_mat := YutrelShaderMaterial.new()
+var cloth_mat := YutrelMaterial.new()
+var std_mat := YutrelMaterial.new()
 var failures := 0
 
 
@@ -45,7 +45,7 @@ func set_sun_dir(L: Vector3) -> void:
 
 
 func reset_cloth() -> void:
-	cloth_mat.alpha_mode = YutrelShaderMaterial.ALPHA_MODE_OPAQUE
+	cloth_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_OPAQUE
 	cloth_mat.set_shader_parameter("albedo", Vector3(0.02, 0.02, 0.04))
 	cloth_mat.set_shader_parameter("roughness", 0.55)
 	cloth_mat.set_shader_parameter("metallic", 0.0)
@@ -226,7 +226,7 @@ func test_local_and_transparent_cloth() -> void:
 			"Local light evaluates Cloth SheenLTC grazing sheen")
 
 	# 2. Transparent forward cloth (alpha_mode = BLEND) under direct + Lumen TV.
-	cloth_mat.alpha_mode = YutrelShaderMaterial.ALPHA_MODE_BLEND
+	cloth_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
 	cloth_mat.set_shader_parameter("alpha_value", 0.75)
 	cloth_mat.set_shader_parameter("cloth_weight", 1.0)
 	var trans_cloth := (await snapshot()).get_pixelv(RIM_RIGHT)

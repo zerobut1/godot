@@ -1,4 +1,48 @@
+__exported import common;
 __exported import shading_models;
+
+public static const uint YUTREL_MAX_MATERIAL_TEXTURES = 2048;
+[[vk::binding(1, 1)]] public Texture2D<float4> yutrel_material_textures[YUTREL_MAX_MATERIAL_TEXTURES];
+
+public struct Tex2D
+{
+	public uint packed;
+
+	public bool is_bound()
+	{
+		return (packed & 0x80000000u) != 0u;
+	}
+
+	public uint slot()
+	{
+		return packed & 0x7FFFFFFFu;
+	}
+
+	public float4 Sample(SamplerState s, float2 uv)
+	{
+		return yutrel_material_textures[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].Sample(s, uv);
+	}
+
+	public float4 SampleBias(SamplerState s, float2 uv, float bias)
+	{
+		return yutrel_material_textures[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].SampleBias(s, uv, bias);
+	}
+
+	public float4 SampleLevel(SamplerState s, float2 uv, float lod)
+	{
+		return yutrel_material_textures[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].SampleLevel(s, uv, lod);
+	}
+
+	public float4 SampleGrad(SamplerState s, float2 uv, float2 ddx, float2 ddy)
+	{
+		return yutrel_material_textures[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].SampleGrad(s, uv, ddx, ddy);
+	}
+
+	public void GetDimensions(out uint width, out uint height)
+	{
+		yutrel_material_textures[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].GetDimensions(width, height);
+	}
+};
 
 public struct SurfaceInput
 {

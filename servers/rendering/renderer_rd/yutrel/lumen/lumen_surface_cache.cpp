@@ -422,7 +422,7 @@ bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, Lu
 	}
 
 	YutrelOffscreenCaptureBatch::Config config;
-	config.shader_path = "lumen/lumen_card_capture.slang";
+	config.pass_type = CustomPass::CARD;
 	if (batch.has_draws() && !batch.prepare(config)) {
 		return false;
 	}

@@ -38,56 +38,37 @@ namespace RendererSceneRenderImplementation {
 bool BasePass::prepare() {
 	const bool base_ready = YutrelGeometryBatch::prepare();
 	if (refresh_shader(depth_shader, "depth_prepass.slang")) {
-		RD::PipelineDepthStencilState depth;
-		depth.enable_depth_test = true;
-		depth.enable_depth_write = true;
-		depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
-		setup_pipeline(depth_pipelines[0], depth_shader.get_shader(), depth, RD::PipelineColorBlendState::create_disabled(0));
+		depth_template.depth.enable_depth_test = true;
+		depth_template.depth.enable_depth_write = true;
+		depth_template.depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
+		depth_template.blends[0] = RD::PipelineColorBlendState::create_disabled(0);
+		depth_template.mode_count = 1;
+		setup_pipeline(depth_opaque_pipeline, depth_shader.get_shader(), depth_template.depth, depth_template.blends[0]);
 	}
 	return base_ready && depth_shader.get_shader().is_valid();
-}
-
-RID BasePass::_get_frame_set(RID p_shader, RID p_frame_buffer) const {
-	return UniformSetCacheRD::get_singleton()->get_cache(p_shader, 0,
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()));
 }
 
 struct BasePassDraw {
 	uint32_t draw_id;
 };
 
-bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_material_sampler) {
+bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer) {
 	RENDER_TIMESTAMP("Yutrel Depth Prepass");
 	const YutrelScopedLabel pass_label("Yutrel Depth Prepass", Color(0.3, 0.5, 0.8));
 	RD *rd = RD::get_singleton();
 	const RID depth_shader_rid = depth_shader.get_shader();
-	const RID depth_set = _get_frame_set(depth_shader_rid, p_frame_buffer);
-	ERR_FAIL_COND_V(depth_set.is_null(), false);
-	depth_material_sets.clear();
-	depth_material_sets.reserve(material_albedos.size());
-	const RID white_texture = material_bridge ? material_bridge->get_white_texture() : RID();
-	RID cached_white_set;
-	for (RID albedo : material_albedos) {
-		RID set;
-		if (albedo == white_texture && white_texture.is_valid()) {
-			if (cached_white_set.is_null()) {
-				cached_white_set = UniformSetCacheRD::get_singleton()->get_cache(depth_shader_rid, 1,
-						RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, albedo), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, p_material_sampler));
-				ERR_FAIL_COND_V(cached_white_set.is_null(), false);
-			}
-			set = cached_white_set;
-		} else {
-			set = UniformSetCacheRD::get_singleton()->get_cache(depth_shader_rid, 1,
-					RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, albedo), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, p_material_sampler));
-			ERR_FAIL_COND_V(set.is_null(), false);
-		}
-		depth_material_sets.push_back(set);
-	}
+	const RID opaque_frame_set = UniformSetCacheRD::get_singleton()->get_cache(depth_shader_rid, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()));
+	ERR_FAIL_COND_V(opaque_frame_set.is_null(), false);
+
+	PassBindings bindings = geometry_bindings(p_frame_buffer);
+	bindings.opaque_shader = depth_shader_rid;
+	bindings.opaque_frame = opaque_frame_set;
+	bindings.opaque_pipeline = &depth_opaque_pipeline;
 
 	const RD::FramebufferFormatID format = rd->framebuffer_get_format(p_targets.depth_framebuffer);
-	resolve_pass(format, CustomPass::DEPTH, depth_pipelines, geometry_bindings(depth_shader_rid, depth_set, p_frame_buffer), depth_material_sets);
+	resolve_pass(format, CustomPass::DEPTH, depth_template, bindings);
 
 	const uint32_t draw_count = draws.size();
 	depth_sort_keys.resize_uninitialized(draw_count);
@@ -116,18 +97,15 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 
 bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_material_sampler, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info) {
 	RD *rd = RD::get_singleton();
-	RID base_set;
 	if (has_draws()) {
-		ERR_FAIL_COND_V(!upload_geometry(), false);
-		base_set = _get_frame_set(shader.get_shader(), p_frame_buffer);
-		ERR_FAIL_COND_V(base_set.is_null() || !_render_depth(p_targets, p_frame_buffer, p_material_sampler), false);
+		ERR_FAIL_COND_V(!upload_geometry() || !_render_depth(p_targets, p_frame_buffer), false);
 	}
 
 	RENDER_TIMESTAMP("Yutrel BasePass");
 	const YutrelScopedLabel pass_label("Yutrel BasePass", Color(0.2, 0.7, 1.0));
 	BitField<RD::DrawFlags> clear = RD::DRAW_CLEAR_COLOR_ALL;
 	if (has_draws()) {
-		resolve_pass(rd->framebuffer_get_format(p_targets.base_framebuffer), CustomPass::BASE, pipelines, geometry_bindings(shader.get_shader(), base_set, p_frame_buffer), material_sets);
+		resolve_pass(rd->framebuffer_get_format(p_targets.base_framebuffer), CustomPass::BASE, pipeline_template, geometry_bindings(p_frame_buffer));
 		sort_pipeline_range(0, draws.size(), pipeline_sort_keys);
 	} else {
 		clear.set_flag(RD::DRAW_CLEAR_DEPTH);

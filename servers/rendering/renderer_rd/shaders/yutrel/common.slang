@@ -59,6 +59,14 @@ public struct MaterialData
 	public uint blend_mode;
 };
 
+public struct RasterMaterialData
+{
+	public uint param_index;
+	public uint flags;
+	public float alpha_scissor_threshold;
+	public uint blend_mode;
+};
+
 public static const uint INSTANCE_COMPRESSED = 1;
 public static const uint INSTANCE_HAS_TANGENT = 2;
 public static const uint INSTANCE_HAS_COLOR = 4;

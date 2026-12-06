@@ -5,7 +5,7 @@ public struct MaterialParams
 	public bool eye_on_left = true;
 };
 
-public SurfaceData evaluate_material(SurfaceInput input, ParameterBlock<MaterialParams> params)
+public SurfaceData evaluate_material(SurfaceInput input, MaterialParams params)
 {
 	bool left = input.world_pos.x < 0.0;
 	float3 normal = left ? normalize(float3(0.8, 0.0, -0.6)) : input.normal_ws;
