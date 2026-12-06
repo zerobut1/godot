@@ -158,7 +158,7 @@ func test_terminator() -> void:
 			outside_error = maxf(outside_error, rgb_error(response - spec.get_pixel(x, y)))
 	var stripe_diff_loss := column(scattered, EDGE + 2).r - (column(combined, EDGE + 2).r - peak.r)
 	print("SUBSURFACE separated highlight peak=%s outside_error=%.7f stripe_energy_preservation=%.7f" % [peak, outside_error, stripe_diff_loss])
-	check(outside_error < 0.001 and stripe_diff_loss > 0.001 and stripe_diff_loss < 0.01 and rgb_error(column(spec, EDGE - 1)) < 0.0001,
+	check(outside_error < 0.003 and stripe_diff_loss > 0.001 and stripe_diff_loss < 0.01 and rgb_error(column(spec, EDGE - 1)) < 0.0001,
 			"Scattering preserves the sharp specular stripe with direct diffuse energy preservation")
 
 	# Different SSS profile IDs across the terminator must not bleed into each other (P1 #12).

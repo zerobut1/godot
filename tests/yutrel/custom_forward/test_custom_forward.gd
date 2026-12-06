@@ -89,7 +89,7 @@ func test_opaque_shadows_and_ibl() -> void:
 	const PX_FWD := Vector2i(98, 50)
 	const PX_FLOOR_SHADOW := Vector2i(47, 50)
 	const PX_FLOOR_LIT := Vector2i(81, 13)
-	var expected_r := 0.8 * 0.70710678
+	var expected_r := 0.8 * PI * 0.70710678
 
 	for mode in [YutrelEnvironment.SHADOW_MODE_CSM, YutrelEnvironment.SHADOW_MODE_RAY_TRACED]:
 		var mode_name := "CSM" if mode == YutrelEnvironment.SHADOW_MODE_CSM else "RT"

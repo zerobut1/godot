@@ -30,6 +30,7 @@
 
 #include "directional_light_pass.h"
 
+#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
@@ -108,7 +109,12 @@ LocalVector<DirectionalLightItem> DirectionalLightPass::collect(const RenderData
 				continue;
 			}
 			const Vector3 direction = lights->light_instance_get_base_transform(instance).basis.get_column(2).normalized();
-			const float energy = lights->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * (lights->light_is_negative(light) ? -1.0f : 1.0f);
+			float energy = lights->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * (lights->light_is_negative(light) ? -1.0f : 1.0f);
+			if (RendererSceneRenderRD::get_singleton()->is_using_physical_light_units()) {
+				energy *= lights->light_get_param(light, RSE::LIGHT_PARAM_INTENSITY);
+			} else {
+				energy *= float(Math::PI);
+			}
 			const Color radiance = lights->light_get_color(light).srgb_to_linear() * energy;
 			if (radiance.r == 0.0f && radiance.g == 0.0f && radiance.b == 0.0f) {
 				continue;

@@ -30,6 +30,7 @@
 
 #include "local_light_pass.h"
 
+#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -62,7 +63,17 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<YutrelLocalLigh
 		return;
 	}
 	const float range = lights->light_get_param(light, RSE::LIGHT_PARAM_RANGE);
-	const float energy = lights->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * (lights->light_is_negative(light) ? -1.0f : 1.0f);
+	float energy = lights->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * (lights->light_is_negative(light) ? -1.0f : 1.0f);
+	if (RendererSceneRenderRD::get_singleton()->is_using_physical_light_units()) {
+		energy *= lights->light_get_param(light, RSE::LIGHT_PARAM_INTENSITY);
+		if (type == RSE::LIGHT_OMNI) {
+			energy *= 1.0f / (float(Math::PI) * 4.0f);
+		} else {
+			energy *= 1.0f / float(Math::PI);
+		}
+	} else {
+		energy *= float(Math::PI);
+	}
 	const Color radiance = lights->light_get_color(light).srgb_to_linear() * energy;
 	if (range <= 0 || (radiance.r == 0 && radiance.g == 0 && radiance.b == 0)) {
 		return;

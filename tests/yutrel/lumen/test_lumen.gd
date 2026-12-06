@@ -186,7 +186,7 @@ func hit_lighting_reflections() -> void:
 	check(camera.is_position_behind(receiver.global_position), "Hit lighting receiver is behind the camera")
 	var sun := DirectionalLight3D.new()
 	sun.rotation.y = atan2(0.6, -0.8)
-	sun.light_energy = PI / 0.8
+	sun.light_energy = 1.0 / 0.8
 	sun.shadow_enabled = true
 	fixture.add_child(sun)
 	# One metre in front of the receiver, this strip casts a shadow 0.75 m to its left.
@@ -207,7 +207,7 @@ func hit_lighting_reflections() -> void:
 	var lit := Samples.probe(single, camera, primary.to_global(Vector3(-0.85, 0, 0))).get_luminance()
 	var shadow := Samples.probe(single, camera, primary.to_global(Vector3(-0.5, 0, 0))).get_luminance()
 	var mirror_point := primary.to_global(Vector3(0.95, 0, 0))
-	# White Lambertian, NoL = 0.8, incident radiance = PI / 0.8.
+	# White Lambertian, NoL = 0.8, non-physical light_energy = 1 / 0.8 => incident radiance = PI / 0.8.
 	check(finite_hdr(single) and absf(lit - 1.0) < 0.18 and shadow < 0.12,
 			"Reflected direct light has unit radiance beside a crisp shadow: lit=%s shadow=%s" % [lit, shadow])
 	sun.shadow_enabled = false

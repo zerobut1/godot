@@ -50,7 +50,7 @@ func profile() -> PackedStringArray:
 func direct() -> void:
 	var lit := await snapshot()
 	var center := pixel(lit)
-	var expected := pow(1.0 - pow(2.0 / 4.0, 4), 2) / PI
+	var expected := pow(1.0 - pow(2.0 / 4.0, 4), 2)
 	check(absf(center.r - expected) < 0.005 and absf(center.g / center.r - Color(0.5, 0, 0).srgb_to_linear().r) < 0.015 and center.b < 0.001,
 			"Omni HDR diffuse color, energy, inverse-square decay and quartic range window")
 	check(pixel(lit, 2).r < center.r * 0.4 and pixel(lit, 3.7).r < 0.001, "Omni cuts off at range")
