@@ -100,11 +100,18 @@ public:
 	};
 
 private:
+	struct DeferredSlotFree {
+		uint32_t slot = 0;
+		uint64_t free_frame = 0;
+	};
+
 	struct ShaderEntry {
 		RID shader_rid;
 		uint64_t shader_version = 0;
 		uint32_t param_stride = 0;
 		uint32_t param_count = 0;
+		LocalVector<uint32_t> free_param_indices;
+		LocalVector<DeferredSlotFree> deferred_free_params;
 		LocalVector<uint8_t> param_bytes;
 		YutrelStorageBuffer param_buffer;
 		bool dirty = false;
@@ -113,7 +120,7 @@ private:
 	struct MaterialEntry {
 		uint32_t material_id = UINT32_MAX;
 		uint32_t shader_index = UINT32_MAX;
-		uint32_t param_index = 0;
+		uint32_t param_index = UINT32_MAX;
 		uint64_t revision = 0;
 		uint64_t shader_version = 0;
 		uint32_t possible_shading_models = 0;
@@ -156,11 +163,6 @@ private:
 #endif
 	};
 
-	struct DeferredSlotFree {
-		uint32_t slot = 0;
-		uint64_t free_frame = 0;
-	};
-
 	YutrelGeometryPool geometry_pool;
 	YutrelComputeShader scatter_shader;
 	YutrelComputeShader cull_shader;
@@ -174,6 +176,8 @@ private:
 	LocalVector<DeferredSlotFree> deferred_free_slots;
 
 	LocalVector<YutrelRasterMaterialData> cpu_materials;
+	LocalVector<uint32_t> free_material_ids;
+	LocalVector<DeferredSlotFree> deferred_free_material_ids;
 	YutrelStorageBuffer gpu_materials;
 	bool materials_dirty = false;
 
@@ -230,6 +234,11 @@ private:
 	uint32_t _alloc_slot();
 	void _free_record_slots(InstanceRecord &r_rec);
 	void _reclaim_slots();
+	uint32_t _alloc_material_id();
+	void _free_material_id(uint32_t p_material_id);
+	uint32_t _alloc_param_index(ShaderEntry &r_se);
+	void _free_param_index(uint32_t p_shader_index, uint32_t p_param_index);
+	void _release_material_slots(MaterialEntry &r_entry);
 	bool _ensure_slot_buffers(uint32_t p_min_slots);
 	bool _ensure_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts);
 	uint32_t _get_or_create_shader_entry(RID p_shader_rid, uint64_t p_version, uint32_t p_param_stride);

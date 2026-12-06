@@ -690,7 +690,7 @@ LocalVector<SurfaceMode> get_surface_modes(RID p_mesh, YutrelMaterialBridge &p_b
 		modes[i] = SurfaceMode::SKIP;
 		void *surface = storage->mesh_get_surface(p_mesh, i);
 		const uint64_t format = storage->mesh_surface_get_format(surface);
-		constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL;
+		constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
 		constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
 		if ((format & required) != required || (format & unsupported) || storage->mesh_surface_get_primitive(surface) != RSE::PRIMITIVE_TRIANGLES) {
 			continue;

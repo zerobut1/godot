@@ -100,6 +100,7 @@ struct alignas(16) YutrelInstanceData {
 		HAS_TANGENT = 2,
 		HAS_COLOR = 4,
 		HAS_UV2 = 8,
+		NO_NORMAL = 16,
 	};
 
 	float model[3][4] = {};

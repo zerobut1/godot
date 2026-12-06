@@ -183,6 +183,9 @@ struct BridgeMaterialData : MaterialStorage::MaterialData {
 			shader(static_cast<const BridgeShaderData *>(p_shader)),
 			revision(g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed)) {
 	}
+	~BridgeMaterialData() override {
+		g_bridge_material_revision.fetch_add(1, std::memory_order_relaxed);
+	}
 	void set_render_priority(int p_priority) override {
 		if (priority != p_priority) {
 			priority = p_priority;

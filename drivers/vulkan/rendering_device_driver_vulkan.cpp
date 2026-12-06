@@ -2321,7 +2321,7 @@ bool RenderingDeviceDriverVulkan::buffer_set_texel_format(BufferID p_buffer, Dat
 	view_create_info.sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO;
 	view_create_info.buffer = buf_info->vk_buffer;
 	view_create_info.format = RD_TO_VK_FORMAT[p_format];
-	view_create_info.range = buf_info->allocation.size;
+	view_create_info.range = VK_WHOLE_SIZE;
 
 	VkResult res = vkCreateBufferView(vk_device, &view_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_BUFFER_VIEW), &buf_info->vk_view);
 	ERR_FAIL_COND_V_MSG(res, false, vformat("Couldn't create Vulkan buffer view (VkResult error %d).", res));

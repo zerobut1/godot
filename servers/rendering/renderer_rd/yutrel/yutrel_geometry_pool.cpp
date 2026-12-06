@@ -41,6 +41,7 @@ constexpr uint32_t PACK_HAS_TANGENT = 2u;
 constexpr uint32_t PACK_HAS_COLOR = 4u;
 constexpr uint32_t PACK_HAS_UV = 8u;
 constexpr uint32_t PACK_HAS_UV2 = 16u;
+constexpr uint32_t PACK_HAS_NORMAL = 32u;
 
 struct PackParams {
 	uint32_t vertex_count = 0;
@@ -290,7 +291,7 @@ void YutrelGeometryPool::_rebuild_mesh(RID p_mesh, MeshEntry &p_entry) {
 	}
 
 	p_entry.surfaces.resize_initialized(surface_count);
-	constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL;
+	constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
 	constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
 
 	for (uint32_t s_idx = 0; s_idx < surface_count; ++s_idx) {
@@ -315,7 +316,8 @@ void YutrelGeometryPool::_rebuild_mesh(RID p_mesh, MeshEntry &p_entry) {
 		}
 
 		const bool compressed = (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0;
-		const bool has_tangent = (format & RSE::ARRAY_FORMAT_TANGENT) != 0;
+		const bool has_normal = (format & RSE::ARRAY_FORMAT_NORMAL) != 0;
+		const bool has_tangent = has_normal && ((format & RSE::ARRAY_FORMAT_TANGENT) != 0);
 		const bool has_color = (format & RSE::ARRAY_FORMAT_COLOR) != 0;
 		const bool has_uv = (format & RSE::ARRAY_FORMAT_TEX_UV) != 0;
 		const bool has_uv2 = (format & RSE::ARRAY_FORMAT_TEX_UV2) != 0;
@@ -380,6 +382,7 @@ void YutrelGeometryPool::_rebuild_mesh(RID p_mesh, MeshEntry &p_entry) {
 		pack.src_index_count = src_index_count;
 		pack.is_index_16 = (src_index_count > 0 && vertex_count <= 65536) ? 1u : 0u;
 		pack.format_flags = (compressed ? PACK_COMPRESSED : 0u) |
+				(has_normal ? PACK_HAS_NORMAL : 0u) |
 				(has_tangent ? PACK_HAS_TANGENT : 0u) |
 				(has_color && src_ab.is_valid() ? PACK_HAS_COLOR : 0u) |
 				(has_uv && src_ab.is_valid() ? PACK_HAS_UV : 0u) |

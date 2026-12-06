@@ -213,7 +213,7 @@ struct YutrelRayTracingScene::MeshEntry {
 		for (int i = 0; i < storage->mesh_get_surface_count(p_mesh); i++) {
 			void *surface = storage->mesh_get_surface(p_mesh, uint32_t(i));
 			const uint64_t format = storage->mesh_surface_get_format(surface);
-			constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL;
+			constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
 			constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
 			if ((format & required) != required || (format & unsupported) || storage->mesh_surface_get_primitive(surface) != RSE::PRIMITIVE_TRIANGLES) {
 				continue;
@@ -226,8 +226,11 @@ struct YutrelRayTracingScene::MeshEntry {
 			// The engine decoder handles both packed TBN encodings, UV scale, UNORM colors and index widths.
 			const Array arrays = RS::get_singleton()->mesh_create_arrays_from_surface_data(sd);
 			ERR_FAIL_COND_V(arrays.size() != RSE::ARRAY_MAX, false);
-			const PackedVector3Array positions = arrays[RSE::ARRAY_VERTEX], normals = arrays[RSE::ARRAY_NORMAL];
-			const PackedFloat32Array tangents = arrays[RSE::ARRAY_TANGENT];
+			const bool has_normal = (format & RSE::ARRAY_FORMAT_NORMAL) != 0;
+			const bool has_tangent = has_normal && ((format & RSE::ARRAY_FORMAT_TANGENT) != 0);
+			const PackedVector3Array positions = arrays[RSE::ARRAY_VERTEX];
+			const PackedVector3Array normals = has_normal ? PackedVector3Array(arrays[RSE::ARRAY_NORMAL]) : PackedVector3Array();
+			const PackedFloat32Array tangents = has_tangent ? PackedFloat32Array(arrays[RSE::ARRAY_TANGENT]) : PackedFloat32Array();
 			const PackedColorArray colors = arrays[RSE::ARRAY_COLOR];
 			const PackedVector2Array uvs = arrays[RSE::ARRAY_TEX_UV];
 			const PackedInt32Array triangle_indices = arrays[RSE::ARRAY_INDEX];
@@ -236,11 +239,12 @@ struct YutrelRayTracingScene::MeshEntry {
 			YutrelRTGeometryHash geometry_hash(count / 3);
 			for (uint32_t j = 0; j < sd.vertex_count; j++) {
 				YutrelRTVertex vertex = {};
+				const Vector3 normal = (j < uint32_t(normals.size())) ? normals[j] : Vector3(0.0f, 1.0f, 0.0f);
 				for (int axis = 0; axis < 3; axis++) {
 					vertex.position[axis] = positions[j][axis];
-					vertex.normal[axis] = normals[j][axis];
+					vertex.normal[axis] = normal[axis];
 				}
-				if (format & RSE::ARRAY_FORMAT_TANGENT) {
+				if (has_tangent && (j * 4 + 3 < uint32_t(tangents.size()))) {
 					memcpy(vertex.tangent, tangents.ptr() + j * 4, sizeof(vertex.tangent));
 				}
 				const Color color = colors.is_empty() ? Color(1, 1, 1, 1) : colors[j];

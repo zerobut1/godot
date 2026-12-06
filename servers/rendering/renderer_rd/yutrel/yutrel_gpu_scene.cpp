@@ -143,20 +143,76 @@ void YutrelGpuScene::_free_record_slots(InstanceRecord &r_rec) {
 }
 
 void YutrelGpuScene::_reclaim_slots() {
-	constexpr uint64_t DEFER_FRAMES = 3;
-	uint32_t write = 0;
-	for (uint32_t i = 0; i < deferred_free_slots.size(); ++i) {
-		const DeferredSlotFree &df = deferred_free_slots[i];
-		if (current_frame < df.free_frame + DEFER_FRAMES) {
-			if (write != i) {
-				deferred_free_slots[write] = df;
+	auto reclaim_deferred = [this](LocalVector<DeferredSlotFree> &r_deferred, LocalVector<uint32_t> &r_free) {
+		constexpr uint64_t DEFER_FRAMES = 3;
+		uint32_t write = 0;
+		for (uint32_t i = 0; i < r_deferred.size(); ++i) {
+			const DeferredSlotFree &df = r_deferred[i];
+			if (current_frame < df.free_frame + DEFER_FRAMES) {
+				if (write != i) {
+					r_deferred[write] = df;
+				}
+				++write;
+			} else {
+				r_free.push_back(df.slot);
 			}
-			++write;
-		} else {
-			free_slots.push_back(df.slot);
+		}
+		r_deferred.resize(write);
+	};
+	reclaim_deferred(deferred_free_slots, free_slots);
+	reclaim_deferred(deferred_free_material_ids, free_material_ids);
+	for (ShaderEntry *se : shaders) {
+		reclaim_deferred(se->deferred_free_params, se->free_param_indices);
+	}
+}
+
+uint32_t YutrelGpuScene::_alloc_material_id() {
+	if (!free_material_ids.is_empty()) {
+		const uint32_t id = free_material_ids[free_material_ids.size() - 1];
+		free_material_ids.remove_at(free_material_ids.size() - 1);
+		return id;
+	}
+	const uint32_t id = cpu_materials.size();
+	cpu_materials.push_back({});
+	return id;
+}
+
+void YutrelGpuScene::_free_material_id(uint32_t p_material_id) {
+	if (p_material_id != UINT32_MAX && p_material_id < cpu_materials.size()) {
+		deferred_free_material_ids.push_back({ p_material_id, current_frame });
+	}
+}
+
+uint32_t YutrelGpuScene::_alloc_param_index(ShaderEntry &r_se) {
+	while (!r_se.free_param_indices.is_empty()) {
+		const uint32_t idx = r_se.free_param_indices[r_se.free_param_indices.size() - 1];
+		r_se.free_param_indices.remove_at(r_se.free_param_indices.size() - 1);
+		if (idx < r_se.param_count) {
+			return idx;
 		}
 	}
-	deferred_free_slots.resize(write);
+	return r_se.param_count++;
+}
+
+void YutrelGpuScene::_free_param_index(uint32_t p_shader_index, uint32_t p_param_index) {
+	if (p_shader_index < shaders.size() && p_param_index != UINT32_MAX) {
+		ShaderEntry &se = *shaders[p_shader_index];
+		if (se.param_stride > 0 && p_param_index < se.param_count) {
+			se.deferred_free_params.push_back({ p_param_index, current_frame });
+		}
+	}
+}
+
+void YutrelGpuScene::_release_material_slots(MaterialEntry &r_entry) {
+	if (r_entry.param_index != UINT32_MAX) {
+		_free_param_index(r_entry.shader_index, r_entry.param_index);
+		r_entry.param_index = UINT32_MAX;
+	}
+	if (r_entry.material_id != UINT32_MAX) {
+		_free_material_id(r_entry.material_id);
+		r_entry.material_id = UINT32_MAX;
+	}
+	r_entry.shader_index = UINT32_MAX;
 }
 
 bool YutrelGpuScene::_ensure_slot_buffers(uint32_t p_min_slots) {
@@ -251,7 +307,14 @@ uint32_t YutrelGpuScene::_get_or_create_shader_entry(RID p_shader_rid, uint64_t 
 			se.shader_version = p_version;
 			if (se.param_stride != p_param_stride) {
 				se.param_stride = p_param_stride;
-				se.param_bytes.resize_initialized(se.param_count * se.param_stride);
+				if (se.param_stride == 0) {
+					se.param_count = 0;
+					se.free_param_indices.clear();
+					se.deferred_free_params.clear();
+					se.param_bytes.clear();
+				} else {
+					se.param_bytes.resize_initialized(se.param_count * se.param_stride);
+				}
 				se.dirty = true;
 			}
 		}
@@ -292,12 +355,14 @@ const YutrelGpuScene::MaterialEntry &YutrelGpuScene::_resolve_material(RID p_mat
 					((mat.data.flags & YutrelMaterialData::CULL_FRONT) ? 4u : 0u);
 
 			ShaderEntry &se = *shaders[entry.shader_index];
-			uint32_t param_index = 0;
+			uint32_t param_index = UINT32_MAX;
 			if (param_size > 0) {
-				param_index = se.param_count++;
-				const uint32_t byte_offset = param_index * param_size;
-				se.param_bytes.resize_uninitialized(byte_offset + param_size);
-				uint8_t *dst = se.param_bytes.ptr() + byte_offset;
+				param_index = _alloc_param_index(se);
+				const uint32_t req_bytes = se.param_count * param_size;
+				if (se.param_bytes.size() < req_bytes) {
+					se.param_bytes.resize_initialized(req_bytes);
+				}
+				uint8_t *dst = se.param_bytes.ptr() + param_index * param_size;
 				memcpy(dst, mat.custom_ubo_bytes.ptr(), param_size);
 				for (const CustomTextureBinding &tex : mat.custom_textures) {
 					if (tex.param_offset + sizeof(uint32_t) > param_size) {
@@ -311,14 +376,13 @@ const YutrelGpuScene::MaterialEntry &YutrelGpuScene::_resolve_material(RID p_mat
 				se.dirty = true;
 			}
 			entry.param_index = param_index;
-			entry.material_id = cpu_materials.size();
+			entry.material_id = _alloc_material_id();
 
-			YutrelRasterMaterialData raster_mat;
-			raster_mat.param_index = param_index;
+			YutrelRasterMaterialData &raster_mat = cpu_materials[entry.material_id];
+			raster_mat.param_index = (param_index != UINT32_MAX) ? param_index : 0u;
 			raster_mat.flags = mat.data.flags;
 			raster_mat.alpha_scissor_threshold = mat.data.alpha_scissor_threshold;
 			raster_mat.blend_mode = uint32_t(mat.blend_mode);
-			cpu_materials.push_back(raster_mat);
 			materials_dirty = true;
 		}
 	}
@@ -341,6 +405,7 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 
 	const bool force_repack_textures = (tex_gen != last_tex_gen);
 	bool structural_changed = false;
+	LocalVector<RID> dead_materials;
 
 	for (KeyValue<RID, MaterialEntry> &kv : material_entries) {
 		const RID mat_rid = kv.key;
@@ -354,13 +419,12 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 		YutrelMaterialBridge::Material mat;
 		const bool ok = p_bridge.get_material(mat_rid, mat, false, false);
 		if (!ok) {
-			if (entry.valid || entry.is_opaque_deferred || entry.is_transparent || entry.is_forward) {
-				entry.valid = false;
-				entry.is_opaque_deferred = false;
-				entry.is_transparent = false;
-				entry.is_forward = false;
+			if (entry.valid || entry.is_opaque_deferred || entry.is_transparent || entry.is_forward ||
+					entry.material_id != UINT32_MAX || entry.param_index != UINT32_MAX) {
 				structural_changed = true;
 			}
+			_release_material_slots(entry);
+			dead_materials.push_back(mat_rid);
 			continue;
 		}
 
@@ -401,15 +465,18 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 			const uint32_t param_size = uint32_t(mat.custom_ubo_bytes.size());
 			const uint32_t new_shader_idx = _get_or_create_shader_entry(mat.custom_shader_rid, mat.custom_shader_version, param_size);
 			if (entry.shader_index != new_shader_idx) {
+				if (entry.param_index != UINT32_MAX) {
+					_free_param_index(entry.shader_index, entry.param_index);
+					entry.param_index = UINT32_MAX;
+				}
 				entry.shader_index = new_shader_idx;
-				entry.param_index = UINT32_MAX;
 				structural_changed = true;
 			}
 			entry.shader_version = mat.custom_shader_version;
 			ShaderEntry &se = *shaders[new_shader_idx];
 			if (param_size > 0) {
 				if (entry.param_index == UINT32_MAX || entry.param_index >= se.param_count) {
-					entry.param_index = se.param_count++;
+					entry.param_index = _alloc_param_index(se);
 				}
 				const uint32_t req_bytes = se.param_count * param_size;
 				if (se.param_bytes.size() < req_bytes) {
@@ -427,22 +494,29 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 					memcpy(dst + tex.param_offset, &packed, sizeof(uint32_t));
 				}
 				se.dirty = true;
-			} else {
-				entry.param_index = 0;
+			} else if (entry.param_index != UINT32_MAX) {
+				_free_param_index(entry.shader_index, entry.param_index);
+				entry.param_index = UINT32_MAX;
 			}
 
 			if (entry.material_id == UINT32_MAX) {
-				entry.material_id = cpu_materials.size();
-				cpu_materials.push_back({});
+				entry.material_id = _alloc_material_id();
 				structural_changed = true;
 			}
 			YutrelRasterMaterialData &rm = cpu_materials[entry.material_id];
-			rm.param_index = entry.param_index;
+			rm.param_index = (entry.param_index != UINT32_MAX) ? entry.param_index : 0u;
 			rm.flags = mat.data.flags;
 			rm.alpha_scissor_threshold = mat.data.alpha_scissor_threshold;
 			rm.blend_mode = uint32_t(mat.blend_mode);
 			materials_dirty = true;
+		} else if (entry.material_id != UINT32_MAX || entry.param_index != UINT32_MAX) {
+			_release_material_slots(entry);
+			structural_changed = true;
 		}
+	}
+
+	for (RID rid : dead_materials) {
+		material_entries.erase(rid);
 	}
 
 	if (structural_changed) {

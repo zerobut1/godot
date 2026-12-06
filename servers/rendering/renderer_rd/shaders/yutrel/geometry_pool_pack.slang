@@ -12,6 +12,7 @@ static const uint PACK_HAS_TANGENT = 2u;
 static const uint PACK_HAS_COLOR = 4u;
 static const uint PACK_HAS_UV = 8u;
 static const uint PACK_HAS_UV2 = 16u;
+static const uint PACK_HAS_NORMAL = 32u;
 
 struct PackParams
 {
@@ -43,7 +44,8 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 	if (tid < params.vertex_count)
 	{
 		bool compressed = (params.format_flags & PACK_COMPRESSED) != 0u;
-		bool has_tangent = (params.format_flags & PACK_HAS_TANGENT) != 0u;
+		bool has_normal = (params.format_flags & PACK_HAS_NORMAL) != 0u;
+		bool has_tangent = has_normal && ((params.format_flags & PACK_HAS_TANGENT) != 0u);
 		bool has_color = (params.format_flags & PACK_HAS_COLOR) != 0u;
 		bool has_uv = (params.format_flags & PACK_HAS_UV) != 0u;
 		bool has_uv2 = (params.format_flags & PACK_HAS_UV2) != 0u;
@@ -70,36 +72,41 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 					asfloat(src_vertex[base + 2u]));
 		}
 
-		float4 axis_tangent;
-		if (compressed)
-		{
-			uint nw = src_vertex[params.normal_word_offset + tid];
-			axis_tangent = float4(float(nw & 0xFFFFu), float(nw >> 16u), 0.0, 0.0) * (1.0 / 65535.0);
-		}
-		else if (has_tangent)
-		{
-			uint nbase = params.normal_word_offset + tid * 2u;
-			uint nw0 = src_vertex[nbase + 0u];
-			uint nw1 = src_vertex[nbase + 1u];
-			axis_tangent = float4(
-					float(nw0 & 0xFFFFu),
-					float(nw0 >> 16u),
-					float(nw1 & 0xFFFFu),
-					float(nw1 >> 16u)) * (1.0 / 65535.0);
-		}
-		else
-		{
-			uint nw = src_vertex[params.normal_word_offset + tid];
-			axis_tangent = float4(float(nw & 0xFFFFu), float(nw >> 16u), 0.0, 0.0) * (1.0 / 65535.0);
-		}
-
-		uint tbn_flags = (compressed ? INSTANCE_COMPRESSED : 0u) | (has_tangent ? INSTANCE_HAS_TANGENT : 0u);
-		float3 normal, tangent, binormal;
-		unpack_tbn(axis_tangent, tbn_angle, tbn_flags, normal, tangent, binormal);
+		float3 normal = float3(0.0, 1.0, 0.0);
+		float3 tangent = float3(0.0);
+		float3 binormal = float3(0.0);
 		float tangent_sign = 0.0;
-		if (has_tangent)
+		if (has_normal)
 		{
-			tangent_sign = compressed ? (tbn_angle > 0.5 ? 1.0 : -1.0) : ((axis_tangent.w * 2.0 - 1.0) >= 0.0 ? 1.0 : -1.0);
+			float4 axis_tangent;
+			if (compressed)
+			{
+				uint nw = src_vertex[params.normal_word_offset + tid];
+				axis_tangent = float4(float(nw & 0xFFFFu), float(nw >> 16u), 0.0, 0.0) * (1.0 / 65535.0);
+			}
+			else if (has_tangent)
+			{
+				uint nbase = params.normal_word_offset + tid * 2u;
+				uint nw0 = src_vertex[nbase + 0u];
+				uint nw1 = src_vertex[nbase + 1u];
+				axis_tangent = float4(
+						float(nw0 & 0xFFFFu),
+						float(nw0 >> 16u),
+						float(nw1 & 0xFFFFu),
+						float(nw1 >> 16u)) * (1.0 / 65535.0);
+			}
+			else
+			{
+				uint nw = src_vertex[params.normal_word_offset + tid];
+				axis_tangent = float4(float(nw & 0xFFFFu), float(nw >> 16u), 0.0, 0.0) * (1.0 / 65535.0);
+			}
+
+			uint tbn_flags = (compressed ? INSTANCE_COMPRESSED : 0u) | (has_tangent ? INSTANCE_HAS_TANGENT : 0u);
+			unpack_tbn(axis_tangent, tbn_angle, tbn_flags, normal, tangent, binormal);
+			if (has_tangent)
+			{
+				tangent_sign = compressed ? (tbn_angle > 0.5 ? 1.0 : -1.0) : ((axis_tangent.w * 2.0 - 1.0) >= 0.0 ? 1.0 : -1.0);
+			}
 		}
 
 		uint attrib_base = tid * params.attrib_word_stride;

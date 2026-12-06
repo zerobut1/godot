@@ -251,7 +251,7 @@ void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_insta
 	for (uint32_t surface_index = 0; surface_index < surface_count; surface_index++) {
 		void *surface = surfaces[surface_index];
 		const uint64_t format = meshes->mesh_surface_get_format(surface);
-		constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL;
+		constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
 		constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
 		const uint32_t vertices_drawn = meshes->mesh_surface_get_vertices_drawn_count(surface);
 		if ((format & required) != required || (format & unsupported) ||
@@ -296,7 +296,9 @@ void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_insta
 			surface_instance.uv_scale[2] = uv_scale.z;
 			surface_instance.uv_scale[3] = uv_scale.w;
 		}
-		if (format & RSE::ARRAY_FORMAT_TANGENT) {
+		if (!(format & RSE::ARRAY_FORMAT_NORMAL)) {
+			surface_instance.flags |= YutrelInstanceData::NO_NORMAL;
+		} else if (format & RSE::ARRAY_FORMAT_TANGENT) {
 			surface_instance.flags |= YutrelInstanceData::HAS_TANGENT;
 		}
 		if (format & RSE::ARRAY_FORMAT_COLOR) {

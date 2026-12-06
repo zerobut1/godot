@@ -98,6 +98,7 @@ public static const uint INSTANCE_COMPRESSED = 1;
 public static const uint INSTANCE_HAS_TANGENT = 2;
 public static const uint INSTANCE_HAS_COLOR = 4;
 public static const uint INSTANCE_HAS_UV2 = 8;
+public static const uint INSTANCE_NO_NORMAL = 16;
 
 public static const uint HAS_NORMAL_MAP = 1;
 public static const uint ALPHA_SCISSOR = 2;
@@ -257,6 +258,10 @@ public void unpack_surface(uint2 packed, out float3 n, out float depth)
 
 public float3 unpack_normal(float2 encoded, float tbn_angle, uint flags)
 {
+	if ((flags & INSTANCE_NO_NORMAL) != 0)
+	{
+		return float3(0.0, 1.0, 0.0);
+	}
 	float3 axis = unpack_octahedral_normal(encoded);
 	if ((flags & INSTANCE_COMPRESSED) == 0)
 	{
@@ -272,7 +277,7 @@ public void unpack_tbn(float4 axis_tangent, float tbn_angle, uint flags, out flo
 {
 	normal = unpack_normal(axis_tangent.xy, tbn_angle, flags);
 	tangent = binormal = float3(0.0);
-	if ((flags & INSTANCE_HAS_TANGENT) == 0)
+	if ((flags & INSTANCE_NO_NORMAL) != 0 || (flags & INSTANCE_HAS_TANGENT) == 0)
 	{
 		return;
 	}
