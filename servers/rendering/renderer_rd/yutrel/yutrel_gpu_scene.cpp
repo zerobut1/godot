@@ -34,6 +34,7 @@
 
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -47,14 +48,31 @@ struct ScatterParams {
 };
 
 struct CullParams {
+	float hzb_vp[4][4] = {};
 	uint32_t visible_count = 0;
 	uint32_t camera_mirrored = 0;
 	uint32_t depth_bucket_count = 0;
 	uint32_t base_bucket_count = 0;
+	uint32_t phase = 0;
+	uint32_t use_hzb = 0;
+	uint32_t hzb_mip_count = 0;
+	uint32_t _pad0 = 0;
+	uint32_t view_width = 0;
+	uint32_t view_height = 0;
+	uint32_t hzb_width = 0;
+	uint32_t hzb_height = 0;
 };
 
 static_assert(sizeof(ScatterParams) == 16);
-static_assert(sizeof(CullParams) == 16);
+static_assert(sizeof(CullParams) == 112);
+
+void store_projection_rows(const Projection &p_proj, float r_dst[4][4]) {
+	for (int row = 0; row < 4; ++row) {
+		for (int col = 0; col < 4; ++col) {
+			r_dst[row][col] = p_proj.columns[col][row];
+		}
+	}
+}
 
 #ifdef TOOLS_ENABLED
 uint64_t hash_bytes_fnv64(uint64_t p_hash, const void *p_data, size_t p_size) {
@@ -86,7 +104,7 @@ YutrelGpuScene::~YutrelGpuScene() {
 	shaders.clear();
 	RD *rd = RD::get_singleton();
 	if (rd) {
-		for (RID rid : { gpu_instances, gpu_draws, depth_indirect_cmds_buf, base_indirect_cmds_buf, depth_draw_counts_buf, base_draw_counts_buf }) {
+		for (RID rid : { gpu_instances, gpu_draws, depth_indirect_cmds_buf, base_indirect_cmds_buf, phase2_candidates_buf, depth_draw_counts_buf, base_draw_counts_buf, phase2_count_buf }) {
 			if (rid.is_valid()) {
 				rd->free_rid(rid);
 			}
@@ -179,18 +197,29 @@ bool YutrelGpuScene::_ensure_indirect_buffers(uint32_t p_min_cmds, uint32_t p_mi
 		}
 		const RID new_depth = rd->storage_buffer_create(new_cap * INDIRECT_CMD_SIZE, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 		const RID new_base = rd->storage_buffer_create(new_cap * INDIRECT_CMD_SIZE, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-		ERR_FAIL_COND_V(new_depth.is_null() || new_base.is_null(), false);
+		const RID new_p2 = rd->storage_buffer_create(new_cap * sizeof(uint32_t));
+		ERR_FAIL_COND_V(new_depth.is_null() || new_base.is_null() || new_p2.is_null(), false);
 		rd->set_resource_name(new_depth, "Yutrel Depth Indirect Cmds");
 		rd->set_resource_name(new_base, "Yutrel Base Indirect Cmds");
+		rd->set_resource_name(new_p2, "Yutrel Phase2 Cull Candidates");
 		if (depth_indirect_cmds_buf.is_valid()) {
 			rd->free_rid(depth_indirect_cmds_buf);
 		}
 		if (base_indirect_cmds_buf.is_valid()) {
 			rd->free_rid(base_indirect_cmds_buf);
 		}
+		if (phase2_candidates_buf.is_valid()) {
+			rd->free_rid(phase2_candidates_buf);
+		}
 		depth_indirect_cmds_buf = new_depth;
 		base_indirect_cmds_buf = new_base;
+		phase2_candidates_buf = new_p2;
 		indirect_cmd_capacity = new_cap;
+	}
+	if (phase2_count_buf.is_null()) {
+		phase2_count_buf = rd->storage_buffer_create(16);
+		ERR_FAIL_COND_V(phase2_count_buf.is_null(), false);
+		rd->set_resource_name(phase2_count_buf, "Yutrel Phase2 Cull Count");
 	}
 	if (p_min_counts > draw_count_capacity || depth_draw_counts_buf.is_null()) {
 		uint32_t new_cap = MAX(draw_count_capacity, 64u);
@@ -759,7 +788,7 @@ void YutrelGpuScene::_scatter_updates() {
 	dirty_draw_data.clear();
 }
 
-bool YutrelGpuScene::finalize_and_cull(RID p_frame_buffer) {
+bool YutrelGpuScene::finalize_and_cull_phase1(RID p_frame_buffer, const CullHZBParams &p_prev_hzb) {
 	// Always flush pending geometry packs so mesh buffers stay valid even on empty views.
 	ERR_FAIL_COND_V(!geometry_pool.flush_packs(), false);
 	if (visible_slots.is_empty()) {
@@ -848,15 +877,20 @@ bool YutrelGpuScene::finalize_and_cull(RID p_frame_buffer) {
 	ERR_FAIL_COND_V(!depth_bucket_offsets_buf.upload(depth_bucket_offsets, "Yutrel Depth Bucket Offsets"), false);
 	ERR_FAIL_COND_V(!base_bucket_offsets_buf.upload(base_bucket_offsets, "Yutrel Base Bucket Offsets"), false);
 
-	// 4. Clear indirect draw counters & run GPU frustum culling + bucket compaction.
+	// 4. Clear indirect draw counters & run Phase 1 GPU frustum (+ prev-frame HZB) culling.
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel label("Yutrel GPU Cull", Color(0.25, 0.8, 0.55));
+	const bool use_hzb = p_prev_hzb.is_valid();
+	const YutrelScopedLabel label(use_hzb ? Span<char>("Yutrel GPU Cull Phase 1") : Span<char>("Yutrel GPU Cull"), Color(0.25, 0.8, 0.55));
 	rd->buffer_clear(depth_draw_counts_buf, 0, depth_buckets * sizeof(uint32_t));
 	rd->buffer_clear(base_draw_counts_buf, 0, base_buckets * sizeof(uint32_t));
+	if (use_hzb) {
+		rd->buffer_clear(phase2_count_buf, 0, sizeof(uint32_t));
+	}
 
-	const RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, cull_shader.pipeline);
-	const RD::Uniform uniforms[10] = {
+	const RID hzb_tex = use_hzb
+			? p_prev_hzb.furthest_hzb
+			: RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RD::Uniform uniforms[13] = {
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu_instances),
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu_draws),
@@ -867,8 +901,79 @@ bool YutrelGpuScene::finalize_and_cull(RID p_frame_buffer) {
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, depth_draw_counts_buf),
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, base_indirect_cmds_buf),
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, base_draw_counts_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, phase2_candidates_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, phase2_count_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, hzb_tex),
 	};
-	const CullParams cp = { uint32_t(visible_slots.size()), camera_mirrored ? 1u : 0u, depth_buckets, base_buckets };
+	CullParams cp;
+	if (use_hzb) {
+		store_projection_rows(p_prev_hzb.vp, cp.hzb_vp);
+		cp.use_hzb = 1u;
+		cp.hzb_mip_count = p_prev_hzb.mip_count;
+		cp.view_width = uint32_t(p_prev_hzb.view_size.x);
+		cp.view_height = uint32_t(p_prev_hzb.view_size.y);
+		cp.hzb_width = uint32_t(p_prev_hzb.hzb_size.x);
+		cp.hzb_height = uint32_t(p_prev_hzb.hzb_size.y);
+	}
+	cp.visible_count = uint32_t(visible_slots.size());
+	cp.camera_mirrored = camera_mirrored ? 1u : 0u;
+	cp.depth_bucket_count = depth_buckets;
+	cp.base_bucket_count = base_buckets;
+	cp.phase = 0u;
+
+	const RD::ComputeListID cl = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(cl, cull_shader.pipeline);
+	rd->compute_list_push_descriptors(cl, uniforms, 0);
+	rd->compute_list_set_push_constant(cl, &cp, sizeof(cp));
+	rd->compute_list_dispatch(cl, (uint32_t(visible_slots.size()) + 63u) / 64u, 1, 1);
+	rd->compute_list_end();
+	return true;
+}
+
+bool YutrelGpuScene::cull_phase2(RID p_frame_buffer, const CullHZBParams &p_curr_hzb) {
+	if (visible_slots.is_empty() || !p_curr_hzb.is_valid()) {
+		return true;
+	}
+	const uint32_t depth_buckets = depth_bucket_max.size();
+	const uint32_t base_buckets = base_bucket_max.size();
+
+	RD *rd = RD::get_singleton();
+	const YutrelScopedLabel label("Yutrel GPU Cull Phase 2", Color(0.25, 0.75, 0.65));
+	// Reset only depth counts so Phase 2 Depth Prepass renders exclusively rescued draws,
+	// while BasePass counts retain Phase 1 draws and receive rescued Phase 2 appends.
+	rd->buffer_clear(depth_draw_counts_buf, 0, depth_buckets * sizeof(uint32_t));
+
+	const RD::Uniform uniforms[13] = {
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu_instances),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu_draws),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, visible_slots_buf.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, depth_bucket_offsets_buf.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, base_bucket_offsets_buf.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, depth_indirect_cmds_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, depth_draw_counts_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, base_indirect_cmds_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, base_draw_counts_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, phase2_candidates_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, phase2_count_buf),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, p_curr_hzb.furthest_hzb),
+	};
+	CullParams cp;
+	store_projection_rows(p_curr_hzb.vp, cp.hzb_vp);
+	cp.visible_count = uint32_t(visible_slots.size());
+	cp.camera_mirrored = camera_mirrored ? 1u : 0u;
+	cp.depth_bucket_count = depth_buckets;
+	cp.base_bucket_count = base_buckets;
+	cp.phase = 1u;
+	cp.use_hzb = 1u;
+	cp.hzb_mip_count = p_curr_hzb.mip_count;
+	cp.view_width = uint32_t(p_curr_hzb.view_size.x);
+	cp.view_height = uint32_t(p_curr_hzb.view_size.y);
+	cp.hzb_width = uint32_t(p_curr_hzb.hzb_size.x);
+	cp.hzb_height = uint32_t(p_curr_hzb.hzb_size.y);
+
+	const RD::ComputeListID cl = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(cl, cull_shader.pipeline);
 	rd->compute_list_push_descriptors(cl, uniforms, 0);
 	rd->compute_list_set_push_constant(cl, &cp, sizeof(cp));
 	rd->compute_list_dispatch(cl, (uint32_t(visible_slots.size()) + 63u) / 64u, 1, 1);

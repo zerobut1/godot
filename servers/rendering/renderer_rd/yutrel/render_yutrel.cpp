@@ -58,7 +58,6 @@ namespace {
 // The last viewport using these passes releases their compute shaders and pipelines.
 struct IndirectFramePasses : public RefCounted {
 	FrameHistoryPass frame_history_pass;
-	HZBPass hzb_pass;
 };
 
 class YutrelRenderBufferData : public RenderBufferCustomDataRD {
@@ -81,9 +80,11 @@ public:
 	OutputPass::LutCache grading_lut;
 	UpscalerPass::History upscaler_history;
 	bool has_prev_camera = false;
+	bool has_prev_hzb = false;
 	bool prev_orthogonal = false;
 	bool prev_upscaler_active = false;
 	bool has_sss_targets = false;
+	Projection prev_vp;
 	Projection prev_unjittered_vp;
 	Projection prev_inv_vp;
 	RID owner_viewport;
@@ -132,6 +133,7 @@ public:
 	void free_data() override {
 		// RenderSceneBuffersRD releases all named render- and display-size textures.
 		has_prev_camera = false;
+		has_prev_hzb = false;
 		has_sss_targets = false;
 		prev_render_size = Size2i();
 		jitter_index = 0;
@@ -549,8 +551,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 #ifdef TOOLS_ENABLED
 	const bool stationary_camera = !reset && unjittered == custom->prev_unjittered_vp;
 #endif
+	const Projection prev_vp_for_hzb = custom->prev_vp;
+	const bool prev_hzb_valid = !reset && custom->has_prev_hzb && !rt_surface_debug;
 	custom->prev_cam_transform = scene.cam_transform;
 	custom->prev_cam_projection = scene.cam_projection;
+	custom->prev_vp = vp;
 	custom->prev_unjittered_vp = unjittered;
 	custom->prev_inv_vp = inv_vp;
 	custom->prev_camera = viewport_camera;
@@ -567,6 +572,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	custom->prev_view = settings.debug_view;
 	custom->prev_upscaler_active = active;
 	custom->has_prev_camera = false;
+	custom->has_prev_hzb = false;
 	const int anisotropy_level = CLAMP(p_render_data->render_buffers->get_samplers().anisotropic_filtering_level, 0, 4);
 	material_bridge.set_sampler_state(active ? std::log2(float(render_size.x) / display_size.x) - 0.5f : 0.0f, float(1 << anisotropy_level));
 	if (frame_buffer.is_null()) {
@@ -723,7 +729,13 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, frame.frame_index, material_bridge, frame_buffer));
 	}
 	ERR_FAIL_COND(!upload_directional_lights());
-	if (!base_pass.render(targets, frame_buffer, gpu_scene, material_bridge, p_default_color.srgb_to_linear(), p_render_data->render_info)) {
+	BasePass::TwoPhaseHZB hzb_ctx;
+	hzb_ctx.hzb_pass = &hzb_pass;
+	hzb_ctx.hzb_history = &custom->hzb_history;
+	hzb_ctx.prev_vp = prev_vp_for_hzb;
+	hzb_ctx.curr_vp = vp;
+	hzb_ctx.prev_hzb_valid = prev_hzb_valid;
+	if (!base_pass.render(targets, frame_buffer, gpu_scene, material_bridge, p_default_color.srgb_to_linear(), p_render_data->render_info, !rt_surface_debug ? &hzb_ctx : nullptr)) {
 		return;
 	}
 	if (forward_pass.has_prepass_draws()) {
@@ -734,22 +746,23 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool draw_sky = (final || provider_debug) && !p_render_data->transparent_bg;
 	const bool needs_frame_history = !rt_surface_debug && indirect_requirements.needs_frame_history();
 	const bool needs_hzb = !rt_surface_debug && indirect_requirements.needs_hzb();
-	if (needs_frame_history || needs_hzb) {
+	if (needs_frame_history) {
 		if (custom->indirect_frame_passes.is_null()) {
 			custom->indirect_frame_passes = acquire_indirect_resources<IndirectFramePasses>(indirect_frame_passes_id);
 		}
-	} else {
-		custom->indirect_frame_passes.unref();
-	}
-	if (needs_frame_history) {
 		indirect_inputs.frame_history = custom->frame_history.get_view(targets.region.size);
 	} else {
+		custom->indirect_frame_passes.unref();
 		custom->frame_history.clear();
 	}
-	if (needs_hzb) {
+	const bool build_final_hzb = !rt_surface_debug && (needs_hzb || gpu_scene.has_draws());
+	if (build_final_hzb) {
 		RENDER_TIMESTAMP("Yutrel HZB");
-		custom->indirect_frame_passes->hzb_pass.build(custom->hzb_history, targets.scene_depth, targets.region);
-		indirect_inputs.hzb = custom->hzb_history.get_view();
+		hzb_pass.build(custom->hzb_history, targets.scene_depth, targets.region);
+		custom->has_prev_hzb = custom->hzb_history.get_view().is_valid();
+		if (needs_hzb) {
+			indirect_inputs.hzb = custom->hzb_history.get_view();
+		}
 	} else {
 		custom->hzb_history.clear();
 	}

@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "hzb_pass.h"
+
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
 
@@ -50,15 +52,24 @@ class BasePass {
 	static void _setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
 	void _evict_stale_programs();
 	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
-	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge);
+	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear);
 
 public:
+	struct TwoPhaseHZB {
+		HZBPass *hzb_pass = nullptr;
+		HZBPass::History *hzb_history = nullptr;
+		Projection prev_vp;
+		Projection curr_vp;
+		bool prev_hzb_valid = false;
+	};
+
 	BasePass() = default;
 	~BasePass();
 
 	bool prepare();
 	bool render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
-			YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+			YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info = nullptr,
+			const TwoPhaseHZB *p_hzb = nullptr);
 };
 
 } // namespace RendererSceneRenderImplementation

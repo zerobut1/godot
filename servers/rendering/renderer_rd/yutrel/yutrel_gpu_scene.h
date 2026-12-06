@@ -87,6 +87,18 @@ public:
 		bool has_forward = false;
 	};
 
+	struct CullHZBParams {
+		RID furthest_hzb;
+		Size2i hzb_size;
+		Size2i view_size;
+		uint32_t mip_count = 0;
+		Projection vp;
+
+		bool is_valid() const {
+			return furthest_hzb.is_valid() && hzb_size.x > 0 && hzb_size.y > 0 && view_size.x > 0 && view_size.y > 0 && mip_count > 0;
+		}
+	};
+
 private:
 	struct ShaderEntry {
 		RID shader_rid;
@@ -204,9 +216,11 @@ private:
 	YutrelStorageBuffer base_bucket_offsets_buf;
 	RID depth_indirect_cmds_buf;
 	RID base_indirect_cmds_buf;
+	RID phase2_candidates_buf;
 	uint32_t indirect_cmd_capacity = 0;
 	RID depth_draw_counts_buf;
 	RID base_draw_counts_buf;
+	RID phase2_count_buf;
 	uint32_t draw_count_capacity = 0;
 
 	// Small inline cache for mesh material version checks inside tight loop.
@@ -237,7 +251,8 @@ public:
 			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant,
 			YutrelMaterialBridge &p_bridge);
 	void notify_geometry_freed(InstanceSyncState &r_sync);
-	bool finalize_and_cull(RID p_frame_buffer);
+	bool finalize_and_cull_phase1(RID p_frame_buffer, const CullHZBParams &p_prev_hzb = {});
+	bool cull_phase2(RID p_frame_buffer, const CullHZBParams &p_curr_hzb);
 
 	bool has_draws() const { return !visible_slots.is_empty(); }
 	uint32_t get_visible_shading_models() const { return visible_shading_models; }

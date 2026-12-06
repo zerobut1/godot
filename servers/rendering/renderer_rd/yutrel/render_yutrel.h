@@ -109,6 +109,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	RID frame_buffer;
 	BasePass base_pass;
 	ForwardPass forward_pass;
+	HZBPass hzb_pass;
 	ObjectID indirect_frame_passes_id;
 	CSMShadowPass csm_shadow_pass;
 	ShadowMaskPass shadow_mask_pass;

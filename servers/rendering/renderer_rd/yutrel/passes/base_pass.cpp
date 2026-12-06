@@ -125,9 +125,9 @@ static inline void apply_dynamic_cull(RD *p_rd, RD::DrawListID p_list, uint8_t p
 	}
 }
 
-bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge) {
-	RENDER_TIMESTAMP("Yutrel Depth Prepass");
-	const YutrelScopedLabel pass_label("Yutrel Depth Prepass", Color(0.3, 0.5, 0.8));
+bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear) {
+	RENDER_TIMESTAMP(p_clear ? "Yutrel Depth Prepass" : "Yutrel Depth Prepass P2");
+	const YutrelScopedLabel pass_label(p_clear ? Span<char>("Yutrel Depth Prepass") : Span<char>("Yutrel Depth Prepass P2"), Color(0.3, 0.5, 0.8));
 	RD *rd = RD::get_singleton();
 	const RD::FramebufferFormatID fb_format = rd->framebuffer_get_format(p_targets.depth_framebuffer);
 	const RID depth_shader_rid = depth_shader.get_shader();
@@ -149,7 +149,8 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 	const RID indirect_buf = p_gpu_scene.get_depth_indirect_buffer();
 	const RID count_buf = p_gpu_scene.get_depth_count_buffer();
 
-	const RD::DrawListID list = rd->draw_list_begin(p_targets.depth_framebuffer, RD::DRAW_CLEAR_DEPTH | RD::DRAW_CLEAR_STENCIL, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
+	const BitField<RD::DrawFlags> depth_flags = p_clear ? BitField<RD::DrawFlags>(RD::DRAW_CLEAR_DEPTH | RD::DRAW_CLEAR_STENCIL) : BitField<RD::DrawFlags>(RD::DRAW_DEFAULT_ALL);
+	const RD::DrawListID list = rd->draw_list_begin(p_targets.depth_framebuffer, depth_flags, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
 	rd->draw_list_bind_index_array(list, p_gpu_scene.get_index_array());
 
 	RID bound_pipeline;
@@ -204,12 +205,38 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 }
 
 bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
-		YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info) {
+		YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info,
+		const TwoPhaseHZB *p_hzb) {
 	RD *rd = RD::get_singleton();
 	const bool has_draws = p_gpu_scene.has_draws();
-	ERR_FAIL_COND_V(!p_gpu_scene.finalize_and_cull(p_frame_buffer), false);
+	const HZBPass::View prev_view = (p_hzb && p_hzb->prev_hzb_valid && p_hzb->hzb_history) ? p_hzb->hzb_history->get_view() : HZBPass::View{};
+	const bool two_phase = has_draws && p_hzb && p_hzb->hzb_pass && p_hzb->hzb_history && prev_view.is_valid() && prev_view.view_size == p_targets.region.size;
+	YutrelGpuScene::CullHZBParams prev_hzb_params;
+	if (two_phase) {
+		prev_hzb_params.furthest_hzb = prev_view.furthest_hzb;
+		prev_hzb_params.hzb_size = prev_view.hzb_size;
+		prev_hzb_params.view_size = prev_view.view_size;
+		prev_hzb_params.mip_count = prev_view.mip_count;
+		prev_hzb_params.vp = p_hzb->prev_vp;
+	}
+
+	ERR_FAIL_COND_V(!p_gpu_scene.finalize_and_cull_phase1(p_frame_buffer, prev_hzb_params), false);
 	if (has_draws) {
-		ERR_FAIL_COND_V(!_render_depth(p_targets, p_frame_buffer, p_gpu_scene, p_material_bridge), false);
+		ERR_FAIL_COND_V(!_render_depth(p_targets, p_frame_buffer, p_gpu_scene, p_material_bridge, true), false);
+		if (two_phase) {
+			RENDER_TIMESTAMP("Yutrel HZB Phase 1");
+			p_hzb->hzb_pass->build(*p_hzb->hzb_history, p_targets.scene_depth, p_targets.region);
+			const HZBPass::View curr_view = p_hzb->hzb_history->get_view();
+			ERR_FAIL_COND_V(!curr_view.is_valid(), false);
+			YutrelGpuScene::CullHZBParams curr_hzb_params;
+			curr_hzb_params.furthest_hzb = curr_view.furthest_hzb;
+			curr_hzb_params.hzb_size = curr_view.hzb_size;
+			curr_hzb_params.view_size = curr_view.view_size;
+			curr_hzb_params.mip_count = curr_view.mip_count;
+			curr_hzb_params.vp = p_hzb->curr_vp;
+			ERR_FAIL_COND_V(!p_gpu_scene.cull_phase2(p_frame_buffer, curr_hzb_params), false);
+			ERR_FAIL_COND_V(!_render_depth(p_targets, p_frame_buffer, p_gpu_scene, p_material_bridge, false), false);
+		}
 	}
 
 	RENDER_TIMESTAMP("Yutrel BasePass");
