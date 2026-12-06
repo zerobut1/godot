@@ -355,6 +355,7 @@ public:
 
 	virtual bool is_positional_shadow_culling_needed() const { return true; }
 	virtual bool is_directional_shadow_culling_needed(RID p_environment, const Ref<RenderSceneBuffers> &p_render_buffers) const { return true; }
+	virtual bool is_reflection_probe_supported() const { return true; }
 
 	virtual void update() = 0;
 	virtual ~RendererSceneRender() {}

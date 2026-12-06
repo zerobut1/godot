@@ -2937,7 +2937,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 					}
 
 				} else if (base_type == RSE::INSTANCE_REFLECTION_PROBE) {
-					if (cull_data.render_reflection_probe != idata.instance) {
+					if (scene_render->is_reflection_probe_supported() && cull_data.render_reflection_probe != idata.instance) {
 						//avoid entering The Matrix
 
 						if ((idata.flags & InstanceData::FLAG_REFLECTION_PROBE_DIRTY) || RSG::light_storage->reflection_probe_instance_needs_redraw(RID::from_uint64(idata.instance_data_rid))) {
@@ -3856,6 +3856,12 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 
 void RendererSceneCull::render_probes() {
 	/* REFLECTION PROBES */
+
+	if (!scene_render->is_reflection_probe_supported()) {
+		while (SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first()) {
+			reflection_probe_render_list.remove(ref_probe);
+		}
+	}
 
 	SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first();
 	Vector<SelfList<InstanceReflectionProbeData> *> done_list;

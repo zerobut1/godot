@@ -144,6 +144,15 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			bool upscaler_available = p_viewport->fsr_enabled;
 			RSE::ViewportScaling3DType scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 
+			if (OS::get_singleton()->get_current_rendering_method() == "yutrel") {
+				if (scaling_3d_scale < (1.0 - EPSILON) || scaling_3d_scale > (1.0 + EPSILON)) {
+					WARN_PRINT_ONCE("Yutrel ignores Viewport 3D resolution scaling; configure upscaling in YutrelEnvironment instead.");
+				}
+				scaling_3d_scale = 1.0;
+				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
+				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
+			}
+
 			if ((!upscaler_available || (scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_SPATIAL)) && scaling_3d_scale >= (1.0 - EPSILON) && scaling_3d_scale <= (1.0 + EPSILON)) {
 				// No 3D scaling for spatial modes? Ignore scaling mode, this just introduces overhead.
 				// - Mobile can't perform optimal path

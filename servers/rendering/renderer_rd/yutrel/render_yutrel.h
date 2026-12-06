@@ -183,6 +183,7 @@ public:
 	bool _render_buffers_can_be_storage() override { return false; }
 	bool is_positional_shadow_culling_needed() const override { return false; }
 	bool is_directional_shadow_culling_needed(RID p_environment, const Ref<RenderSceneBuffers> &p_render_buffers) const override;
+	bool is_reflection_probe_supported() const override { return false; }
 
 	void enable_features(BitField<FeatureBits> p_feature_bits) override {}
 	String get_name() const override { return "Yutrel"; }
