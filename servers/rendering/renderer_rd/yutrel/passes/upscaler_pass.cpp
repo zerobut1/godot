@@ -30,10 +30,38 @@
 
 #include "upscaler_pass.h"
 
+#ifdef VULKAN_ENABLED
+#include "drivers/vulkan/yutrel_dlss_vulkan.h"
+#endif
+
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
+
+#ifdef VULKAN_ENABLED
+static YutrelDLSS::Quality to_dlss_quality(UpscalerQuality p_quality) {
+	switch (p_quality) {
+		case UpscalerQuality::QUALITY:
+			return YutrelDLSS::Quality::QUALITY;
+		case UpscalerQuality::BALANCED:
+			return YutrelDLSS::Quality::BALANCED;
+		case UpscalerQuality::PERFORMANCE:
+			return YutrelDLSS::Quality::PERFORMANCE;
+		case UpscalerQuality::NATIVE_AA:
+		default:
+			return YutrelDLSS::Quality::NATIVE_AA;
+	}
+}
+#endif
+
+bool UpscalerPass::is_dlss_available() {
+#ifdef VULKAN_ENABLED
+	return YutrelDLSS::is_available();
+#else
+	return false;
+#endif
+}
 
 float UpscalerPass::get_render_scale(UpscalerQuality p_quality) {
 	switch (p_quality) {
@@ -42,6 +70,16 @@ float UpscalerPass::get_render_scale(UpscalerQuality p_quality) {
 		case UpscalerQuality::PERFORMANCE: return 0.5f;
 		default: return 1.0f;
 	}
+}
+
+Size2i UpscalerPass::get_render_size(Size2i p_display_size, UpscalerMode p_mode, UpscalerQuality p_quality) {
+#ifdef VULKAN_ENABLED
+	if (p_mode == UpscalerMode::DLSS) {
+		return YutrelDLSS::get_optimal_render_size(p_display_size, to_dlss_quality(p_quality));
+	}
+#endif
+	const float scale = get_render_scale(p_quality);
+	return Size2i(MAX(1, int(Math::round(p_display_size.x * scale))), MAX(1, int(Math::round(p_display_size.y * scale))));
 }
 
 uint32_t UpscalerPass::get_phase_count(Size2i p_render_size, Size2i p_display_size) {
@@ -59,6 +97,11 @@ void UpscalerPass::History::clear() {
 		memdelete(fsr2_context);
 		fsr2_context = nullptr;
 	}
+#ifdef VULKAN_ENABLED
+	if (dlss_context) {
+		YutrelDLSS::destroy_context(dlss_context);
+	}
+#endif
 	if (exposure_texture.is_valid()) {
 		RD::get_singleton()->free_rid(exposure_texture);
 		exposure_texture = RID();
@@ -74,12 +117,46 @@ UpscalerPass::~UpscalerPass() {
 
 bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, const Camera &p_camera,
 		const YutrelEnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override) {
+	const Size2i size = p_targets.region.size;
+	const Size2i display_size = p_targets.output_region.size;
+
+	if (p_environment.upscaler_mode == UpscalerMode::DLSS) {
+#ifdef VULKAN_ENABLED
+		if (h.fsr2_context) {
+			memdelete(h.fsr2_context);
+			h.fsr2_context = nullptr;
+		}
+		const YutrelScopedLabel pass_label("Yutrel DLSS Upscale", Color(0.45, 0.85, 0.25));
+		YutrelDLSS::EvalParams params;
+		params.color = p_targets.scene_color;
+		params.depth = p_targets.scene_depth;
+		params.velocity = p_targets.velocity;
+		params.bias_current_color_mask = p_has_transparency ? p_targets.reactive_mask : RID();
+		params.output = p_targets.upscaled_color;
+		params.render_size = size;
+		params.display_size = display_size;
+		params.quality = to_dlss_quality(p_environment.upscaler_quality);
+		params.jitter_px = p_camera.jitter_px;
+		params.pre_exposure = p_camera.pre_exposure;
+		params.delta_time_ms = p_camera.time_step > 0 ? CLAMP(float(p_camera.time_step * 1000.0), 1.0f, 1000.0f) : 16.6667f;
+		params.reset = p_camera.reset;
+		h.render_size = size;
+		h.display_size = display_size;
+		return YutrelDLSS::evaluate(h.dlss_context, params);
+#else
+		ERR_FAIL_V_MSG(false, "Yutrel DLSS requires the Vulkan driver.");
+#endif
+	}
+
 	ERR_FAIL_COND_V(p_environment.upscaler_mode != UpscalerMode::FSR2, false);
+#ifdef VULKAN_ENABLED
+	if (h.dlss_context) {
+		YutrelDLSS::destroy_context(h.dlss_context);
+	}
+#endif
 	if (!fsr2) {
 		fsr2 = memnew(RendererRD::FSR2Effect);
 	}
-	const Size2i size = p_targets.region.size;
-	const Size2i display_size = p_targets.output_region.size;
 	const bool recreate = !h.fsr2_context || size != h.render_size || display_size != h.display_size;
 	if (recreate) {
 		h.clear();

@@ -292,7 +292,7 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	}
 }
 
-bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerQuality p_quality, YutrelPipelineTargets &r_targets) const {
+bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, YutrelPipelineTargets &r_targets) const {
 	const Ref<RenderSceneBuffersRD> &buffers = p_data.render_buffers;
 	auto *textures = RendererRD::TextureStorage::get_singleton();
 	r_targets.render_target = buffers->get_render_target();
@@ -320,8 +320,7 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 		return false;
 	}
 	const bool active = p_enable_upscaler && r_targets.output_region == full_region;
-	const float scale = active ? UpscalerPass::get_render_scale(p_quality) : 1.0f;
-	const Size2i render_size(MAX(1, int(Math::round(size.x * scale))), MAX(1, int(Math::round(size.y * scale))));
+	const Size2i render_size = active ? UpscalerPass::get_render_size(size, p_mode, p_quality) : size;
 	r_targets.region = active ? Rect2i(Point2i(), render_size) : r_targets.output_region;
 	const Ref<YutrelRenderBufferData> custom = buffers->get_custom_data(SNAME("Yutrel"));
 	ERR_FAIL_COND_V(custom.is_null(), false);
@@ -362,7 +361,7 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 		r_targets.scene_depth = texture(SNAME("SceneDepth"), depth_format, depth_usage);
 	}
 	if (active) {
-		r_targets.upscaled_color = buffers->create_texture(SNAME("YutrelDisplay"), SNAME("UpscaledColor"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT);
+		r_targets.upscaled_color = buffers->create_texture(SNAME("YutrelDisplay"), SNAME("UpscaledColor"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
 		ERR_FAIL_COND_V(r_targets.upscaled_color.is_null(), false);
 	} else if (custom->prev_upscaler_active) {
 		custom->upscaler_history.clear();
@@ -482,13 +481,17 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool rt_surface_debug = is_rt_surface_debug_view(settings.debug_view);
 
 	YutrelEnvironmentSettings environment = YutrelEnvironmentSettings::get(p_render_data->environment);
+	if (environment.upscaler_mode == UpscalerMode::DLSS && !UpscalerPass::is_dlss_available()) {
+		WARN_PRINT_ONCE("Yutrel DLSS is unavailable on this device or build. Falling back to FSR 2.");
+		environment.upscaler_mode = UpscalerMode::FSR2;
+	}
 	IndirectLightingProvider *active_provider = _select_indirect_provider(environment);
 	const Ref<YutrelRenderBufferData> custom = p_render_data->render_buffers->get_custom_data(SNAME("Yutrel"));
 	const RenderSceneDataRD &scene = *p_render_data->scene_data;
 	YutrelPipelineTargets targets;
 	const bool auto_exposure_debug = settings.debug_view == DebugViewMode::AUTO_EXPOSURE;
 	const bool enable = environment.upscaler_mode != UpscalerMode::OFF && (settings.debug_view == DebugViewMode::FINAL || auto_exposure_debug) && !scene.cam_orthogonal;
-	if (!_prepare_targets(*p_render_data, enable, environment.upscaler_quality, targets)) {
+	if (!_prepare_targets(*p_render_data, enable, environment.upscaler_mode, environment.upscaler_quality, targets)) {
 		return;
 	}
 	if (!environment.auto_exposure_enabled && !auto_exposure_debug) {
@@ -540,7 +543,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const Projection inv_vp = vp.inverse();
 	const YutrelFrameData frame = build_frame_data(scene, targets.region, projection, vp, inv_vp, unjittered, jitter_uv, environment.exposure, *custom.ptr(), reset, history_valid, active);
 	const UpscalerPass::Camera camera = { scene.cam_projection, reset ? scene.cam_projection : custom->prev_cam_projection,
-		scene.cam_transform, reset ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, reset };
+		scene.cam_transform, reset ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, reset, frame.pre_exposure };
 #ifdef TOOLS_ENABLED
 	const bool stationary_camera = !reset && unjittered == custom->prev_unjittered_vp;
 #endif
@@ -567,7 +570,12 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	custom->has_prev_camera = false;
 	custom->has_prev_hzb = false;
 	const int anisotropy_level = CLAMP(p_render_data->render_buffers->get_samplers().anisotropic_filtering_level, 0, 4);
-	material_bridge.set_sampler_state(active ? std::log2(float(render_size.x) / display_size.x) - 0.5f : 0.0f, float(1 << anisotropy_level));
+	float mip_lod_bias = 0.0f;
+	if (active) {
+		const float log_ratio = std::log2(float(render_size.x) / display_size.x);
+		mip_lod_bias = environment.upscaler_mode == UpscalerMode::DLSS ? (render_size.x < display_size.x ? log_ratio - 1.0f : 0.0f) : (log_ratio - 0.5f);
+	}
+	material_bridge.set_sampler_state(mip_lod_bias, float(1 << anisotropy_level));
 	if (frame_buffer.is_null()) {
 		frame_buffer = rd->uniform_buffer_create(sizeof(frame));
 		ERR_FAIL_COND(frame_buffer.is_null());

@@ -30,6 +30,10 @@
 
 #include "yutrel_environment.h"
 
+#ifdef VULKAN_ENABLED
+#include "drivers/vulkan/yutrel_dlss_vulkan.h"
+#endif
+
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/main/viewport.h"
@@ -54,6 +58,7 @@ static_assert(int(YutrelEnvironment::SHADOW_MODE_RAY_TRACED) == int(RendererScen
 
 static_assert(int(YutrelEnvironment::UPSCALER_MODE_OFF) == int(RendererSceneRenderImplementation::UpscalerMode::OFF));
 static_assert(int(YutrelEnvironment::UPSCALER_MODE_FSR2) == int(RendererSceneRenderImplementation::UpscalerMode::FSR2));
+static_assert(int(YutrelEnvironment::UPSCALER_MODE_DLSS) == int(RendererSceneRenderImplementation::UpscalerMode::DLSS));
 static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_NATIVE_AA) == int(RendererSceneRenderImplementation::UpscalerQuality::NATIVE_AA));
 static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_QUALITY) == int(RendererSceneRenderImplementation::UpscalerQuality::QUALITY));
 static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_BALANCED) == int(RendererSceneRenderImplementation::UpscalerQuality::BALANCED));
@@ -62,6 +67,7 @@ static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_PERFORMANCE) == int(Render
 void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(UPSCALER_MODE_OFF);
 	BIND_ENUM_CONSTANT(UPSCALER_MODE_FSR2);
+	BIND_ENUM_CONSTANT(UPSCALER_MODE_DLSS);
 	BIND_ENUM_CONSTANT(UPSCALER_QUALITY_NATIVE_AA);
 	BIND_ENUM_CONSTANT(UPSCALER_QUALITY_QUALITY);
 	BIND_ENUM_CONSTANT(UPSCALER_QUALITY_BALANCED);
@@ -72,6 +78,7 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_upscaler_quality"), &YutrelEnvironment::get_upscaler_quality);
 	ClassDB::bind_method(D_METHOD("set_upscaler_sharpness", "value"), &YutrelEnvironment::set_upscaler_sharpness);
 	ClassDB::bind_method(D_METHOD("get_upscaler_sharpness"), &YutrelEnvironment::get_upscaler_sharpness);
+	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("is_dlss_available"), &YutrelEnvironment::is_dlss_available);
 
 	ClassDB::bind_method(D_METHOD("set_sky_mode", "sky_mode"), &YutrelEnvironment::set_sky_mode);
 	ClassDB::bind_method(D_METHOD("get_sky_mode"), &YutrelEnvironment::get_sky_mode);
@@ -219,7 +226,7 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "rt_reflection_samples", PROPERTY_HINT_RANGE, "1,4,1"), "set_rt_reflection_samples", "get_rt_reflection_samples");
 
 	ADD_GROUP("Upscaling", "upscaler_");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_mode", PROPERTY_HINT_ENUM, "Off,FSR 2"), "set_upscaler_mode", "get_upscaler_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_mode", PROPERTY_HINT_ENUM, "Off,FSR 2,DLSS"), "set_upscaler_mode", "get_upscaler_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_quality", PROPERTY_HINT_ENUM, "Native AA,Quality,Balanced,Performance"), "set_upscaler_quality", "get_upscaler_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "upscaler_sharpness", PROPERTY_HINT_RANGE, "0.0,1.0,0.05"), "set_upscaler_sharpness", "get_upscaler_sharpness");
 
@@ -385,6 +392,8 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 		if (name == SNAME("upscaler_quality") || name == SNAME("upscaler_sharpness")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		}
+	} else if (upscaler_mode != UPSCALER_MODE_FSR2 && name == SNAME("upscaler_sharpness")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 	}
 
 	if (auto_exposure_enabled) {
@@ -405,7 +414,7 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 }
 
 void YutrelEnvironment::set_upscaler_mode(UpscalerMode p_value) {
-	ERR_FAIL_COND(p_value < UPSCALER_MODE_OFF || p_value > UPSCALER_MODE_FSR2);
+	ERR_FAIL_COND(p_value < UPSCALER_MODE_OFF || p_value > UPSCALER_MODE_DLSS);
 	if (upscaler_mode == p_value) {
 		return;
 	}
@@ -424,6 +433,14 @@ void YutrelEnvironment::set_upscaler_sharpness(float p_value) {
 	ERR_FAIL_COND(!Math::is_finite(p_value));
 	upscaler_sharpness = CLAMP(p_value, 0.0f, 1.0f);
 	_publish_settings();
+}
+
+bool YutrelEnvironment::is_dlss_available() {
+#ifdef VULKAN_ENABLED
+	return YutrelDLSS::is_available();
+#else
+	return false;
+#endif
 }
 
 void YutrelEnvironment::set_shadow_mode(ShadowMode p_mode) {

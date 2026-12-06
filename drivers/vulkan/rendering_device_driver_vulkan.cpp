@@ -30,6 +30,8 @@
 
 #include "rendering_device_driver_vulkan.h"
 
+#include "yutrel_dlss_vulkan.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
@@ -621,6 +623,21 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 #endif
 		if (want_debug_markers) {
 			_register_requested_device_extension(VK_EXT_DEBUG_MARKER_EXTENSION_NAME, false);
+		}
+	}
+
+	{
+		LocalVector<CharString> dlss_extensions;
+		YutrelDLSS::get_required_device_extensions(context_driver->instance_get(), physical_device, dlss_extensions);
+		for (const CharString &ext : dlss_extensions) {
+			// Vulkan forbids enabling VK_EXT_buffer_device_address alongside core 1.2 / VK_KHR_buffer_device_address.
+			if (ext == VK_EXT_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME &&
+					(device_api_version >= VK_API_VERSION_1_2 || requested_device_extensions.has(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))) {
+				continue;
+			}
+			if (!requested_device_extensions.has(ext)) {
+				_register_requested_device_extension(ext, false);
+			}
 		}
 	}
 
@@ -8124,6 +8141,7 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 	}
 
 	if (vk_device != VK_NULL_HANDLE) {
+		YutrelDLSS::notify_device_destroying(vk_device);
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));
 	}
 }

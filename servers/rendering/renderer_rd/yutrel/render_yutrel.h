@@ -143,7 +143,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	void _copy_output_depth(const YutrelPipelineTargets &p_targets, Vector2 p_jitter_px);
 	bool _copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, YutrelPipelineTargets &r_targets);
 	void _collect_geometry(const RenderDataRD &p_data);
-	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerQuality p_quality, YutrelPipelineTargets &r_targets) const;
+	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, YutrelPipelineTargets &r_targets) const;
 	bool _prepare_passes();
 	bool _is_runtime_path_tracing() const;
 

@@ -32,6 +32,8 @@
 
 #include "rendering_context_driver_vulkan.h"
 
+#include "yutrel_dlss_vulkan.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/version.h"
@@ -460,6 +462,16 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 #endif
 	if (want_debug_utils) {
 		_register_requested_instance_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, false);
+	}
+
+	{
+		LocalVector<CharString> dlss_extensions;
+		YutrelDLSS::get_required_instance_extensions(dlss_extensions);
+		for (const CharString &ext : dlss_extensions) {
+			if (!requested_instance_extensions.has(ext)) {
+				_register_requested_instance_extension(ext, false);
+			}
+		}
 	}
 
 	// Load instance extensions that are available.

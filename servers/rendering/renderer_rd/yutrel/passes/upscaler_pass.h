@@ -39,7 +39,11 @@
 namespace RendererRD {
 class FSR2Effect;
 class FSR2Context;
-}
+} // namespace RendererRD
+
+namespace YutrelDLSS {
+struct Context;
+} // namespace YutrelDLSS
 
 namespace RendererSceneRenderImplementation {
 
@@ -54,6 +58,7 @@ public:
 	private:
 		friend class UpscalerPass;
 		RendererRD::FSR2Context *fsr2_context = nullptr;
+		YutrelDLSS::Context *dlss_context = nullptr;
 		Size2i render_size, display_size;
 		RID exposure_texture;
 		float exposure = 0;
@@ -70,10 +75,13 @@ public:
 		float z_near, z_far;
 		double time_step;
 		bool reset;
+		float pre_exposure = 1.0f;
 	};
 
 	~UpscalerPass();
+	static bool is_dlss_available();
 	static float get_render_scale(UpscalerQuality p_quality);
+	static Size2i get_render_size(Size2i p_display_size, UpscalerMode p_mode, UpscalerQuality p_quality);
 	static uint32_t get_phase_count(Size2i p_render_size, Size2i p_display_size);
 	static Vector2 get_jitter(uint32_t p_index, uint32_t p_phases);
 	bool render(History &r_history, const YutrelPipelineTargets &p_targets, const Camera &p_camera,

@@ -43,6 +43,7 @@ public:
 	enum UpscalerMode {
 		UPSCALER_MODE_OFF,
 		UPSCALER_MODE_FSR2,
+		UPSCALER_MODE_DLSS,
 	};
 
 	enum UpscalerQuality {
@@ -60,6 +61,7 @@ public:
 
 	void set_upscaler_sharpness(float p_value);
 	float get_upscaler_sharpness() const { return upscaler_sharpness; }
+	static bool is_dlss_available();
 
 	enum ShadowMode {
 		SHADOW_MODE_CSM,

@@ -156,5 +156,30 @@ func run() -> void:
 	glass.hide()
 	check((await profile()).has("Yutrel Temporal Upscale"), "Resized perspective view resumes FSR with no transparent draws")
 	print("UPSCALER IMAGE ", digest.finish().hex_encode())
+	if YutrelEnvironment.is_dlss_available():
+		glass.show()
+		view.size = Vector2i(257, 159)
+		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS
+		for quality in [0, 1, 2, 3]:
+			sky.upscaler_quality = quality
+			sky.exposure = 1.0 + quality * 0.1
+			mesh.position.x = 0.12 * quality
+			var image := await snapshot(8)
+			check_image(image, quality)
+			var stages := await profile()
+			for stage in ["Yutrel Depth Prepass", "Yutrel BasePass", "Yutrel Temporal Upscale", "Yutrel Transparent"]:
+				check(stages.has(stage), "DLSS %s ran at quality %d" % [stage, quality])
+		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+		check(not (await profile()).has("Yutrel Temporal Upscale"), "DLSS live Off releases temporal history")
+		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS
+		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		check(not (await profile()).has("Yutrel Temporal Upscale"), "DLSS orthographic viewport bypasses jitter and upscaling")
+		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		view.size += Vector2i(2, 4)
+		glass.hide()
+		check((await profile()).has("Yutrel Temporal Upscale"), "DLSS resized perspective view resumes with no transparent draws")
+		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
+		check((await profile()).has("Yutrel Temporal Upscale"), "Live switch from DLSS back to FSR 2 succeeds")
+		print("UPSCALER DLSS PASS")
 	print("UPSCALER RUNTIME PASS" if failures == 0 else "UPSCALER RUNTIME FAIL")
 	quit(failures)

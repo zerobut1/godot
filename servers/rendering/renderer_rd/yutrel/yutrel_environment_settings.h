@@ -64,6 +64,7 @@ enum class GIMode : uint32_t {
 enum class UpscalerMode : uint32_t {
 	OFF,
 	FSR2,
+	DLSS,
 };
 
 enum class UpscalerQuality : uint32_t {

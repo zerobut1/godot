@@ -437,6 +437,9 @@ public:
 	virtual bool command_buffer_begin_secondary(CommandBufferID p_cmd_buffer, RenderPassID p_render_pass, uint32_t p_subpass, FramebufferID p_framebuffer) override final;
 	virtual void command_buffer_end(CommandBufferID p_cmd_buffer) override final;
 	virtual void command_buffer_execute_secondary(CommandBufferID p_cmd_buffer, VectorView<CommandBufferID> p_secondary_cmd_buffers) override final;
+	VkCommandBuffer get_vk_command_buffer(CommandBufferID p_cmd_buffer) const {
+		return p_cmd_buffer.id ? reinterpret_cast<const CommandBufferInfo *>(p_cmd_buffer.id)->vk_command_buffer : VK_NULL_HANDLE;
+	}
 
 	/********************/
 	/**** SWAP CHAIN ****/
