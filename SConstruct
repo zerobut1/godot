@@ -1230,10 +1230,11 @@ if "c_compiler_launcher" in env:
 if "cpp_compiler_launcher" in env:
     env["CXX"] = " ".join([env["cpp_compiler_launcher"], env["CXX"]])
 
-# NVIDIA DLSS Super Resolution (NGX SDK, Vulkan on Windows x86_64)
+# NVIDIA DLSS Super Resolution & Ray Reconstruction (NGX SDK, Vulkan on Windows x86_64)
 env["yutrel_dlss_enabled"] = False
 env["yutrel_dlss_include_dir"] = ""
 env["yutrel_dlss_dll"] = ""
+env["yutrel_dlssd_dll"] = ""
 if env["dlss"] != "no" and env["platform"] == "windows" and env["arch"] == "x86_64" and env["vulkan"] and env.msvc:
     dlss_dir = env["dlss_sdk_dir"]
     if not os.path.isabs(dlss_dir):
@@ -1249,11 +1250,16 @@ if env["dlss"] != "no" and env["platform"] == "windows" and env["arch"] == "x86_
     dlss_dll = os.path.join(dlss_dir, "lib", "Windows_x86_64", dlss_dll_variant, "nvngx_dlss.dll")
     if not os.path.isfile(dlss_dll) and env["dlss_dev_dll"]:
         dlss_dll = os.path.join(dlss_dir, "lib", "Windows_x86_64", "rel", "nvngx_dlss.dll")
+    dlssd_dll = os.path.join(dlss_dir, "lib", "Windows_x86_64", dlss_dll_variant, "nvngx_dlssd.dll")
+    if not os.path.isfile(dlssd_dll) and env["dlss_dev_dll"]:
+        dlssd_dll = os.path.join(dlss_dir, "lib", "Windows_x86_64", "rel", "nvngx_dlssd.dll")
     if os.path.isfile(os.path.join(dlss_include, "nvsdk_ngx_vk.h")) and os.path.isfile(dlss_lib):
         env["yutrel_dlss_enabled"] = True
         env["yutrel_dlss_include_dir"] = dlss_include
         if os.path.isfile(dlss_dll):
             env["yutrel_dlss_dll"] = dlss_dll
+        if os.path.isfile(dlssd_dll):
+            env["yutrel_dlssd_dll"] = dlssd_dll
         env.Append(LIBS=[env.File(dlss_lib)])
     elif env["dlss"] == "yes":
         print_error(

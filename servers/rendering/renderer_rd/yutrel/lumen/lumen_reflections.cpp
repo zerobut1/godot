@@ -32,7 +32,7 @@ struct alignas(16) ReflectionUniformsGPU {
 	uint32_t write_feedback, screen_traces_enabled, directional_light_count, local_light_count;
 	uint32_t max_reflection_bounces;
 	float sky_light_leaking;
-	uint32_t has_sky_sh, padding;
+	uint32_t has_sky_sh, bypass_denoiser;
 };
 static_assert(alignof(ReflectionUniformsGPU) == 16 && sizeof(ReflectionUniformsGPU) == 160);
 static_assert(offsetof(ReflectionUniformsGPU, tile_grid_size) == 16);
@@ -49,7 +49,7 @@ static_assert(offsetof(ReflectionUniformsGPU, local_light_count) == 140);
 static_assert(offsetof(ReflectionUniformsGPU, max_reflection_bounces) == 144);
 static_assert(offsetof(ReflectionUniformsGPU, sky_light_leaking) == 148);
 static_assert(offsetof(ReflectionUniformsGPU, has_sky_sh) == 152);
-static_assert(offsetof(ReflectionUniformsGPU, padding) == 156);
+static_assert(offsetof(ReflectionUniformsGPU, bypass_denoiser) == 156);
 
 struct DebugParams {
 	Rect2i region, output_region;
@@ -220,8 +220,13 @@ RID LumenReflections::get_specular_indirect() const {
 	return ready ? pool->final_specular : RID();
 }
 
+RID LumenReflections::get_specular_hit_distance() const {
+	return ready ? pool->resolved_hit_distance : RID();
+}
+
 bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene &r_scene, const LumenSurfaceCache &p_cache,
-		const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, bool p_allow_feedback_submit) {
+		const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, bool p_allow_feedback_submit,
+		bool p_bypass_denoiser) {
 	ready = false;
 	const auto &targets = p_inputs.targets;
 	const Size2i size = targets.region.size;
@@ -283,6 +288,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	params.screen_traces_enabled = continuous && settings.screen_traces_enabled && p_inputs.hzb.is_valid();
 	params.sky_light_leaking = MAX(settings.sky_light_leaking, 0.0f);
 	params.has_sky_sh = p_inputs.ibl_ready ? 1u : 0u;
+	params.bypass_denoiser = p_bypass_denoiser ? 1u : 0u;
 	ERR_FAIL_COND_V(rd->buffer_update(pool->uniform_buffer, 0, sizeof(params), &params) != OK, false);
 	ERR_FAIL_COND_V(rd->buffer_clear(pool->tile_indirect_args, 0, 3 * sizeof(LumenDispatchIndirectArgs)) != OK ||
 					rd->buffer_clear(pool->compact_count, 0, 8) != OK,
@@ -300,7 +306,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	RENDER_TIMESTAMP("Yutrel Lumen Refl Setup");
 	if (!pool->dispatch(CLASSIFY, { rf, z, c, args, buffer(9, pool->active_tiles), buffer(10, pool->clear_tiles) }, DIRECT) ||
 			!pool->dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_tiles, sizeof(setup_tiles)) ||
-			!pool->dispatch(CLEAR_TILES, { rf, buffer(5, pool->clear_tiles), counts, image(8, pool->ray_depth), image(9, pool->specular_and_second_moment[dst]), image(10, pool->num_frames_history[dst]), image(11, pool->final_specular), image(12, pool->resolved_radiance) }, CLEAR_LIST) ||
+			!pool->dispatch(CLEAR_TILES, { rf, buffer(5, pool->clear_tiles), counts, image(8, pool->ray_depth), image(9, pool->specular_and_second_moment[dst]), image(10, pool->num_frames_history[dst]), image(11, pool->final_specular), image(12, pool->resolved_radiance), image(13, pool->resolved_hit_distance) }, CLEAR_LIST) ||
 			!pool->dispatch(GENERATE_RAYS, { rf, frame, z, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc }, ACTIVE_TILES)) {
 		return false;
 	}
@@ -354,20 +360,23 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	}
 
 	RENDER_TIMESTAMP("Yutrel Lumen Refl Resolve");
-	if (!pool->dispatch(RESOLVE, { rf, frame, z, b, tiles, counts, c, depth, rays, texture(10, pool->trace_hit), texture(11, pool->trace_radiance), image(12, pool->resolved_radiance), image(13, pool->resolved_hit_distance) }, ACTIVE_TILES)) {
+	const RID resolve_out = p_bypass_denoiser ? pool->final_specular : pool->resolved_radiance;
+	if (!pool->dispatch(RESOLVE, { rf, frame, z, b, tiles, counts, c, depth, rays, texture(10, pool->trace_hit), texture(11, pool->trace_radiance), image(12, resolve_out), image(13, pool->resolved_hit_distance) }, ACTIVE_TILES)) {
 		return false;
 	}
-	RENDER_TIMESTAMP("Yutrel Lumen Refl Temporal");
-	if (!pool->dispatch(TEMPORAL, { rf, frame, z, b, tiles, counts, c, texture(8, pool->resolved_radiance), texture(9, pool->resolved_hit_distance), texture(10, targets.velocity), texture(11, history.valid ? history.prev_scene_depth : targets.scene_depth), texture(12, pool->specular_and_second_moment[src]), texture(13, pool->num_frames_history[src]), image(14, pool->specular_and_second_moment[dst]), image(15, pool->num_frames_history[dst]) }, ACTIVE_TILES)) {
-		return false;
+	if (!p_bypass_denoiser) {
+		RENDER_TIMESTAMP("Yutrel Lumen Refl Temporal");
+		if (!pool->dispatch(TEMPORAL, { rf, frame, z, b, tiles, counts, c, texture(8, pool->resolved_radiance), texture(9, pool->resolved_hit_distance), texture(10, targets.velocity), texture(11, history.valid ? history.prev_scene_depth : targets.scene_depth), texture(12, pool->specular_and_second_moment[src]), texture(13, pool->num_frames_history[src]), image(14, pool->specular_and_second_moment[dst]), image(15, pool->num_frames_history[dst]) }, ACTIVE_TILES)) {
+			return false;
+		}
+		RENDER_TIMESTAMP("Yutrel Lumen Refl Spatial");
+		if (!pool->dispatch(SPATIAL, { rf, frame, z, b, tiles, counts, c, texture(8, pool->specular_and_second_moment[dst]), texture(9, pool->num_frames_history[dst]), image(10, pool->final_specular) }, ACTIVE_TILES)) {
+			return false;
+		}
+		pool->temporal_slot ^= 1u;
+		pool->temporal_history_valid = true;
+		pool->last_temporal_frame = params.state_frame_index;
 	}
-	RENDER_TIMESTAMP("Yutrel Lumen Refl Spatial");
-	if (!pool->dispatch(SPATIAL, { rf, frame, z, b, tiles, counts, c, texture(8, pool->specular_and_second_moment[dst]), texture(9, pool->num_frames_history[dst]), image(10, pool->final_specular) }, ACTIVE_TILES)) {
-		return false;
-	}
-	pool->temporal_slot ^= 1u;
-	pool->temporal_history_valid = true;
-	pool->last_temporal_frame = params.state_frame_index;
 	pool->last_hit_lighting_bounces = hit_lighting_bounces;
 	memcpy(pool->prev_camera_forward, p_inputs.frame.camera_forward, sizeof(pool->prev_camera_forward));
 	ready = true;

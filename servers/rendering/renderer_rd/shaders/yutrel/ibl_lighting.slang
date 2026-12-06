@@ -18,7 +18,8 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 			return { hair_gi * env_weight * material_ao, float3(0.0) };
 		return { hair_indirect * env_weight * material_ao, float3(0.0) };
 	}
-	float rt_blend = rt_sample.a * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.perceptual_roughness));
+	float rt_valid = rt_sample.a > 0.0 ? 1.0 : 0.0;
+	float rt_blend = rt_valid * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.perceptual_roughness));
 	bool need_fallback = sky.indirect_only == 0 && rt_blend < 1.0 && sky.intensity > 0.0;
 	float visibility;
 	float3 gi_diffuse;
@@ -63,7 +64,7 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 	float3 specular = lerp(fallback, rt_sample.rgb, rt_blend) * p.primary_response;
 	if (p.dual_lobe_weight > 0.0)
 	{
-		float sec_rt_blend = rt_sample.a * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.secondary_perceptual_roughness));
+		float sec_rt_blend = rt_valid * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.secondary_perceptual_roughness));
 		float3 sec_fallback = float3(0);
 		if (sec_rt_blend < 1.0 && sky.intensity > 0.0)
 		{

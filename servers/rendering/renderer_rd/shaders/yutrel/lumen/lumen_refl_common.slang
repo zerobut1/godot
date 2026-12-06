@@ -20,7 +20,7 @@ public struct LumenReflectionUniforms
 	public uint directional_light_count, local_light_count;
 	public uint max_reflection_bounces;
 	public float sky_light_leaking;
-	public uint has_sky_sh, padding;
+	public uint has_sky_sh, bypass_denoiser;
 };
 [[vk::binding(0)]] public ConstantBuffer<LumenReflectionUniforms> rf;
 [[vk::binding(1)]] public ConstantBuffer<FrameData> frame;

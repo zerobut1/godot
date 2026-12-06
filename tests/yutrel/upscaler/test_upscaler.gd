@@ -181,5 +181,20 @@ func run() -> void:
 		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
 		check((await profile()).has("Yutrel Temporal Upscale"), "Live switch from DLSS back to FSR 2 succeeds")
 		print("UPSCALER DLSS PASS")
+		if YutrelEnvironment.is_dlss_ray_reconstruction_available():
+			glass.show()
+			view.size = Vector2i(257, 159)
+			sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS
+			sky.upscaler_dlss_ray_reconstruction = true
+			for quality in [0, 1, 3]:
+				sky.upscaler_quality = quality
+				var rr_image := await snapshot(8)
+				check_image(rr_image, quality)
+				var rr_stages := await profile()
+				check(rr_stages.has("Yutrel Temporal Upscale"), "DLSS-RR ran at quality %d" % quality)
+				check(not rr_stages.has("Yutrel RT Reflection Temporal"), "DLSS-RR bypasses native RT reflection denoiser at quality %d" % quality)
+			sky.upscaler_dlss_ray_reconstruction = false
+			check((await profile()).has("Yutrel Temporal Upscale"), "Live toggle from DLSS-RR back to DLSS-SR succeeds")
+			print("UPSCALER DLSS-RR PASS")
 	print("UPSCALER RUNTIME PASS" if failures == 0 else "UPSCALER RUNTIME FAIL")
 	quit(failures)

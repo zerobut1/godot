@@ -101,6 +101,7 @@ public:
 	DebugViewMode prev_view = DebugViewMode::FINAL;
 	UpscalerMode prev_mode = UpscalerMode::OFF;
 	UpscalerQuality prev_quality = UpscalerQuality::NATIVE_AA;
+	bool prev_dlss_rr = false;
 	uint32_t jitter_index = 0;
 #ifdef TOOLS_ENABLED
 	uint32_t converged_frames = 0;
@@ -292,7 +293,7 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	}
 }
 
-bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, YutrelPipelineTargets &r_targets) const {
+bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction, YutrelPipelineTargets &r_targets) const {
 	const Ref<RenderSceneBuffersRD> &buffers = p_data.render_buffers;
 	auto *textures = RendererRD::TextureStorage::get_singleton();
 	r_targets.render_target = buffers->get_render_target();
@@ -320,7 +321,7 @@ bool RenderYutrel::_prepare_targets(const RenderDataRD &p_data, bool p_enable_up
 		return false;
 	}
 	const bool active = p_enable_upscaler && r_targets.output_region == full_region;
-	const Size2i render_size = active ? UpscalerPass::get_render_size(size, p_mode, p_quality) : size;
+	const Size2i render_size = active ? UpscalerPass::get_render_size(size, p_mode, p_quality, p_ray_reconstruction) : size;
 	r_targets.region = active ? Rect2i(Point2i(), render_size) : r_targets.output_region;
 	const Ref<YutrelRenderBufferData> custom = buffers->get_custom_data(SNAME("Yutrel"));
 	ERR_FAIL_COND_V(custom.is_null(), false);
@@ -484,6 +485,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (environment.upscaler_mode == UpscalerMode::DLSS && !UpscalerPass::is_dlss_available()) {
 		WARN_PRINT_ONCE("Yutrel DLSS is unavailable on this device or build. Falling back to FSR 2.");
 		environment.upscaler_mode = UpscalerMode::FSR2;
+		environment.dlss_ray_reconstruction = false;
+	}
+	if (environment.upscaler_mode == UpscalerMode::DLSS && environment.dlss_ray_reconstruction && !UpscalerPass::is_dlss_ray_reconstruction_available()) {
+		WARN_PRINT_ONCE("Yutrel DLSS Ray Reconstruction is unavailable on this device or build. Falling back to DLSS Super Resolution.");
+		environment.dlss_ray_reconstruction = false;
 	}
 	IndirectLightingProvider *active_provider = _select_indirect_provider(environment);
 	const Ref<YutrelRenderBufferData> custom = p_render_data->render_buffers->get_custom_data(SNAME("Yutrel"));
@@ -491,7 +497,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	YutrelPipelineTargets targets;
 	const bool auto_exposure_debug = settings.debug_view == DebugViewMode::AUTO_EXPOSURE;
 	const bool enable = environment.upscaler_mode != UpscalerMode::OFF && (settings.debug_view == DebugViewMode::FINAL || auto_exposure_debug) && !scene.cam_orthogonal;
-	if (!_prepare_targets(*p_render_data, enable, environment.upscaler_mode, environment.upscaler_quality, targets)) {
+	const bool dlss_rr_want = enable && environment.upscaler_mode == UpscalerMode::DLSS && environment.dlss_ray_reconstruction;
+	if (!_prepare_targets(*p_render_data, enable, environment.upscaler_mode, environment.upscaler_quality, dlss_rr_want, targets)) {
 		return;
 	}
 	if (!environment.auto_exposure_enabled && !auto_exposure_debug) {
@@ -501,6 +508,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->bloom_history.clear();
 	}
 	const bool active = targets.upscaled_color.is_valid();
+	const bool dlss_rr_active = active && dlss_rr_want;
 	const Size2i render_size = targets.region.size;
 	const Size2i display_size = targets.output_region.size;
 	const bool special_view = rt_surface_debug || settings.debug_view == DebugViewMode::PATH_TRACER;
@@ -513,6 +521,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 	const bool reset = !custom->has_prev_camera || scenario_changed || custom->prev_camera != viewport_camera || custom->active_indirect_provider != active_provider || custom->prev_region != targets.region || custom->prev_orthogonal != scene.cam_orthogonal ||
 			custom->prev_mode != environment.upscaler_mode || custom->prev_quality != environment.upscaler_quality ||
+			custom->prev_dlss_rr != dlss_rr_active ||
 			custom->prev_upscaler_active != active || ((special_view || is_rt_surface_debug_view(custom->prev_view) ||
 					custom->prev_view == DebugViewMode::PATH_TRACER) && settings.debug_view != custom->prev_view);
 	const bool history_valid = !reset && !special_view;
@@ -543,7 +552,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const Projection inv_vp = vp.inverse();
 	const YutrelFrameData frame = build_frame_data(scene, targets.region, projection, vp, inv_vp, unjittered, jitter_uv, environment.exposure, *custom.ptr(), reset, history_valid, active);
 	const UpscalerPass::Camera camera = { scene.cam_projection, reset ? scene.cam_projection : custom->prev_cam_projection,
-		scene.cam_transform, reset ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, reset, frame.pre_exposure };
+		scene.cam_transform, reset ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, reset, frame.pre_exposure, scene.flip_y };
 #ifdef TOOLS_ENABLED
 	const bool stationary_camera = !reset && unjittered == custom->prev_unjittered_vp;
 #endif
@@ -565,6 +574,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	custom->prev_orthogonal = scene.cam_orthogonal;
 	custom->prev_mode = environment.upscaler_mode;
 	custom->prev_quality = environment.upscaler_quality;
+	custom->prev_dlss_rr = dlss_rr_active;
 	custom->prev_view = settings.debug_view;
 	custom->prev_upscaler_active = active;
 	custom->has_prev_camera = false;
@@ -616,6 +626,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		*p_render_data, targets, frame_buffer, frame, environment, settings.debug_view,
 		light_snapshot, ibl_pass, sky_params, rt_scene, reset, &material_bridge,
 	};
+	indirect_inputs.bypass_reflection_denoiser = dlss_rr_active;
 	if (custom->active_indirect_provider != active_provider || !custom->indirect_history) {
 		if (custom->indirect_history) {
 			custom->indirect_history->clear();
@@ -951,7 +962,13 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (active) {
 		RENDER_TIMESTAMP("Yutrel Temporal Upscale");
 		const RID fsr_exposure = environment.auto_exposure_enabled ? custom->auto_exposure_history.get_exposure_texture() : RID();
-		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, camera, environment, draw_transparent || draw_forward_transparent, fsr_exposure));
+		UpscalerPass::RayReconstructionInputs rr_inputs;
+		rr_inputs.enabled = dlss_rr_active;
+		rr_inputs.frame_buffer = frame_buffer;
+		rr_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
+		rr_inputs.specular_hit_texture = indirect_outputs.specular_hit_distance;
+		rr_inputs.specular_hit_in_alpha = indirect_outputs.specular_hit_in_alpha;
+		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, camera, environment, draw_transparent || draw_forward_transparent, fsr_exposure, rr_inputs));
 	}
 #ifdef TOOLS_ENABLED
 	if ((active || (final && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {

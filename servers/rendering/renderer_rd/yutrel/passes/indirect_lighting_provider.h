@@ -87,6 +87,7 @@ struct IndirectLightingInputs {
 	bool has_transparent_draws = false;
 	bool ibl_ready = false;
 	bool rt_ready = false;
+	bool bypass_reflection_denoiser = false;
 
 	bool is_lighting_view() const {
 		return debug_view == DebugViewMode::FINAL || debug_view == DebugViewMode::AUTO_EXPOSURE || debug_view == DebugViewMode::DDGI_PROBES || debug_view == DebugViewMode::LIGHTING || debug_view == DebugViewMode::SUBSURFACE_DIFFUSE;
@@ -134,6 +135,8 @@ struct IndirectLightingOutputs {
 	WorldGIBindings world_gi;
 	RID ao_texture;
 	RID rt_reflection_texture;
+	RID specular_hit_distance;
+	bool specular_hit_in_alpha = false;
 	uint64_t volume_config_version = 0;
 };
 

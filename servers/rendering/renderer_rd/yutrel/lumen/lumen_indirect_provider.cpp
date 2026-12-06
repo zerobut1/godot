@@ -380,6 +380,10 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 	}
 
 	outputs.transparent_indirect = history.resources->prepare(p_inputs, lighting, *mesh_cards_cache);
+	if (history.resources->reflections.is_ready()) {
+		outputs.specular_hit_distance = history.resources->reflections.get_specular_hit_distance();
+		outputs.specular_hit_in_alpha = false;
+	}
 	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && !outputs.transparent_indirect.is_valid()) {
 		outputs.world_gi = history.resources->shared->get_inactive_bindings();
 	}
@@ -497,7 +501,8 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 		const auto &settings = p_inputs.environment.lumen;
 		if ((tv_prepared && !p_inputs.has_opaque_draws) || !settings.reflections_enabled || settings.reflection_max_roughness <= 0.0f ||
 				!reflections.render(p_inputs, resources.lumen_scene, resources.surface_cache, radiance_cache,
-						radiance_cache_enabled && radiance_cache.is_history_valid(), !is_surface_cache_view(p_inputs.debug_view))) {
+						radiance_cache_enabled && radiance_cache.is_history_valid(), !is_surface_cache_view(p_inputs.debug_view),
+						p_inputs.bypass_reflection_denoiser)) {
 			reflections.disable();
 		}
 		const bool rc_ready = radiance_cache_enabled && radiance_cache.is_history_valid();

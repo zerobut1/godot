@@ -135,13 +135,18 @@ void StandardIndirectProvider::_prepare_screen_space(History &r_history, const I
 		RENDER_TIMESTAMP("> Yutrel RT Reflection");
 		reflection_ready = rt_reflection_pass.render(r_history.rt_reflection_history, p_geometry.half_geo.curr_surface.is_valid() ? &p_geometry.half_geo : nullptr,
 				p_inputs.targets, p_inputs.frame_buffer, p_inputs.frame, p_inputs.environment, p_inputs.light_snapshot,
-				p_inputs.ibl_pass, p_inputs.sky_params, r_outputs.world_gi, p_inputs.rt_scene, time_step);
+				p_inputs.ibl_pass, p_inputs.sky_params, r_outputs.world_gi, p_inputs.rt_scene, time_step,
+				p_inputs.bypass_reflection_denoiser);
 		RENDER_TIMESTAMP("< Yutrel RT Reflection");
 	}
 	if (!reflection_ready) {
 		r_history.rt_reflection_history.has_history = false;
 	}
 	r_outputs.rt_reflection_texture = reflection_ready ? r_history.rt_reflection_history.get_output() : rt_reflection_pass.get_fallback_reflection();
+	if (reflection_ready && p_inputs.bypass_reflection_denoiser) {
+		r_outputs.specular_hit_distance = r_history.rt_reflection_history.raw_reflection;
+		r_outputs.specular_hit_in_alpha = true;
+	}
 }
 
 void StandardIndirectProvider::composite_opaque(const IndirectLightingProvider::History &, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) {

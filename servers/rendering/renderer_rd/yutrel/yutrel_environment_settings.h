@@ -130,6 +130,7 @@ struct YutrelEnvironmentSettings {
 	UpscalerMode upscaler_mode = UpscalerMode::OFF;
 	UpscalerQuality upscaler_quality = UpscalerQuality::NATIVE_AA;
 	float upscaler_sharpness = 0.2f;
+	bool dlss_ray_reconstruction = false;
 	float vignette_intensity = 0.0f;
 	float vignette_smoothness = 0.5f;
 	bool debanding_enabled = true;

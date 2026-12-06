@@ -597,6 +597,17 @@ VKAPI_ATTR VkBool32 VKAPI_CALL RenderingContextDriverVulkan::_debug_messenger_ca
 		return VK_FALSE;
 	}
 
+	// Known internal barrier omission in NVIDIA nvngx_dlssd.dll (v310.9.x):
+	// nv.ngx.dlssd.Evaluate transitions its own internal nv.ngx.dlssd.resource image
+	// without CLEAR_BIT/TRANSFER_WRITE_BIT before calling vkCmdClearColorImage on it.
+	if (p_callback_data->pMessageIdName && strcmp(p_callback_data->pMessageIdName, "SYNC-HAZARD-WRITE-AFTER-WRITE") == 0 &&
+			p_callback_data->pMessage &&
+			strstr(p_callback_data->pMessage, "[nv.ngx.dlssd.resource]") != nullptr &&
+			strstr(p_callback_data->pMessage, "::nv.ngx.dlssd.Evaluate]") != nullptr &&
+			strstr(p_callback_data->pMessage, "vkCmdClearColorImage()") != nullptr) {
+		return VK_FALSE;
+	}
+
 	String type_string;
 	switch (p_message_type) {
 		case (VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT):

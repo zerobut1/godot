@@ -35,6 +35,8 @@
 #endif
 
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
@@ -63,6 +65,14 @@ bool UpscalerPass::is_dlss_available() {
 #endif
 }
 
+bool UpscalerPass::is_dlss_ray_reconstruction_available() {
+#ifdef VULKAN_ENABLED
+	return YutrelDLSS::is_ray_reconstruction_available();
+#else
+	return false;
+#endif
+}
+
 float UpscalerPass::get_render_scale(UpscalerQuality p_quality) {
 	switch (p_quality) {
 		case UpscalerQuality::QUALITY: return 1.0f / 1.5f;
@@ -72,10 +82,10 @@ float UpscalerPass::get_render_scale(UpscalerQuality p_quality) {
 	}
 }
 
-Size2i UpscalerPass::get_render_size(Size2i p_display_size, UpscalerMode p_mode, UpscalerQuality p_quality) {
+Size2i UpscalerPass::get_render_size(Size2i p_display_size, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction) {
 #ifdef VULKAN_ENABLED
 	if (p_mode == UpscalerMode::DLSS) {
-		return YutrelDLSS::get_optimal_render_size(p_display_size, to_dlss_quality(p_quality));
+		return YutrelDLSS::get_optimal_render_size(p_display_size, to_dlss_quality(p_quality), p_ray_reconstruction);
 	}
 #endif
 	const float scale = get_render_scale(p_quality);
@@ -92,6 +102,52 @@ Vector2 UpscalerPass::get_jitter(uint32_t p_index, uint32_t p_phases) {
 	return Vector2(x, y);
 }
 
+void UpscalerPass::History::clear_rr_guides() {
+	RD *rd = RD::get_singleton();
+	for (RID *rid : { &rr_diffuse_albedo, &rr_specular_albedo, &rr_normals_roughness, &rr_specular_hit_distance }) {
+		if (rid->is_valid()) {
+			if (rd) {
+				rd->free_rid(*rid);
+			}
+			*rid = RID();
+		}
+	}
+	rr_guide_size = Size2i();
+}
+
+bool UpscalerPass::History::ensure_rr_guides(Size2i p_size) {
+	if (rr_guide_size == p_size && rr_diffuse_albedo.is_valid() && rr_specular_albedo.is_valid() &&
+			rr_normals_roughness.is_valid() && rr_specular_hit_distance.is_valid()) {
+		return true;
+	}
+	clear_rr_guides();
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_NULL_V(rd, false);
+	const auto make_guide = [&](RD::DataFormat p_format, const char *p_name) {
+		RD::TextureFormat fmt;
+		fmt.width = p_size.x;
+		fmt.height = p_size.y;
+		fmt.format = p_format;
+		fmt.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		RID tex = rd->texture_create(fmt, {});
+		if (tex.is_valid()) {
+			rd->set_resource_name(tex, p_name);
+		}
+		return tex;
+	};
+	rr_diffuse_albedo = make_guide(RD::DATA_FORMAT_R8G8B8A8_UNORM, "Yutrel DLSS-RR Diffuse Albedo");
+	rr_specular_albedo = make_guide(RD::DATA_FORMAT_R8G8B8A8_UNORM, "Yutrel DLSS-RR Specular Albedo");
+	rr_normals_roughness = make_guide(RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel DLSS-RR Normals Roughness");
+	rr_specular_hit_distance = make_guide(RD::DATA_FORMAT_R16_SFLOAT, "Yutrel DLSS-RR Specular Hit Distance");
+	if (rr_diffuse_albedo.is_null() || rr_specular_albedo.is_null() ||
+			rr_normals_roughness.is_null() || rr_specular_hit_distance.is_null()) {
+		clear_rr_guides();
+		return false;
+	}
+	rr_guide_size = p_size;
+	return true;
+}
+
 void UpscalerPass::History::clear() {
 	if (fsr2_context) {
 		memdelete(fsr2_context);
@@ -102,6 +158,7 @@ void UpscalerPass::History::clear() {
 		YutrelDLSS::destroy_context(dlss_context);
 	}
 #endif
+	clear_rr_guides();
 	if (exposure_texture.is_valid()) {
 		RD::get_singleton()->free_rid(exposure_texture);
 		exposure_texture = RID();
@@ -116,7 +173,8 @@ UpscalerPass::~UpscalerPass() {
 }
 
 bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, const Camera &p_camera,
-		const YutrelEnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override) {
+		const YutrelEnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override,
+		const RayReconstructionInputs &p_rr_inputs) {
 	const Size2i size = p_targets.region.size;
 	const Size2i display_size = p_targets.output_region.size;
 
@@ -126,8 +184,66 @@ bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, co
 			memdelete(h.fsr2_context);
 			h.fsr2_context = nullptr;
 		}
-		const YutrelScopedLabel pass_label("Yutrel DLSS Upscale", Color(0.45, 0.85, 0.25));
+		const bool use_rr = p_rr_inputs.enabled && p_rr_inputs.frame_buffer.is_valid() && p_rr_inputs.dfg_lut.is_valid() && is_dlss_ray_reconstruction_available();
 		YutrelDLSS::EvalParams params;
+		if (use_rr && rr_guides_shader.prepare("dlss_rr_guides.slang", nullptr, 0) && h.ensure_rr_guides(size)) {
+			const YutrelScopedLabel guides_label("Yutrel DLSS-RR Guides", Color(0.35, 0.8, 0.55));
+			RD *rd = RD::get_singleton();
+			const RID linear_sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+			const RID black = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+			const bool has_hit = p_rr_inputs.specular_hit_texture.is_valid();
+			const RD::Uniform uniforms[] = {
+				RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_rr_inputs.frame_buffer),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.scene_depth),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_a),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.gbuffer_b),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_c),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.gbuffer_d),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_rr_inputs.dfg_lut),
+				RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, linear_sampler),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, has_hit ? p_rr_inputs.specular_hit_texture : black),
+				RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, h.rr_diffuse_albedo),
+				RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, h.rr_specular_albedo),
+				RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, h.rr_normals_roughness),
+				RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.rr_specular_hit_distance),
+			};
+			struct GuidesParams {
+				uint32_t width, height, hit_source_mode, pad;
+			} push = {
+				uint32_t(size.x),
+				uint32_t(size.y),
+				has_hit ? (p_rr_inputs.specular_hit_in_alpha ? 2u : 1u) : 0u,
+				0u,
+			};
+			const RD::ComputeListID list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(list, rr_guides_shader.pipeline);
+			rd->compute_list_push_descriptors(list, uniforms, 0);
+			rd->compute_list_set_push_constant(list, &push, sizeof(push));
+			rd->compute_list_dispatch(list, Math::division_round_up(size.x, 8), Math::division_round_up(size.y, 8), 1);
+			rd->compute_list_end();
+
+			params.use_ray_reconstruction = true;
+			params.diffuse_albedo = h.rr_diffuse_albedo;
+			params.specular_albedo = h.rr_specular_albedo;
+			params.normals_roughness = h.rr_normals_roughness;
+			params.specular_hit_distance = has_hit ? h.rr_specular_hit_distance : RID();
+
+			const Projection world_to_view(p_camera.transform.affine_inverse());
+			Projection correction;
+			correction.set_depth_correction(p_camera.flip_y);
+			const Projection view_to_clip = correction * p_camera.projection;
+			for (int c = 0; c < 4; ++c) {
+				for (int r = 0; r < 4; ++r) {
+					params.world_to_view[c * 4 + r] = float(world_to_view.columns[c][r]);
+					params.view_to_clip[c * 4 + r] = float(view_to_clip.columns[c][r]);
+				}
+			}
+			params.has_matrices = true;
+		} else {
+			h.clear_rr_guides();
+		}
+
+		const YutrelScopedLabel pass_label("Yutrel DLSS Upscale", Color(0.45, 0.85, 0.25));
 		params.color = p_targets.scene_color;
 		params.depth = p_targets.scene_depth;
 		params.velocity = p_targets.velocity;
@@ -149,6 +265,7 @@ bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, co
 	}
 
 	ERR_FAIL_COND_V(p_environment.upscaler_mode != UpscalerMode::FSR2, false);
+	h.clear_rr_guides();
 #ifdef VULKAN_ENABLED
 	if (h.dlss_context) {
 		YutrelDLSS::destroy_context(h.dlss_context);

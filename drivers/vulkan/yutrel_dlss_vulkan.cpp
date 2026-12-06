@@ -41,7 +41,9 @@
 #include "servers/rendering/rendering_device.h"
 
 #include <nvsdk_ngx_helpers_vk.h>
+#include <nvsdk_ngx_helpers_dlssd_vk.h>
 
+#include <cstring>
 #include <string>
 
 namespace YutrelDLSS {
@@ -151,6 +153,7 @@ struct DlssState {
 	bool init_attempted = false;
 	bool initialized = false;
 	bool available = false;
+	bool rr_available = false;
 	uint64_t frame_counter = 0;
 	LocalVector<Context *> active_contexts;
 	LocalVector<Context *> deferred_destroys;
@@ -169,6 +172,7 @@ struct Context {
 	Size2i render_size;
 	Size2i display_size;
 	Quality quality = Quality::NATIVE_AA;
+	bool ray_reconstruction = false;
 	bool orphaned = false;
 	uint64_t retire_frame = 0;
 };
@@ -286,6 +290,19 @@ bool ensure_initialized_locked(DlssState &r_state) {
 
 	r_state.available = true;
 	print_verbose("Yutrel DLSS: NVIDIA DLSS Super Resolution initialized.");
+
+	int rr_needs_driver = 0;
+	int rr_avail = 0;
+	if (NVSDK_NGX_SUCCEED(NVSDK_NGX_Parameter_GetI(r_state.capability_params, NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &rr_avail)) && rr_avail) {
+		if (!NVSDK_NGX_SUCCEED(NVSDK_NGX_Parameter_GetI(r_state.capability_params, NVSDK_NGX_Parameter_SuperSamplingDenoising_NeedsUpdatedDriver, &rr_needs_driver)) || !rr_needs_driver) {
+			r_state.rr_available = true;
+			print_verbose("Yutrel DLSS: NVIDIA DLSS Ray Reconstruction available.");
+		}
+	} else {
+		int rr_init_res = 0;
+		NVSDK_NGX_Parameter_GetI(r_state.capability_params, NVSDK_NGX_Parameter_SuperSamplingDenoising_FeatureInitResult, &rr_init_res);
+		print_verbose(vformat("Yutrel DLSS: Ray Reconstruction unavailable (init_res=0x%08X).", uint32_t(rr_init_res)));
+	}
 	return true;
 }
 
@@ -309,8 +326,17 @@ struct EvalJob {
 	NVSDK_NGX_Resource_VK depth = {};
 	NVSDK_NGX_Resource_VK velocity = {};
 	NVSDK_NGX_Resource_VK bias_mask = {};
+	NVSDK_NGX_Resource_VK diffuse_albedo = {};
+	NVSDK_NGX_Resource_VK specular_albedo = {};
+	NVSDK_NGX_Resource_VK normals_roughness = {};
+	NVSDK_NGX_Resource_VK specular_hit_distance = {};
 	NVSDK_NGX_Resource_VK output = {};
 	bool has_bias_mask = false;
+	bool has_specular_hit_distance = false;
+	bool use_ray_reconstruction = false;
+	bool has_matrices = false;
+	float world_to_view[16] = {};
+	float view_to_clip[16] = {};
 	Size2i render_size;
 	Size2i display_size;
 	Quality quality = Quality::NATIVE_AA;
@@ -332,7 +358,7 @@ void dlss_eval_callback(RDD *p_driver, RDD::CommandBufferID p_command_buffer, vo
 	DlssState &state = get_state();
 	MutexLock lock(state.mutex);
 	Context *ctx = job->context;
-	if (!state.initialized || !state.available || !ctx || ctx->orphaned) {
+	if (!state.initialized || !state.available || (job->use_ray_reconstruction && !state.rr_available) || !ctx || ctx->orphaned) {
 		cleanup();
 		return;
 	}
@@ -354,60 +380,135 @@ void dlss_eval_callback(RDD *p_driver, RDD::CommandBufferID p_command_buffer, vo
 			}
 		}
 
-		// Use SDK default render presets (Transformer Preset K for DLAA/Quality/Balanced, Preset M for Performance).
-		NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
-		NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
-		NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
-		NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
-		NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
-
-		NVSDK_NGX_DLSS_Create_Params create_params = {};
-		create_params.Feature.InWidth = uint32_t(job->render_size.x);
-		create_params.Feature.InHeight = uint32_t(job->render_size.y);
-		create_params.Feature.InTargetWidth = uint32_t(job->display_size.x);
-		create_params.Feature.InTargetHeight = uint32_t(job->display_size.y);
-		create_params.Feature.InPerfQualityValue = to_ngx_quality(job->quality);
-		create_params.InFeatureCreateFlags =
+		const int base_create_flags =
 				NVSDK_NGX_DLSS_Feature_Flags_IsHDR |
 				NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
-				NVSDK_NGX_DLSS_Feature_Flags_DepthInverted |
-				NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-		create_params.InEnableOutputSubrects = false;
+				NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
 
-		const NVSDK_NGX_Result create_res = NGX_VULKAN_CREATE_DLSS_EXT1(state.vk_device, vk_cmd, 1, 1, &ctx->handle, ctx->params, &create_params);
-		if (NVSDK_NGX_FAILED(create_res) || !ctx->handle) {
-			ERR_PRINT_ONCE(vformat("Yutrel DLSS: NGX_VULKAN_CREATE_DLSS_EXT1 failed (0x%08X) for %dx%d -> %dx%d.",
-					uint32_t(create_res), job->render_size.x, job->render_size.y, job->display_size.x, job->display_size.y));
-			cleanup();
-			return;
+		if (job->use_ray_reconstruction) {
+			// Use SDK default Ray Reconstruction transformer render presets.
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default);
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default);
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default);
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default);
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default);
+
+			NVSDK_NGX_DLSSD_Create_Params create_params = {};
+			create_params.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+			create_params.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
+			create_params.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+			create_params.InWidth = uint32_t(job->render_size.x);
+			create_params.InHeight = uint32_t(job->render_size.y);
+			create_params.InTargetWidth = uint32_t(job->display_size.x);
+			create_params.InTargetHeight = uint32_t(job->display_size.y);
+			create_params.InPerfQualityValue = to_ngx_quality(job->quality);
+			// Auto-Exposure is not supported by DLSS Ray Reconstruction (Guide 3.7).
+			create_params.InFeatureCreateFlags = base_create_flags;
+			create_params.InEnableOutputSubrects = false;
+
+			const NVSDK_NGX_Result create_res = NGX_VULKAN_CREATE_DLSSD_EXT1(state.vk_device, vk_cmd, 1, 1, &ctx->handle, ctx->params, &create_params);
+			if (NVSDK_NGX_FAILED(create_res) || !ctx->handle) {
+				ERR_PRINT_ONCE(vformat("Yutrel DLSS: NGX_VULKAN_CREATE_DLSSD_EXT1 failed (0x%08X) for %dx%d -> %dx%d.",
+						uint32_t(create_res), job->render_size.x, job->render_size.y, job->display_size.x, job->display_size.y));
+				cleanup();
+				return;
+			}
+		} else {
+			// Use SDK default render presets (Transformer Preset K for DLAA/Quality/Balanced, Preset M for Performance).
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
+			NVSDK_NGX_Parameter_SetUI(ctx->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance, NVSDK_NGX_DLSS_Hint_Render_Preset_Default);
+
+			NVSDK_NGX_DLSS_Create_Params create_params = {};
+			create_params.Feature.InWidth = uint32_t(job->render_size.x);
+			create_params.Feature.InHeight = uint32_t(job->render_size.y);
+			create_params.Feature.InTargetWidth = uint32_t(job->display_size.x);
+			create_params.Feature.InTargetHeight = uint32_t(job->display_size.y);
+			create_params.Feature.InPerfQualityValue = to_ngx_quality(job->quality);
+			create_params.InFeatureCreateFlags = base_create_flags | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+			create_params.InEnableOutputSubrects = false;
+
+			const NVSDK_NGX_Result create_res = NGX_VULKAN_CREATE_DLSS_EXT1(state.vk_device, vk_cmd, 1, 1, &ctx->handle, ctx->params, &create_params);
+			if (NVSDK_NGX_FAILED(create_res) || !ctx->handle) {
+				ERR_PRINT_ONCE(vformat("Yutrel DLSS: NGX_VULKAN_CREATE_DLSS_EXT1 failed (0x%08X) for %dx%d -> %dx%d.",
+						uint32_t(create_res), job->render_size.x, job->render_size.y, job->display_size.x, job->display_size.y));
+				cleanup();
+				return;
+			}
 		}
 		created_this_frame = true;
 	}
 
-	NVSDK_NGX_VK_DLSS_Eval_Params eval = {};
-	eval.Feature.pInColor = &job->color;
-	eval.Feature.pInOutput = &job->output;
-	eval.pInDepth = &job->depth;
-	eval.pInMotionVectors = &job->velocity;
-	eval.pInBiasCurrentColorMask = job->has_bias_mask ? &job->bias_mask : nullptr;
-	// Yutrel applies (+2 * jitter_px / render_size) in Vulkan clip space (+Y down), matching both FSR 2 and DLSS.
-	eval.InJitterOffsetX = job->jitter_px.x;
-	eval.InJitterOffsetY = job->jitter_px.y;
-	eval.InRenderSubrectDimensions.Width = uint32_t(job->render_size.x);
-	eval.InRenderSubrectDimensions.Height = uint32_t(job->render_size.y);
-	eval.InReset = (job->reset || created_this_frame) ? 1 : 0;
-	eval.InMVScaleX = float(job->render_size.x);
-	eval.InMVScaleY = float(job->render_size.y);
-	eval.InPreExposure = job->pre_exposure > 0.0f ? job->pre_exposure : 1.0f;
-	eval.InExposureScale = 1.0f;
-	eval.InFrameTimeDeltaInMsec = job->delta_time_ms;
+	if (job->use_ray_reconstruction) {
+		NVSDK_NGX_VK_DLSSD_Eval_Params eval = {};
+		eval.pInDiffuseAlbedo = &job->diffuse_albedo;
+		eval.pInSpecularAlbedo = &job->specular_albedo;
+		eval.pInNormals = &job->normals_roughness;
+		eval.pInRoughness = nullptr; // Packed in pInNormals.w (NVSDK_NGX_DLSS_Roughness_Mode_Packed).
+		eval.pInColor = &job->color;
+		eval.pInOutput = &job->output;
+		eval.pInDepth = &job->depth;
+		eval.pInMotionVectors = &job->velocity;
+		eval.pInBiasCurrentColorMask = job->has_bias_mask ? &job->bias_mask : nullptr;
+		eval.pInSpecularHitDistance = job->has_specular_hit_distance ? &job->specular_hit_distance : nullptr;
+		eval.pInWorldToViewMatrix = job->has_matrices ? job->world_to_view : nullptr;
+		eval.pInViewToClipMatrix = job->has_matrices ? job->view_to_clip : nullptr;
+		eval.InJitterOffsetX = job->jitter_px.x;
+		eval.InJitterOffsetY = job->jitter_px.y;
+		eval.InRenderSubrectDimensions.Width = uint32_t(job->render_size.x);
+		eval.InRenderSubrectDimensions.Height = uint32_t(job->render_size.y);
+		eval.InReset = (job->reset || created_this_frame) ? 1 : 0;
+		eval.InMVScaleX = float(job->render_size.x);
+		eval.InMVScaleY = float(job->render_size.y);
+		eval.InPreExposure = job->pre_exposure > 0.0f ? job->pre_exposure : 1.0f;
+		eval.InExposureScale = 1.0f;
+		eval.InFrameTimeDeltaInMsec = job->delta_time_ms;
 
-	const NVSDK_NGX_Result eval_res = NGX_VULKAN_EVALUATE_DLSS_EXT(vk_cmd, ctx->handle, ctx->params, &eval);
-	if (NVSDK_NGX_FAILED(eval_res)) {
-		ERR_PRINT_ONCE(vformat("Yutrel DLSS: NGX_VULKAN_EVALUATE_DLSS_EXT failed (0x%08X).", uint32_t(eval_res)));
+		const NVSDK_NGX_Result eval_res = NGX_VULKAN_EVALUATE_DLSSD_EXT(vk_cmd, ctx->handle, ctx->params, &eval);
+		if (NVSDK_NGX_FAILED(eval_res)) {
+			ERR_PRINT_ONCE(vformat("Yutrel DLSS: NGX_VULKAN_EVALUATE_DLSSD_EXT failed (0x%08X).", uint32_t(eval_res)));
+		}
+	} else {
+		NVSDK_NGX_VK_DLSS_Eval_Params eval = {};
+		eval.Feature.pInColor = &job->color;
+		eval.Feature.pInOutput = &job->output;
+		eval.pInDepth = &job->depth;
+		eval.pInMotionVectors = &job->velocity;
+		eval.pInBiasCurrentColorMask = job->has_bias_mask ? &job->bias_mask : nullptr;
+		// Yutrel applies (+2 * jitter_px / render_size) in Vulkan clip space (+Y down), matching both FSR 2 and DLSS.
+		eval.InJitterOffsetX = job->jitter_px.x;
+		eval.InJitterOffsetY = job->jitter_px.y;
+		eval.InRenderSubrectDimensions.Width = uint32_t(job->render_size.x);
+		eval.InRenderSubrectDimensions.Height = uint32_t(job->render_size.y);
+		eval.InReset = (job->reset || created_this_frame) ? 1 : 0;
+		eval.InMVScaleX = float(job->render_size.x);
+		eval.InMVScaleY = float(job->render_size.y);
+		eval.InPreExposure = job->pre_exposure > 0.0f ? job->pre_exposure : 1.0f;
+		eval.InExposureScale = 1.0f;
+		eval.InFrameTimeDeltaInMsec = job->delta_time_ms;
+
+		const NVSDK_NGX_Result eval_res = NGX_VULKAN_EVALUATE_DLSS_EXT(vk_cmd, ctx->handle, ctx->params, &eval);
+		if (NVSDK_NGX_FAILED(eval_res)) {
+			ERR_PRINT_ONCE(vformat("Yutrel DLSS: NGX_VULKAN_EVALUATE_DLSS_EXT failed (0x%08X).", uint32_t(eval_res)));
+		}
 	}
 
 	cleanup();
+}
+
+void push_unique_extension(LocalVector<CharString> &r_extensions, const char *p_name) {
+	if (!p_name || p_name[0] == '\0') {
+		return;
+	}
+	const CharString ext(p_name);
+	for (const CharString &existing : r_extensions) {
+		if (existing == ext) {
+			return;
+		}
+	}
+	r_extensions.push_back(ext);
 }
 
 } // namespace
@@ -417,15 +518,24 @@ void get_required_instance_extensions(LocalVector<CharString> &r_extensions) {
 	MutexLock lock(state.mutex);
 	state.paths.ensure();
 
-	uint32_t count = 0;
-	VkExtensionProperties *props = nullptr;
-	const NVSDK_NGX_Result res = NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(&state.paths.discovery, &count, &props);
-	print_verbose(vformat("Yutrel DLSS: GetFeatureInstanceExtensionRequirements res=0x%08X count=%d.", uint32_t(res), int(count)));
-	if (NVSDK_NGX_SUCCEED(res) && props) {
-		for (uint32_t i = 0; i < count; ++i) {
-			print_verbose(vformat("Yutrel DLSS: Required instance extension: %s", props[i].extensionName));
-			r_extensions.push_back(CharString(props[i].extensionName));
+	bool any_succeeded = false;
+	const NVSDK_NGX_Feature features[] = { NVSDK_NGX_Feature_SuperSampling, NVSDK_NGX_Feature_RayReconstruction };
+	for (NVSDK_NGX_Feature feature : features) {
+		NVSDK_NGX_FeatureDiscoveryInfo disc = state.paths.discovery;
+		disc.FeatureID = feature;
+		uint32_t count = 0;
+		VkExtensionProperties *props = nullptr;
+		const NVSDK_NGX_Result res = NVSDK_NGX_VULKAN_GetFeatureInstanceExtensionRequirements(&disc, &count, &props);
+		print_verbose(vformat("Yutrel DLSS: GetFeatureInstanceExtensionRequirements(feat=%d) res=0x%08X count=%d.", int(feature), uint32_t(res), int(count)));
+		if (NVSDK_NGX_SUCCEED(res) && props) {
+			any_succeeded = true;
+			for (uint32_t i = 0; i < count; ++i) {
+				print_verbose(vformat("Yutrel DLSS: Required instance extension: %s", props[i].extensionName));
+				push_unique_extension(r_extensions, props[i].extensionName);
+			}
 		}
+	}
+	if (any_succeeded) {
 		return;
 	}
 	unsigned int legacy_inst_count = 0;
@@ -438,7 +548,7 @@ void get_required_instance_extensions(LocalVector<CharString> &r_extensions) {
 		for (unsigned int i = 0; i < legacy_inst_count; ++i) {
 			if (legacy_inst_exts[i]) {
 				print_verbose(vformat("Yutrel DLSS: Required instance extension (legacy): %s", legacy_inst_exts[i]));
-				r_extensions.push_back(CharString(legacy_inst_exts[i]));
+				push_unique_extension(r_extensions, legacy_inst_exts[i]);
 			}
 		}
 	}
@@ -452,20 +562,29 @@ void get_required_device_extensions(void *p_vk_instance, void *p_vk_physical_dev
 	MutexLock lock(state.mutex);
 	state.paths.ensure();
 
-	uint32_t count = 0;
-	VkExtensionProperties *props = nullptr;
-	const NVSDK_NGX_Result res = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(
-			reinterpret_cast<VkInstance>(p_vk_instance),
-			reinterpret_cast<VkPhysicalDevice>(p_vk_physical_device),
-			&state.paths.discovery,
-			&count,
-			&props);
-	print_verbose(vformat("Yutrel DLSS: GetFeatureDeviceExtensionRequirements res=0x%08X count=%d.", uint32_t(res), int(count)));
-	if (NVSDK_NGX_SUCCEED(res) && props) {
-		for (uint32_t i = 0; i < count; ++i) {
-			print_verbose(vformat("Yutrel DLSS: Required device extension: %s", props[i].extensionName));
-			r_extensions.push_back(CharString(props[i].extensionName));
+	bool any_succeeded = false;
+	const NVSDK_NGX_Feature features[] = { NVSDK_NGX_Feature_SuperSampling, NVSDK_NGX_Feature_RayReconstruction };
+	for (NVSDK_NGX_Feature feature : features) {
+		NVSDK_NGX_FeatureDiscoveryInfo disc = state.paths.discovery;
+		disc.FeatureID = feature;
+		uint32_t count = 0;
+		VkExtensionProperties *props = nullptr;
+		const NVSDK_NGX_Result res = NVSDK_NGX_VULKAN_GetFeatureDeviceExtensionRequirements(
+				reinterpret_cast<VkInstance>(p_vk_instance),
+				reinterpret_cast<VkPhysicalDevice>(p_vk_physical_device),
+				&disc,
+				&count,
+				&props);
+		print_verbose(vformat("Yutrel DLSS: GetFeatureDeviceExtensionRequirements(feat=%d) res=0x%08X count=%d.", int(feature), uint32_t(res), int(count)));
+		if (NVSDK_NGX_SUCCEED(res) && props) {
+			any_succeeded = true;
+			for (uint32_t i = 0; i < count; ++i) {
+				print_verbose(vformat("Yutrel DLSS: Required device extension: %s", props[i].extensionName));
+				push_unique_extension(r_extensions, props[i].extensionName);
+			}
 		}
+	}
+	if (any_succeeded) {
 		return;
 	}
 	unsigned int legacy_inst_count = 0;
@@ -478,7 +597,7 @@ void get_required_device_extensions(void *p_vk_instance, void *p_vk_physical_dev
 		for (unsigned int i = 0; i < legacy_dev_count; ++i) {
 			if (legacy_dev_exts[i]) {
 				print_verbose(vformat("Yutrel DLSS: Required device extension (legacy): %s", legacy_dev_exts[i]));
-				r_extensions.push_back(CharString(legacy_dev_exts[i]));
+				push_unique_extension(r_extensions, legacy_dev_exts[i]);
 			}
 		}
 	}
@@ -515,6 +634,7 @@ void notify_device_destroying(void *p_vk_device) {
 	state.vk_device = VK_NULL_HANDLE;
 	state.initialized = false;
 	state.available = false;
+	state.rr_available = false;
 	state.init_attempted = false;
 }
 
@@ -524,7 +644,13 @@ bool is_available() {
 	return ensure_initialized_locked(state);
 }
 
-Size2i get_optimal_render_size(Size2i p_display_size, Quality p_quality) {
+bool is_ray_reconstruction_available() {
+	DlssState &state = get_state();
+	MutexLock lock(state.mutex);
+	return ensure_initialized_locked(state) && state.rr_available;
+}
+
+Size2i get_optimal_render_size(Size2i p_display_size, Quality p_quality, bool p_ray_reconstruction) {
 	const float scale = fallback_render_scale(p_quality);
 	Size2i fallback(MAX(1, int(Math::round(p_display_size.x * scale))), MAX(1, int(Math::round(p_display_size.y * scale))));
 	if (p_quality == Quality::NATIVE_AA || p_display_size.x <= 0 || p_display_size.y <= 0) {
@@ -538,7 +664,12 @@ Size2i get_optimal_render_size(Size2i p_display_size, Quality p_quality) {
 	}
 
 	void *callback = nullptr;
-	NVSDK_NGX_Parameter_GetVoidPointer(state.capability_params, NVSDK_NGX_Parameter_DLSSOptimalSettingsCallback, &callback);
+	if (p_ray_reconstruction && state.rr_available) {
+		NVSDK_NGX_Parameter_GetVoidPointer(state.capability_params, NVSDK_NGX_Parameter_DLSSDOptimalSettingsCallback, &callback);
+	}
+	if (!callback) {
+		NVSDK_NGX_Parameter_GetVoidPointer(state.capability_params, NVSDK_NGX_Parameter_DLSSOptimalSettingsCallback, &callback);
+	}
 	if (!callback) {
 		return fallback;
 	}
@@ -596,10 +727,17 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 	DlssState &state = get_state();
 	Context *ctx = nullptr;
 	bool force_reset = p_params.reset;
+	bool use_rr = p_params.use_ray_reconstruction &&
+			p_params.diffuse_albedo.is_valid() &&
+			p_params.specular_albedo.is_valid() &&
+			p_params.normals_roughness.is_valid();
 	{
 		MutexLock lock(state.mutex);
 		if (!ensure_initialized_locked(state)) {
 			return false;
+		}
+		if (use_rr && !state.rr_available) {
+			use_rr = false;
 		}
 		++state.frame_counter;
 		reclaim_deferred_locked(state, false);
@@ -607,7 +745,8 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 		const bool recreate = !r_context || r_context->orphaned ||
 				r_context->render_size != p_params.render_size ||
 				r_context->display_size != p_params.display_size ||
-				r_context->quality != p_params.quality;
+				r_context->quality != p_params.quality ||
+				r_context->ray_reconstruction != use_rr;
 		if (recreate) {
 			if (r_context) {
 				Context *old_ctx = r_context;
@@ -626,6 +765,7 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 			r_context->render_size = p_params.render_size;
 			r_context->display_size = p_params.display_size;
 			r_context->quality = p_params.quality;
+			r_context->ray_reconstruction = use_rr;
 			state.active_contexts.push_back(r_context);
 			force_reset = true;
 		}
@@ -634,6 +774,7 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 
 	EvalJob *job = memnew(EvalJob);
 	job->context = ctx;
+	job->use_ray_reconstruction = use_rr;
 	job->color = make_image_resource(rd, p_params.color, false, false);
 	job->depth = make_image_resource(rd, p_params.depth, true, false);
 	job->velocity = make_image_resource(rd, p_params.velocity, false, false);
@@ -641,6 +782,20 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 	job->has_bias_mask = p_params.bias_current_color_mask.is_valid();
 	if (job->has_bias_mask) {
 		job->bias_mask = make_image_resource(rd, p_params.bias_current_color_mask, false, false);
+	}
+	if (use_rr) {
+		job->diffuse_albedo = make_image_resource(rd, p_params.diffuse_albedo, false, false);
+		job->specular_albedo = make_image_resource(rd, p_params.specular_albedo, false, false);
+		job->normals_roughness = make_image_resource(rd, p_params.normals_roughness, false, false);
+		job->has_specular_hit_distance = p_params.specular_hit_distance.is_valid();
+		if (job->has_specular_hit_distance) {
+			job->specular_hit_distance = make_image_resource(rd, p_params.specular_hit_distance, false, false);
+		}
+		job->has_matrices = p_params.has_matrices;
+		if (job->has_matrices) {
+			memcpy(job->world_to_view, p_params.world_to_view, sizeof(job->world_to_view));
+			memcpy(job->view_to_clip, p_params.view_to_clip, sizeof(job->view_to_clip));
+		}
 	}
 	job->render_size = p_params.render_size;
 	job->display_size = p_params.display_size;
@@ -650,13 +805,21 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 	job->delta_time_ms = p_params.delta_time_ms;
 	job->reset = force_reset;
 
-	RD::CallbackResource resources[5];
+	RD::CallbackResource resources[9];
 	uint32_t res_count = 0;
 	resources[res_count++] = { p_params.color, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
 	resources[res_count++] = { p_params.depth, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
 	resources[res_count++] = { p_params.velocity, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
 	if (job->has_bias_mask) {
 		resources[res_count++] = { p_params.bias_current_color_mask, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+	}
+	if (use_rr) {
+		resources[res_count++] = { p_params.diffuse_albedo, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+		resources[res_count++] = { p_params.specular_albedo, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+		resources[res_count++] = { p_params.normals_roughness, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+		if (job->has_specular_hit_distance) {
+			resources[res_count++] = { p_params.specular_hit_distance, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+		}
 	}
 	resources[res_count++] = { p_params.output, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_GENERAL };
 
@@ -678,8 +841,9 @@ void get_required_instance_extensions(LocalVector<CharString> &r_extensions) {}
 void get_required_device_extensions(void *p_vk_instance, void *p_vk_physical_device, LocalVector<CharString> &r_extensions) {}
 void notify_device_destroying(void *p_vk_device) {}
 bool is_available() { return false; }
+bool is_ray_reconstruction_available() { return false; }
 
-Size2i get_optimal_render_size(Size2i p_display_size, Quality p_quality) {
+Size2i get_optimal_render_size(Size2i p_display_size, Quality p_quality, bool p_ray_reconstruction) {
 	float scale = 1.0f;
 	switch (p_quality) {
 		case Quality::QUALITY:

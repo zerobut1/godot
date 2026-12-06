@@ -69,12 +69,13 @@ public:
 		float last_max_roughness = 0;
 		int last_samples = 0;
 		bool last_half_resolution = true;
+		bool last_bypass_denoiser = false;
 		uint64_t last_scene_hash = 0;
 #ifdef TOOLS_ENABLED
 		uint32_t converged_frames = 0;
 #endif
 
-		RID get_output() const { return last_half_resolution ? full_reflection[history_slot] : history[history_slot]; }
+		RID get_output() const { return last_bypass_denoiser ? raw_reflection : (last_half_resolution ? full_reflection[history_slot] : history[history_slot]); }
 		bool ensure_size(Size2i p_full_size, Size2i p_work_size, bool p_half_res);
 		void clear();
 		~History() { clear(); }
@@ -84,7 +85,8 @@ public:
 	RID get_fallback_reflection();
 	bool render(History &r_history, const RTGeometryPass::View *p_half_geo, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
 			const YutrelEnvironmentSettings &p_environment, const YutrelLightSnapshot &p_lights, const IBLPass &p_ibl,
-			const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step);
+			const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step,
+			bool p_bypass_denoiser = false);
 };
 
 } // namespace RendererSceneRenderImplementation

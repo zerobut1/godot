@@ -23,8 +23,14 @@ void resolve(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 		return;
 	if (ray_depth[px] <= 0)
 	{
-		out_resolved_radiance[px] = float4(INVALID_LIGHTING, 0);
+		out_resolved_radiance[px] = rf.bypass_denoiser != 0 ? float4(0) : float4(INVALID_LIGHTING, 0);
 		out_resolved_hit_distance[px] = 0;
+		return;
+	}
+	if (rf.bypass_denoiser != 0)
+	{
+		out_resolved_radiance[px] = float4(max(sanitize_finite(trace_radiance[px].rgb), 0.0), 0.0);
+		out_resolved_hit_distance[px] = abs(trace_hit[px]);
 		return;
 	}
 	float r = gbuffer_c[px + rf.viewport_origin].r;

@@ -78,7 +78,10 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_upscaler_quality"), &YutrelEnvironment::get_upscaler_quality);
 	ClassDB::bind_method(D_METHOD("set_upscaler_sharpness", "value"), &YutrelEnvironment::set_upscaler_sharpness);
 	ClassDB::bind_method(D_METHOD("get_upscaler_sharpness"), &YutrelEnvironment::get_upscaler_sharpness);
+	ClassDB::bind_method(D_METHOD("set_upscaler_dlss_ray_reconstruction", "enabled"), &YutrelEnvironment::set_upscaler_dlss_ray_reconstruction);
+	ClassDB::bind_method(D_METHOD("get_upscaler_dlss_ray_reconstruction"), &YutrelEnvironment::get_upscaler_dlss_ray_reconstruction);
 	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("is_dlss_available"), &YutrelEnvironment::is_dlss_available);
+	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("is_dlss_ray_reconstruction_available"), &YutrelEnvironment::is_dlss_ray_reconstruction_available);
 
 	ClassDB::bind_method(D_METHOD("set_sky_mode", "sky_mode"), &YutrelEnvironment::set_sky_mode);
 	ClassDB::bind_method(D_METHOD("get_sky_mode"), &YutrelEnvironment::get_sky_mode);
@@ -229,6 +232,7 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_mode", PROPERTY_HINT_ENUM, "Off,FSR 2,DLSS"), "set_upscaler_mode", "get_upscaler_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_quality", PROPERTY_HINT_ENUM, "Native AA,Quality,Balanced,Performance"), "set_upscaler_quality", "get_upscaler_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "upscaler_sharpness", PROPERTY_HINT_RANGE, "0.0,1.0,0.05"), "set_upscaler_sharpness", "get_upscaler_sharpness");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "upscaler_dlss_ray_reconstruction"), "set_upscaler_dlss_ray_reconstruction", "get_upscaler_dlss_ray_reconstruction");
 
 	ADD_GROUP("Exposure", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "exposure", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_exposure", "get_exposure");
@@ -389,10 +393,12 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 	}
 
 	if (upscaler_mode == UPSCALER_MODE_OFF) {
-		if (name == SNAME("upscaler_quality") || name == SNAME("upscaler_sharpness")) {
+		if (name == SNAME("upscaler_quality") || name == SNAME("upscaler_sharpness") || name == SNAME("upscaler_dlss_ray_reconstruction")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		}
 	} else if (upscaler_mode != UPSCALER_MODE_FSR2 && name == SNAME("upscaler_sharpness")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	} else if (upscaler_mode != UPSCALER_MODE_DLSS && name == SNAME("upscaler_dlss_ray_reconstruction")) {
 		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 	}
 
@@ -435,9 +441,25 @@ void YutrelEnvironment::set_upscaler_sharpness(float p_value) {
 	_publish_settings();
 }
 
+void YutrelEnvironment::set_upscaler_dlss_ray_reconstruction(bool p_enabled) {
+	if (upscaler_dlss_ray_reconstruction == p_enabled) {
+		return;
+	}
+	upscaler_dlss_ray_reconstruction = p_enabled;
+	_publish_settings();
+}
+
 bool YutrelEnvironment::is_dlss_available() {
 #ifdef VULKAN_ENABLED
 	return YutrelDLSS::is_available();
+#else
+	return false;
+#endif
+}
+
+bool YutrelEnvironment::is_dlss_ray_reconstruction_available() {
+#ifdef VULKAN_ENABLED
+	return YutrelDLSS::is_ray_reconstruction_available();
 #else
 	return false;
 #endif
@@ -929,6 +951,7 @@ void YutrelEnvironment::_publish_settings() {
 		settings.upscaler_mode = RendererSceneRenderImplementation::UpscalerMode(upscaler_mode);
 		settings.upscaler_quality = RendererSceneRenderImplementation::UpscalerQuality(upscaler_quality);
 		settings.upscaler_sharpness = upscaler_sharpness;
+		settings.dlss_ray_reconstruction = upscaler_dlss_ray_reconstruction;
 		settings.vignette_intensity = vignette_intensity;
 		settings.vignette_smoothness = vignette_smoothness;
 		settings.debanding_enabled = debanding_enabled;

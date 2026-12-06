@@ -61,7 +61,10 @@ public:
 
 	void set_upscaler_sharpness(float p_value);
 	float get_upscaler_sharpness() const { return upscaler_sharpness; }
+	void set_upscaler_dlss_ray_reconstruction(bool p_enabled);
+	bool get_upscaler_dlss_ray_reconstruction() const { return upscaler_dlss_ray_reconstruction; }
 	static bool is_dlss_available();
+	static bool is_dlss_ray_reconstruction_available();
 
 	enum ShadowMode {
 		SHADOW_MODE_CSM,
@@ -286,6 +289,7 @@ private:
 	UpscalerMode upscaler_mode = UPSCALER_MODE_OFF;
 	UpscalerQuality upscaler_quality = UPSCALER_QUALITY_NATIVE_AA;
 	float upscaler_sharpness = 0.2f;
+	bool upscaler_dlss_ray_reconstruction = false;
 	ShadowMode shadow_mode = SHADOW_MODE_RAY_TRACED;
 	int shadow_resolution = 2048;
 	bool shadow_rt_half_resolution = true;

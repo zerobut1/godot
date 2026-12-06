@@ -52,11 +52,19 @@ struct EvalParams {
 	RID depth;
 	RID velocity;
 	RID bias_current_color_mask;
+	RID diffuse_albedo;
+	RID specular_albedo;
+	RID normals_roughness;
+	RID specular_hit_distance;
 	RID output;
 	Size2i render_size;
 	Size2i display_size;
 	Quality quality = Quality::NATIVE_AA;
 	Vector2 jitter_px;
+	float world_to_view[16] = {};
+	float view_to_clip[16] = {};
+	bool has_matrices = false;
+	bool use_ray_reconstruction = false;
 	float pre_exposure = 1.0f;
 	float delta_time_ms = 16.6667f;
 	bool reset = false;
@@ -69,7 +77,8 @@ void notify_device_destroying(void *p_vk_device);
 
 // Called by Yutrel's UpscalerPass. Safe to call regardless of hardware or build configuration.
 bool is_available();
-Size2i get_optimal_render_size(Size2i p_display_size, Quality p_quality);
+bool is_ray_reconstruction_available();
+Size2i get_optimal_render_size(Size2i p_display_size, Quality p_quality, bool p_ray_reconstruction = false);
 void destroy_context(Context *&r_context);
 bool evaluate(Context *&r_context, const EvalParams &p_params);
 

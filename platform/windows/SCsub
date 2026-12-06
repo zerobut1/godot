@@ -189,6 +189,8 @@ if env["d3d12"]:
 
 if env.get("yutrel_dlss_enabled", False) and env.get("yutrel_dlss_dll", "") and os.path.isfile(env["yutrel_dlss_dll"]):
     env.CommandNoCache("#bin/nvngx_dlss.dll", env.File(env["yutrel_dlss_dll"]), Copy("$TARGET", "$SOURCE"))
+if env.get("yutrel_dlss_enabled", False) and env.get("yutrel_dlssd_dll", "") and os.path.isfile(env["yutrel_dlssd_dll"]):
+    env.CommandNoCache("#bin/nvngx_dlssd.dll", env.File(env["yutrel_dlssd_dll"]), Copy("$TARGET", "$SOURCE"))
 
 if not env.msvc:
     if env["debug_symbols"]:

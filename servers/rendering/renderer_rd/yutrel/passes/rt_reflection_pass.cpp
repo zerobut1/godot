@@ -138,8 +138,9 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 
 bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
 		const YutrelEnvironmentSettings &p_environment, const YutrelLightSnapshot &p_lights, const IBLPass &p_ibl,
-		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step) {
-	const bool half_res = p_environment.rt_reflection_half_resolution;
+		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step,
+		bool p_bypass_denoiser) {
+	const bool half_res = !p_bypass_denoiser && p_environment.rt_reflection_half_resolution;
 	const Size2i full_size = p_targets.region.size;
 	const Size2i work_size = half_res ? Size2i((full_size.x + 1) / 2, (full_size.y + 1) / 2) : full_size;
 	const uint32_t pixel_scale = half_res ? 2 : 1;
@@ -147,9 +148,9 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	const YutrelScopedLabel pass_label("Yutrel RT Reflection", label_color);
 	const bool classify_ready = classify.prepare("rt_reflection_classify.slang", nullptr, 0);
 	const bool trace_ready = trace.prepare("rt_reflection_trace.slang", nullptr, 0);
-	const bool temporal_ready = temporal.prepare("rt_reflection_temporal.slang", nullptr, 0);
-	const bool reproject_ready = reproject.prepare("rt_reflection_reproject.slang", nullptr, 0);
-	const bool prefilter_ready = prefilter.prepare("rt_reflection_prefilter.slang", nullptr, 0);
+	const bool temporal_ready = p_bypass_denoiser || temporal.prepare("rt_reflection_temporal.slang", nullptr, 0);
+	const bool reproject_ready = p_bypass_denoiser || reproject.prepare("rt_reflection_reproject.slang", nullptr, 0);
+	const bool prefilter_ready = p_bypass_denoiser || prefilter.prepare("rt_reflection_prefilter.slang", nullptr, 0);
 	const bool upsample_ready = !half_res || upsample.prepare("rt_reflection_upsample.slang", nullptr, 0);
 	ERR_FAIL_COND_V(!classify_ready || !trace_ready || !temporal_ready || !reproject_ready || !prefilter_ready || !upsample_ready || !h.ensure_size(full_size, work_size, half_res), false);
 	const bool has_half_geo = half_res && p_half_geo;
@@ -162,17 +163,17 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 		}
 		ERR_FAIL_COND_V(dummy_surface.is_null() || dummy_velocity.is_null(), false);
 	}
-	const uint64_t version = (has_half_geo ? p_half_geo->shader_version : 0) + classify.shader.get_version() + trace.shader.get_version() + temporal.shader.get_version() + reproject.shader.get_version() + prefilter.shader.get_version() + (half_res ? upsample.shader.get_version() : 0);
+	const uint64_t version = (has_half_geo ? p_half_geo->shader_version : 0) + classify.shader.get_version() + trace.shader.get_version() + (p_bypass_denoiser ? 0 : temporal.shader.get_version() + reproject.shader.get_version() + prefilter.shader.get_version()) + (half_res ? upsample.shader.get_version() : 0);
 	uint64_t lighting_hash = rt_hash_bytes(p_lights.combined_hash, &p_sky, sizeof(p_sky));
 	lighting_hash = rt_hash_bytes(lighting_hash, &p_environment.linear_sky_color, sizeof(Color));
 	lighting_hash = hash_djb2_one_64(uint32_t(p_environment.sky_mode), lighting_hash);
 	lighting_hash = hash_djb2_one_64(p_environment.sky_texture_rid.get_id(), lighting_hash);
 	lighting_hash = hash_djb2_one_64(p_world_gi.get_hash(), lighting_hash);
-	const bool reuse = h.has_history && h.lighting_hash == lighting_hash && h.shader_version == version && h.last_half_resolution == half_res &&
+	const bool reuse = !p_bypass_denoiser && !h.last_bypass_denoiser && h.has_history && h.lighting_hash == lighting_hash && h.shader_version == version && h.last_half_resolution == half_res &&
 			h.last_samples == p_environment.rt_reflection_samples && h.last_max_roughness == p_environment.rt_reflection_max_roughness;
 	const uint32_t prev = h.history_slot;
 	const uint32_t curr = 1 - prev;
-	const uint32_t frame_index = reuse ? h.frame_index : 0;
+	const uint32_t frame_index = (reuse || (p_bypass_denoiser && h.last_bypass_denoiser)) ? h.frame_index : 0;
 
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(rd->buffer_update(h.prev_frame_buffer, 0, sizeof(p_frame), reuse ? &h.prev_frame : &p_frame) != OK, false);
@@ -292,29 +293,31 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 		rd->compute_list_dispatch_indirect(list, h.indirect_buffer, 0);
 		rd->compute_list_end();
 	}
-	RENDER_TIMESTAMP("Yutrel RT Reflection Reproject");
-	dispatch_push("RT Reflection Reproject", reproject.pipeline, reproject_uniforms, reproject_params, work_size, RID(), label_color);
-	RENDER_TIMESTAMP("Yutrel RT Reflection Prefilter");
-	dispatch_push("RT Reflection Prefilter", prefilter.pipeline, prefilter_uniforms, work_size, work_size, RID(), label_color);
-	RENDER_TIMESTAMP("Yutrel RT Reflection Temporal");
-	dispatch_push("RT Reflection Temporal", temporal.pipeline, temporal_uniforms, resolve_params, work_size, RID(), label_color);
-	if (half_res) {
-		const Uniform upsample_uniforms[] = {
-			frame, normal, depth,
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.history[curr]),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.guide[curr]),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.raw_reflection),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.full_reflection[curr]),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_c),
-			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, h.prev_frame_buffer),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, h.full_reflection[prev]),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, h.mirror_guide[prev]),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.mirror_guide[curr]),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_targets.velocity),
-			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, h.mirror_flags),
-		};
-		RENDER_TIMESTAMP("Yutrel RT Reflection Upsample");
-		dispatch_push("RT Reflection Upsample", upsample.pipeline, upsample_uniforms, upsample_params, full_size, RID(), label_color);
+	if (!p_bypass_denoiser) {
+		RENDER_TIMESTAMP("Yutrel RT Reflection Reproject");
+		dispatch_push("RT Reflection Reproject", reproject.pipeline, reproject_uniforms, reproject_params, work_size, RID(), label_color);
+		RENDER_TIMESTAMP("Yutrel RT Reflection Prefilter");
+		dispatch_push("RT Reflection Prefilter", prefilter.pipeline, prefilter_uniforms, work_size, work_size, RID(), label_color);
+		RENDER_TIMESTAMP("Yutrel RT Reflection Temporal");
+		dispatch_push("RT Reflection Temporal", temporal.pipeline, temporal_uniforms, resolve_params, work_size, RID(), label_color);
+		if (half_res) {
+			const Uniform upsample_uniforms[] = {
+				frame, normal, depth,
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.history[curr]),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.guide[curr]),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.raw_reflection),
+				Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.full_reflection[curr]),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_c),
+				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, h.prev_frame_buffer),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, h.full_reflection[prev]),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, h.mirror_guide[prev]),
+				Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.mirror_guide[curr]),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_targets.velocity),
+				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, h.mirror_flags),
+			};
+			RENDER_TIMESTAMP("Yutrel RT Reflection Upsample");
+			dispatch_push("RT Reflection Upsample", upsample.pipeline, upsample_uniforms, upsample_params, full_size, RID(), label_color);
+		}
 	}
 #ifdef TOOLS_ENABLED
 	if (Engine::get_singleton()->is_editor_hint()) {
@@ -331,9 +334,10 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	h.last_samples = p_environment.rt_reflection_samples;
 	h.last_max_roughness = p_environment.rt_reflection_max_roughness;
 	h.last_half_resolution = half_res;
+	h.last_bypass_denoiser = p_bypass_denoiser;
 	h.frame_index = frame_index + 1;
 	h.history_slot = curr;
-	h.has_history = true;
+	h.has_history = !p_bypass_denoiser;
 	return true;
 }
 

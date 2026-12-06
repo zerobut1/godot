@@ -35,6 +35,7 @@
 #include "core/math/vector2.h"
 #include "core/math/vector2i.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererRD {
 class FSR2Effect;
@@ -47,11 +48,10 @@ struct Context;
 
 namespace RendererSceneRenderImplementation {
 
-struct YutrelPipelineTargets;
-
 // All backends receive linear HDR, reverse-Z depth and backwards unjittered UV motion.
 class UpscalerPass {
 	RendererRD::FSR2Effect *fsr2 = nullptr;
+	YutrelComputeShader rr_guides_shader;
 
 public:
 	struct History {
@@ -60,8 +60,16 @@ public:
 		RendererRD::FSR2Context *fsr2_context = nullptr;
 		YutrelDLSS::Context *dlss_context = nullptr;
 		Size2i render_size, display_size;
+		Size2i rr_guide_size;
+		RID rr_diffuse_albedo;
+		RID rr_specular_albedo;
+		RID rr_normals_roughness;
+		RID rr_specular_hit_distance;
 		RID exposure_texture;
 		float exposure = 0;
+
+		void clear_rr_guides();
+		bool ensure_rr_guides(Size2i p_size);
 
 	public:
 		void clear();
@@ -76,16 +84,27 @@ public:
 		double time_step;
 		bool reset;
 		float pre_exposure = 1.0f;
+		bool flip_y = true;
+	};
+
+	struct RayReconstructionInputs {
+		bool enabled = false;
+		RID frame_buffer;
+		RID dfg_lut;
+		RID specular_hit_texture;
+		bool specular_hit_in_alpha = false;
 	};
 
 	~UpscalerPass();
 	static bool is_dlss_available();
+	static bool is_dlss_ray_reconstruction_available();
 	static float get_render_scale(UpscalerQuality p_quality);
-	static Size2i get_render_size(Size2i p_display_size, UpscalerMode p_mode, UpscalerQuality p_quality);
+	static Size2i get_render_size(Size2i p_display_size, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction = false);
 	static uint32_t get_phase_count(Size2i p_render_size, Size2i p_display_size);
 	static Vector2 get_jitter(uint32_t p_index, uint32_t p_phases);
 	bool render(History &r_history, const YutrelPipelineTargets &p_targets, const Camera &p_camera,
-			const YutrelEnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override = RID());
+			const YutrelEnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override = RID(),
+			const RayReconstructionInputs &p_rr_inputs = {});
 };
 
 } // namespace RendererSceneRenderImplementation
