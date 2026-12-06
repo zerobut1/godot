@@ -38,19 +38,8 @@
 namespace RendererSceneRenderImplementation {
 
 TransparentPass::~TransparentPass() {
-	for (const KeyValue<Pair<RID, int>, YutrelCustomProgram *> &kv : programs) {
-		if (kv.value) {
-			memdelete(kv.value);
-		}
-	}
-	programs.clear();
-	RD *rd = RD::get_singleton();
-	if (rd) {
-		for (RID rid : { fallback_sh, fallback_depth }) {
-			if (rid.is_valid()) {
-				rd->free_rid(rid);
-			}
-		}
+	if (fallback_depth.is_valid() && RD::get_singleton()) {
+		RD::get_singleton()->free_rid(fallback_depth);
 	}
 }
 
@@ -81,51 +70,19 @@ bool TransparentPass::prepare() {
 		}
 		templates_ready = true;
 	}
-	_evict_stale_programs();
+	programs.evict_stale();
 	return true;
 }
 
-void TransparentPass::_evict_stale_programs() {
-	for (auto it = programs.begin(); it;) {
-		const auto cur = it;
-		++it;
-		if (!cur->value || YutrelShaderRegistry::get_version(cur->key.first) != cur->value->version) {
-			if (cur->value) {
-				memdelete(cur->value);
-			}
-			programs.remove(cur);
-		}
-	}
-}
-
 YutrelCustomProgram *TransparentPass::_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass) {
-	const Pair<RID, int> key(p_shader_rid, int(p_pass));
-	if (YutrelCustomProgram **cached = programs.getptr(key)) {
-		if (*cached && (*cached)->version == p_version) {
-			return *cached;
+	return programs.get_or_compile(p_shader_rid, p_version, p_pass, [&](YutrelCustomProgram &r_program) {
+		RD::PipelineRasterizationState raster;
+		raster.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
+		raster.cull_mode = RD::POLYGON_CULL_DISABLED;
+		for (uint32_t b = 0; b < BLEND_BUCKET_COUNT; ++b) {
+			r_program.pipelines[b].setup(r_program.shader, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, depth_state, blends[b]);
 		}
-		if (*cached) {
-			memdelete(*cached);
-		}
-		programs.erase(key);
-	}
-	YutrelShaderSource source;
-	if (!YutrelShaderRegistry::get(p_shader_rid, source)) {
-		return nullptr;
-	}
-	YutrelCustomProgram *program = memnew(YutrelCustomProgram);
-	if (!program->compile(source, p_pass, p_shader_rid)) {
-		memdelete(program);
-		return nullptr;
-	}
-	RD::PipelineRasterizationState raster;
-	raster.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
-	raster.cull_mode = RD::POLYGON_CULL_DISABLED;
-	for (uint32_t b = 0; b < BLEND_BUCKET_COUNT; ++b) {
-		program->pipelines[b].setup(program->shader, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, depth_state, blends[b]);
-	}
-	programs.insert(key, program);
-	return program;
+	});
 }
 
 bool TransparentPass::_upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene) {
@@ -190,11 +147,8 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 	ERR_FAIL_COND(shadow_bindings.is_empty());
 
 	RD *rd = RD::get_singleton();
-	if (!p_has_ibl && fallback_sh.is_null()) {
-		fallback_sh = rd->storage_buffer_create(9 * 4 * sizeof(float));
-		ERR_FAIL_COND(fallback_sh.is_null());
-		rd->set_resource_name(fallback_sh, "Yutrel Empty SH");
-	}
+	const RID sh_buf = p_has_ibl ? p_ibl.get_sh_buffer() : p_material_bridge.get_empty_sh_buffer();
+	ERR_FAIL_COND(sh_buf.is_null());
 	using TextureStorage = RendererRD::TextureStorage;
 	const RID cube = p_has_ibl ? p_ibl.get_prefilter_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -211,7 +165,7 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, linear),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, p_has_ibl ? p_ibl.get_cube_sampler() : linear),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, p_has_ibl ? p_ibl.get_sh_buffer() : fallback_sh),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, sh_buf),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 31, p_material_bridge.get_material_sampler()),
 	};
 	if (use_extension) {

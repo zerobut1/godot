@@ -70,17 +70,6 @@ public:
 		RID brdf_pdf_sh, lighting_pdf, structured_is_ray_infos;
 		RID trace_radiance, trace_hit, compacted_trace_allocator, compacted_trace_data, compacted_trace_indirect_args;
 	};
-	// Optional one-frame override of the internally retained filtered probes.
-	struct ProbeHistory {
-		RID scene_depth, world_position, radiance;
-		Size2i viewport_size;
-		uint32_t downsample_factor = 0, gather_oct_res = 0;
-	};
-
-	void set_probe_history(const ProbeHistory &p_history) {
-		history = p_history;
-		has_external_history = true;
-	}
 	const Outputs *get_outputs() const { return ready ? &outputs : nullptr; }
 	bool has_updated_radiance_cache() const { return updated_radiance_cache; }
 	bool trace(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
@@ -127,13 +116,11 @@ private:
 	struct Pool;
 	Pool *pool = nullptr;
 	Outputs outputs;
-	ProbeHistory history;
 	RID diffuse_indirect, rough_specular_indirect;
 	RID short_range_ao;
 	bool short_range_ao_applied_in_integrate = false;
 	// Composite and SPG need an R32_UINT descriptor even when Short-Range AO is disabled.
 	RID inactive_short_range_ao;
-	bool has_external_history = false;
 	bool ready = false, filter_ready = false, updated_radiance_cache = false;
 	YutrelComputeShader shaders[PASS_COUNT];
 	YutrelShaderProgram debug_shader;

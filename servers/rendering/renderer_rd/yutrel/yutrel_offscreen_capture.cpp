@@ -80,11 +80,10 @@ bool YutrelOffscreenCaptureBatch::prepare(const Config &p_config) {
 	pipeline_template.depth.enable_depth_test = p_config.enable_depth_test;
 	pipeline_template.depth.enable_depth_write = p_config.enable_depth_write;
 	pipeline_template.depth.depth_compare_operator = p_config.depth_compare;
-	pipeline_template.blends[0] = blend.attachments.is_empty()
+	pipeline_template.blend = blend.attachments.is_empty()
 			? RD::PipelineColorBlendState::create_disabled(int(p_config.color_attachment_count))
 			: blend;
-	pipeline_template.mode_count = 1;
-	clear_programs();
+	custom_programs.clear();
 	capture_pass = p_config.pass_type;
 	pipeline_config = p_config;
 	prepared = true;
@@ -130,7 +129,7 @@ bool YutrelOffscreenCaptureBatch::add_instance(uint32_t p_view_id, const RenderG
 		return false;
 	}
 	const uint32_t before = draws.size();
-	add_geometry(p_instance, view_regions[p_view_id].camera_mirrored, p_bridge, p_include_transparent ? this : nullptr, {}, {}, nullptr, p_view_id);
+	add_geometry(p_instance, view_regions[p_view_id].camera_mirrored, p_bridge, p_include_transparent, p_view_id);
 	return draws.size() != before;
 }
 

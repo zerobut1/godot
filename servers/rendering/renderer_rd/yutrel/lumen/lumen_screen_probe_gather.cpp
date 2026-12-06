@@ -214,8 +214,6 @@ void LumenScreenProbeGather::disable() {
 		pool = nullptr;
 	}
 	outputs = {};
-	history = {};
-	has_external_history = false;
 	diffuse_indirect = RID();
 	rough_specular_indirect = RID();
 	short_range_ao = RID();
@@ -328,10 +326,6 @@ bool LumenScreenProbeGather::compact(bool p_for_sky) {
 
 bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
 		LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, LumenTranslucencyVolume *p_translucency_volume) {
-	const ProbeHistory external = history;
-	const bool use_external = has_external_history;
-	has_external_history = false;
-	history = {};
 	diffuse_indirect = RID();
 	rough_specular_indirect = RID();
 	short_range_ao = RID();
@@ -353,23 +347,9 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	const auto &targets = p_inputs.targets;
 	const auto &settings = p_inputs.environment.lumen;
 	const uint32_t prev_slot = pool->probe_slot ^ 1u;
-	ProbeHistory previous = { pool->probe_depth[prev_slot], pool->probe_position[prev_slot], pool->probe_radiance_history,
-		o.viewport_size, o.downsample_factor, o.gather_oct_res };
 	const bool continuous = !p_inputs.reset && p_inputs.frame.history_valid;
-	bool use_history = continuous && pool->probe_history_valid && pool->last_probe_frame + 1 == p_inputs.frame.frame_index;
+	const bool use_history = continuous && pool->probe_history_valid && pool->last_probe_frame + 1 == p_inputs.frame.frame_index;
 	RD *rd = RD::get_singleton();
-	if (use_external) {
-		// Reject stale pool RIDs and overrides that alias this frame's writable probes.
-		const auto safe_history = [&](RID p_rid, RID p_retained) {
-			return rd->texture_is_valid(p_rid) && (!pool->owned.has(p_rid) || p_rid == p_retained);
-		};
-		use_history = continuous && external.viewport_size == o.viewport_size && external.downsample_factor == o.downsample_factor &&
-				external.gather_oct_res == o.gather_oct_res && safe_history(external.scene_depth, previous.scene_depth) &&
-				safe_history(external.world_position, previous.world_position) && safe_history(external.radiance, previous.radiance);
-		if (use_history) {
-			previous = external;
-		}
-	}
 	ScreenProbeUniformsGPU params = {};
 	params.viewport_origin = targets.region.position;
 	params.viewport_size = o.viewport_size;
@@ -465,7 +445,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	const RD::Uniform rc = ubo(30, rc_ubo);
 	const RD::Uniform write_radiance = image(13, o.trace_radiance), write_hit = image(14, o.trace_hit);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG RayGen");
-	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, previous.scene_depth), texture(15, previous.world_position), texture(16, previous.radiance) },
+	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, pool->probe_depth[prev_slot]), texture(15, pool->probe_position[prev_slot]), texture(16, pool->probe_radiance_history) },
 				{}, args, GROUP_PER_PROBE, RID(), nullptr, 0, RID(), pdf_rc_set) ||
 			!dispatch(GENERATE_RAYS, { sp, depth, count, buffer(13, o.brdf_pdf_sh), texture(14, o.lighting_pdf), image(15, o.structured_is_ray_infos) },
 					{}, args, GROUP_PER_PROBE) ||

@@ -313,6 +313,9 @@ YutrelMaterialBridge::~YutrelMaterialBridge() {
 	if (flat_normal_texture.is_valid()) {
 		rd->free_rid(flat_normal_texture);
 	}
+	if (empty_sh_buffer.is_valid()) {
+		rd->free_rid(empty_sh_buffer);
+	}
 }
 
 RID YutrelMaterialBridge::get_surface_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh, int p_surface_index) {
@@ -364,6 +367,18 @@ RID YutrelMaterialBridge::get_flat_normal_texture() {
 		flat_normal_texture = make_fallback({ 128, 128, 255, 255 }, "Yutrel Flat Normal");
 	}
 	return flat_normal_texture;
+}
+
+RID YutrelMaterialBridge::get_empty_sh_buffer() {
+	if (empty_sh_buffer.is_null()) {
+		RD *rd = RD::get_singleton();
+		static constexpr float zeros[9 * 4] = {};
+		empty_sh_buffer = rd->storage_buffer_create(sizeof(zeros), { reinterpret_cast<const uint8_t *>(zeros), sizeof(zeros) });
+		if (empty_sh_buffer.is_valid()) {
+			rd->set_resource_name(empty_sh_buffer, "Yutrel Empty SH");
+		}
+	}
+	return empty_sh_buffer;
 }
 
 void YutrelMaterialBridge::_ensure_bindless_initialized() {

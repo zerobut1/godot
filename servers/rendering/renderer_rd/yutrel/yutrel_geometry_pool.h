@@ -120,7 +120,6 @@ private:
 	RID dummy_buffer;
 	uint32_t vertex_capacity = 0;
 	uint32_t index_capacity = 0;
-	uint64_t buffer_generation = 0;
 	uint64_t current_frame = 0;
 	uint64_t next_pool_version = 1;
 
@@ -146,9 +145,7 @@ public:
 
 	RID get_position_buffer() const { return mega_positions; }
 	RID get_attribute_buffer() const { return mega_attributes; }
-	RID get_index_buffer() const { return mega_indices; }
 	RID get_index_array() const { return mega_index_array; }
-	uint64_t get_buffer_generation() const { return buffer_generation; }
 };
 
 } // namespace RendererSceneRenderImplementation

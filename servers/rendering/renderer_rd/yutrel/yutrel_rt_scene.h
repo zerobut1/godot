@@ -199,7 +199,6 @@ public:
 	void notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry);
 	RID get_uniform_set(RID p_shader, uint32_t p_set_index = 1);
 	const YutrelSceneSnapshot &get_snapshot() const;
-	RID get_tlas() const { return active_scenario ? active_scenario->tlas : RID(); }
 	uint64_t get_scene_hash() const { return active_scenario ? active_scenario->snapshot.scene_hash : 0; }
 	bool has_tlas() const { return active_scenario && active_scenario->snapshot.has_tlas(); }
 };

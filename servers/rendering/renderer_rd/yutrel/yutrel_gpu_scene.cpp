@@ -74,6 +74,30 @@ void store_projection_rows(const Projection &p_proj, float r_dst[4][4]) {
 	}
 }
 
+void fill_hzb_params(CullParams &r_cp, const YutrelGpuScene::CullHZBParams &p_hzb) {
+	if (!p_hzb.is_valid()) {
+		return;
+	}
+	store_projection_rows(p_hzb.vp, r_cp.hzb_vp);
+	r_cp.use_hzb = 1u;
+	r_cp.hzb_mip_count = p_hzb.mip_count;
+	r_cp.view_width = uint32_t(p_hzb.view_size.x);
+	r_cp.view_height = uint32_t(p_hzb.view_size.y);
+	r_cp.hzb_width = uint32_t(p_hzb.hzb_size.x);
+	r_cp.hzb_height = uint32_t(p_hzb.hzb_size.y);
+}
+
+void dispatch_cull_list(RD *p_rd, RID p_pipeline, const RD::Uniform (&p_uniforms)[13], const CullParams *p_params, uint32_t p_dispatch_count) {
+	const RD::ComputeListID cl = p_rd->compute_list_begin();
+	p_rd->compute_list_bind_compute_pipeline(cl, p_pipeline);
+	p_rd->compute_list_push_descriptors(cl, p_uniforms, 0);
+	for (uint32_t i = 0; i < p_dispatch_count; ++i) {
+		p_rd->compute_list_set_push_constant(cl, &p_params[i], sizeof(CullParams));
+		p_rd->compute_list_dispatch(cl, (p_params[i].visible_count + 63u) / 64u, 1, 1);
+	}
+	p_rd->compute_list_end();
+}
+
 uint8_t transparent_blend_bucket(uint8_t p_blend_mode) {
 	switch (p_blend_mode) {
 		case YutrelMaterialBridge::BLEND_SUB:
@@ -727,8 +751,6 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance,
 		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge) {
 	_free_record_slots(r_rec);
-	r_rec.has_transparent = false;
-	r_rec.has_forward = false;
 	r_rec.has_forward_custom_shadow = false;
 	r_rec.cast_double_sided_shadows = p_instance.data->cast_double_sided_shadows;
 	r_rec.visible_shading_models = 0;
@@ -788,7 +810,6 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 			continue;
 		}
 		if (me.is_forward) {
-			r_rec.has_forward = true;
 			if (me.is_forward_custom_shadow) {
 				r_rec.has_forward_custom_shadow = true;
 				continue;
@@ -799,15 +820,8 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 		} else if (!me.is_opaque_deferred && !me.is_transparent) {
 			continue;
 		}
-		// A Deferred or Transparent material may still chain a Forward next_pass (e.g. outlines).
-		if (mat_rid.is_valid() && RendererRD::MaterialStorage::get_singleton()->material_get_next_pass(mat_rid).is_valid()) {
-			r_rec.has_forward = true;
-			r_rec.has_forward_custom_shadow = true;
-		}
 
-		if (me.is_transparent) {
-			r_rec.has_transparent = true;
-		} else if (me.is_opaque_deferred) {
+		if (me.is_opaque_deferred) {
 			r_rec.visible_shading_models |= me.possible_shading_models;
 		}
 
@@ -933,7 +947,7 @@ YutrelGpuScene::InstanceRecord *YutrelGpuScene::_sync_record(const RenderGeometr
 	return rec;
 }
 
-YutrelGpuScene::AddResult YutrelGpuScene::add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
+void YutrelGpuScene::add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
 		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge) {
 	InstanceRecord *rec = _sync_record(p_instance, r_sync, p_prev_transform, p_normal_basis, p_determinant, p_bridge);
 
@@ -968,8 +982,6 @@ YutrelGpuScene::AddResult YutrelGpuScene::add_instance(const RenderGeometryInsta
 		frame_render_hash = hash_djb2_one_64(rec->cached_hash, frame_render_hash);
 #endif
 	}
-
-	return { rec->has_forward };
 }
 
 void YutrelGpuScene::begin_shadow_pass() {
@@ -1159,47 +1171,39 @@ bool YutrelGpuScene::finalize_and_cull_phase1(RID p_frame_buffer, const CullHZBP
 		rd->buffer_clear(phase2_count_buf, 0, sizeof(uint32_t));
 	}
 
-	const RID hzb_tex = use_hzb
-			? p_prev_hzb.furthest_hzb
-			: RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-	const RD::Uniform uniforms[13] = {
-		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu_instances),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu_draws),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, visible_slots_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, depth_bucket_offsets_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, base_bucket_offsets_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, depth_indirect_cmds_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, depth_draw_counts_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, base_indirect_cmds_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, base_draw_counts_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, phase2_candidates_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, phase2_count_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, hzb_tex),
-	};
+	RD::Uniform uniforms[13];
+	_fill_cull_uniforms(uniforms, p_frame_buffer, visible_slots_buf.get_buffer(),
+			depth_bucket_offsets_buf.get_buffer(), base_bucket_offsets_buf.get_buffer(),
+			depth_indirect_cmds_buf, depth_draw_counts_buf, use_hzb ? p_prev_hzb.furthest_hzb : RID());
 	CullParams cp;
-	if (use_hzb) {
-		store_projection_rows(p_prev_hzb.vp, cp.hzb_vp);
-		cp.use_hzb = 1u;
-		cp.hzb_mip_count = p_prev_hzb.mip_count;
-		cp.view_width = uint32_t(p_prev_hzb.view_size.x);
-		cp.view_height = uint32_t(p_prev_hzb.view_size.y);
-		cp.hzb_width = uint32_t(p_prev_hzb.hzb_size.x);
-		cp.hzb_height = uint32_t(p_prev_hzb.hzb_size.y);
-	}
+	fill_hzb_params(cp, p_prev_hzb);
 	cp.visible_count = uint32_t(visible_slots.size());
 	cp.camera_mirrored = camera_mirrored ? 1u : 0u;
 	cp.depth_bucket_count = depth_buckets;
 	cp.base_bucket_count = base_buckets;
 	cp.phase = 0u;
-
-	const RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, cull_shader.pipeline);
-	rd->compute_list_push_descriptors(cl, uniforms, 0);
-	rd->compute_list_set_push_constant(cl, &cp, sizeof(cp));
-	rd->compute_list_dispatch(cl, (uint32_t(visible_slots.size()) + 63u) / 64u, 1, 1);
-	rd->compute_list_end();
+	dispatch_cull_list(rd, cull_shader.pipeline, uniforms, &cp, 1u);
 	return true;
+}
+
+void YutrelGpuScene::_fill_cull_uniforms(RD::Uniform (&r_uniforms)[13], RID p_frame_buffer, RID p_slots, RID p_offsets_a, RID p_offsets_b,
+		RID p_cmds_a, RID p_counts_a, RID p_hzb_tex) const {
+	const RID hzb_tex = p_hzb_tex.is_valid()
+			? p_hzb_tex
+			: RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	r_uniforms[0] = RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer);
+	r_uniforms[1] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu_instances);
+	r_uniforms[2] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu_draws);
+	r_uniforms[3] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_slots);
+	r_uniforms[4] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_offsets_a);
+	r_uniforms[5] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_offsets_b);
+	r_uniforms[6] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_cmds_a);
+	r_uniforms[7] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_counts_a);
+	r_uniforms[8] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, base_indirect_cmds_buf);
+	r_uniforms[9] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, base_draw_counts_buf);
+	r_uniforms[10] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, phase2_candidates_buf);
+	r_uniforms[11] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, phase2_count_buf);
+	r_uniforms[12] = RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, hzb_tex);
 }
 
 bool YutrelGpuScene::cull_phase2(RID p_frame_buffer, const CullHZBParams &p_curr_hzb) {
@@ -1215,41 +1219,18 @@ bool YutrelGpuScene::cull_phase2(RID p_frame_buffer, const CullHZBParams &p_curr
 	// while BasePass counts retain Phase 1 draws and receive rescued Phase 2 appends.
 	rd->buffer_clear(depth_draw_counts_buf, 0, depth_buckets * sizeof(uint32_t));
 
-	const RD::Uniform uniforms[13] = {
-		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu_instances),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu_draws),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, visible_slots_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, depth_bucket_offsets_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, base_bucket_offsets_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, depth_indirect_cmds_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, depth_draw_counts_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, base_indirect_cmds_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, base_draw_counts_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, phase2_candidates_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, phase2_count_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, p_curr_hzb.furthest_hzb),
-	};
+	RD::Uniform uniforms[13];
+	_fill_cull_uniforms(uniforms, p_frame_buffer, visible_slots_buf.get_buffer(),
+			depth_bucket_offsets_buf.get_buffer(), base_bucket_offsets_buf.get_buffer(),
+			depth_indirect_cmds_buf, depth_draw_counts_buf, p_curr_hzb.furthest_hzb);
 	CullParams cp;
-	store_projection_rows(p_curr_hzb.vp, cp.hzb_vp);
+	fill_hzb_params(cp, p_curr_hzb);
 	cp.visible_count = uint32_t(visible_slots.size());
 	cp.camera_mirrored = camera_mirrored ? 1u : 0u;
 	cp.depth_bucket_count = depth_buckets;
 	cp.base_bucket_count = base_buckets;
 	cp.phase = 1u;
-	cp.use_hzb = 1u;
-	cp.hzb_mip_count = p_curr_hzb.mip_count;
-	cp.view_width = uint32_t(p_curr_hzb.view_size.x);
-	cp.view_height = uint32_t(p_curr_hzb.view_size.y);
-	cp.hzb_width = uint32_t(p_curr_hzb.hzb_size.x);
-	cp.hzb_height = uint32_t(p_curr_hzb.hzb_size.y);
-
-	const RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, cull_shader.pipeline);
-	rd->compute_list_push_descriptors(cl, uniforms, 0);
-	rd->compute_list_set_push_constant(cl, &cp, sizeof(cp));
-	rd->compute_list_dispatch(cl, (uint32_t(visible_slots.size()) + 63u) / 64u, 1, 1);
-	rd->compute_list_end();
+	dispatch_cull_list(rd, cull_shader.pipeline, uniforms, &cp, 1u);
 	return true;
 }
 
@@ -1293,49 +1274,18 @@ bool YutrelGpuScene::cull_transparent(RID p_frame_buffer, const CullHZBParams &p
 	ERR_FAIL_COND_V(!trans_sorted_slots_buf.upload(trans_sorted_slots, "Yutrel Transparent Sorted Slots"), false);
 
 	RD *rd = RD::get_singleton();
-	const bool use_hzb = p_opaque_hzb.is_valid();
 	const YutrelScopedLabel label("Yutrel GPU Transparent Cull", Color(0.45, 0.75, 0.9));
-	const RID hzb_tex = use_hzb
-			? p_opaque_hzb.furthest_hzb
-			: RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-
 	// Bindings 4, 5, 7, 8, 9, 10, 11 are unused in phase 2; bind valid scene buffers to satisfy static layout.
 	const RID sorted_buf = trans_sorted_slots_buf.get_buffer();
-	const RD::Uniform uniforms[13] = {
-		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu_instances),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu_draws),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, sorted_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, sorted_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, sorted_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, trans_indirect_cmds_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, depth_draw_counts_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, base_indirect_cmds_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, base_draw_counts_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, phase2_candidates_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, phase2_count_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, hzb_tex),
-	};
+	RD::Uniform uniforms[13];
+	_fill_cull_uniforms(uniforms, p_frame_buffer, sorted_buf, sorted_buf, sorted_buf,
+			trans_indirect_cmds_buf, depth_draw_counts_buf, p_opaque_hzb.is_valid() ? p_opaque_hzb.furthest_hzb : RID());
 	CullParams cp;
-	if (use_hzb) {
-		store_projection_rows(p_opaque_hzb.vp, cp.hzb_vp);
-		cp.use_hzb = 1u;
-		cp.hzb_mip_count = p_opaque_hzb.mip_count;
-		cp.view_width = uint32_t(p_opaque_hzb.view_size.x);
-		cp.view_height = uint32_t(p_opaque_hzb.view_size.y);
-		cp.hzb_width = uint32_t(p_opaque_hzb.hzb_size.x);
-		cp.hzb_height = uint32_t(p_opaque_hzb.hzb_size.y);
-	}
+	fill_hzb_params(cp, p_opaque_hzb);
 	cp.visible_count = count;
 	cp.camera_mirrored = camera_mirrored ? 1u : 0u;
 	cp.phase = 2u;
-
-	const RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, cull_shader.pipeline);
-	rd->compute_list_push_descriptors(cl, uniforms, 0);
-	rd->compute_list_set_push_constant(cl, &cp, sizeof(cp));
-	rd->compute_list_dispatch(cl, (count + 63u) / 64u, 1, 1);
-	rd->compute_list_end();
+	dispatch_cull_list(rd, cull_shader.pipeline, uniforms, &cp, 1u);
 	return true;
 }
 
@@ -1417,30 +1367,16 @@ bool YutrelGpuScene::cull_shadow_cascades(RID p_frame_buffer, const LocalVector<
 	const YutrelScopedLabel label("Yutrel GPU Shadow Cull", Color(0.3, 0.45, 0.75));
 	rd->buffer_clear(shadow_draw_counts_buf, 0, layer_count * shadow_layer_bucket_count * sizeof(uint32_t));
 
-	const RID black_tex = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-	const RD::Uniform uniforms[13] = {
-		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu_instances),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu_draws),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, shadow_slots_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, shadow_bucket_offsets_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, shadow_bucket_offsets_buf.get_buffer()),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, shadow_indirect_cmds_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, shadow_draw_counts_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, base_indirect_cmds_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, base_draw_counts_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, phase2_candidates_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, phase2_count_buf),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, black_tex),
-	};
+	const RID shadow_offsets_buf = shadow_bucket_offsets_buf.get_buffer();
+	RD::Uniform uniforms[13];
+	_fill_cull_uniforms(uniforms, p_frame_buffer, shadow_slots_buf.get_buffer(),
+			shadow_offsets_buf, shadow_offsets_buf, shadow_indirect_cmds_buf, shadow_draw_counts_buf, RID());
 
 	const uint32_t slot_count = uint32_t(shadow_slots.size());
-	const uint32_t groups = (slot_count + 63u) / 64u;
-	const RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, cull_shader.pipeline);
-	rd->compute_list_push_descriptors(cl, uniforms, 0);
+	LocalVector<CullParams> layer_params;
+	layer_params.resize_initialized(layer_count);
 	for (uint32_t l = 0; l < layer_count; ++l) {
-		CullParams cp;
+		CullParams &cp = layer_params[l];
 		store_projection_rows(p_cascades[l].vp, cp.hzb_vp);
 		cp.visible_count = slot_count;
 		cp.camera_mirrored = p_cascades[l].mirrored ? 1u : 0u;
@@ -1448,10 +1384,8 @@ bool YutrelGpuScene::cull_shadow_cascades(RID p_frame_buffer, const LocalVector<
 		cp.base_bucket_count = l * shadow_layer_cmd_stride;
 		cp.phase = 3u;
 		cp.use_hzb = l * shadow_layer_bucket_count;
-		rd->compute_list_set_push_constant(cl, &cp, sizeof(cp));
-		rd->compute_list_dispatch(cl, groups, 1, 1);
 	}
-	rd->compute_list_end();
+	dispatch_cull_list(rd, cull_shader.pipeline, uniforms, layer_params.ptr(), layer_count);
 	return true;
 }
 

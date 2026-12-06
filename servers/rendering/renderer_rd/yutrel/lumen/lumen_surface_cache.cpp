@@ -132,7 +132,7 @@ bool LumenSurfaceCache::resample_cards(const LocalVector<ResampleRect> &p_rects,
 	if (p_rects.is_empty()) {
 		return true;
 	}
-	if (refresh_shader(resample_shader, "lumen/lumen_card_resample.slang")) {
+	if (refresh_shader(resample_shader, "lumen/lumen_card_resample.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		// Vulkan disables depth writes when depthTestEnable is false.
 		depth.enable_depth_test = true;
@@ -144,23 +144,24 @@ bool LumenSurfaceCache::resample_cards(const LocalVector<ResampleRect> &p_rects,
 	const RID shader = resample_shader.get_shader();
 	ERR_FAIL_COND_V(shader.is_null() || !resample_buffer.upload(p_rects, "Lumen Resample Rects"), false);
 	const RID pipeline = resample_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(staging.framebuffer));
+	ERR_FAIL_COND_V(pipeline.is_null(), false);
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, resample_buffer.get_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_scene.get_uniform_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_table_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, physical.layers[ALBEDO]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, physical.layers[NORMAL]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, physical.layers[EMISSIVE]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, physical.layers[DEPTH]),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler));
-	ERR_FAIL_COND_V(set.is_null() || pipeline.is_null(), false);
+	const RD::Uniform uniforms[9] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, resample_buffer.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_scene.get_uniform_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_table_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, physical.layers[ALBEDO]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, physical.layers[NORMAL]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, physical.layers[EMISSIVE]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, physical.layers[DEPTH]),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler),
+	};
 	const YutrelScopedLabel label("ResampleLumenCards");
 	const RD::DrawListID list = rd->draw_list_begin(staging.framebuffer);
 	ERR_FAIL_COND_V(list == RD::INVALID_ID, false);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
-	rd->draw_list_bind_uniform_set(list, set, 0);
+	rd->draw_list_push_descriptors(list, uniforms, 0);
 	rd->draw_list_draw(list, false, p_rects.size(), 6);
 	rd->draw_list_end();
 	return true;
@@ -169,7 +170,7 @@ bool LumenSurfaceCache::resample_cards(const LocalVector<ResampleRect> &p_rects,
 bool LumenSurfaceCache::copy_material(uint32_t p_count) {
 	YutrelShaderProgram &copy = compressed ? depth_copy_shader : copy_shader;
 	PipelineCacheRD &cache = compressed ? depth_copy_pipeline : copy_pipeline;
-	if (refresh_shader(copy, compressed ? "lumen/lumen_card_copy_depth.slang" : "lumen/lumen_card_copy.slang")) {
+	if (refresh_shader(copy, compressed ? "lumen/lumen_card_copy_depth.slang" : "lumen/lumen_card_copy.slang", false, {}, 0)) {
 		cache.setup(copy.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled(compressed ? 1 : LAYER_COUNT));
 	}
 	RD *rd = RD::get_singleton();
@@ -177,17 +178,18 @@ bool LumenSurfaceCache::copy_material(uint32_t p_count) {
 	ERR_FAIL_COND_V(shader.is_null(), false);
 	const RID framebuffer = compressed ? physical.depth_framebuffer : physical.framebuffer;
 	const RID pipeline = cache.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(framebuffer));
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0,
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[NORMAL]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, staging.layers[EMISSIVE]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, staging.layers[DEPTH]));
-	ERR_FAIL_COND_V(set.is_null() || pipeline.is_null(), false);
+	ERR_FAIL_COND_V(pipeline.is_null(), false);
+	const RD::Uniform uniforms[5] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[NORMAL]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, staging.layers[EMISSIVE]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, staging.layers[DEPTH]),
+	};
 	const RD::DrawListID list = rd->draw_list_begin(framebuffer);
 	ERR_FAIL_COND_V(list == RD::INVALID_ID, false);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
-	rd->draw_list_bind_uniform_set(list, set, 0);
+	rd->draw_list_push_descriptors(list, uniforms, 0);
 	const float inv_size = 1.0f / atlas_size;
 	rd->draw_list_set_push_constant(list, &inv_size, sizeof(inv_size));
 	rd->draw_list_draw(list, false, p_count, 6);
@@ -196,7 +198,7 @@ bool LumenSurfaceCache::copy_material(uint32_t p_count) {
 }
 
 bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rects, bool p_clear) {
-	if (!compress_shader.prepare("lumen/lumen_card_compress.slang")) {
+	if (!compress_shader.prepare("lumen/lumen_card_compress.slang", nullptr, 0)) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -209,14 +211,14 @@ bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rec
 		ERR_FAIL_COND_V(temp_compressed.is_null(), false);
 		rd->set_resource_name(temp_compressed, "Lumen Compressed Capture Blocks");
 	}
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(compress_shader.shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[NORMAL]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, staging.layers[EMISSIVE]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, staging.layers[DEPTH]),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, temp_compressed));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	const RD::Uniform uniforms[6] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[NORMAL]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, staging.layers[EMISSIVE]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, staging.layers[DEPTH]),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, temp_compressed),
+	};
 	Size2i max_size;
 	for (const auto &rect : p_rects) {
 		max_size = max_size.max(Size2i(rect.size[0], rect.size[1]));
@@ -225,7 +227,7 @@ bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rec
 		const uint32_t params[] = { layer, uint32_t(p_clear) };
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, compress_shader.pipeline);
-		rd->compute_list_bind_uniform_set(list, set, 0);
+		rd->compute_list_push_descriptors(list, uniforms, 0);
 		rd->compute_list_set_push_constant(list, params, sizeof(params));
 		rd->compute_list_dispatch(list, (max_size.x + 31) / 32, (max_size.y + 31) / 32, p_rects.size());
 		rd->compute_list_end();
@@ -330,49 +332,49 @@ bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rec
 	}
 	ERR_FAIL_COND_V(!lighting_resample_buffer.upload(p_rects, "Lumen Lighting Resample Rects") ||
 			!resample_tile_buffer.upload(tiles, "Lumen Lighting Resample Tiles") ||
-			!history_resample.prepare("lumen/lumen_resample_lighting.slang"), false);
+			!history_resample.prepare("lumen/lumen_resample_lighting.slang", nullptr, 0), false);
 	RD *rd = RD::get_singleton();
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(history_resample.shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, lighting_resample_buffer.get_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_scene.get_uniform_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_table_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, direct_lighting),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, tile_history),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, capture_direct),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, capture_history),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, resample_tile_buffer.get_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, indirect_lighting),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, radiosity_num_frames),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 12, capture_indirect),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 13, capture_radiosity_frames));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	const RD::Uniform uniforms[14] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, lighting_resample_buffer.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_scene.get_uniform_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_scene.get_card_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_scene.get_table_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, direct_lighting),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, tile_history),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sampler),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, capture_direct),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, capture_history),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, resample_tile_buffer.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, indirect_lighting),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, radiosity_num_frames),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 12, capture_indirect),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 13, capture_radiosity_frames),
+	};
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, history_resample.pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, uniforms, 0);
 	rd->compute_list_dispatch(list, tiles.size(), 1, 1);
 	rd->compute_list_end();
 	return true;
 }
 
 bool LumenSurfaceCache::copy_lighting(const LocalVector<CardCopyRect> &p_rects, float p_boost) {
-	ERR_FAIL_COND_V(!lighting_copy.prepare("lumen/lumen_copy_lighting.slang"), false);
-	const RID set = UniformSetCacheRD::get_singleton()->get_cache(lighting_copy.shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[EMISSIVE]),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, capture_direct),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, capture_history),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, direct_lighting),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, final_lighting),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, tile_history),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, capture_indirect),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, capture_radiosity_frames),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, indirect_lighting),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, radiosity_num_frames));
-	ERR_FAIL_COND_V(set.is_null(), false);
+	ERR_FAIL_COND_V(!lighting_copy.prepare("lumen/lumen_copy_lighting.slang", nullptr, 0), false);
+	const RD::Uniform uniforms[12] = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, rect_buffer.get_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, staging.layers[ALBEDO]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, staging.layers[EMISSIVE]),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, capture_direct),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, capture_history),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, direct_lighting),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, final_lighting),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, tile_history),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, capture_indirect),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, capture_radiosity_frames),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, indirect_lighting),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, radiosity_num_frames),
+	};
 	struct Params {
 		uint32_t width;
 		float boost;
@@ -384,7 +386,7 @@ bool LumenSurfaceCache::copy_lighting(const LocalVector<CardCopyRect> &p_rects, 
 	RD *rd = RD::get_singleton();
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, lighting_copy.pipeline);
-	rd->compute_list_bind_uniform_set(list, set, 0);
+	rd->compute_list_push_descriptors(list, uniforms, 0);
 	rd->compute_list_set_push_constant(list, &params, sizeof(params));
 	rd->compute_list_dispatch(list, size.x / 8, size.y / 8, p_rects.size());
 	rd->compute_list_end();

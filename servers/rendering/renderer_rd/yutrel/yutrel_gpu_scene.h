@@ -82,10 +82,6 @@ public:
 		void *record = nullptr;
 	};
 
-	struct AddResult {
-		bool has_forward = false;
-	};
-
 	struct TransparentRun {
 		uint32_t first_cmd = 0;
 		uint32_t cmd_count = 0;
@@ -200,8 +196,6 @@ private:
 		bool has_motion_prev = false;
 		bool mirrored = false;
 		bool cast_double_sided_shadows = false;
-		bool has_transparent = false;
-		bool has_forward = false;
 		bool has_forward_custom_shadow = false;
 		uint32_t visible_shading_models = 0;
 		LocalVector<SurfaceSlot> slots;
@@ -326,6 +320,8 @@ private:
 	void _update_record_transform(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance, const Transform3D &p_prev_transform,
 			const Basis *p_normal_basis, const real_t *p_determinant);
 	void _scatter_updates();
+	void _fill_cull_uniforms(RD::Uniform (&r_uniforms)[13], RID p_frame_buffer, RID p_slots, RID p_offsets_a, RID p_offsets_b,
+			RID p_cmds_a, RID p_counts_a, RID p_hzb_tex) const;
 
 public:
 	YutrelGpuScene() = default;
@@ -333,7 +329,7 @@ public:
 
 	bool prepare();
 	void begin_view(uint64_t p_frame, bool p_camera_mirrored, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, YutrelMaterialBridge &p_bridge);
-	AddResult add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
+	void add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
 			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant,
 			YutrelMaterialBridge &p_bridge);
 	void notify_geometry_freed(InstanceSyncState &r_sync);
@@ -350,7 +346,6 @@ public:
 
 	bool has_draws() const { return !visible_slots.is_empty(); }
 	bool has_transparent_draws() const { return !transparent_items.is_empty(); }
-	bool has_shadow_draws() const { return !shadow_slots.is_empty(); }
 	bool is_camera_mirrored() const { return camera_mirrored; }
 	uint32_t get_visible_shading_models() const { return visible_shading_models; }
 	uint32_t get_visible_object_count() const { return visible_object_count; }

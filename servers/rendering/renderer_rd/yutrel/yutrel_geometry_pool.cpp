@@ -187,7 +187,6 @@ bool YutrelGeometryPool::_ensure_buffers(uint32_t p_min_vertices, uint32_t p_min
 		rd->set_resource_name(dummy_buffer, "Yutrel GeometryPool Dummy");
 	}
 
-	bool grew = false;
 	if (p_min_vertices > vertex_capacity) {
 		uint32_t new_cap = MAX(vertex_capacity, INITIAL_VERTEX_CAPACITY);
 		while (new_cap < p_min_vertices) {
@@ -210,7 +209,6 @@ bool YutrelGeometryPool::_ensure_buffers(uint32_t p_min_vertices, uint32_t p_min
 		mega_positions = new_pos;
 		mega_attributes = new_att;
 		vertex_capacity = new_cap;
-		grew = true;
 	}
 
 	if (p_min_indices > index_capacity) {
@@ -234,12 +232,8 @@ bool YutrelGeometryPool::_ensure_buffers(uint32_t p_min_vertices, uint32_t p_min
 		mega_indices = new_idx;
 		mega_index_array = new_ia;
 		index_capacity = new_cap;
-		grew = true;
 	}
 
-	if (grew) {
-		++buffer_generation;
-	}
 	return mega_positions.is_valid() && mega_attributes.is_valid() && mega_indices.is_valid() && mega_index_array.is_valid();
 }
 

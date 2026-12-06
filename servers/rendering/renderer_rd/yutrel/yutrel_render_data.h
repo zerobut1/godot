@@ -312,27 +312,26 @@ struct YutrelScopedLabel {
 	YutrelScopedLabel &operator=(const YutrelScopedLabel &) = delete;
 };
 
-inline void draw_fullscreen(Span<char> p_label, const Color &p_color, const Rect2i &p_region, RID p_framebuffer, PipelineCacheRD &p_pipeline, RID p_uniform_set, const void *p_constants = nullptr, uint32_t p_constants_size = 0, bool p_clear = false, RID p_scene_set = RID(), RID p_extra_set = RID(), uint32_t p_extra_set_index = 2) {
-	RD *rd = RD::get_singleton();
-	const RID pipeline = p_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(p_framebuffer));
-	ERR_FAIL_COND(pipeline.is_null() || p_uniform_set.is_null());
+inline void setup_dynamic_cull_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend) {
+	RD::PipelineRasterizationState raster;
+	// Godot's projection flips Y for Vulkan's positive-height viewport; cull mode and front face are set dynamically via EDS1.
+	raster.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	raster.cull_mode = RD::POLYGON_CULL_BACK;
+	r_pipeline.setup(p_shader, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, p_depth, p_blend,
+			RD::DYNAMIC_STATE_CULL_MODE | RD::DYNAMIC_STATE_FRONT_FACE);
+}
 
-	const YutrelScopedLabel label(p_label, p_color);
-	const Vector<Color> clear_colors = p_clear ? Vector<Color>{ Color(0, 0, 0, 0) } : Vector<Color>();
-	const RD::DrawListID list = rd->draw_list_begin(p_framebuffer, p_clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors, 0.0f, 0, p_region);
-	rd->draw_list_bind_render_pipeline(list, pipeline);
-	rd->draw_list_bind_uniform_set(list, p_uniform_set, 0);
-	if (p_scene_set.is_valid()) {
-		rd->draw_list_bind_uniform_set(list, p_scene_set, 1);
+inline void apply_dynamic_cull(RD *p_rd, RD::DrawListID p_list, uint8_t p_cull_key, int8_t &r_cull_mode, int8_t &r_front_face) {
+	const RD::PolygonCullMode cull = (p_cull_key & 1u) ? RD::POLYGON_CULL_DISABLED : RD::POLYGON_CULL_BACK;
+	if (int8_t(cull) != r_cull_mode) {
+		p_rd->draw_list_set_cull_mode(p_list, cull);
+		r_cull_mode = int8_t(cull);
 	}
-	if (p_extra_set.is_valid()) {
-		rd->draw_list_bind_uniform_set(list, p_extra_set, p_extra_set_index);
+	const RD::PolygonFrontFace face = (p_cull_key & 2u) ? RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE : RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	if (int8_t(face) != r_front_face) {
+		p_rd->draw_list_set_front_face(p_list, face);
+		r_front_face = int8_t(face);
 	}
-	if (p_constants) {
-		rd->draw_list_set_push_constant(list, p_constants, p_constants_size);
-	}
-	rd->draw_list_draw(list, false, 1, 3);
-	rd->draw_list_end();
 }
 
 inline void draw_fullscreen_push(Span<char> p_label, const Color &p_color, const Rect2i &p_region, RID p_framebuffer, PipelineCacheRD &p_pipeline, VectorView<RD::Uniform> p_uniforms, const void *p_constants = nullptr, uint32_t p_constants_size = 0, bool p_clear = false, RID p_scene_set = RID(), RID p_extra_set = RID(), uint32_t p_extra_set_index = 2) {

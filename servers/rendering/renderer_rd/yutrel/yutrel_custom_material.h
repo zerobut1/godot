@@ -124,6 +124,65 @@ struct YutrelCustomProgram {
 	~YutrelCustomProgram();
 };
 
+class YutrelCustomProgramCache {
+	HashMap<Pair<RID, int>, YutrelCustomProgram *> programs;
+
+public:
+	YutrelCustomProgramCache() = default;
+	YutrelCustomProgramCache(const YutrelCustomProgramCache &) = delete;
+	YutrelCustomProgramCache &operator=(const YutrelCustomProgramCache &) = delete;
+	~YutrelCustomProgramCache() { clear(); }
+
+	void clear() {
+		for (const KeyValue<Pair<RID, int>, YutrelCustomProgram *> &kv : programs) {
+			if (kv.value) {
+				memdelete(kv.value);
+			}
+		}
+		programs.clear();
+	}
+
+	void evict_stale() {
+		for (auto it = programs.begin(); it;) {
+			const auto cur = it;
+			++it;
+			if (!cur->value || YutrelShaderRegistry::get_version(cur->key.first) != cur->value->version) {
+				if (cur->value) {
+					memdelete(cur->value);
+				}
+				programs.remove(cur);
+			}
+		}
+	}
+
+	template <typename SetupFn>
+	YutrelCustomProgram *get_or_compile(RID p_shader_rid, uint64_t p_version, CustomPass p_pass, SetupFn &&p_setup) {
+		const Pair<RID, int> key(p_shader_rid, int(p_pass));
+		if (YutrelCustomProgram **cached = programs.getptr(key); cached && *cached && (*cached)->version == p_version) {
+			return (*cached)->shader.is_valid() ? *cached : nullptr;
+		}
+		YutrelShaderSource source;
+		if (!YutrelShaderRegistry::get(p_shader_rid, source) || source.version != p_version) {
+			return nullptr;
+		}
+		if (YutrelCustomProgram **cached = programs.getptr(key); cached && *cached) {
+			memdelete(*cached);
+			*cached = nullptr;
+		}
+		YutrelCustomProgram *program = memnew(YutrelCustomProgram);
+		programs[key] = program;
+		if (!program->compile(source, p_pass, p_shader_rid)) {
+			return nullptr;
+		}
+		p_setup(*program);
+		return program;
+	}
+
+	YutrelCustomProgram *get_or_compile(RID p_shader_rid, uint64_t p_version, CustomPass p_pass) {
+		return get_or_compile(p_shader_rid, p_version, p_pass, [](YutrelCustomProgram &) {});
+	}
+};
+
 Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_pass, SlangCompilerService::SlangCompileResult &r_result);
 
 } // namespace RendererSceneRenderImplementation

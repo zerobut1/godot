@@ -47,10 +47,8 @@ class BasePass {
 	RD::PipelineColorBlendState base_blend;
 	bool templates_ready = false;
 
-	HashMap<Pair<RID, int>, YutrelCustomProgram *> programs;
+	YutrelCustomProgramCache programs;
 
-	static void _setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
-	void _evict_stale_programs();
 	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
 	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear);
 
@@ -62,9 +60,6 @@ public:
 		Projection curr_vp;
 		bool prev_hzb_valid = false;
 	};
-
-	BasePass() = default;
-	~BasePass();
 
 	bool prepare();
 	bool render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,

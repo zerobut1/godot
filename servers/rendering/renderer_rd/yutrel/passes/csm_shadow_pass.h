@@ -83,15 +83,13 @@ class CSMShadowPass {
 	RD::PipelineColorBlendState depth_blend;
 	bool templates_ready = false;
 
-	HashMap<Pair<RID, int>, YutrelCustomProgram *> programs;
+	YutrelCustomProgramCache programs;
 	ForwardShadowBatch forward_shadow_batch;
 
 	RID depth_array;
 	LocalVector<RID> framebuffers;
 	uint32_t resolution = 0;
 
-	static void _setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
-	void _evict_stale_programs();
 	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version);
 	bool _ensure_array(uint32_t p_resolution, uint32_t p_layers);
 

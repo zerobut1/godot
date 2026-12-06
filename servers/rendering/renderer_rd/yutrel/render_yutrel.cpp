@@ -707,7 +707,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool debug_mask = settings.debug_view == DebugViewMode::SHADOW_MASK;
 	const bool debug_cascades = settings.debug_view == DebugViewMode::CSM_CASCADES;
 	const bool transparent_rt_supported = draw_transparent && YutrelRayTracingScene::is_supported(
-			TransparentPass::get_rt_sampled_images(indirect_requirements.transparent_rt_textures, transparent_pass.get_max_material_textures()));
+			TransparentPass::get_rt_sampled_images(indirect_requirements.transparent_rt_textures));
 	const bool want_rt_shadow = environment.shadow_mode == ShadowMode::RAY_TRACED && !debug_cascades &&
 			YutrelRayTracingScene::is_supported(2) && (!draw_transparent || transparent_rt_supported);
 	bool has_shadow_light = false;

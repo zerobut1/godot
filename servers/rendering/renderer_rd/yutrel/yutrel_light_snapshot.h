@@ -87,8 +87,6 @@ struct YutrelLightSnapshot {
 
 	uint32_t get_directional_count() const { return directional_lights.size(); }
 	uint32_t get_local_count() const { return uint32_t(local_lights.size()); }
-	Span<DirectionalLightItem> get_directional_lights() const { return directional_lights; }
-	Span<YutrelLocalLightData> get_local_lights() const { return local_lights; }
 	RD::Uniform directional_uniform(uint32_t p_binding) const { return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, directional_buffer); }
 	RD::Uniform local_uniform(uint32_t p_binding = 16) const { return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, local_buffer); }
 };

@@ -352,6 +352,7 @@ public:
 	uint64_t get_change_revision() const;
 	RID get_white_texture();
 	RID get_flat_normal_texture();
+	RID get_empty_sh_buffer();
 	void begin_frame();
 	uint32_t resolve_bindless_texture(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name = nullptr);
 	uint32_t resolve_bindless_rd_texture(RID p_rd_texture, bool p_is_normal_hint);
@@ -383,6 +384,7 @@ private:
 	RID point_clamp_sampler;
 	RID white_texture;
 	RID flat_normal_texture;
+	RID empty_sh_buffer;
 	Vector<RID> bindless_textures;
 	HashMap<RID, uint32_t> bindless_texture_slots;
 	uint32_t bindless_used_count = 0;

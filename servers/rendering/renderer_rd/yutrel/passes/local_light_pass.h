@@ -61,7 +61,6 @@ public:
 	RD::Uniform light_uniform() const { return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, local_light_buffer.get_buffer()); }
 	const LocalVector<YutrelLocalLightData> &get_lights() const { return collected_lights; }
 	RID get_buffer() const { return local_light_buffer.get_buffer(); }
-	uint32_t get_count() const { return collected_lights.size(); }
 	uint64_t get_hash() const { return light_hash; }
 	bool has_shadows() const { return shadowed; }
 };

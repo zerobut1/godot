@@ -35,43 +35,11 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
 
-namespace {
-
-void apply_dynamic_cull(RD *p_rd, RD::DrawListID p_list, uint8_t p_cull_key, int8_t &r_cull_mode, int8_t &r_front_face) {
-	const RD::PolygonCullMode cull = (p_cull_key & 1u) ? RD::POLYGON_CULL_DISABLED : RD::POLYGON_CULL_BACK;
-	if (int8_t(cull) != r_cull_mode) {
-		p_rd->draw_list_set_cull_mode(p_list, cull);
-		r_cull_mode = int8_t(cull);
-	}
-	const RD::PolygonFrontFace face = (p_cull_key & 2u) ? RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE : RD::POLYGON_FRONT_FACE_CLOCKWISE;
-	if (int8_t(face) != r_front_face) {
-		p_rd->draw_list_set_front_face(p_list, face);
-		r_front_face = int8_t(face);
-	}
-}
-
-} // namespace
-
-void CSMShadowPass::_setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend) {
-	RD::PipelineRasterizationState raster;
-	raster.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
-	raster.cull_mode = RD::POLYGON_CULL_BACK;
-	r_pipeline.setup(p_shader, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, p_depth, p_blend,
-			RD::DYNAMIC_STATE_CULL_MODE | RD::DYNAMIC_STATE_FRONT_FACE);
-}
-
 CSMShadowPass::~CSMShadowPass() {
-	for (const KeyValue<Pair<RID, int>, YutrelCustomProgram *> &kv : programs) {
-		if (kv.value) {
-			memdelete(kv.value);
-		}
-	}
-	programs.clear();
 	if (depth_array.is_valid()) {
 		RD::get_singleton()->free_rid(depth_array);
 	}
@@ -88,49 +56,17 @@ bool CSMShadowPass::prepare() {
 		depth_blend = RD::PipelineColorBlendState::create_disabled(0);
 		templates_ready = true;
 	}
-	if (refresh_shader(shadow_shader, "shadow_caster.slang")) {
-		_setup_pipeline(shadow_opaque_pipeline, shadow_shader.get_shader(), depth_state, depth_blend);
+	if (refresh_shader(shadow_shader, "shadow_caster.slang", false, {}, 0)) {
+		setup_dynamic_cull_pipeline(shadow_opaque_pipeline, shadow_shader.get_shader(), depth_state, depth_blend);
 	}
-	_evict_stale_programs();
+	programs.evict_stale();
 	return shadow_shader.get_shader().is_valid();
 }
 
-void CSMShadowPass::_evict_stale_programs() {
-	for (auto it = programs.begin(); it;) {
-		const auto cur = it;
-		++it;
-		if (!cur->value || YutrelShaderRegistry::get_version(cur->key.first) != cur->value->version) {
-			if (cur->value) {
-				memdelete(cur->value);
-			}
-			programs.remove(cur);
-		}
-	}
-}
-
 YutrelCustomProgram *CSMShadowPass::_get_program(RID p_shader_rid, uint64_t p_version) {
-	const Pair<RID, int> key(p_shader_rid, int(CustomPass::SHADOW));
-	if (YutrelCustomProgram **cached = programs.getptr(key)) {
-		if (*cached && (*cached)->version == p_version) {
-			return *cached;
-		}
-		if (*cached) {
-			memdelete(*cached);
-		}
-		programs.erase(key);
-	}
-	YutrelShaderSource source;
-	if (!YutrelShaderRegistry::get(p_shader_rid, source)) {
-		return nullptr;
-	}
-	YutrelCustomProgram *program = memnew(YutrelCustomProgram);
-	if (!program->compile(source, CustomPass::SHADOW, p_shader_rid)) {
-		memdelete(program);
-		return nullptr;
-	}
-	_setup_pipeline(program->pipelines[0], program->shader, depth_state, depth_blend);
-	programs.insert(key, program);
-	return program;
+	return programs.get_or_compile(p_shader_rid, p_version, CustomPass::SHADOW, [&](YutrelCustomProgram &r_program) {
+		setup_dynamic_cull_pipeline(r_program.pipelines[0], r_program.shader, depth_state, depth_blend);
+	});
 }
 
 bool CSMShadowPass::_ensure_array(uint32_t p_resolution, uint32_t p_layers) {
@@ -263,15 +199,14 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 
 	RID opaque_shader_rid;
 	RID opaque_pipeline;
-	RID opaque_set;
+	RD::Uniform opaque_uniforms[2];
 	LocalVector<RD::Uniform> masked_frame;
 	if (has_gpu_draws) {
 		opaque_shader_rid = shadow_shader.get_shader();
 		opaque_pipeline = shadow_opaque_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, fb_format);
-		opaque_set = UniformSetCacheRD::get_singleton()->get_cache(opaque_shader_rid, 0,
-				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_gpu_scene.get_instance_buffer()),
-				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer()));
-		ERR_FAIL_COND_V(opaque_pipeline.is_null() || opaque_set.is_null(), false);
+		ERR_FAIL_COND_V(opaque_pipeline.is_null(), false);
+		opaque_uniforms[0] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_gpu_scene.get_instance_buffer());
+		opaque_uniforms[1] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer());
 
 		masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_gpu_scene.get_instance_buffer()));
 		masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_gpu_scene.get_material_buffer()));
@@ -323,7 +258,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 							push_needed = true;
 						}
 						if (opaque_shader_rid != bound_shader) {
-							rd->draw_list_bind_uniform_set(list, opaque_set, 0);
+							rd->draw_list_push_descriptors(list, opaque_uniforms, 0);
 							bound_shader = opaque_shader_rid;
 							push_needed = true;
 						}

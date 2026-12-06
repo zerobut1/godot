@@ -32,7 +32,6 @@
 
 #include "core/config/engine.h"
 #include "servers/display/display_server.h"
-#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_default.h"
 
 namespace RendererSceneRenderImplementation {
@@ -45,13 +44,7 @@ bool PathTracerPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 		const YutrelLightSnapshot &p_lights, const YutrelEnvironmentSettings &p_environment,
 		const IBLPass &p_ibl, YutrelRayTracingScene &p_scene, uint64_t &r_state_hash, uint32_t &r_sample_count) {
 	RD *rd = RD::get_singleton();
-	if (refresh_shader(shader, "path_tracer.slang")) {
-		pipeline = RID(); // RD freed the old shader's dependent pipeline.
-	}
-	if (pipeline.is_null() && shader.get_shader().is_valid()) {
-		pipeline = rd->compute_pipeline_create(shader.get_shader());
-	}
-	ERR_FAIL_COND_V(pipeline.is_null(), false);
+	ERR_FAIL_COND_V(!compute.prepare("path_tracer.slang", nullptr, 0), false);
 
 	uint64_t hash = rt_hash_bytes(p_scene.get_scene_hash(), &p_frame.view_projection, sizeof(p_frame.view_projection));
 	hash = rt_hash_bytes(hash, &p_frame.inv_view_projection, sizeof(p_frame.inv_view_projection));
@@ -60,7 +53,7 @@ bool PathTracerPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	hash = rt_hash_bytes(hash, &p_frame.viewport_origin, sizeof(p_frame.viewport_origin));
 	hash = rt_hash_bytes(hash, &p_frame.inv_viewport_size, sizeof(p_frame.inv_viewport_size));
 	hash = hash_djb2_one_64(p_lights.combined_hash, hash);
-	hash = hash_djb2_one_64(shader.get_version(), hash);
+	hash = hash_djb2_one_64(compute.shader.get_version(), hash);
 	hash = hash_djb2_one_64(p_ibl.get_bake_input_hash(), hash);
 	hash = hash_djb2_one_64(uint32_t(p_environment.sky_mode), hash);
 	hash = hash_djb2_one_64(p_environment.sky_texture_rid.get_id(), hash);
@@ -91,18 +84,20 @@ bool PathTracerPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 		r_sample_count, p_lights.get_directional_count(), p_scene.has_tlas(), p_ibl.get_source_cubemap().is_valid(),
 		{ p_environment.sky_intensity, Math::sin(p_environment.sky_rotation_radians), Math::cos(p_environment.sky_rotation_radians) }, p_lights.get_local_count()
 	};
-	const RID scene_set = p_scene.get_uniform_set(shader.get_shader());
-	const RID pass_set = UniformSetCacheRD::get_singleton()->get_cache(shader.get_shader(), 0,
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-			p_lights.directional_uniform(1),
-			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_ibl.get_source_cubemap()),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_ibl.get_cube_sampler()),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_targets.path_tracer_accum), p_lights.local_uniform(16));
-	ERR_FAIL_COND_V(scene_set.is_null() || pass_set.is_null(), false);
+	const RID scene_set = p_scene.get_uniform_set(compute.shader.get_shader());
+	ERR_FAIL_COND_V(scene_set.is_null(), false);
+	const RD::Uniform pass_uniforms[6] = {
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+		p_lights.directional_uniform(1),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_ibl.get_source_cubemap()),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_ibl.get_cube_sampler()),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_targets.path_tracer_accum),
+		p_lights.local_uniform(16),
+	};
 
 	const RD::ComputeListID list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, pipeline);
-	rd->compute_list_bind_uniform_set(list, pass_set, 0);
+	rd->compute_list_bind_compute_pipeline(list, compute.pipeline);
+	rd->compute_list_push_descriptors(list, pass_uniforms, 0);
 	rd->compute_list_bind_uniform_set(list, scene_set, 1);
 	rd->compute_list_set_push_constant(list, &params, sizeof(params));
 	rd->compute_list_dispatch(list, (region.size.x + 7) / 8, (region.size.y + 7) / 8, 1);
@@ -115,12 +110,6 @@ bool PathTracerPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	}
 #endif
 	return true;
-}
-
-PathTracerPass::~PathTracerPass() {
-	if (pipeline.is_valid()) {
-		RD::get_singleton()->free_rid(pipeline);
-	}
 }
 
 } // namespace RendererSceneRenderImplementation

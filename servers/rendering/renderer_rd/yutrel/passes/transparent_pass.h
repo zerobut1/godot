@@ -52,13 +52,11 @@ class TransparentPass {
 	RD::PipelineColorBlendState blends[BLEND_BUCKET_COUNT];
 	bool templates_ready = false;
 
-	HashMap<Pair<RID, int>, YutrelCustomProgram *> programs;
+	YutrelCustomProgramCache programs;
 	YutrelStorageBuffer light_buffer;
 	YutrelStorageBuffer shadow_buffer;
 	RID fallback_depth;
-	RID fallback_sh;
 
-	void _evict_stale_programs();
 	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
 	bool _upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene);
 	void _build_csm_bindings(RID p_shadow_array, RID p_comparison_sampler, LocalVector<RD::Uniform> &r_bindings);
@@ -69,8 +67,6 @@ public:
 			uint32_t p_material_textures = YutrelMaterialBridge::MAX_BINDLESS_TEXTURES) {
 		return p_material_textures + 3 + p_indirect_textures;
 	}
-
-	uint32_t get_max_material_textures() const { return YutrelMaterialBridge::MAX_BINDLESS_TEXTURES; }
 
 	TransparentPass() = default;
 	~TransparentPass();

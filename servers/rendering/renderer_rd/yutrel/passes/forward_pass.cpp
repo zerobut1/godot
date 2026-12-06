@@ -37,27 +37,8 @@
 
 namespace RendererSceneRenderImplementation {
 
-ForwardPass::~ForwardPass() {
-	for (const auto &entry : custom_programs) {
-		memdelete(entry.value);
-	}
-	custom_programs.clear();
-	if (fallback_sh.is_valid() && RD::get_singleton()) {
-		RD::get_singleton()->free_rid(fallback_sh);
-	}
-}
-
 void ForwardPass::clear() {
-	for (auto it = custom_programs.begin(); it;) {
-		const auto entry = it;
-		++it;
-		if (!entry->value || YutrelShaderRegistry::get_version(entry->key.first) != entry->value->version) {
-			if (entry->value) {
-				memdelete(entry->value);
-			}
-			custom_programs.remove(entry);
-		}
-	}
+	custom_programs.evict_stale();
 	for (auto &kv : shader_param_pools) {
 		kv.value.bytes.clear();
 		kv.value.count = 0;
@@ -261,25 +242,7 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 }
 
 YutrelCustomProgram *ForwardPass::_get_program(RID p_shader_rid, RID p_material_rid, CustomPass p_pass) {
-	const Pair<RID, int> key(p_shader_rid, int(p_pass));
-	const uint64_t version = custom_materials[p_material_rid].custom_shader_version;
-	if (YutrelCustomProgram **cached = custom_programs.getptr(key); cached && *cached && (*cached)->version == version) {
-		return (*cached)->shader.is_valid() ? *cached : nullptr;
-	}
-	YutrelShaderSource source;
-	if (!YutrelShaderRegistry::get(p_shader_rid, source) || source.version != version) {
-		return nullptr;
-	}
-	if (YutrelCustomProgram **cached = custom_programs.getptr(key); cached && *cached) {
-		memdelete(*cached);
-		*cached = nullptr;
-	}
-	YutrelCustomProgram *program = memnew(YutrelCustomProgram);
-	custom_programs[key] = program;
-	if (!program->compile(source, p_pass, p_shader_rid)) {
-		return nullptr;
-	}
-	return program;
+	return custom_programs.get_or_compile(p_shader_rid, custom_materials[p_material_rid].custom_shader_version, p_pass);
 }
 
 bool ForwardPass::_ensure_geometry_uploaded() {
@@ -370,6 +333,51 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 	}
 }
 
+template <typename PushConstT>
+void ForwardPass::_submit_draws(RD *p_rd, RD::DrawListID p_list, const LocalVector<DrawItem> &p_draws, PushConstT &r_pc, RenderingServerTypes::RenderInfo *p_render_info) {
+	RID bound_pipeline;
+	RID bound_frame;
+	RID bound_material;
+	RID bound_vertex_array;
+	RID bound_index_array;
+	YutrelForwardDynamicStateTracker dynamic_state;
+	for (const DrawItem &item : p_draws) {
+		if (item.pipeline.is_null() || item.vertex_array.is_null()) {
+			continue;
+		}
+		if (item.pipeline != bound_pipeline) {
+			p_rd->draw_list_bind_render_pipeline(p_list, item.pipeline);
+			bound_pipeline = item.pipeline;
+			bound_frame = RID();
+			bound_material = RID();
+		}
+		YutrelCustomProgram::apply_forward_dynamic_state(p_list, item.render_state, item.mirrored, dynamic_state);
+		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
+			p_rd->draw_list_bind_uniform_set(p_list, item.frame_set, 0);
+			bound_frame = item.frame_set;
+		}
+		if (item.material_set.is_valid() && item.material_set != bound_material) {
+			p_rd->draw_list_bind_uniform_set(p_list, item.material_set, 1);
+			bound_material = item.material_set;
+		}
+		r_pc.draw_id = item.instance_id;
+		p_rd->draw_list_set_push_constant(p_list, &r_pc, sizeof(r_pc));
+		if (item.vertex_array != bound_vertex_array) {
+			p_rd->draw_list_bind_vertex_array(p_list, item.vertex_array);
+			bound_vertex_array = item.vertex_array;
+		}
+		if (item.index_array.is_valid() && item.index_array != bound_index_array) {
+			p_rd->draw_list_bind_index_array(p_list, item.index_array);
+			bound_index_array = item.index_array;
+		}
+		p_rd->draw_list_draw(p_list, item.index_array.is_valid(), 1);
+		if (p_render_info) {
+			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += item.primitive_count;
+		}
+	}
+}
+
 bool ForwardPass::render_prepass(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelMaterialBridge &p_bridge,
 		RenderingServerTypes::RenderInfo *p_render_info) {
 	if (prepass_draws.is_empty()) {
@@ -394,50 +402,89 @@ bool ForwardPass::render_prepass(const YutrelPipelineTargets &p_targets, RID p_f
 	RENDER_TIMESTAMP("Yutrel Forward Prepass");
 	const YutrelScopedLabel label("Yutrel Forward Prepass", Color(0.25, 0.75, 0.85));
 	const RD::DrawListID list = rd->draw_list_begin(p_targets.base_framebuffer, RD::DRAW_DEFAULT_ALL, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
-	RID bound_pipeline;
-	RID bound_frame;
-	RID bound_material;
-	RID bound_vertex_array;
-	RID bound_index_array;
-	YutrelForwardDynamicStateTracker dynamic_state;
 	struct {
 		uint32_t draw_id;
-	} pc;
-	for (const DrawItem &item : prepass_draws) {
-		if (item.pipeline.is_null() || item.vertex_array.is_null()) {
-			continue;
-		}
-		if (item.pipeline != bound_pipeline) {
-			rd->draw_list_bind_render_pipeline(list, item.pipeline);
-			bound_pipeline = item.pipeline;
-			bound_frame = RID();
-			bound_material = RID();
-		}
-		YutrelCustomProgram::apply_forward_dynamic_state(list, item.render_state, item.mirrored, dynamic_state);
-		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
-			rd->draw_list_bind_uniform_set(list, item.frame_set, 0);
-			bound_frame = item.frame_set;
-		}
-		if (item.material_set.is_valid() && item.material_set != bound_material) {
-			rd->draw_list_bind_uniform_set(list, item.material_set, 1);
-			bound_material = item.material_set;
-		}
-		pc.draw_id = item.instance_id;
-		rd->draw_list_set_push_constant(list, &pc, sizeof(pc));
-		if (item.vertex_array != bound_vertex_array) {
-			rd->draw_list_bind_vertex_array(list, item.vertex_array);
-			bound_vertex_array = item.vertex_array;
-		}
-		if (item.index_array.is_valid() && item.index_array != bound_index_array) {
-			rd->draw_list_bind_index_array(list, item.index_array);
-			bound_index_array = item.index_array;
-		}
-		rd->draw_list_draw(list, item.index_array.is_valid(), 1);
-		if (p_render_info) {
-			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += item.primitive_count;
-		}
+	} pc = {};
+	_submit_draws(rd, list, prepass_draws, pc, p_render_info);
+	rd->draw_list_end();
+	return true;
+}
+
+bool ForwardPass::_render_forward(bool p_transparent, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
+		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
+		bool p_clear_reactive, RenderingServerTypes::RenderInfo *p_render_info) {
+	LocalVector<DrawItem> &draws = p_transparent ? transparent_draws : opaque_draws;
+	if (draws.is_empty()) {
+		return true;
 	}
+	ERR_FAIL_COND_V(!_ensure_geometry_uploaded() || !_ensure_lights_uploaded(p_lights), false);
+	RD *rd = RD::get_singleton();
+	const RID sh_buf = p_has_ibl ? p_ibl.get_sh_buffer() : p_bridge.get_empty_sh_buffer();
+	ERR_FAIL_COND_V(sh_buf.is_null(), false);
+	using TextureStorage = RendererRD::TextureStorage;
+	const RID cube = p_has_ibl ? p_ibl.get_prefilter_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
+	const RID shadow_mask = p_targets.primary_shadow_mask.is_valid() ? p_targets.primary_shadow_mask : p_bridge.get_white_texture();
+	const RID depth_copy = p_targets.scene_depth_copy.is_valid() ? p_targets.scene_depth_copy : p_bridge.get_white_texture();
+	const RID prepass_aux = p_targets.gbuffer_d.is_valid() ? p_targets.gbuffer_d : p_bridge.get_white_texture();
+	const RID linear_clamp = p_bridge.get_linear_clamp_sampler();
+
+	using Uniform = RD::Uniform;
+	LocalVector<Uniform> frame_uniforms = {
+		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, light_buffer.get_buffer()),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, shadow_mask),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, depth_copy),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, prepass_aux),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_dfg_lut),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, linear_clamp),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, p_has_ibl ? p_ibl.get_cube_sampler() : linear_clamp),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, sh_buf),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, p_bridge.get_material_sampler()),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, p_bridge.get_point_clamp_sampler()),
+	};
+
+	const RID framebuffer = p_transparent
+			? FramebufferCacheRD::get_singleton()->get_cache(p_targets.scene_color, p_targets.reactive_mask, p_targets.scene_depth)
+			: p_targets.forward_framebuffer;
+	ERR_FAIL_COND_V(framebuffer.is_null(), false);
+	const RD::FramebufferFormatID fb_format = rd->framebuffer_get_format(framebuffer);
+	_resolve_draws(draws, fb_format, p_transparent ? CustomPass::FORWARD_TRANSPARENT : CustomPass::FORWARD,
+			frame_uniforms, p_bridge, false, p_transparent ? 2u : 1u, p_transparent);
+	if (p_transparent) {
+		draws.sort_custom<TransparentOrder>();
+	} else {
+		draws.sort_custom<OpaqueOrder>();
+	}
+
+	struct {
+		uint32_t draw_id;
+		uint32_t light_count;
+		uint32_t has_ibl;
+		YutrelSkyParams sky;
+		float prefilter_max_mip;
+		uint32_t has_primary_shadow;
+	} pc = {
+		0,
+		p_lights.size(),
+		uint32_t(p_has_ibl),
+		p_sky,
+		IBLPass::get_prefilter_max_mip(),
+		uint32_t(!p_lights.is_empty() && p_lights[0].params.has_shadow),
+	};
+	static_assert(sizeof(pc) == 32);
+
+	RENDER_TIMESTAMP(p_transparent ? "Yutrel Custom Forward Transparent" : "Yutrel Custom Forward");
+	const YutrelScopedLabel label(p_transparent ? Span<char>("Yutrel Custom Forward Transparent") : Span<char>("Yutrel Custom Forward"),
+			p_transparent ? Color(0.95, 0.7, 0.35) : Color(0.95, 0.55, 0.25));
+	const bool clear_reactive = p_transparent && p_clear_reactive;
+	const BitField<RD::DrawFlags> flags = clear_reactive ? RD::DRAW_CLEAR_COLOR_1 : RD::DRAW_DEFAULT_ALL;
+	const Vector<Color> clear_colors = clear_reactive ? Vector<Color>{ Color(), Color(0, 0, 0, 0) } : Vector<Color>();
+	const RD::DrawListID list = rd->draw_list_begin(framebuffer, flags, clear_colors, 0.0f, 0, p_targets.region,
+			p_transparent ? RDD::BreadcrumbMarker::TRANSPARENT_PASS : RDD::BreadcrumbMarker::OPAQUE_PASS);
+	_submit_draws(rd, list, draws, pc, p_render_info);
 	rd->draw_list_end();
 	return true;
 }
@@ -445,219 +492,13 @@ bool ForwardPass::render_prepass(const YutrelPipelineTargets &p_targets, RID p_f
 bool ForwardPass::render_opaque(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
 		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
 		RenderingServerTypes::RenderInfo *p_render_info) {
-	if (opaque_draws.is_empty()) {
-		return true;
-	}
-	ERR_FAIL_COND_V(!_ensure_geometry_uploaded() || !_ensure_lights_uploaded(p_lights), false);
-	RD *rd = RD::get_singleton();
-	if (!p_has_ibl && fallback_sh.is_null()) {
-		fallback_sh = rd->storage_buffer_create(9 * 4 * sizeof(float));
-		ERR_FAIL_COND_V(fallback_sh.is_null(), false);
-		rd->set_resource_name(fallback_sh, "Yutrel Forward Empty SH");
-	}
-	using TextureStorage = RendererRD::TextureStorage;
-	const RID cube = p_has_ibl ? p_ibl.get_prefilter_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
-	const RID shadow_mask = p_targets.primary_shadow_mask.is_valid() ? p_targets.primary_shadow_mask : p_bridge.get_white_texture();
-	const RID depth_copy = p_targets.scene_depth_copy.is_valid() ? p_targets.scene_depth_copy : p_bridge.get_white_texture();
-	const RID prepass_aux = p_targets.gbuffer_d.is_valid() ? p_targets.gbuffer_d : p_bridge.get_white_texture();
-	const RID linear_clamp = p_bridge.get_linear_clamp_sampler();
-
-	using Uniform = RD::Uniform;
-	LocalVector<Uniform> frame_uniforms = {
-		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, light_buffer.get_buffer()),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, shadow_mask),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, depth_copy),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, prepass_aux),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_dfg_lut),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, linear_clamp),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, p_has_ibl ? p_ibl.get_cube_sampler() : linear_clamp),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, p_has_ibl ? p_ibl.get_sh_buffer() : fallback_sh),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, p_bridge.get_material_sampler()),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, p_bridge.get_point_clamp_sampler()),
-	};
-
-	const RD::FramebufferFormatID fb_format = rd->framebuffer_get_format(p_targets.forward_framebuffer);
-	_resolve_draws(opaque_draws, fb_format, CustomPass::FORWARD, frame_uniforms, p_bridge, false, 1, false);
-	opaque_draws.sort_custom<OpaqueOrder>();
-
-	struct {
-		uint32_t draw_id;
-		uint32_t light_count;
-		uint32_t has_ibl;
-		YutrelSkyParams sky;
-		float prefilter_max_mip;
-		uint32_t has_primary_shadow;
-	} pc = {
-		0,
-		p_lights.size(),
-		uint32_t(p_has_ibl),
-		p_sky,
-		IBLPass::get_prefilter_max_mip(),
-		uint32_t(!p_lights.is_empty() && p_lights[0].params.has_shadow),
-	};
-	static_assert(sizeof(pc) == 32);
-
-	RENDER_TIMESTAMP("Yutrel Custom Forward");
-	const YutrelScopedLabel label("Yutrel Custom Forward", Color(0.95, 0.55, 0.25));
-	const RD::DrawListID list = rd->draw_list_begin(p_targets.forward_framebuffer, RD::DRAW_DEFAULT_ALL, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
-	RID bound_pipeline;
-	RID bound_frame;
-	RID bound_material;
-	RID bound_vertex_array;
-	RID bound_index_array;
-	YutrelForwardDynamicStateTracker dynamic_state;
-	for (const DrawItem &item : opaque_draws) {
-		if (item.pipeline.is_null() || item.vertex_array.is_null()) {
-			continue;
-		}
-		if (item.pipeline != bound_pipeline) {
-			rd->draw_list_bind_render_pipeline(list, item.pipeline);
-			bound_pipeline = item.pipeline;
-			bound_frame = RID();
-			bound_material = RID();
-		}
-		YutrelCustomProgram::apply_forward_dynamic_state(list, item.render_state, item.mirrored, dynamic_state);
-		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
-			rd->draw_list_bind_uniform_set(list, item.frame_set, 0);
-			bound_frame = item.frame_set;
-		}
-		if (item.material_set.is_valid() && item.material_set != bound_material) {
-			rd->draw_list_bind_uniform_set(list, item.material_set, 1);
-			bound_material = item.material_set;
-		}
-		pc.draw_id = item.instance_id;
-		rd->draw_list_set_push_constant(list, &pc, sizeof(pc));
-		if (item.vertex_array != bound_vertex_array) {
-			rd->draw_list_bind_vertex_array(list, item.vertex_array);
-			bound_vertex_array = item.vertex_array;
-		}
-		if (item.index_array.is_valid() && item.index_array != bound_index_array) {
-			rd->draw_list_bind_index_array(list, item.index_array);
-			bound_index_array = item.index_array;
-		}
-		rd->draw_list_draw(list, item.index_array.is_valid(), 1);
-		if (p_render_info) {
-			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += item.primitive_count;
-		}
-	}
-	rd->draw_list_end();
-	return true;
+	return _render_forward(false, p_targets, p_frame_buffer, p_lights, p_dfg_lut, p_ibl, p_has_ibl, p_sky, p_bridge, false, p_render_info);
 }
 
 bool ForwardPass::render_transparent(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
 		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
 		bool p_clear_reactive, RenderingServerTypes::RenderInfo *p_render_info) {
-	if (transparent_draws.is_empty()) {
-		return true;
-	}
-	ERR_FAIL_COND_V(!_ensure_geometry_uploaded() || !_ensure_lights_uploaded(p_lights), false);
-	RD *rd = RD::get_singleton();
-	if (!p_has_ibl && fallback_sh.is_null()) {
-		fallback_sh = rd->storage_buffer_create(9 * 4 * sizeof(float));
-		ERR_FAIL_COND_V(fallback_sh.is_null(), false);
-		rd->set_resource_name(fallback_sh, "Yutrel Forward Empty SH");
-	}
-	using TextureStorage = RendererRD::TextureStorage;
-	const RID cube = p_has_ibl ? p_ibl.get_prefilter_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
-	const RID shadow_mask = p_targets.primary_shadow_mask.is_valid() ? p_targets.primary_shadow_mask : p_bridge.get_white_texture();
-	const RID depth_copy = p_targets.scene_depth_copy.is_valid() ? p_targets.scene_depth_copy : p_bridge.get_white_texture();
-	const RID prepass_aux = p_targets.gbuffer_d.is_valid() ? p_targets.gbuffer_d : p_bridge.get_white_texture();
-	const RID linear_clamp = p_bridge.get_linear_clamp_sampler();
-
-	using Uniform = RD::Uniform;
-	LocalVector<Uniform> frame_uniforms = {
-		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, instance_buffer.get_buffer()),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, material_buffer.get_buffer()),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, light_buffer.get_buffer()),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, shadow_mask),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, depth_copy),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, prepass_aux),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_dfg_lut),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, linear_clamp),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, p_has_ibl ? p_ibl.get_cube_sampler() : linear_clamp),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, p_has_ibl ? p_ibl.get_sh_buffer() : fallback_sh),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, p_bridge.get_material_sampler()),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, p_bridge.get_point_clamp_sampler()),
-	};
-
-	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_targets.scene_color, p_targets.reactive_mask, p_targets.scene_depth);
-	ERR_FAIL_COND_V(framebuffer.is_null(), false);
-	const RD::FramebufferFormatID fb_format = rd->framebuffer_get_format(framebuffer);
-	_resolve_draws(transparent_draws, fb_format, CustomPass::FORWARD_TRANSPARENT, frame_uniforms, p_bridge, false, 2, true);
-	transparent_draws.sort_custom<TransparentOrder>();
-
-	struct {
-		uint32_t draw_id;
-		uint32_t light_count;
-		uint32_t has_ibl;
-		YutrelSkyParams sky;
-		float prefilter_max_mip;
-		uint32_t has_primary_shadow;
-	} pc = {
-		0,
-		p_lights.size(),
-		uint32_t(p_has_ibl),
-		p_sky,
-		IBLPass::get_prefilter_max_mip(),
-		uint32_t(!p_lights.is_empty() && p_lights[0].params.has_shadow),
-	};
-	static_assert(sizeof(pc) == 32);
-
-	RENDER_TIMESTAMP("Yutrel Custom Forward Transparent");
-	const YutrelScopedLabel label("Yutrel Custom Forward Transparent", Color(0.95, 0.7, 0.35));
-	const BitField<RD::DrawFlags> flags = p_clear_reactive ? RD::DRAW_CLEAR_COLOR_1 : RD::DRAW_DEFAULT_ALL;
-	const Vector<Color> clear_colors = p_clear_reactive ? Vector<Color>{ Color(), Color(0, 0, 0, 0) } : Vector<Color>();
-	const RD::DrawListID list = rd->draw_list_begin(framebuffer, flags, clear_colors, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::TRANSPARENT_PASS);
-	RID bound_pipeline;
-	RID bound_frame;
-	RID bound_material;
-	RID bound_vertex_array;
-	RID bound_index_array;
-	YutrelForwardDynamicStateTracker dynamic_state;
-	for (const DrawItem &item : transparent_draws) {
-		if (item.pipeline.is_null() || item.vertex_array.is_null()) {
-			continue;
-		}
-		if (item.pipeline != bound_pipeline) {
-			rd->draw_list_bind_render_pipeline(list, item.pipeline);
-			bound_pipeline = item.pipeline;
-			bound_frame = RID();
-			bound_material = RID();
-		}
-		YutrelCustomProgram::apply_forward_dynamic_state(list, item.render_state, item.mirrored, dynamic_state);
-		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
-			rd->draw_list_bind_uniform_set(list, item.frame_set, 0);
-			bound_frame = item.frame_set;
-		}
-		if (item.material_set.is_valid() && item.material_set != bound_material) {
-			rd->draw_list_bind_uniform_set(list, item.material_set, 1);
-			bound_material = item.material_set;
-		}
-		pc.draw_id = item.instance_id;
-		rd->draw_list_set_push_constant(list, &pc, sizeof(pc));
-		if (item.vertex_array != bound_vertex_array) {
-			rd->draw_list_bind_vertex_array(list, item.vertex_array);
-			bound_vertex_array = item.vertex_array;
-		}
-		if (item.index_array.is_valid() && item.index_array != bound_index_array) {
-			rd->draw_list_bind_index_array(list, item.index_array);
-			bound_index_array = item.index_array;
-		}
-		rd->draw_list_draw(list, item.index_array.is_valid(), 1);
-		if (p_render_info) {
-			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += item.primitive_count;
-		}
-	}
-	rd->draw_list_end();
-	return true;
+	return _render_forward(true, p_targets, p_frame_buffer, p_lights, p_dfg_lut, p_ibl, p_has_ibl, p_sky, p_bridge, p_clear_reactive, p_render_info);
 }
 
 #ifdef TOOLS_ENABLED

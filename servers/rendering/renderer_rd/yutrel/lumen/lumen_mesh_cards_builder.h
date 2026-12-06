@@ -146,7 +146,6 @@ public:
 	uint64_t poll_completed();
 	bool mesh_completed_since(RID p_mesh, uint64_t p_revision) const;
 	void finish_frame_telemetry();
-	bool has_pending_builds() const { return !active_tasks.is_empty(); }
 	bool is_ready(RID p_mesh, const RenderGeometryInstanceBase *p_geometry = nullptr, YutrelMaterialBridge *p_bridge = nullptr, const LumenMeshCardsBuildSettings &p_settings = {}) const;
 	uint64_t get_version(RID p_mesh, const RenderGeometryInstanceBase *p_geometry = nullptr, YutrelMaterialBridge *p_bridge = nullptr, const LumenMeshCardsBuildSettings &p_settings = {}) const;
 	// Raw vertex/index buffer-region updates do not emit a mesh dependency notification.

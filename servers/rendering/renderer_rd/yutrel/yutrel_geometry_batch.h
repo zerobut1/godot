@@ -35,22 +35,21 @@
 
 namespace RendererSceneRenderImplementation {
 
-class YutrelRayTracingScene;
-
+// Lightweight legacy VertexInput batch used exclusively by:
+// - YutrelOffscreenCaptureBatch (OFFSCREEN: Lumen Mesh Cards / offscreen captures)
+// - CSMShadowPass::ForwardShadowBatch (SHADOW: CustomPass::FORWARD_SHADOW casters)
+// Main real-time rasterization passes (Depth, BasePass, Transparent, CSM) run on YutrelGpuScene.
 class YutrelGeometryBatch {
 protected:
 	enum Pass {
-		BASE,
 		SHADOW,
-		TRANSPARENT,
 		OFFSCREEN,
 	};
 	const Pass pass;
 
 	struct PipelineTemplate {
 		RD::PipelineDepthStencilState depth;
-		RD::PipelineColorBlendState blends[YutrelMaterialBridge::BLEND_MODE_COUNT];
-		int mode_count = 1;
+		RD::PipelineColorBlendState blend;
 	};
 
 	struct ShaderParamPool {
@@ -65,30 +64,17 @@ protected:
 		RID custom_shader;
 		uint64_t shader_version = 0;
 		uint64_t revision = 0;
-		bool transparent = false;
 		bool alpha_scissor = false;
-		bool forward_shadow = false;
-		int32_t priority = 0;
-		YutrelMaterialBridge::BlendMode blend = YutrelMaterialBridge::BLEND_MIX;
 	};
 
 	struct DrawSets {
 		RID shader;
 		RID frame;
 		RID material;
-		RID scene;
-		RID shadows;
-		RID clustered;
 	};
 
 	struct PassBindings {
-		RID opaque_shader;
-		RID opaque_frame;
-		PipelineCacheRD *opaque_pipeline = nullptr;
 		LocalVector<RD::Uniform> frame;
-		LocalVector<RD::Uniform> shadows;
-		LocalVector<RD::Uniform> clustered;
-		YutrelRayTracingScene *rt_scene = nullptr;
 	};
 
 	struct DrawItem {
@@ -96,7 +82,6 @@ protected:
 		uint32_t instance_id = 0;
 		uint32_t view_id = 0;
 		uint32_t primitive_count = 0;
-		float distance = 0;
 		BatchMaterial material;
 		void *surface = nullptr;
 		bool mirrored = false;
@@ -178,10 +163,9 @@ protected:
 
 	PipelineTemplate pipeline_template;
 	bool pipeline_template_ready = false;
-	HashMap<Pair<RID, int>, YutrelCustomProgram *> custom_programs;
+	YutrelCustomProgramCache custom_programs;
 	HashMap<RID, ShaderParamPool> shader_param_pools;
 	YutrelMaterialBridge *material_bridge = nullptr;
-	void clear_programs();
 	YutrelCustomProgram *get_program(const BatchMaterial &p_material, CustomPass p_pass, const PipelineTemplate &p_template);
 	void resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, const PipelineTemplate &p_template, const PassBindings &p_bindings, bool p_scissor = true);
 	PassBindings geometry_bindings(RID p_view_buffer = RID()) const;
@@ -201,43 +185,15 @@ protected:
 	LocalVector<SurfaceVertexCacheEntry> surface_vertex_cache;
 	LocalVector<LocalPipelineCacheEntry> local_pipeline_cache;
 	uint32_t resolve_cache_generation = 0;
-	uint32_t visible_shading_models = 0;
 
 	explicit YutrelGeometryBatch(Pass p_pass) : pass(p_pass) {}
 	bool upload_geometry();
-	static void setup_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend);
 	static PipelineTemplate make_pass_template(Pass p_pass);
-	BatchMaterial resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, YutrelGeometryBatch *p_transparent);
+	BatchMaterial resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, bool p_include_transparent);
 	void add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge,
-			YutrelGeometryBatch *p_transparent = nullptr, const Vector3 &p_camera_position = {}, const Vector3 &p_camera_forward = {}, const Transform3D *p_prev_transform = nullptr, uint32_t p_view_id = 0,
-			const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr);
+			bool p_include_transparent = false, uint32_t p_view_id = 0);
 	bool bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array, BoundDynamicCull &r_bound_cull);
 	void sort_pipeline_range(uint32_t p_begin, uint32_t p_end, LocalVector<PipelineSortKey> &r_keys) const;
-
-	template <typename T>
-	void draw_range(RD::DrawListID p_list, uint32_t p_begin, uint32_t p_end, T &r_constants, RenderingServerTypes::RenderInfo *p_render_info = nullptr) {
-		RD *rd = RD::get_singleton();
-		RID bound_pipeline;
-		DrawSets bound_sets;
-		RID bound_vertex_array;
-		RID bound_index_array;
-		BoundDynamicCull bound_cull;
-		int *info = p_render_info ? p_render_info->info[pass == SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : nullptr;
-		const DrawItem *draw_ptr = draws.ptr();
-		for (uint32_t i = p_begin; i < p_end; i++) {
-			const DrawItem &item = draw_ptr[i];
-			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_vertex_array, bound_index_array, bound_cull)) {
-				r_constants.draw_id = item.instance_id;
-				rd->draw_list_set_push_constant(p_list, &r_constants, sizeof(T));
-				rd->draw_list_draw(p_list, item.index_array.is_valid());
-				if (info) {
-					info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
-					info[RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += int(item.primitive_count);
-					info[RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME] += 1;
-				}
-			}
-		}
-	}
 
 	template <typename KeyT, typename ConstT>
 	void draw_ordered(RD::DrawListID p_list, const LocalVector<KeyT> &p_order, ConstT &r_constants, RenderingServerTypes::RenderInfo *p_render_info = nullptr) {
@@ -267,15 +223,9 @@ protected:
 	}
 
 public:
-	~YutrelGeometryBatch();
 	bool prepare();
 	void clear();
 	bool has_draws() const { return !draws.is_empty(); }
-	uint32_t get_visible_shading_models() const { return visible_shading_models; }
-	uint32_t get_max_material_textures() const { return YutrelMaterialBridge::MAX_BINDLESS_TEXTURES; }
-#ifdef TOOLS_ENABLED
-	uint64_t get_render_hash(uint64_t p_hash) const;
-#endif
 };
 
 } // namespace RendererSceneRenderImplementation

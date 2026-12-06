@@ -156,13 +156,6 @@ public float3 world_from_uv(float2 uv, float device_z)
 {
 	return reconstruct_world_position(sp.viewport_origin + uv * sp.viewport_size, device_z, frame);
 }
-public float3 world_from_view_depth(float2 uv, float scene_z)
-{
-	float4 plane = depth_plane_coeffs(frame) - scene_z * frame.inv_view_projection[3];
-	float denom = abs(plane.z) > 1e-20 ? plane.z : 1e-20;
-	float device_z = -dot(plane.xyw, float3(uv * 2.0 - 1.0, 1)) / denom;
-	return world_from_uv(uv, device_z);
-}
 public float view_depth(float3 position) { return dot(frame.camera_position.xyz - position, frame.camera_forward.xyz); }
 public float2 previous_uv(float2 uv, float3 motion) { return uv + motion.xy + (frame.prev_jitter_uv - frame.jitter_uv); }
 

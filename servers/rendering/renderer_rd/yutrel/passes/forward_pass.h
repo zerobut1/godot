@@ -128,11 +128,10 @@ class ForwardPass {
 	CachedForwardMaterial last_resolved_entry;
 	bool has_last_resolved = false;
 	HashMap<RID, YutrelCustomMaterialData> custom_materials;
-	HashMap<Pair<RID, int>, YutrelCustomProgram *> custom_programs;
+	YutrelCustomProgramCache custom_programs;
 	YutrelStorageBuffer instance_buffer;
 	YutrelStorageBuffer material_buffer;
 	YutrelStorageBuffer light_buffer;
-	RID fallback_sh;
 	bool geometry_uploaded = false;
 	bool lights_uploaded = false;
 
@@ -142,10 +141,13 @@ class ForwardPass {
 	void _resolve_draws(LocalVector<DrawItem> &r_draws, RD::FramebufferFormatID p_fb_format, CustomPass p_pass,
 			const LocalVector<RD::Uniform> &p_frame_uniforms, YutrelMaterialBridge &p_bridge,
 			bool p_is_prepass, uint32_t p_color_attachments, bool p_transparent_reactive);
+	template <typename PushConstT>
+	static void _submit_draws(RD *p_rd, RD::DrawListID p_list, const LocalVector<DrawItem> &p_draws, PushConstT &r_pc, RenderingServerTypes::RenderInfo *p_render_info);
+	bool _render_forward(bool p_transparent, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
+			RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
+			bool p_clear_reactive, RenderingServerTypes::RenderInfo *p_render_info);
 
 public:
-	~ForwardPass();
-
 	void clear();
 	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
 			const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform,
@@ -154,7 +156,6 @@ public:
 	bool has_prepass_draws() const { return !prepass_draws.is_empty(); }
 	bool has_opaque_draws() const { return !opaque_draws.is_empty(); }
 	bool has_transparent_draws() const { return !transparent_draws.is_empty(); }
-	bool has_any_draws() const { return has_prepass_draws() || has_opaque_draws() || has_transparent_draws(); }
 
 	bool render_prepass(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelMaterialBridge &p_bridge,
 			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
