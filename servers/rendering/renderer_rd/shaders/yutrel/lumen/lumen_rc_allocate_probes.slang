@@ -16,7 +16,7 @@ void AllocateUsedProbesCS(uint3 id : SV_DispatchThreadID)
 	uint encoded = indirection[id];
 	if (encoded == INVALID_PROBE_INDEX)
 		return;
-	ProbeIndirection probe = decode_probe_indirection(encoded);
+	ProbeIndirection probe = decode_probe_indirection_allocated(encoded);
 	if (encoded == USED_PROBE_INDEX)
 	{
 		int n;
@@ -31,6 +31,7 @@ void AllocateUsedProbesCS(uint3 id : SV_DispatchThreadID)
 			return;
 		}
 		probe.num_adaptive_probes = 0;
+		probe.ready = false;
 		last_traced[probe.probe_index] = PROBE_FRAME_INDEX_NEVER_TRACED;
 		last_used[probe.probe_index] = rc.frame_number;
 		world_offset[probe.probe_index] = 0;

@@ -34,6 +34,19 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 			coverage.clipmap = c;
 			coverage.valid = true;
 			coverage.min_trace_distance_before_interpolation = rc_read.rc.probe_tmin[c] + rc_read.rc.clipmap_corner_and_cell_size[c].w * sqrt(3.0);
+			int3 corner = int3(floor(probe_coord_float(rc_read.rc, world - rc_read.rc.camera_position, c) - 0.5));
+			[unroll] for (int z = 0; z < 2; ++z)
+			{
+				[unroll] for (int y = 0; y < 2; ++y)
+				{
+					[unroll] for (int x = 0; x < 2; ++x)
+					{
+						int3 probe = corner + int3(x, y, z);
+						if (!in_clipmap(probe) || decode_probe_indirection(rc_read.indirection.Load(int4(indirection_coord(probe, c), 0))).probe_index == INVALID_PROBE_INDEX)
+							coverage.valid = false;
+					}
+				}
+			}
 		}
 	}
 	float limit = coverage.valid ? min(tv.max_trace_distance, coverage.min_trace_distance_before_interpolation) : tv.max_trace_distance;
@@ -68,11 +81,14 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
 	else if (coverage.valid)
 	{
 		RadianceCacheSample sample = rc_read.sample_interpolated(coverage, world, dir);
-		hit_dist = sample.trace_hit_distance;
+		hit_dist = min(sample.trace_hit_distance, tv.max_trace_distance);
 		radiance = sample.radiance;
 	}
 	else
-		return prefilter_cubemap.SampleLevel(sky_sampler, sky_dir, 0).rgb * tv.sky_params.x;
+	{
+		hit_dist = tv.max_trace_distance;
+		radiance = prefilter_cubemap.SampleLevel(sky_sampler, sky_dir, 0).rgb * tv.sky_params.x;
+	}
 
 	if (tv.sky_light_leaking > 0)
 	{

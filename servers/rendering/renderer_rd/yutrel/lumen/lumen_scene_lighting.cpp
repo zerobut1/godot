@@ -397,8 +397,8 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	}
 	dispatch(SHADOW_ARGS, 1);
 	dispatch(SHADOW_HWRT, { trace_args, 0 }, &p_inputs.environment.lumen.max_trace_distance, sizeof(float));
-	const CombineParams combine = combine_params(p_cache, p_inputs.frame.frame_index);
-	dispatch(BATCH_DIRECT, { card_args, 1 }, combine.error, sizeof(combine.error));
+	const float direct_error[3] = { 1.0f / 1024, 1.0f / 1024, 1.0f / 1024 };
+	dispatch(BATCH_DIRECT, { card_args, 1 }, direct_error, sizeof(direct_error));
 	return combine_lighting(card_count.rid, card_tiles.rid, card_args.rid, p_scene, p_cache,
 			p_radiosity_enabled ? p_cache.get_indirect_lighting() : black_indirect, p_inputs.frame.frame_index);
 }

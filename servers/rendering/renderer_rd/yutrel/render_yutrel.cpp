@@ -90,6 +90,7 @@ public:
 	RID owner_viewport;
 	RID prev_camera;
 	RID prev_scenario;
+	uint32_t prev_camera_layers = UINT32_MAX;
 	Vector3 prev_camera_pos;
 	float prev_exposure = 1.0f;
 	uint32_t frame_index = 0;
@@ -140,6 +141,7 @@ public:
 		jitter_index = 0;
 		frame_index = 0;
 		owner_viewport = RID();
+		prev_camera_layers = UINT32_MAX;
 		frame_history.clear();
 		hzb_history.clear();
 		indirect_frame_passes.unref();
@@ -519,7 +521,22 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	if (scenario_changed) {
 		custom->auto_exposure_history.clear();
 	}
-	const bool reset = !custom->has_prev_camera || scenario_changed || custom->prev_camera != viewport_camera || custom->active_indirect_provider != active_provider || custom->prev_region != targets.region || custom->prev_orthogonal != scene.cam_orthogonal ||
+	constexpr uint32_t SCENE_LAYER_MASK = (1u << 20) - 1;
+	const uint32_t camera_layers = scene.camera_visible_layers & SCENE_LAYER_MASK;
+	bool camera_cut = false;
+	if (custom->has_prev_camera) {
+		// Match UE 5.8.4 SceneVisibility.cpp:287,5490-5495: automatic hard-cut reset on large teleport (>100 m) or rotation (>75 deg).
+		constexpr float CAMERA_CUT_DISTANCE_SQ = 100.0f * 100.0f;
+		constexpr float CAMERA_CUT_COS_ANGLE = 0.258819045f; // cos(75 deg)
+		const Vector3 prev_fwd = custom->prev_cam_transform.basis.get_column(2).normalized();
+		const Vector3 curr_fwd = scene.cam_transform.basis.get_column(2).normalized();
+		const Vector3 prev_up = custom->prev_cam_transform.basis.get_column(1).normalized();
+		const Vector3 curr_up = scene.cam_transform.basis.get_column(1).normalized();
+		camera_cut = custom->prev_camera_pos.distance_squared_to(scene.cam_transform.origin) > CAMERA_CUT_DISTANCE_SQ ||
+				prev_fwd.dot(curr_fwd) < CAMERA_CUT_COS_ANGLE || prev_up.dot(curr_up) < CAMERA_CUT_COS_ANGLE;
+	}
+	const bool reset = !custom->has_prev_camera || scenario_changed || camera_cut || custom->prev_camera != viewport_camera || custom->prev_camera_layers != camera_layers ||
+			custom->active_indirect_provider != active_provider || custom->prev_region != targets.region || custom->prev_orthogonal != scene.cam_orthogonal ||
 			custom->prev_mode != environment.upscaler_mode || custom->prev_quality != environment.upscaler_quality ||
 			custom->prev_dlss_rr != dlss_rr_active ||
 			custom->prev_upscaler_active != active || ((special_view || is_rt_surface_debug_view(custom->prev_view) ||
@@ -565,6 +582,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	custom->prev_inv_vp = inv_vp;
 	custom->prev_camera = viewport_camera;
 	custom->prev_scenario = scenario;
+	custom->prev_camera_layers = camera_layers;
 	custom->prev_camera_pos = scene.cam_transform.origin;
 	custom->prev_exposure = frame.exposure;
 	++custom->frame_index;

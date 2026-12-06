@@ -85,7 +85,7 @@ void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, ui
 		if (transparency > 0)
 		{
 			float3 world = probe_position.Load(int3(atlas, 0)).xyz;
-			RadianceCacheCoverage coverage = sp.rc_enabled != 0 ? rc_read.coverage(world, 0) : (RadianceCacheCoverage)0;
+			RadianceCacheCoverage coverage = sp.rc_enabled != 0 ? rc_read.coverage_checked(world, 0) : (RadianceCacheCoverage)0;
 			if (coverage.valid)
 			{
 				uint2 tile = screen_tile(probe_pixel(probe_index(atlas)));

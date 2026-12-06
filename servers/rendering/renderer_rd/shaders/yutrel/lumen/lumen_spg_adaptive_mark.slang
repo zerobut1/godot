@@ -13,13 +13,10 @@ void ScreenProbeAdaptivePlacementMarkCS(uint3 group : SV_GroupID, uint3 lane : S
 		masks[local.x][local.y] = 0;
 	GroupMemoryBarrierWithGroupSync();
 	uint2 tile = group.xy * uint2(2, 4) + local;
-	uint2 pixel = adaptive_sample_coord(tile, sample_index);
-	// UE dispatches complete workgroups over floor(viewport / downsample). Explicitly
-	// zero any remaining padded tiles so the neighbor walk can always read their mask.
-	uint2 full_tiles = sp.viewport_size / sp.downsample_factor;
-	uint2 covered_tiles = ((full_tiles + uint2(1, 3)) / uint2(2, 4)) * uint2(2, 4);
-	if (all(tile < covered_tiles) && all(pixel < sp.viewport_size))
+	int2 pixel_i = adaptive_sample_coord(tile, sample_index);
+	if (all(tile < sp.view_size) && all(pixel_i >= 0) && all(pixel_i < int2(sp.viewport_size)))
 	{
+		uint2 pixel = uint2(pixel_i);
 		ProbeMaterial m = read_probe_material(pixel);
 		if (m.valid)
 		{

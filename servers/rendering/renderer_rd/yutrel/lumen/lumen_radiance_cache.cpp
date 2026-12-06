@@ -407,8 +407,8 @@ bool LumenRadianceCache::trace_and_filter(const IndirectLightingInputs &p_inputs
 		return false;
 	}
 	return dispatch(FILTER, { rc, texture(1, get_current_indirection()), buffer(2, p.trace_data), buffer(3, p.world_offset),
-				   texture(4, p.radiance_probe_atlas), texture(5, p.depth_probe_atlas), image(6, p.temp_radiance_atlas) }, 1, 1, 1, p.filter_probes_args.rid) &&
-			dispatch(FIXUP_BORDERS, { rc, buffer(1, p.trace_data), texture(2, p.temp_radiance_atlas), image(3, p.final_radiance_atlas) }, 1, 1, 1, p.fixup_borders_args.rid);
+				   texture(4, p.radiance_probe_atlas), texture(5, p.depth_probe_atlas), image(6, p.temp_radiance_atlas), buffer(7, p.last_traced) }, 1, 1, 1, p.filter_probes_args.rid) &&
+			dispatch(FIXUP_BORDERS, { rc, buffer(1, p.trace_data), texture(2, p.temp_radiance_atlas), image(3, p.final_radiance_atlas), image(4, get_current_indirection()) }, 1, 1, 1, p.fixup_borders_args.rid);
 }
 
 bool LumenRadianceCache::update(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache) {

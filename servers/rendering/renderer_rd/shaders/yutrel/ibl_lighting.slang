@@ -23,7 +23,7 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 	bool need_fallback = sky.indirect_only == 0 && rt_blend < 1.0 && sky.intensity > 0.0;
 	float visibility;
 	float3 gi_diffuse;
-	float3 indirect = sample_world_indirect(world, p.N, p.N, -p.V, 1e20, sky, sh, gi_data, gi_res, visibility, gi_diffuse, need_fallback || p.dual_lobe_weight > 0.0);
+	float3 indirect = sample_world_indirect(world, p.N, p.N, -p.V, 1e20, sky, sh, gi_data, gi_res, visibility, gi_diffuse, need_fallback || p.dual_lobe_weight > 0.0 || p.clear_coat > 0.0);
 	if (p.shading_model_id == SHADING_EYE)
 	{
 		float3 iris_gi = float3(0.0);
@@ -51,7 +51,7 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 	{
 		float3 albedo_weight = p.cloth_weight > 0.0
 				? (p.diffuse * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight))
-				: p.diffuse;
+				: p.diffuse * saturate(1.0 - p.clear_coat_response);
 		return { gi_diffuse * albedo_weight * material_ao, 0 };
 	}
 	float3 fallback = float3(0);
@@ -80,6 +80,22 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 	{
 		specular *= p.cloth_transmission;
 		diffuse = diffuse * p.cloth_transmission + indirect * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight * material_ao);
+	}
+	if (p.clear_coat > 0.0)
+	{
+		float cc_rt_blend = rt_blend > 0.0 && dot(p.N, p.clear_coat_normal) > 0.999
+				? rt_valid * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.clear_coat_perceptual_roughness))
+				: 0.0;
+		float3 cc_fallback = float3(0.0);
+		if (cc_rt_blend < 1.0 && sky.intensity > 0.0)
+		{
+			float cc_specular_ao = saturate(pow(p.clear_coat_NoV + material_ao, exp2(-16.0 * p.clear_coat_roughness - 1.0)) - 1.0 + material_ao);
+			cc_fallback = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.clear_coat_normal, p.V, p.clear_coat_perceptual_roughness,
+					sky.sin_rot, sky.cos_rot, sky.max_mip) * sky.intensity * cc_specular_ao * visibility;
+		}
+		float coat_trans = saturate(1.0 - p.clear_coat_response);
+		diffuse *= coat_trans;
+		specular = specular * coat_trans + lerp(cc_fallback, rt_sample.rgb, cc_rt_blend) * p.clear_coat_response;
 	}
 	DirectLighting lighting = { diffuse, specular };
 	return route_lighting(lighting, split_diffuse);

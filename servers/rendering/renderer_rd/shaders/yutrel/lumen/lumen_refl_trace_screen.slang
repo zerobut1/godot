@@ -97,7 +97,7 @@ ScreenTraceHit trace_hzb(float3 origin, float3 direction, float max_distance)
 		float2 uv = ray_uv.xy * rf.hzb_inv_uv_factor;
 		float surface_z = linear_depth(uv, full_res_z(ray_uv.xy));
 		float ray_z = linear_depth(uv, ray_uv.z);
-		result.hit = ray_z - surface_z < SPG_SCREEN_TRACE_DEPTH_THICKNESS * rf.depth_thickness_scale * max(surface_z, 1e-7);
+		result.hit = ray_z - surface_z < REFLECTION_SCREEN_TRACE_DEPTH_THICKNESS * rf.depth_thickness_scale * max(surface_z, 1e-7);
 		if (!result.hit)
 			ray_uv = start + last_above_t * dir;
 	}

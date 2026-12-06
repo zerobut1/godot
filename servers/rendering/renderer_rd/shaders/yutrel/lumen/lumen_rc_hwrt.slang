@@ -15,7 +15,7 @@ import lumen_surface_cache;
 [[vk::binding(8)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> depth_probe_atlas;
 [[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 
-float3 trace_probe_ray(RayDesc ray, out ProbeDepth depth)
+float3 trace_probe_ray(RayDesc ray, uint resolution, out ProbeDepth depth)
 {
 	RayQuery<RAY_FLAG_NONE> query;
 	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
@@ -53,7 +53,7 @@ float3 trace_probe_ray(RayDesc ray, out ProbeDepth depth)
 	else
 	{
 		depth.hit_distance = ray.TMax;
-		radiance = sky_cube.SampleLevel(sky_sampler, sky_dir, 0).rgb * rc.sky_params.x;
+		radiance = sky_cube.SampleLevel(sky_sampler, sky_dir, lumen_sky_prefilter_mip(float(resolution))).rgb * rc.sky_params.x;
 	}
 	if (depth.hit && rc.sky_light_leaking > 0)
 		radiance += sky_cube.SampleLevel(sky_sampler, sky_dir, 4).rgb * rc.sky_params.x * rc.sky_light_leaking * saturate(depth.hit_distance / 20.0);
@@ -77,7 +77,7 @@ void LumenRadianceCacheHardwareRayTracingCS(uint3 group : SV_GroupID, uint3 lane
 	float tmin = rc.probe_tmin[probe.clipmap];
 	RayDesc ray = { rc.camera_position + (probe.center + world_offset[probe.probe_index].xyz), tmin, direction, max(rc.max_trace_distance, tmin) };
 	ProbeDepth depth;
-	float3 radiance = trace_probe_ray(ray, depth);
+	float3 radiance = trace_probe_ray(ray, resolution, depth);
 	uint scale = RC_PROBE_RESOLUTION / resolution;
 	uint2 base = probe_atlas_coord(probe.probe_index) * RC_PROBE_RESOLUTION + texel * scale;
 	float3 lighting = quantize_for_float_render_target(radiance, uint3(base / scale, rc.frame_index_mod8), rc.quantization_error);

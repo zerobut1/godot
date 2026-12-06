@@ -6,6 +6,7 @@ import lumen_lighting_common;
 [[vk::binding(4)]] Texture2D<float3> radiance_probe_atlas;
 [[vk::binding(5)]] [[vk::image_format("r16ui")]] Texture2D<uint> depth_probe_atlas;
 [[vk::binding(6)]] RWTexture2D<float4> temp_radiance_atlas;
+[[vk::binding(7)]] StructuredBuffer<uint> last_traced;
 
 bool can_see_ray_origin(uint2 base, float3 delta)
 {
@@ -42,8 +43,8 @@ void FilterProbeRadianceWithGatherCS(uint3 id : SV_DispatchThreadID)
 		int3 neighbor = coord + offsets[i];
 		if (!in_clipmap(neighbor))
 			continue;
-		uint index = decode_probe_indirection(indirection.Load(int4(indirection_coord(neighbor, probe.clipmap), 0))).probe_index;
-		if (index == INVALID_PROBE_INDEX)
+		uint index = decode_probe_indirection_allocated(indirection.Load(int4(indirection_coord(neighbor, probe.clipmap), 0))).probe_index;
+		if (index == INVALID_PROBE_INDEX || last_traced[index] == PROBE_FRAME_INDEX_NEVER_TRACED)
 			continue;
 		uint2 neighbor_base = probe_atlas_coord(index) * RC_PROBE_RESOLUTION;
 		ProbeDepth depth = decode_probe_depth(depth_probe_atlas.Load(int3(neighbor_base + id.xy, 0)));

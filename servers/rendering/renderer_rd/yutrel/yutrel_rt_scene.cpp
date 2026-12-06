@@ -74,6 +74,7 @@ struct SceneInstance {
 	const RenderGeometryInstanceBase *geometry;
 	bool shadows_only;
 	bool casts_shadow = true;
+	bool double_sided_shadow = false;
 
 	bool operator<(const SceneInstance &p_other) const { return geometry < p_other.geometry; }
 };
@@ -94,14 +95,18 @@ LocalVector<SceneInstance> collect_instances(const RenderDataRD &p_data, RID p_s
 			if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
 				continue;
 			}
-			result.push_back({ static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry), bool(data.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY), bool(data.flags & InstanceData::FLAG_CAST_SHADOWS) });
+			const auto *geom = static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry);
+			const bool double_sided_shadow = geom && geom->data && geom->data->cast_double_sided_shadows;
+			result.push_back({ geom, bool(data.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY), bool(data.flags & InstanceData::FLAG_CAST_SHADOWS), double_sided_shadow });
 		}
 		return result;
 	}
 	// Preview renders can supply a draw list without an associated viewport scenario.
 	if (p_data.instances) {
 		for (uint32_t i = 0; i < p_data.instances->size(); i++) {
-			result.push_back({ static_cast<const RenderGeometryInstanceBase *>((*p_data.instances)[i]), false });
+			const auto *geom = static_cast<const RenderGeometryInstanceBase *>((*p_data.instances)[i]);
+			const bool double_sided_shadow = geom && geom->data && geom->data->cast_double_sided_shadows;
+			result.push_back({ geom, false, true, double_sided_shadow });
 		}
 	}
 	return result;
@@ -595,11 +600,12 @@ bool YutrelRayTracingScene::_try_fast_unchanged(ScenarioState &r_state, RID p_sc
 		}
 		const ScenarioState::FastCheckEntry &expected = entries[check_idx++];
 		const auto *geom = static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry);
-		const uint32_t flags = data.flags & (InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS);
+		const auto &gdata = *geom->data;
+		const uint32_t flags = (data.flags & (InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS)) |
+				(gdata.cast_double_sided_shadows ? (1u << 31) : 0u);
 		if (geom != expected.geometry || flags != expected.flags || geom->layer_mask != expected.layer_mask) {
 			return false;
 		}
-		const auto &gdata = *geom->data;
 		if (gdata.base != expected.base || gdata.skeleton != expected.skeleton || gdata.material_override != expected.material_override ||
 				uint32_t(gdata.surface_materials.size()) != expected.surface_materials_count || geom->transform != expected.transform) {
 			return false;
@@ -655,7 +661,8 @@ void YutrelRayTracingScene::_record_fast_check(ScenarioState &r_state, RID p_sce
 			r_state.fast_check_surface_materials.push_back(gdata.surface_materials[k]);
 		}
 		entry.layer_mask = geom->layer_mask;
-		entry.flags = data.flags & (InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS);
+		entry.flags = (data.flags & (InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS)) |
+				(gdata.cast_double_sided_shadows ? (1u << 31) : 0u);
 		entry.transform = geom->transform;
 		r_state.fast_check.push_back(entry);
 	}
@@ -772,7 +779,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 			continue;
 		}
 
-		record.flags = uint32_t(det < 0) | (uint32_t(candidate.shadows_only) << 1);
+		record.flags = uint32_t(det < 0) | (uint32_t(candidate.shadows_only) << 1) | (uint32_t(candidate.double_sided_shadow) << 2);
 		const Basis normal = instance.transform.basis.inverse().transposed();
 		RendererRD::MaterialStorage::store_transform_transposed_3x4(instance.transform, record.model[0]);
 		for (int row = 0; row < 3; row++) {

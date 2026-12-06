@@ -48,7 +48,7 @@ void LumenSceneDirectLightingHardwareRayTracingCS(uint3 group : SV_GroupID, uint
 	}
 	float bias = 0.01 + 0.02 * saturate(1.0 - dot(L, surface.world_normal));
 	float t_max = light.light_type != 0 ? min(params.max_trace_distance, max(dist - bias - 0.01, 0.0)) : params.max_trace_distance;
-	bool occluded = t_max > 0.0 && trace_shadow_ray(surface.world_position + L * bias, L, 0.0, t_max);
+	bool occluded = t_max > 0.0 && trace_card_shadow_ray(surface.world_position + L * bias, L, 0.0, t_max);
 	// Share the traced occlusion across the quad. Each receiver keeps its own
 	// attenuation mask and applies the same Godot shadow opacity.
 	float visibility = occluded ? 1.0 - light.light.shadow_opacity : 1.0;

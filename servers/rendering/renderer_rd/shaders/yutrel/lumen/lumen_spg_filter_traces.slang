@@ -4,6 +4,7 @@ import lumen_screen_probe_common;
 [[vk::binding(14)]] Texture2D<float> hit_distance;
 [[vk::binding(15)]] Texture2D<float> probe_moving;
 [[vk::binding(16)]] RWTexture2D<float4> out_radiance;
+[[vk::binding(17)]] Texture2D<float> probe_disocclusion;
 struct FilterParams { uint pass_index; };
 [[vk::push_constant]] ConstantBuffer<FilterParams> params;
 
@@ -57,13 +58,14 @@ void ScreenProbeFilterGatherTracesCS(uint3 tid : SV_DispatchThreadID)
 	float total_weight = center_hit >= 0.0 ? 1.0 : 0.0;
 	float3 radiance = center_hit >= 0.0 ? in_radiance.Load(int3(pixel, 0)).rgb : float3(0);
 	bool strong_filter = probe_moving.Load(int3(atlas, 0)) > 0.01;
+	bool relax_angle = strong_filter || probe_disocclusion.Load(int3(atlas, 0)) > 0.5;
 	static const int2 offsets[12] = {
 		int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
 		int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2),
 		int2(-1, 1), int2(1, 1), int2(-1, -1), int2(1, -1)
 	};
 	for (uint i = 0; i < (strong_filter ? 12u : 4u); ++i)
-		gather_neighbor_radiance(int2(tile) + offsets[i], texel, depth, center_hit, world, dir, strong_filter, radiance, total_weight);
+		gather_neighbor_radiance(int2(tile) + offsets[i], texel, depth, center_hit, world, dir, relax_angle, radiance, total_weight);
 
 	if (total_weight > 0.0)
 		radiance /= total_weight;

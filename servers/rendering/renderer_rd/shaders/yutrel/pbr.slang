@@ -41,6 +41,13 @@ public struct ShadingData
 	public float cloth_fuzz_roughness;
 	public float cloth_dir_albedo;
 	public float cloth_transmission;
+	public float clear_coat;
+	public float clear_coat_perceptual_roughness;
+	public float clear_coat_roughness;
+	public float3 clear_coat_normal;
+	public float clear_coat_NoV;
+	public float clear_coat_compensation;
+	public float clear_coat_response;
 };
 
 public float3 specular_response(float2 dfg, float3 f0, float f90, float3 compensation)
@@ -68,7 +75,8 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			primary_response, primary_response, primary_response,
 			is_sss, surface.shading_model_id, perceptual_roughness, roughness, 0, dfg, compensation, N, N, 0, 1,
 			float3(0, 1, 0), 0, 0, 0.35, 0.5,
-			float3(0.0), 0.0, perceptual_roughness, 0.0, 1.0 };
+			float3(0.0), 0.0, perceptual_roughness, 0.0, 1.0,
+			0.0, perceptual_roughness, roughness, N, NoV, 1.0, 0.0 };
 	if (enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
 		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
@@ -111,6 +119,23 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			p.cloth_fuzz_roughness = clamp(surface.gbuffer_b_aux, CLOTH_MIN_FUZZ_ROUGHNESS, 1.0);
 			p.cloth_dir_albedo = sheen_ltc_directional_albedo(NoV, p.cloth_fuzz_roughness);
 			p.cloth_transmission = cloth_underlayer_transmission(p.cloth_dir_albedo, p.cloth_weight);
+		}
+	}
+	else if (surface.shading_model_id == SHADING_CLEAR_COAT)
+	{
+		ClearCoatData cc = unpack_clear_coat(surface.custom_data);
+		p.clear_coat = saturate(cc.clear_coat);
+		if (p.clear_coat > 0.0)
+		{
+			p.clear_coat_normal = normalize_or(cc.clear_coat_normal_ws, N);
+			p.clear_coat_NoV = max(saturate(dot(p.clear_coat_normal, V)), MIN_N_DOT_V);
+			p.clear_coat_perceptual_roughness = max(cc.clear_coat_roughness, MIN_PERCEPTUAL_ROUGHNESS);
+			p.clear_coat_roughness = p.clear_coat_perceptual_roughness * p.clear_coat_perceptual_roughness;
+			float2 cc_dfg = dfg_lut.SampleLevel(dfg_sampler, float2(p.clear_coat_NoV, p.clear_coat_perceptual_roughness), 0.0);
+			float3 cc_f0 = float3(0.04);
+			float3 cc_comp = energy_compensation(cc_f0, cc_dfg.g);
+			p.clear_coat_compensation = cc_comp.x;
+			p.clear_coat_response = specular_response(cc_dfg, cc_f0, 1.0, cc_comp).x * p.clear_coat;
 		}
 	}
 	return p;
@@ -169,6 +194,24 @@ public DirectLighting evaluate_direct_lighting(ShadingData p, float3 L, float No
 		float sheen = sheen_ltc_brdf(p.N, p.V, L, p.NoV, p.cloth_fuzz_roughness);
 		diffuse *= p.cloth_transmission;
 		specular = specular * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_weight * sheen);
+	}
+	if (p.clear_coat > 0.0)
+	{
+		float coat_trans = saturate(1.0 - p.clear_coat_response);
+		diffuse *= coat_trans;
+		specular *= coat_trans;
+		float coat_NoL = saturate(dot(p.clear_coat_normal, L));
+		if (coat_NoL > 0.0)
+		{
+			float3 Hc = normalize_or(p.V + L, p.clear_coat_normal);
+			float NoHc = saturate(dot(p.clear_coat_normal, Hc));
+			float LoHc = saturate(dot(L, Hc));
+			float Fc = F_Schlick(float3(0.04), 1.0, LoHc).x;
+			float coat_spec = D_GGX(p.clear_coat_roughness, NoHc)
+					* V_SmithGGXCorrelated(p.clear_coat_roughness, p.clear_coat_NoV, coat_NoL)
+					* Fc * p.clear_coat_compensation * p.clear_coat * (coat_NoL / max(NoL, 1e-4));
+			specular += float3(coat_spec);
+		}
 	}
 	return { diffuse, specular };
 }

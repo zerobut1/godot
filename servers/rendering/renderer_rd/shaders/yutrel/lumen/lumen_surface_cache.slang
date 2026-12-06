@@ -147,7 +147,7 @@ public struct LumenSurfaceLookup
 		}
 		if (result.weight_sum > 0)
 		{
-			result.final_lighting /= result.weight_sum;
+			result.final_lighting = (result.final_lighting / result.weight_sum) * INV_SURFACE_CACHE_EXPOSURE;
 			result.valid = true;
 		}
 		return result;
@@ -302,10 +302,10 @@ public LumenSurfaceCacheHit sample_lumen_mesh_cards(LumenSurfaceCacheRead cache,
 	if (result.weight_sum > 0)
 	{
 		result.albedo /= result.weight_sum;
-		result.emissive /= result.weight_sum;
-		result.direct_lighting /= result.weight_sum;
-		result.indirect_lighting /= result.weight_sum;
-		result.final_lighting /= result.weight_sum;
+		result.emissive = (result.emissive / result.weight_sum) * INV_SURFACE_CACHE_EXPOSURE;
+		result.direct_lighting = (result.direct_lighting / result.weight_sum) * INV_SURFACE_CACHE_EXPOSURE;
+		result.indirect_lighting = (result.indirect_lighting / result.weight_sum) * INV_SURFACE_CACHE_EXPOSURE;
+		result.final_lighting = (result.final_lighting / result.weight_sum) * INV_SURFACE_CACHE_EXPOSURE;
 		result.normal = normalize_or(result.normal, world_normal);
 		result.valid = true;
 	}

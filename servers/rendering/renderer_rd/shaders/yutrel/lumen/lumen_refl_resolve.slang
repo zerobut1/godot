@@ -29,18 +29,21 @@ void resolve(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	}
 	if (rf.bypass_denoiser != 0)
 	{
+		bool is_hit;
+		float hit_dist = decode_ray_distance(trace_hit[px], is_hit);
 		out_resolved_radiance[px] = float4(max(sanitize_finite(trace_radiance[px].rgb), 0.0), 0.0);
-		out_resolved_hit_distance[px] = abs(trace_hit[px]);
+		out_resolved_hit_distance[px] = is_hit ? hit_dist : 65504.0;
 		return;
 	}
-	float r = gbuffer_c[px + rf.viewport_origin].r;
+	LumenReflectionLobe lobe = reflection_lobe_at(px);
+	float r = lobe.roughness;
 	float radius = REFLECTION_RESOLVE_KERNEL_RADIUS * saturate(r * 8.0);
 	float3 sum = rgb_to_denoiser_space(trace_radiance[px].rgb);
 	float total = 1;
 	float center_hit_t = abs(trace_hit[px]), min_hit_t = center_hit_t;
 	if (r > 0.05 && radius > 1.0)
 	{
-		float3 world = world_at(px), n = normal_at(px), v = view_dir(world);
+		float3 world = world_at(px), n = lobe.normal, v = view_dir(world);
 		float a2 = r*r*r*r;
 		float4 center = ray_buffer[px];
 		total = max(sample_weight(v, n, normalize(center.xyz), center.w, a2), 0.001);

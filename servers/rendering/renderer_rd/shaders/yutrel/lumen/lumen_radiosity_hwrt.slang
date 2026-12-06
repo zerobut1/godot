@@ -47,7 +47,10 @@ float3 trace_radiosity(RadiosityTexel texel, float3 direction)
 		hit_normal = front ? face : -face;
 	}
 	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
-		return sky_cube.SampleLevel(sky_sampler, inverse_sky_rotation(direction, params.sky.sin_rot, params.sky.cos_rot), 0).rgb * params.sky.intensity;
+	{
+		float sky_mip = lumen_sky_prefilter_mip(float(RADIOSITY_HEMISPHERE_RESOLUTION));
+		return sky_cube.SampleLevel(sky_sampler, inverse_sky_rotation(direction, params.sky.sin_rot, params.sky.cos_rot), sky_mip).rgb * params.sky.intensity;
+	}
 	if (!sample_hit)
 		return 0;
 

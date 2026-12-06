@@ -72,5 +72,5 @@ void LumenCardBatchDirectLightingCS(uint3 group : SV_GroupID, uint2 lane : SV_Gr
 		tile_history[history + 1] = bits[1];
 	}
 	uint temporal = page_state[tile & 0xffffff].direct_lighting_temporal_index;
-	direct_lighting[pixel] = float4(quantize_for_float_render_target(irradiance, uint3(pixel, temporal), params.quantization_error), 0);
+	direct_lighting[pixel] = float4(quantize_signed_float_render_target(irradiance * SURFACE_CACHE_EXPOSURE, uint3(pixel, temporal), params.quantization_error), 0);
 }

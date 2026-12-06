@@ -39,6 +39,7 @@ public struct ProbeRay
 	public float3 world, direction;
 	public float2 texel_center;
 	public float cone_half_angle;
+	public uint trace_resolution;
 };
 public ProbeRay get_probe_ray(uint index, uint2 texel)
 {
@@ -48,7 +49,7 @@ public ProbeRay get_probe_ray(uint index, uint2 texel)
 	ray.buffer_coord = ray.atlas * sp.tracing_oct_res + texel;
 	ray.tile = screen_tile(probe_pixel(index));
 	ray.texel_center = get_probe_texel_center(ray.tile);
-	float2 uv = get_probe_tracing_uv(ray_infos.Load(int3(ray.buffer_coord, 0)), ray.texel_center, ray.cone_half_angle);
+	float2 uv = get_probe_tracing_uv(ray_infos.Load(int3(ray.buffer_coord, 0)), ray.texel_center, ray.cone_half_angle, ray.trace_resolution);
 	ray.direction = equi_area_spherical_mapping(uv);
 	ray.world = probe_position.Load(int3(ray.atlas, 0)).xyz;
 	return ray;

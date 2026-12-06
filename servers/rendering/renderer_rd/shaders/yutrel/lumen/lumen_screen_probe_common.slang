@@ -52,7 +52,7 @@ public float2 hammersley16(uint index, uint count, uint2 seed)
 
 public uint2 get_screen_tile_jitter(uint temporal_index)
 {
-	return uint2(hammersley16(temporal_index, 8, 0) * sp.downsample_factor);
+	return lumen_screen_tile_jitter(temporal_index, sp.downsample_factor);
 }
 
 public uint encode_screen_probe_data(uint2 pixel) { return (pixel.x & 0xffffu) | ((pixel.y & 0xffffu) << 16); }
@@ -117,7 +117,8 @@ public uint2 probe_pixel(uint index)
 }
 public uint2 screen_tile(uint2 pixel)
 {
-	return uint2(max(int2(pixel) - int2(get_screen_tile_jitter(sp.frame_index_mod8)), 0)) / sp.downsample_factor;
+	int2 offset = int2(pixel) - int2(get_screen_tile_jitter(sp.frame_index_mod8)) + int(sp.downsample_factor >> 1u);
+	return uint2(clamp(offset / int(sp.downsample_factor), int2(0), int2(sp.view_size) - 1));
 }
 public float2 probe_screen_uv(uint index)
 {
@@ -127,24 +128,30 @@ public uint2 adaptive_list_coord(uint2 tile, uint slot)
 {
 	return tile + uint2(slot % sp.downsample_factor, slot / sp.downsample_factor) * sp.view_size;
 }
-public uint2 adaptive_sample_coord(uint2 tile, uint sample_index)
+public int2 adaptive_sample_coord(uint2 tile, uint sample_index)
 {
 	uint2 seed = rand3d_pcg16(uint3(tile, sp.frame_index_mod8)).xy;
-	uint2 offset = uint2(min(hammersley16(sample_index, 8, seed) * sp.downsample_factor, float(sp.downsample_factor - 1u)));
-	return tile * sp.downsample_factor + get_screen_tile_jitter(sp.frame_index_mod8) + offset;
+	int2 offset = int2(min(hammersley16(sample_index, 8, seed) * sp.downsample_factor, float(sp.downsample_factor - 1u)));
+	return int2(tile * sp.downsample_factor + get_screen_tile_jitter(sp.frame_index_mod8)) - int(sp.downsample_factor >> 1u) + offset;
 }
 public float2 get_probe_texel_center(uint2 tile)
 {
 	return hammersley16(sp.ray_dir_frame_index, 8, rand3d_pcg16(uint3(tile, 0)).xy);
 }
-public float2 get_probe_tracing_uv(uint ray_info, float2 center, out float cone_half_angle)
+public float2 get_probe_tracing_uv(uint ray_info, float2 center, out float cone_half_angle, out uint trace_resolution)
 {
 	uint2 coord;
 	uint level;
 	unpack_ray_info(ray_info, coord, level);
-	float inv_res = 1.0 / ((sp.tracing_oct_res * 2u) >> level);
+	trace_resolution = (sp.tracing_oct_res * 2u) >> level;
+	float inv_res = 1.0 / float(trace_resolution);
 	cone_half_angle = acos_fast(1.0 - inv_res * inv_res);
 	return (coord + center) * inv_res;
+}
+public float2 get_probe_tracing_uv(uint ray_info, float2 center, out float cone_half_angle)
+{
+	uint trace_resolution;
+	return get_probe_tracing_uv(ray_info, center, cone_half_angle, trace_resolution);
 }
 public float get_screen_probe_depth(uint2 coord, Texture2D<uint> depth_texture) { return asfloat(depth_texture.Load(int3(coord, 0))); }
 public float3 get_screen_probe_normal(uint2 coord) { return unpack_octahedral_normal(probe_normal.Load(int3(coord, 0))); }
@@ -159,7 +166,7 @@ public float3 world_from_uv(float2 uv, float device_z)
 public float view_depth(float3 position) { return dot(frame.camera_position.xyz - position, frame.camera_forward.xyz); }
 public float2 previous_uv(float2 uv, float3 motion) { return uv + motion.xy + (frame.prev_jitter_uv - frame.jitter_uv); }
 
-public struct ProbeMaterial { public float3 normal, position; public float scene_z, device_z; public bool valid; };
+public struct ProbeMaterial { public float3 normal, position; public float scene_z, device_z; public bool valid, is_hair; };
 public ProbeMaterial make_probe_material(float2 uv, float device_z, SurfaceData surface)
 {
 	ProbeMaterial m;
@@ -168,6 +175,7 @@ public ProbeMaterial make_probe_material(float2 uv, float device_z, SurfaceData 
 	m.position = m.device_z > 0 ? world_from_uv(uv, m.device_z) : frame.camera_position.xyz;
 	m.scene_z = view_depth(m.position);
 	m.valid = m.device_z > 0 && is_lit_shading_model(surface.shading_model_id);
+	m.is_hair = surface.shading_model_id == SHADING_HAIR;
 	return m;
 }
 public ProbeMaterial read_probe_material(uint2 pixel, float2 uv)
@@ -190,7 +198,7 @@ public void write_probe_material(RWTexture2D<uint> out_depth, RWTexture2D<float2
 	float signed_depth = m.valid ? m.scene_z : -max(m.scene_z, 1.0);
 	out_depth[atlas] = asuint(signed_depth);
 	out_normal[atlas] = pack_octahedral_normal(m.normal);
-	out_speed[atlas] = encode_screen_probe_speed(length(world_velocity), false, false);
+	out_speed[atlas] = encode_screen_probe_speed(length(world_velocity), false, m.is_hair);
 	out_position[atlas] = float4(m.position, signed_depth);
 }
 
@@ -202,7 +210,8 @@ public float2 plane_weights(float3 sample_position, ProbeMaterial m, bool foliag
 public float2 get_adaptive_probe_interpolation_weight(float2 pixel, ProbeMaterial m, uint2 other_pixel, float3 position, bool foliage)
 {
 	float2 delta = abs(float2(other_pixel) - pixel);
-	return plane_weights(position, m, foliage) * (1.0 - saturate(min(delta.x, delta.y) / sp.downsample_factor));
+	float2 tent = 1.0 - saturate(delta / float(sp.downsample_factor));
+	return plane_weights(position, m, foliage) * (tent.x * tent.y);
 }
 
 public struct ProbeSample { public uint2 coords[4]; public float4 weights, fallback; };
@@ -242,6 +251,7 @@ public ProbeSample calculate_upsample_interpolation_weights(Texture2D<uint> adap
 		uint2 pixel, float2 noise_offset, ProbeMaterial m)
 {
 	ProbeSample result = calculate_uniform_upsample_interpolation_weights(pixel, noise_offset, m, false);
+	float2 adaptive_query = clamp(float2(pixel) + noise_offset, 0.0, float2(sp.viewport_size - 1u));
 	[unroll] for (uint i = 0; i < 4; ++i)
 	{
 		uint2 tile = result.coords[i];
@@ -252,7 +262,7 @@ public ProbeSample calculate_upsample_interpolation_weights(Texture2D<uint> adap
 		{
 			uint index = sp.num_uniform + adaptive_indices.Load(int3(adaptive_list_coord(tile, j), 0));
 			uint2 coord = atlas_coord(index);
-			float2 w = get_adaptive_probe_interpolation_weight(pixel, m, probe_pixel(index), probe_position.Load(int3(coord, 0)).xyz, false);
+			float2 w = get_adaptive_probe_interpolation_weight(adaptive_query, m, probe_pixel(index), probe_position.Load(int3(coord, 0)).xyz, false);
 			if (w.x > result.weights[i])
 			{
 				result.weights[i] = w.x;

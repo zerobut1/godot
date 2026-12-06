@@ -273,8 +273,13 @@ bool LumenSurfaceCache::create_lighting() {
 	format.width = format.height = atlas_size;
 	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 	packed_lighting = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32, format.usage_bits);
+	// Direct lighting can be net-negative (negative Light3D) prior to final combine; keep it signed FP16.
+	RD::TextureFormat direct_format = format;
+	direct_format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+	direct_lighting = rd->texture_create(direct_format, {});
+	ERR_FAIL_COND_V(direct_lighting.is_null() || rd->texture_clear(direct_lighting, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
 	format.format = packed_lighting ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
-	for (RID *rid : { &direct_lighting, &indirect_lighting, &final_lighting }) {
+	for (RID *rid : { &indirect_lighting, &final_lighting }) {
 		*rid = rd->texture_create(format, {});
 		ERR_FAIL_COND_V(rid->is_null() || rd->texture_clear(*rid, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
 	}
@@ -287,9 +292,11 @@ bool LumenSurfaceCache::create_lighting() {
 	tile_history = rd->storage_buffer_create(history_bytes);
 	ERR_FAIL_COND_V(tile_history.is_null() || rd->buffer_clear(tile_history, 0, history_bytes) != OK, false);
 	rd->set_resource_name(tile_history, "Lumen Tile Shadow Downsample Factor");
+	direct_format.width = direct_format.height = CAPTURE_SIZE;
+	direct_format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	capture_direct = rd->texture_create(direct_format, {});
 	format.width = format.height = CAPTURE_SIZE;
 	format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
-	capture_direct = rd->texture_create(format, {});
 	capture_indirect = rd->texture_create(format, {});
 	capture_history = rd->storage_buffer_create((CAPTURE_SIZE / 8) * (CAPTURE_SIZE / 8) * 32);
 	format.width = format.height = tiles;

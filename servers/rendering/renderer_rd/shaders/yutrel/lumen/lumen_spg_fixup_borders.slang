@@ -18,5 +18,6 @@ void ScreenProbeFixupBordersCS(uint3 tid : SV_DispatchThreadID)
 		uint2 texel = octahedral_map_wrap_border(pixel % res, res, 1u);
 		rad = probe_radiance.Load(int3(atlas * sp.gather_oct_res + texel, 0)).rgb;
 	}
-	out_radiance_with_border[pixel] = float4(quantize_for_float_render_target(rad, uint3(pixel, sp.frame_index_mod8), sp.quantization_error), 0);
+	// Match UE6 (78002b635913): pure texel copy — omit redundant re-quantization dithering.
+	out_radiance_with_border[pixel] = float4(rad, 0);
 }

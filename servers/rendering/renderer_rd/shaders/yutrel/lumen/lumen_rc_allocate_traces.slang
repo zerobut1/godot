@@ -13,7 +13,7 @@ import lumen_rc_update_common;
 [numthreads(4, 4, 4)]
 void AllocateProbeTracesCS(uint3 id : SV_DispatchThreadID)
 {
-	uint index = decode_probe_indirection(indirection.Load(int4(id, 0))).probe_index;
+	uint index = decode_probe_indirection_allocated(indirection.Load(int4(id, 0))).probe_index;
 	if (index >= MAX_NUM_PROBES)
 		return;
 	uint clipmap = id.x / RC_CLIPMAP_GRID_RES;

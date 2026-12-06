@@ -45,11 +45,10 @@ Size2i divide_up(Size2i p_size, int p_divisor) {
 struct LumenScreenProbeGather::Pool {
 	LocalVector<RID> owned;
 	bool packed = false, r8_frames = false, allocation_failed = false;
-	float quality = 0.0f;
 	RID resume_distances;
 
 	RID probe_depth[2], probe_position[2], gather_radiance[2], probe_radiance_history;
-	RID hit_distance, trace_moving, probe_moving, sh_ambient, sh_directional, radiance_with_border;
+	RID hit_distance, trace_moving, probe_moving, probe_disocclusion, sh_ambient, sh_directional, radiance_with_border;
 	uint32_t probe_slot = 0, last_probe_frame = 0;
 	bool probe_history_valid = false;
 
@@ -102,8 +101,7 @@ struct LumenScreenProbeGather::Pool {
 		return own(RD::get_singleton()->storage_buffer_create(p_bytes, {}, usage), p_name);
 	}
 
-	bool create(Outputs &r, const LumenSurfaceCache &p_cache, float p_quality) {
-		quality = p_quality;
+	bool create(Outputs &r, const LumenSurfaceCache &p_cache) {
 		packed = p_cache.uses_packed_lighting();
 		r8_frames = p_cache.uses_r8_frames();
 		const RD::DataFormat lighting = packed ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
@@ -146,6 +144,7 @@ struct LumenScreenProbeGather::Pool {
 		hit_distance = make_image(scalar, gather_size, "Lumen Screen Probe Filter Hit Distance");
 		trace_moving = make_image(scalar, gather_size, "Lumen Screen Probe Trace Moving");
 		probe_moving = make_image(scalar, r.atlas_size, "Lumen Screen Probe Moving");
+		probe_disocclusion = make_image(scalar, r.atlas_size, "Lumen Screen Probe Disocclusion");
 		sh_ambient = make_image(lighting, r.atlas_size, "Lumen Screen Probe SH Ambient");
 		sh_directional = make_image(RD::DATA_FORMAT_R16G16B16A16_SFLOAT, Size2i(r.atlas_size.x * 6, r.atlas_size.y), "Lumen Screen Probe SH Directional");
 		radiance_with_border = make_image(lighting, r.atlas_size * (r.gather_oct_res + 2), "Lumen Screen Probe Radiance With Border");
@@ -238,7 +237,7 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 	const uint32_t min_downsample = Math::next_power_of_2(uint32_t(MAX(min_x, min_y)));
 	const uint32_t downsample = CLAMP(SPG_DOWNSAMPLE_FACTOR / (quality >= 6.0f ? 2u : 1u), MAX(4u, min_downsample), 64u);
 	if (!pool || outputs.viewport_size != size || outputs.downsample_factor != downsample ||
-			outputs.tracing_oct_res != resolution || pool->quality != quality ||
+			outputs.tracing_oct_res != resolution ||
 			pool->packed != p_cache.uses_packed_lighting() || pool->r8_frames != p_cache.uses_r8_frames()) {
 		disable();
 		outputs.viewport_size = size;
@@ -252,7 +251,7 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 		outputs.atlas_size = outputs.view_size;
 		outputs.atlas_size.y += (outputs.max_num_adaptive_probes + outputs.view_size.x - 1) / outputs.view_size.x;
 		pool = memnew(Pool);
-		if (!pool->create(outputs, p_cache, quality)) {
+		if (!pool->create(outputs, p_cache)) {
 			disable();
 			return false;
 		}
@@ -414,10 +413,12 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 			rd->buffer_clear(o.num_adaptive_probes, 0, 4) != OK) {
 		return false;
 	}
+	const uint32_t prev_temporal_slot = pool->temporal_slot ^ 1u;
+	const RID prev_z = p_inputs.frame_history.valid ? p_inputs.frame_history.prev_scene_depth : targets.scene_depth;
 	if (!dispatch(MARK, { sp, frame, position, z, c, b, image(17, o.adaptive_probe_placement_mask) }, adaptive_groups) ||
 			!dispatch(SPAWN, { sp, frame, z, c, b, velocity, write_depth, write_normal, write_speed, write_position, texture(17, o.adaptive_probe_placement_mask), image(18, o.screen_tile_adaptive_probe_header), image(19, o.screen_tile_adaptive_probe_indices), buffer(20, o.num_adaptive_probes), buffer(21, o.adaptive_probe_data) }, adaptive_groups) ||
 			!dispatch(SETUP_ARGS, { sp, count, buffer(13, args) }) ||
-			!dispatch(SCREEN_DATA, { sp, frame, position, count, adaptive, z, c, b, buffer(13, o.brdf_pdf_sh) }, {}, args, GROUP_PER_PROBE)) {
+			!dispatch(SCREEN_DATA, { sp, frame, position, count, adaptive, z, c, b, velocity, buffer(13, o.brdf_pdf_sh), image(14, pool->probe_disocclusion), texture(15, prev_z), texture(16, pool->num_frames_history[prev_temporal_slot]), texture(17, pool->normal_history[prev_temporal_slot]) }, {}, args, GROUP_PER_PROBE)) {
 		return false;
 	}
 	if (p_radiance_cache_enabled) {
@@ -452,7 +453,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 			!dispatch(CLEAR_TRACES, { sp, write_radiance, write_hit }, {}, args, THREAD_PER_TRACE)) {
 		return false;
 	}
-	if (settings.screen_traces_enabled && p_inputs.frame_history.valid && p_inputs.hzb.is_valid()) {
+	if (!p_inputs.reset && settings.screen_traces_enabled && p_inputs.frame_history.valid && p_inputs.hzb.is_valid()) {
 		RENDER_TIMESTAMP("Yutrel Lumen SPG Screen Trace");
 		if (!dispatch(TRACE_SCREEN, { sp, frame, depth, position, normal, speed, count, adaptive, rays, z, velocity, write_radiance, write_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, p_inputs.frame_history.prev_scene_color), texture(17, p_inputs.frame_history.prev_scene_depth), sampler(19, pool->hzb_sampler), sky_texture, sky_sampler, filtered_sky, rc }, {}, args, THREAD_PER_TRACE)) {
 			return false;
@@ -501,7 +502,7 @@ bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, cons
 	}
 	uint32_t src = 0;
 	for (uint32_t pass = 0; pass < SPG_SPATIAL_FILTER_PASSES; ++pass) {
-		if (!dispatch(FILTER_TRACES, { sp, depth, texture(3, o.screen_probe_world_position), count, adaptive, texture(13, pool->gather_radiance[src]), texture(14, pool->hit_distance), texture(15, pool->probe_moving), image(16, pool->gather_radiance[src ^ 1u]) },
+		if (!dispatch(FILTER_TRACES, { sp, depth, texture(3, o.screen_probe_world_position), count, adaptive, texture(13, pool->gather_radiance[src]), texture(14, pool->hit_distance), texture(15, pool->probe_moving), image(16, pool->gather_radiance[src ^ 1u]), texture(17, pool->probe_disocclusion) },
 					{}, args, THREAD_PER_GATHER, {}, &pass, sizeof(pass))) {
 			return false;
 		}
@@ -576,6 +577,14 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	pool->temporal_history_valid = true;
 	pool->temporal_slot ^= 1u;
 	return true;
+}
+
+RID LumenScreenProbeGather::get_sh_ambient() const {
+	return pool ? pool->sh_ambient : RID();
+}
+
+RID LumenScreenProbeGather::get_sh_directional() const {
+	return pool ? pool->sh_directional : RID();
 }
 
 bool LumenScreenProbeGather::render_debug_view(const IndirectLightingInputs &p_inputs) {

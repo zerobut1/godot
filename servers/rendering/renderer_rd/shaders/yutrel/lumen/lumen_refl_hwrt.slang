@@ -27,7 +27,7 @@ void trace_hardware(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		}
 	}
 	else
-		lighting = reflection_miss(world, ray.Direction, px, use_rc, dist);
+		lighting = reflection_miss(world, ray.Direction, px, use_rc, dist, is_hit);
 	out_trace_radiance[px] = float4(clamp_ray_intensity(lighting * frame.pre_exposure), 0);
 	out_trace_hit[px] = encode_ray_distance(dist, is_hit);
 }

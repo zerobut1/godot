@@ -50,8 +50,6 @@ float4 upsample_half_res_srao(uint2 pixel, float scene_z, float3 normal)
 	int2 base_ds = (int2(pixel) - 1) >> 1;
 	float2 inv_srao_size = 1.0 / float2(sp.srao_size);
 	uint4 srao_packed4 = in_short_range_ao.GatherRed(point_clamp, (float2(base_ds) + 1.0) * inv_srao_size).wzxy;
-	float2 wx = (pixel.x & 1u) != 0u ? float2(0.75, 0.25) : float2(0.25, 0.75);
-	float2 wy = (pixel.y & 1u) != 0u ? float2(0.75, 0.25) : float2(0.25, 0.75);
 	float inv_z = rcp(max(abs(scene_z), 0.01));
 	float4 depth_plane = depth_plane_coeffs(frame);
 	float2 inv_vp_size = 1.0 / float2(sp.viewport_size);
@@ -63,6 +61,11 @@ float4 upsample_half_res_srao(uint2 pixel, float scene_z, float3 normal)
 		{
 			int2 ds_p = clamp(base_ds + int2(ox, oy), int2(0), max_srao);
 			uint2 full_p = min(uint2(ds_p) * 2u + get_srao_downsample_jitter(uint2(ds_p), sp.state_frame_index), sp.viewport_size - 1u);
+			// Match UE5 StochasticLightingTileClassification.usf:315-332 triangle filter using true jittered sample offset.
+			float2 d = abs(float2(full_p) - float2(pixel));
+			float sw = max(2.0 - d.x, 0.0) * max(2.0 - d.y, 0.0);
+			if (sw <= 0.0)
+				continue;
 			int3 gbuf_p = int3(int2(full_p + sp.viewport_origin), 0);
 			float dz = scene_depth.Load(gbuf_p);
 			float4 sc = gbuffer_c.Load(gbuf_p);
@@ -82,7 +85,7 @@ float4 upsample_half_res_srao(uint2 pixel, float scene_z, float3 normal)
 						float nd2 = nd * nd;
 						float nd4 = nd2 * nd2;
 						float nw = nd4 * nd4;
-						float w = wx[ox] * wy[oy] * dw * nw;
+						float w = sw * dw * nw;
 						sum += unpack_shared_short_range_ao(srao_packed4[oy * 2u + ox]) * w;
 						w_sum += w;
 					}

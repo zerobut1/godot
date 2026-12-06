@@ -11,7 +11,7 @@ import lumen_radiance_cache_common;
 [numthreads(4, 4, 4)]
 void UpdateCacheForUsedProbesCS(uint3 id : SV_DispatchThreadID)
 {
-	ProbeIndirection probe = decode_probe_indirection(last_indirection.Load(int4(id, 0)));
+	ProbeIndirection probe = decode_probe_indirection_allocated(last_indirection.Load(int4(id, 0)));
 	if (probe.probe_index == INVALID_PROBE_INDEX)
 		return;
 	uint clipmap = id.x / RC_CLIPMAP_GRID_RES;

@@ -82,7 +82,10 @@ public uint2 trace_texel_coord(uint trace_index)
 public float4 radiosity_ray(RadiosityTexel texel, uint2 trace_coord)
 {
 	uint2 seed = rand3d_pcg16(uint3(texel.card_coord >> PROBE_SHIFT, 0)).xy;
-	float2 uv = (trace_coord + temporal_sample(texel.temporal, seed)) / RADIOSITY_HEMISPHERE_RESOLUTION;
+	// Decouple ray direction temporal sequence (64 phases) from 4-phase probe position jitter
+	// so small lights cannot sit permanently in fixed directional blind spots.
+	float2 jitter = hammersley16(texel.temporal & 63u, 64u, seed);
+	float2 uv = (trace_coord + jitter) / RADIOSITY_HEMISPHERE_RESOLUTION;
 	float phi = 2.0 * PI * uv.x;
 	float sin_theta = sqrt(1.0 - uv.y * uv.y);
 	float3 local = float3(sin_theta * cos(phi), sin_theta * sin(phi), uv.y);

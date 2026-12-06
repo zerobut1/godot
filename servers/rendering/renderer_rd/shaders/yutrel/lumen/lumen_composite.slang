@@ -52,6 +52,9 @@ import lumen_common;
 [[vk::binding(12, 0)]] Texture2D<uint> short_range_ao;
 [[vk::binding(13, 0)]] Texture2D<float4> lumen_reflections;
 [[vk::binding(14, 0)]] Texture2D<float4> gbuffer_d;
+[[vk::binding(15, 0)]] Texture2D<float4> sp_probe_position;
+[[vk::binding(16, 0)]] Texture2D<float4> sp_sh_ambient;
+[[vk::binding(17, 0)]] Texture2D<float4> sp_sh_directional;
 
 struct LumenCompositeParams
 {
@@ -63,8 +66,99 @@ struct LumenCompositeParams
 	uint use_screen_probe_gather;
 	uint use_short_range_ao;
 	uint use_lumen_reflections;
+	uint2 sp_view_size;
+	uint2 sp_atlas_size;
+	uint sp_downsample_factor;
+	uint sp_frame_index_mod8;
 };
 [[vk::push_constant]] ConstantBuffer<LumenCompositeParams> params;
+
+struct CompositeSH3 { float4 v0, v1; float v2; };
+
+CompositeSH3 composite_diffuse_transfer_sh3(float3 n)
+{
+	CompositeSH3 sh;
+	sh.v0 = float4(0.282095, -0.488603 * n.y, 0.488603 * n.z, -0.488603 * n.x) * (PI * float4(1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0));
+	sh.v1 = float4(1.092548 * n.x * n.y, -1.092548 * n.y * n.z, 0.315392 * (3.0 * n.z * n.z - 1.0), -1.092548 * n.x * n.z) * (PI * 0.25);
+	sh.v2 = 0.546274 * (n.x * n.x - n.y * n.y) * (PI * 0.25);
+	return sh;
+}
+
+float composite_dot_sh3(CompositeSH3 a, CompositeSH3 b)
+{
+	return dot(a.v0, b.v0) + dot(a.v1, b.v1) + a.v2 * b.v2;
+}
+
+// Recover separate sclera (N) and iris (iris_normal) diffuse irradiance shares on limbus
+// transition pixels so SSS splitting never bleeds unblurred iris light into sclera SSS.
+void split_eye_probe_irradiance(uint2 local_px, float3 world, float3 sclera_n, float3 iris_n, float iris_mask,
+		float3 combined_diffuse, out float3 out_iris_irr, out float3 out_sclera_irr)
+{
+	out_iris_irr = combined_diffuse;
+	out_sclera_irr = combined_diffuse;
+	uint ds = max(params.sp_downsample_factor, 1u);
+	uint2 jitter = lumen_screen_tile_jitter(params.sp_frame_index_mod8, ds);
+	uint2 local = uint2(max(int2(local_px) - int2(jitter), int2(0)));
+	uint2 base = min(local / ds, uint2(max(int2(params.sp_view_size) - 2, int2(0))));
+	float2 f = (float2(min(local - base * ds, ds)) + 1.0) / float(ds + 2u);
+	float4 bilinear = float4(1.0 - f.x, f.x, 1.0 - f.x, f.x) * float4(1.0 - f.y, 1.0 - f.y, f.y, f.y);
+	float scene_z = max(dot(frame.camera_position.xyz - world, frame.camera_forward.xyz), 1e-4);
+
+	uint2 coords[4];
+	float4 weights = 0.0;
+	float4 fallback = 0.0;
+	[unroll] for (uint i = 0; i < 4; ++i)
+	{
+		uint2 coord = min(base + uint2(i & 1u, i >> 1), params.sp_view_size - 1u);
+		coords[i] = coord;
+		float4 pos_depth = sp_probe_position.Load(int3(coord, 0));
+		if (pos_depth.w > 0.0)
+		{
+			float rel = dot(pos_depth.xyz - world, sclera_n) / scene_z;
+			float2 pw = exp2(float2(-10000.0, -1000.0) * (rel * rel)) * bilinear[i];
+			weights[i] = pw.x;
+			fallback[i] = pw.y;
+		}
+	}
+	if (dot(weights, float4(1.0)) < 0.01)
+		weights = fallback;
+	float w_sum = dot(weights, float4(1.0));
+	if (w_sum < 0.01)
+		return;
+	weights *= rcp(w_sum);
+
+	CompositeSH3 t_sclera = composite_diffuse_transfer_sh3(sclera_n);
+	CompositeSH3 t_iris = composite_diffuse_transfer_sh3(iris_n);
+	float3 sclera_sh = 0.0;
+	float3 iris_sh = 0.0;
+	[unroll] for (uint i = 0; i < 4; ++i)
+	{
+		float w = weights[i];
+		if (w <= 0.0)
+			continue;
+		uint2 atlas = coords[i];
+		float3 ambient = sp_sh_ambient.Load(int3(atlas, 0)).rgb;
+		float3 s_irr, i_irr;
+		[unroll] for (uint c = 0; c < 3; ++c)
+		{
+			uint2 p_coord = atlas + uint2(2u * c * params.sp_atlas_size.x, 0);
+			float4 lo = sp_sh_directional.Load(int3(p_coord, 0));
+			float4 hi = sp_sh_directional.Load(int3(p_coord + uint2(params.sp_atlas_size.x, 0), 0));
+			CompositeSH3 ch = { float4(ambient[c], lo.xyz), float4(lo.w, hi.xyz), hi.w };
+			s_irr[c] = composite_dot_sh3(ch, t_sclera);
+			i_irr[c] = composite_dot_sh3(ch, t_iris);
+		}
+		sclera_sh += max(s_irr, 0.0) * w;
+		iris_sh += max(i_irr, 0.0) * w;
+	}
+
+	float m = saturate(iris_mask);
+	float3 mix_sh = lerp(sclera_sh, iris_sh, m);
+	float3 iris_share = select(mix_sh > 1e-5, saturate((m * iris_sh) / max(mix_sh, 1e-5)), float3(m));
+	float3 sclera_share = 1.0 - iris_share;
+	out_iris_irr = combined_diffuse * (iris_share * rcp(m));
+	out_sclera_irr = combined_diffuse * (sclera_share * rcp(1.0 - m));
+}
 
 Output::Targets lumen_lighting_targets<Output : IOpaqueLightingOutput>(DirectLighting lighting, bool split_diffuse, float intensity)
 {
@@ -147,12 +241,14 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		int3 local_px = int3(pixel.xy - int2(frame.viewport_origin), 0);
 		float3 diffuse_occlusion = float3(1.0);
 		float specular_occlusion = 1.0;
+		float srao_ao = 1.0;
+		float3 srao_bent_normal = p.N;
 		if (params.use_short_range_ao != 0)
 		{
-			float3 bent_normal = unpack_screen_bent_normal(short_range_ao.Load(local_px));
-			float ao = saturate(length(bent_normal));
-			diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), ao);
-			specular_occlusion = calculate_specular_occlusion(p.N, p.perceptual_roughness, ao, p.V, bent_normal);
+			srao_bent_normal = unpack_screen_bent_normal(short_range_ao.Load(local_px));
+			srao_ao = saturate(length(srao_bent_normal));
+			diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), srao_ao);
+			specular_occlusion = calculate_specular_occlusion(p.N, p.perceptual_roughness, srao_ao, p.V, srao_bent_normal);
 		}
 		if (p.shading_model_id == SHADING_HAIR)
 		{
@@ -165,23 +261,37 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		// Screen probe integration already applied material AO to diffuse irradiance.
 		float3 diffuse_tex = diffuse_indirect.Load(local_px).rgb;
 		float3 raw_diffuse = diffuse_tex * saturate(1.0 - response) * diffuse_occlusion;
-		float fade_alpha = params.use_lumen_reflections != 0
+		LumenReflectionLobe refl_lobe = lumen_resolve_reflection_lobe(p.shading_model_id, surface.roughness, p.N, surface.custom_data,
+				params.reflection_max_roughness, params.reflection_fade_length);
+		bool has_traced_refl = params.use_lumen_reflections != 0 && refl_lobe.traced;
+		bool base_uses_refl = has_traced_refl && (!refl_lobe.is_top_coat ||
+				(dot(p.N, p.clear_coat_normal) > 0.999 && abs(p.perceptual_roughness - p.clear_coat_perceptual_roughness) < 0.05));
+		float fade_alpha = base_uses_refl
 				? lumen_combine_reflections_alpha(p.perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
 				: 0.0;
-		float sec_fade = (params.use_lumen_reflections != 0 && p.dual_lobe_weight > 0.0)
+		float sec_fade = (has_traced_refl && p.dual_lobe_weight > 0.0)
 				? lumen_combine_reflections_alpha(p.secondary_perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
 				: 0.0;
-		float3 rough_specular = (fade_alpha < 1.0 || (p.dual_lobe_weight > 0.0 && sec_fade < 1.0))
-				? rough_specular_indirect.Load(local_px).rgb * specular_occlusion
-				: float3(0.0);
-		float3 reflection = (fade_alpha > 0.0 || (p.dual_lobe_weight > 0.0 && sec_fade > 0.0))
+		float cc_fade = (has_traced_refl && refl_lobe.is_top_coat && p.clear_coat > 0.0)
+				? lumen_combine_reflections_alpha(p.clear_coat_perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
+				: 0.0;
+		bool need_rough_spec = fade_alpha < 1.0 || (p.dual_lobe_weight > 0.0 && sec_fade < 1.0) || (p.clear_coat > 0.0 && cc_fade < 1.0);
+		float3 raw_rough_spec = need_rough_spec ? rough_specular_indirect.Load(local_px).rgb : float3(0.0);
+		float3 rough_specular = raw_rough_spec * specular_occlusion;
+		float3 reflection = (fade_alpha > 0.0 || sec_fade > 0.0 || cc_fade > 0.0)
 				? lumen_reflections.Load(local_px).rgb
 				: float3(0.0);
 		float3 specular_lighting = rough_specular * (1.0 - fade_alpha) + reflection * fade_alpha;
 		float3 specular = specular_lighting * primary_response * material_specular_ao;
 		if (p.shading_model_id == SHADING_EYE)
 		{
-			LightingContribution value = route_eye_lighting(specular, raw_diffuse, raw_diffuse, p.diffuse, p.iris_mask, p.is_subsurface);
+			float3 iris_irr = raw_diffuse;
+			float3 sclera_irr = raw_diffuse;
+			if (p.is_subsurface && p.iris_mask > 0.0 && p.iris_mask < 1.0 && params.sp_downsample_factor > 0u)
+			{
+				split_eye_probe_irradiance(uint2(local_px.xy), world, p.N, p.iris_normal, p.iris_mask, raw_diffuse, iris_irr, sclera_irr);
+			}
+			LightingContribution value = route_eye_lighting(specular, iris_irr, sclera_irr, p.diffuse, p.iris_mask, p.is_subsurface);
 			value.scene_color *= params.indirect_intensity;
 			value.sss_diffuse *= params.indirect_intensity;
 			return Output::pack(value, 0.0);
@@ -198,6 +308,17 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			float3 cloth_irradiance = diffuse_tex * diffuse_occlusion;
 			specular *= p.cloth_transmission;
 			diffuse = diffuse * p.cloth_transmission + cloth_irradiance * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight);
+		}
+		if (p.clear_coat > 0.0)
+		{
+			float cc_srao = params.use_short_range_ao != 0
+					? calculate_specular_occlusion(p.clear_coat_normal, p.clear_coat_perceptual_roughness, srao_ao, p.V, srao_bent_normal)
+					: 1.0;
+			float cc_spec_ao = saturate(pow(p.clear_coat_NoV + surface.material_ao, exp2(-16.0 * p.clear_coat_roughness - 1.0)) - 1.0 + surface.material_ao);
+			float3 cc_lighting = (raw_rough_spec * cc_srao) * (1.0 - cc_fade) + reflection * cc_fade;
+			float coat_trans = saturate(1.0 - p.clear_coat_response);
+			diffuse *= coat_trans;
+			specular = specular * coat_trans + cc_lighting * (p.clear_coat_response * cc_spec_ao);
 		}
 		DirectLighting lighting = { diffuse, specular };
 		return lumen_lighting_targets<Output>(lighting, p.is_subsurface, params.indirect_intensity);
@@ -240,6 +361,15 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		float3 sky_irradiance = evaluate_sh3(sky_sh, n) * surface.material_ao;
 		specular *= p.cloth_transmission;
 		diffuse = diffuse * p.cloth_transmission + sky_irradiance * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight);
+	}
+	if (p.clear_coat > 0.0)
+	{
+		float cc_spec_ao = saturate(pow(p.clear_coat_NoV + surface.material_ao, exp2(-16.0 * p.clear_coat_roughness - 1.0)) - 1.0 + surface.material_ao);
+		float3 cc_spec = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, p.clear_coat_normal, p.V, p.clear_coat_perceptual_roughness,
+				params.sky.sin_rot, params.sky.cos_rot, params.prefilter_max_mip) * (p.clear_coat_response * cc_spec_ao);
+		float coat_trans = saturate(1.0 - p.clear_coat_response);
+		diffuse *= coat_trans;
+		specular = specular * coat_trans + cc_spec;
 	}
 	DirectLighting lighting = { diffuse, specular };
 	return lumen_lighting_targets<Output>(lighting, p.is_subsurface, params.sky.intensity * params.indirect_intensity);

@@ -47,7 +47,10 @@ float3 sample_translucency_specular(float3 N, float3 V, float perceptual_roughne
 		float mip = draw.prefilter_max_mip * perceptual_roughness * (2.0 - perceptual_roughness);
 		sky_spec = prefilter_cubemap.SampleLevel(cube_sampler, inverse_sky_rotation(dir, draw.sky_sin_rot, draw.sky_cos_rot), mip).rgb * draw.sky_intensity;
 	}
-	float3 spec_lighting = lerp(sky_spec, irradiance, fade);
+	float diffuse_lerp = lumen_rough_reflections_diffuse_lerp(perceptual_roughness);
+	float3 spec_lighting = (draw.has_ibl != 0 && draw.sky_intensity > 0)
+			? lerp(sky_spec, irradiance, fade * diffuse_lerp)
+			: irradiance * fade;
 	if (lumen_tv.rc_enabled != 0)
 	{
 		bool valid;
@@ -55,7 +58,7 @@ float3 sample_translucency_specular(float3 N, float3 V, float perceptual_roughne
 		float3 rc_spec = sample_radiance_cache_for_translucency(rc, world, dir, dither, lumen_tv.rc_clipmap_bias,
 				rc_indirection, rc_offsets, rc_radiance, linear_clamp, valid);
 		if (valid)
-			spec_lighting = lerp(rc_spec, irradiance, lumen_rough_reflections_diffuse_lerp(perceptual_roughness));
+			spec_lighting = lerp(rc_spec, irradiance, diffuse_lerp);
 	}
 	return spec_lighting;
 }
@@ -138,6 +141,14 @@ float3 evaluate_translucency_volume(ShadingData p, float material_ao, float3 wor
 	{
 		specular *= p.cloth_transmission;
 		diffuse = diffuse * p.cloth_transmission + irradiance * p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight * material_ao);
+	}
+	if (p.clear_coat > 0.0)
+	{
+		float3 cc_spec_lighting = sample_translucency_specular(p.clear_coat_normal, p.V, p.clear_coat_perceptual_roughness, p.clear_coat_roughness, irradiance, fade, world, pixel);
+		float cc_specular_ao = saturate(pow(p.clear_coat_NoV + material_ao, exp2(-16.0 * p.clear_coat_roughness - 1.0)) - 1.0 + material_ao);
+		float coat_trans = saturate(1.0 - p.clear_coat_response);
+		diffuse *= coat_trans;
+		specular = specular * coat_trans + cc_spec_lighting * (p.clear_coat_response * cc_specular_ao);
 	}
 	return (diffuse + specular) * lumen_tv.indirect_intensity;
 }

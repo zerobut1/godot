@@ -82,12 +82,29 @@ bool is_emissive(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBr
 		if (p_bridge.get_material(material, resolved) && !resolved.transparent) {
 			const YutrelMaterialData &data = resolved.data;
 			const bool texture_emission = (data.flags & YutrelMaterialData::HAS_EMISSION_TEXTURE) && !(data.flags & YutrelMaterialData::EMISSION_OP_MULTIPLY);
-			if ((data.flags & YutrelMaterialData::UNLIT) || (data.emission_energy > 0 && (texture_emission || data.emission[0] > 0 || data.emission[1] > 0 || data.emission[2] > 0))) {
+			const bool cpu_emissive = (data.flags & YutrelMaterialData::UNLIT) ||
+					(data.emission_energy > 0 && (texture_emission || data.emission[0] > 0 || data.emission[1] > 0 || data.emission[2] > 0));
+			const bool custom_unlit = resolved.possible_shading_models == YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_UNLIT);
+			const bool custom_emissive = resolved.custom_shader_rid.is_valid() && resolved.render_config.has_emissive_output;
+			if (cpu_emissive || custom_unlit || custom_emissive) {
 				return true;
 			}
 		}
 	}
 	return false;
+}
+
+bool allows_card_sharing(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBridge &p_bridge) {
+	const int count = RendererRD::MeshStorage::get_singleton()->mesh_get_surface_count(p_instance.mesh_rid);
+	for (int i = 0; i < count; ++i) {
+		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
+		YutrelMaterialBridge::Material resolved;
+		if (p_bridge.get_material(material, resolved) && !resolved.transparent && resolved.custom_shader_rid.is_valid() &&
+				(resolved.render_config.uses_world_position || resolved.render_config.has_custom_vertex)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 Size2i compute_res_level_xy_bias(float p_aspect) {
@@ -517,6 +534,7 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 		for (uint32_t i = 0; i < mesh.gpu.card_count; ++i) {
 			LumenCard &card = cards[mesh.gpu.first_card + i];
 			card.instance_slot = p_slot;
+			card.allocation_generation = card_mapping_generation;
 			card.local = kept[i]->obb;
 			card.axis_aligned_direction_index = kept[i]->axis_aligned_direction_index;
 			mesh.gpu.card_lookup[card.axis_aligned_direction_index] |= 1u << i;
@@ -547,13 +565,16 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 	for (int i = 0; i < 3; ++i) {
 		store_xyz(mesh.gpu.world_to_local_rotation[i], transform.basis.get_column(i) / scale[i]);
 	}
-	uint32_t custom_id = hash_murmur3_one_64(mesh.mesh.get_id());
-	custom_id = hash_murmur3_one_64(mesh.mesh_version, custom_id);
-	custom_id = hash_murmur3_one_64(mesh.cards_version, custom_id);
-	custom_id = hash_murmur3_one_64(mesh.cards_variant_id, custom_id);
-	custom_id = hash_murmur3_one_64(mesh.material_hash, custom_id);
-	for (int axis = 0; axis < 3; ++axis) {
-		custom_id = hash_murmur3_one_32(uint32_t(Math::round(mesh.scale[axis] * 1024.0f)), custom_id);
+	uint32_t custom_id = UINT32_MAX;
+	if (allows_card_sharing(p_instance, p_bridge)) {
+		custom_id = hash_murmur3_one_64(mesh.mesh.get_id());
+		custom_id = hash_murmur3_one_64(mesh.mesh_version, custom_id);
+		custom_id = hash_murmur3_one_64(mesh.cards_version, custom_id);
+		custom_id = hash_murmur3_one_64(mesh.cards_variant_id, custom_id);
+		custom_id = hash_murmur3_one_64(mesh.material_hash, custom_id);
+		for (int axis = 0; axis < 3; ++axis) {
+			custom_id = hash_murmur3_one_32(uint32_t(Math::round(mesh.scale[axis] * 1024.0f)), custom_id);
+		}
 	}
 	for (uint32_t i = 0; i < mesh.gpu.card_count; ++i) {
 		const uint32_t index = mesh.gpu.first_card + i;
@@ -587,7 +608,7 @@ void LumenScene::update_surface_cache_feedback(Requests &r_requests) {
 	LocalVector<LumenSurfaceCacheFeedback::Result> results;
 	feedback->take_ready(results);
 	for (const LumenSurfaceCacheFeedback::Result &result : results) {
-		if (result.card_generation != card_mapping_generation || result.data.size() < int(sizeof(LumenSurfaceCacheFeedbackGPU)) || !result.buffer_size) {
+		if (result.data.size() < int(sizeof(LumenSurfaceCacheFeedbackGPU)) || !result.buffer_size) {
 			continue;
 		}
 		const uint32_t capacity = uint32_t(result.data.size() / sizeof(LumenSurfaceCacheFeedbackGPU));
@@ -603,7 +624,8 @@ void LumenScene::update_surface_cache_feedback(Requests &r_requests) {
 			const uint32_t b = words[2 * i + 1];
 			const uint32_t index = a & 0xffffffu;
 			const uint32_t hits = b >> 16;
-			if (hits <= LumenSurfaceCacheFeedback::MIN_PAGE_HITS || index >= card_spans.end || cards[index].instance_slot == UINT32_MAX) {
+			if (hits <= LumenSurfaceCacheFeedback::MIN_PAGE_HITS || index >= card_spans.end ||
+					cards[index].instance_slot == UINT32_MAX || cards[index].allocation_generation > result.card_generation) {
 				continue;
 			}
 			const LumenCard &card = cards[index];
@@ -883,6 +905,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		scene_instance_to_mesh_cards.clear();
 		card_spans = SpanPool();
 		page_spans = SpanPool();
+		++card_mapping_generation;
 		revision = UINT64_MAX;
 		last_locked_eval_views.clear();
 		locked_levels_converged = false;

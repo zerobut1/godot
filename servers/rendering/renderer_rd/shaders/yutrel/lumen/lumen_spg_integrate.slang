@@ -115,7 +115,9 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		out_light_is_moving[pixel] = 0;
 		return;
 	}
-	float4 gd = shading_model_id == SHADING_EYE ? gbuffer_d.Load(p) : float4(0.0);
+	float4 gd = (shading_model_id == SHADING_EYE || shading_model_id == SHADING_SUBSURFACE_PROFILE)
+			? gbuffer_d.Load(p)
+			: float4(0.0);
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(p), gbuffer_b.Load(p), gc, gd);
 	ProbeMaterial m = make_probe_material((float2(pixel) + 0.5) / float2(sp.viewport_size), device_z, surface);
 
@@ -162,6 +164,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 			diffuse = 4.0 * evaluate_probes_sh_irradiance(lighting_normal, ao, probes);
 		}
 	}
+	float3 raw_diffuse = diffuse;
 	diffuse *= ao_multi_bounce(min(albedo, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), surface.material_ao);
 
 	float moving = 0.0;
@@ -171,12 +174,20 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 			if (probes.weights[i] > 0.0)
 				moving += probe_moving.Load(int3(probes.coords[i], 0)) * probes.weights[i];
 	}
-	float3 specular = diffuse;
-	float diffuse_lerp = lumen_rough_reflections_diffuse_lerp(surface.roughness);
+	float rough_spec_roughness = surface.roughness;
+	if (shading_model_id == SHADING_SUBSURFACE_PROFILE)
+	{
+		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
+		if (sss.dual_lobe_weight > 0.0)
+			rough_spec_roughness = lerp(surface.roughness, sss.secondary_roughness, sss.dual_lobe_weight);
+	}
+	// Keep out_rough_specular free of material_ao; lumen_composite applies material_specular_ao once.
+	float3 specular = raw_diffuse;
+	float diffuse_lerp = lumen_rough_reflections_diffuse_lerp(rough_spec_roughness);
 	if (valid && diffuse_lerp < 1.0)
 	{
-		float roughness = max(surface.roughness, SPG_ROUGH_SPECULAR_MIN_ROUGHNESS);
-		specular = lerp(integrate_rough_specular(pixel, m, roughness, probes, ao, bent_normal), diffuse, diffuse_lerp);
+		float roughness = max(rough_spec_roughness, SPG_ROUGH_SPECULAR_MIN_ROUGHNESS);
+		specular = lerp(integrate_rough_specular(pixel, m, roughness, probes, ao, bent_normal), raw_diffuse, diffuse_lerp);
 	}
 	uint3 seed = uint3(pixel, sp.frame_index_mod8);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, seed, sp.quantization_error), 0);

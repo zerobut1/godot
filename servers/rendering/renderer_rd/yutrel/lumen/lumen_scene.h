@@ -59,6 +59,7 @@ using LumenCardSharingId = uint64_t;
 
 struct LumenCard {
 	LumenCardSharingId sharing_id = UINT64_MAX;
+	uint64_t allocation_generation = 0;
 	int last_requested_level = -1;
 	int sharing_slot = -1;
 	LumenCardOBB local;

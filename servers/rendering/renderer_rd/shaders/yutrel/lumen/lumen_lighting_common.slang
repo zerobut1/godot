@@ -86,7 +86,7 @@ public SurfaceCacheData get_surface_cache_data(LumenCardPageData page, LumenCard
 	{
 		normal = normals.Load(int3(pixel, 0));
 		data.albedo = decode_surface_cache_albedo(albedo.Load(int3(pixel, 0)).xyz, boost);
-		data.emissive = emissive.Load(int3(pixel, 0)).xyz;
+		data.emissive = emissive.Load(int3(pixel, 0)).xyz * INV_SURFACE_CACHE_EXPOSURE;
 	}
 	data.world_position = get_card_world_position(card, page.card_uv_rect.xy + page.card_uv_texel_scale * (in_page + 0.5), depth);
 	data.world_normal = decode_surface_cache_normal(card, normal);

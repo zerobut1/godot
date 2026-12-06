@@ -312,6 +312,8 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 			cast_shadow_explicit = true;
 		} else if (tag == "vertex") {
 			cfg.has_custom_vertex = parse_bool_val(arg, true);
+		} else if (tag == "emissive") {
+			cfg.has_emissive_output = parse_bool_val(arg, true);
 		}
 	}
 
@@ -332,6 +334,12 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 	}
 	if (RegEx::create_from_string(R"(\bevaluate_vertex\s*\()")->search(stripped).is_valid()) {
 		cfg.has_custom_vertex = true;
+	}
+	if (!cfg.has_emissive_output && RegEx::create_from_string(R"(\.emissive\s*[+\-*/]?=)")->search(stripped).is_valid()) {
+		cfg.has_emissive_output = true;
+	}
+	if (RegEx::create_from_string(R"(\b(?:world_pos|view_dir_ws|camera_position)\b)")->search(stripped).is_valid()) {
+		cfg.uses_world_position = true;
 	}
 	if (!cast_shadow_explicit) {
 		cfg.cast_shadow = (cfg.queue == YutrelForwardQueue::OPAQUE);

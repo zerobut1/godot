@@ -30,11 +30,17 @@
 
 import common;
 import brdf;
+import shading_models;
 
 // UE 5.8.4 Epic settings. Keep in sync with lumen_constants.h.
 // World units
 public static const float UE_TO_METERS = 0.01f;
 public static const float METERS_TO_UE = 100.0f;
+
+// Fixed surface-cache pre-exposure (UE5 1/16) keeps physical sunlight (~100,000+ lx)
+// within R11G11B10F / FP16 finite range across card atlases (up to ~1,040,000 lx).
+public static const float SURFACE_CACHE_EXPOSURE = 1.0f / 16.0f;
+public static const float INV_SURFACE_CACHE_EXPOSURE = 16.0f;
 
 // Surface cache pages (Lumen.h)
 public static const uint PHYSICAL_PAGE_SIZE = 128;
@@ -113,6 +119,7 @@ public static const uint SPG_SPATIAL_FILTER_PASSES = 3;
 public static const uint SPG_TEMPORAL_MAX_FRAMES = 10;
 public static const uint SPG_SCREEN_TRACE_ITERATIONS = 50;
 public static const float SPG_SCREEN_TRACE_DEPTH_THICKNESS = 0.02f;
+public static const float REFLECTION_SCREEN_TRACE_DEPTH_THICKNESS = 0.005f;
 public static const uint SPG_SCREEN_TRACE_CERTAINTY_STEPS = 4;
 public static const float SPG_HISTORY_DEPTH_THICKNESS = 0.005f;
 public static const float SPG_ROUGH_DIFFUSE_LERP_THRESHOLD = 0.8f;
@@ -177,8 +184,9 @@ public bool lumen_is_dynamic_surface(float3 surface_world, float3 velocity_3d, F
 	float4 prev_surf_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(surface_world, 1.0));
 	surface_cam_valid = curr_surf_clip.w > 1e-6 && prev_surf_clip.w > 1e-6;
 	surface_cam_motion = surface_cam_valid ? motion_vector_3d(curr_surf_clip, prev_surf_clip) : float3(0.0);
-	float2 tol_xy = max(max(float2(1e-4), 0.002 * abs(surface_cam_motion.xy)), 0.25 * frame.inv_viewport_size);
-	float tol_z = max(1e-4, 0.002 * abs(surface_cam_motion.z));
+	// Use FP16 quantization-aware tolerance so subpixel object motion is not discarded as static.
+	float2 tol_xy = max(float2(1e-5), 0.002 * abs(surface_cam_motion.xy));
+	float tol_z = max(1e-5, 0.002 * abs(surface_cam_motion.z));
 	return surface_cam_valid && (any(abs(velocity_3d.xy - surface_cam_motion.xy) > tol_xy) || abs(velocity_3d.z - surface_cam_motion.z) > tol_z);
 }
 
@@ -267,12 +275,28 @@ public uint3 rand3d_pcg16(uint3 seed)
 
 public float3 quantize_for_float_render_target(float3 color, float noise, float3 quantization_error)
 {
-	return color + asfloat(asuint(color * quantization_error) & 0xff800000u) * noise;
+	// Vulkan desktop GPUs round-to-nearest-even when storing to B10G11R11_UFLOAT_PACK32;
+	// center dither noise around 0 so chained/temporal writes stay unbiased and energy-conserving.
+	return max(color + asfloat(asuint(color * quantization_error) & 0xff800000u) * (noise - 0.5), 0.0);
 }
 
 public float3 quantize_for_float_render_target(float3 color, uint3 seed, float3 quantization_error)
 {
 	return quantize_for_float_render_target(color, float(rand3d_pcg16(seed).x) / 65536.0, quantization_error);
+}
+
+public float3 quantize_signed_float_render_target(float3 color, uint3 seed, float3 quantization_error)
+{
+	float noise = float(rand3d_pcg16(seed).x) / 65536.0;
+	float3 step = asfloat(asuint(abs(color) * quantization_error) & 0xff800000u);
+	return clamp(sanitize_finite(color + step * (noise - 0.5)), -65504.0, 65504.0);
+}
+
+// UE6 40fbf7d866ee / 1c0ef493a9ea: select prefiltered source cubemap mip from probe ray resolution.
+// Yutrel's IBL source cubemap is 512x512 with 10 mips (max mip = 9.0), default bias = 1.0.
+public float lumen_sky_prefilter_mip(float probe_resolution, float source_max_mip = 9.0, float mip_bias = 1.0)
+{
+	return clamp(source_max_mip - mip_bias - log2(max(probe_resolution, 1e-5)), 0.0, source_max_mip);
 }
 
 // UE5 StochasticLightingUpsample.ush:16 4-rooks 2x2 downsample jitter pattern.
@@ -433,6 +457,85 @@ public float lumen_rough_reflections_diffuse_lerp(float roughness)
 {
 	// Screen probe gather uses a 0.2-wide transition ending at the threshold.
 	return saturate((roughness - SPG_ROUGH_DIFFUSE_LERP_THRESHOLD + 0.2) / 0.2);
+}
+
+public uint2 lumen_screen_tile_jitter(uint temporal_index, uint downsample_factor)
+{
+	// UE6 (59b50e1c9211) rank-1 lattice (i, 3i mod 8) indexed by bit-reversed temporal index mod 8.
+	uint i = reversebits(temporal_index & 7u) >> 29u;
+	return uint2((i * downsample_factor) / 8u, (((3u * i) & 7u) * downsample_factor) / 8u);
+}
+
+public struct LumenReflectionLobe
+{
+	public float roughness;
+	public float3 normal;
+	public bool traced;
+	public bool is_top_coat;
+};
+
+// Shared classification between Lumen Reflections passes and Lumen Composite so
+// composite never reads untraced zero pixels for dual-lobe or clear-coat layers.
+public float lumen_resolve_reflection_roughness(uint shading_model_id, float primary_roughness, float4 custom_data,
+		float max_roughness, float fade_length, out bool traced, out bool is_top_coat)
+{
+	traced = false;
+	is_top_coat = false;
+	if (!is_lit_shading_model(shading_model_id) || shading_model_id == SHADING_HAIR)
+		return primary_roughness;
+
+	if (shading_model_id == SHADING_CLEAR_COAT)
+	{
+		ClearCoatData cc = unpack_clear_coat(custom_data);
+		if (cc.clear_coat > 0.0 && lumen_combine_reflections_alpha(cc.clear_coat_roughness, max_roughness, fade_length) > 0.0)
+		{
+			traced = true;
+			is_top_coat = true;
+			return cc.clear_coat_roughness;
+		}
+		traced = lumen_combine_reflections_alpha(primary_roughness, max_roughness, fade_length) > 0.0;
+		return primary_roughness;
+	}
+
+	if (shading_model_id == SHADING_SUBSURFACE_PROFILE)
+	{
+		SubsurfaceProfileData sss = unpack_subsurface_profile(custom_data);
+		float primary_alpha = lumen_combine_reflections_alpha(primary_roughness, max_roughness, fade_length);
+		if (sss.dual_lobe_weight > 0.0)
+		{
+			float sec_alpha = lumen_combine_reflections_alpha(sss.secondary_roughness, max_roughness, fade_length);
+			if (primary_alpha <= 0.0)
+			{
+				traced = sec_alpha > 0.0;
+				return sss.secondary_roughness;
+			}
+			if (sec_alpha > 0.0)
+			{
+				traced = true;
+				return lerp(primary_roughness, sss.secondary_roughness, sss.dual_lobe_weight);
+			}
+		}
+		traced = primary_alpha > 0.0;
+		return primary_roughness;
+	}
+
+	traced = lumen_combine_reflections_alpha(primary_roughness, max_roughness, fade_length) > 0.0;
+	return primary_roughness;
+}
+
+public LumenReflectionLobe lumen_resolve_reflection_lobe(uint shading_model_id, float primary_roughness, float3 base_normal,
+		float4 custom_data, float max_roughness, float fade_length)
+{
+	LumenReflectionLobe lobe;
+	lobe.roughness = lumen_resolve_reflection_roughness(shading_model_id, primary_roughness, custom_data,
+			max_roughness, fade_length, lobe.traced, lobe.is_top_coat);
+	lobe.normal = base_normal;
+	if (lobe.is_top_coat)
+	{
+		ClearCoatData cc = unpack_clear_coat(custom_data);
+		lobe.normal = normalize_or(cc.clear_coat_normal_ws, base_normal);
+	}
+	return lobe;
 }
 
 public uint2 octahedral_map_wrap_border(uint2 coord, uint res, uint border)

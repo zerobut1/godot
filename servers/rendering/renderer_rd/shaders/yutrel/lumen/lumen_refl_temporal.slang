@@ -29,7 +29,7 @@ HistorySample gather_history(float2 uv, bool test_depth, float expected_depth, f
 	float2 coord = uv * rf.viewport_size - 0.5;
 	int2 base = int2(floor(coord));
 	float2 f = frac(coord);
-	float total = 0;
+	float total = 0, max_weight = 0;
 	float3 denoised = 0;
 	for (uint i = 0; i < 4; ++i)
 	{
@@ -50,8 +50,9 @@ HistorySample gather_history(float2 uv, bool test_depth, float expected_depth, f
 		result.moment += sample.w * weight;
 		result.frames += unpack_num_frames(history_frames[tap]) * weight;
 		total += weight;
+		max_weight = max(max_weight, weight);
 	}
-	if (total > 0.01)
+	if (max_weight > 0.01 && total > 0.01)
 	{
 		float exposure = frame.pre_exposure / max(frame.prev_pre_exposure, 1e-6);
 		result.ycocg = rgb_to_ycocg(denoised * (exposure / total));
@@ -92,7 +93,9 @@ void temporal(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint inde
 		return;
 	}
 	float3 spec = ycocg_to_rgb(center.xyz);
-	float moment = luma(spec) * luma(spec), frames = 1;
+	// Match UE 5.8.4 LumenReflectionDenoiserTemporal.usf:348: disoccluded pixels start at 0 frames
+	// so the spatial filter gets the full 2-frame disocclusion boost window.
+	float moment = luma(spec) * luma(spec), frames = 0;
 	if (rf.history_valid != 0)
 	{
 		uint2 pos = rf.viewport_origin + px;
@@ -100,7 +103,7 @@ void temporal(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint inde
 		float2 uv = pixel_uv(px);
 		float3 world = world_from_uv(uv, z), v = view_dir(world);
 		float3 motion = velocity[pos].xyz;
-		float roughness = gbuffer_c[pos].r;
+		float roughness = reflection_lobe_at(px).roughness;
 		HistorySample surface = {}, hit = {};
 		LumenHistoryReprojection surf_reproj = lumen_reproject_history_uvz(uv, z, z, motion,
 				float2(rf.viewport_origin), float2(rf.viewport_size), frame);

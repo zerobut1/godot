@@ -79,6 +79,8 @@ public:
 	bool has_indirect_lighting() const { return diffuse_indirect.is_valid(); }
 	RID get_diffuse_indirect() const { return diffuse_indirect; }
 	RID get_rough_specular_indirect() const { return rough_specular_indirect; }
+	RID get_sh_ambient() const;
+	RID get_sh_directional() const;
 	bool has_short_range_ao() const { return short_range_ao.is_valid(); }
 	bool should_apply_short_range_ao_in_composite() const { return has_short_range_ao() && !short_range_ao_applied_in_integrate; }
 	RID get_short_range_ao() const { return short_range_ao; }

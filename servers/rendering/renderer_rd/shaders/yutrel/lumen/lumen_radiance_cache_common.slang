@@ -4,6 +4,7 @@ __exported import lumen_common;
 
 public static const uint INVALID_PROBE_INDEX = 0xffffffffu;
 public static const uint USED_PROBE_INDEX = 0xfffffffeu;
+public static const uint PROBE_READY_BIT = 1u << 24;
 public static const uint PROBE_FRAME_INDEX_NEVER_TRACED = 0u;
 public static const uint MAX_NUM_PROBES = RC_ATLAS_PROBES_X * RC_ATLAS_PROBES_Y;
 
@@ -29,17 +30,33 @@ public struct LumenRadianceCacheUniforms
 public struct ProbeIndirection
 {
 	public uint probe_index, num_adaptive_probes;
+	public bool ready;
 };
 
 public uint encode_probe_indirection(ProbeIndirection probe)
 {
 	return probe.probe_index == INVALID_PROBE_INDEX ? INVALID_PROBE_INDEX :
-			(probe.probe_index & 0xffffu) | (probe.num_adaptive_probes << 16);
+			(probe.probe_index & 0xffffu) | ((probe.num_adaptive_probes & 7u) << 16) | (probe.ready ? PROBE_READY_BIT : 0u);
 }
 
+// Internal RC update passes inspect allocated probes even before their first trace finishes.
+public ProbeIndirection decode_probe_indirection_allocated(uint encoded)
+{
+	bool valid = encoded != INVALID_PROBE_INDEX && encoded != USED_PROBE_INDEX;
+	ProbeIndirection probe = {
+		valid ? (encoded & 0xffffu) : INVALID_PROBE_INDEX,
+		valid ? ((encoded >> 16) & 7u) : 0u,
+		valid && ((encoded & PROBE_READY_BIT) != 0u)
+	};
+	return probe;
+}
+
+// Consumers only see probes whose trace and border fixup have published valid radiance for this cell.
 public ProbeIndirection decode_probe_indirection(uint encoded)
 {
-	ProbeIndirection probe = { encoded == INVALID_PROBE_INDEX ? INVALID_PROBE_INDEX : (encoded & 0xffffu), (encoded >> 16) & 7 };
+	ProbeIndirection probe = decode_probe_indirection_allocated(encoded);
+	if (!probe.ready)
+		probe.probe_index = INVALID_PROBE_INDEX;
 	return probe;
 }
 
@@ -146,6 +163,30 @@ public RadianceCacheCoverage get_radiance_cache_coverage(LumenRadianceCacheUnifo
 	RadianceCacheCoverage coverage = { clipmap, 100000.0, clipmap < RC_NUM_CLIPMAPS };
 	if (coverage.valid)
 		coverage.min_trace_distance_before_interpolation = rc.probe_tmin[clipmap] + rc.clipmap_corner_and_cell_size[clipmap].w * sqrt(3.0);
+	return coverage;
+}
+
+// Match UE 5.8.4 GetRadianceCacheCoverageWithUncertainCoverage (LumenRadianceCacheCommon.ush:11-51):
+// verify all 8 trilinear probe corners are allocated before shortening reflection traces.
+public RadianceCacheCoverage get_radiance_cache_coverage_with_indirection(LumenRadianceCacheUniforms rc,
+		Texture3D<uint> indirection, float3 world_pos, float dither)
+{
+	RadianceCacheCoverage coverage = get_radiance_cache_coverage(rc, world_pos, dither);
+	if (!coverage.valid)
+		return coverage;
+	int3 corner = int3(floor(probe_coord_float(rc, world_pos - rc.camera_position, coverage.clipmap) - 0.5));
+	[unroll] for (int z = 0; z < 2; ++z)
+	{
+		[unroll] for (int y = 0; y < 2; ++y)
+		{
+			[unroll] for (int x = 0; x < 2; ++x)
+			{
+				int3 probe = corner + int3(x, y, z);
+				if (!in_clipmap(probe) || decode_probe_indirection(indirection.Load(int4(indirection_coord(probe, coverage.clipmap), 0))).probe_index == INVALID_PROBE_INDEX)
+					coverage.valid = false;
+			}
+		}
+	}
 	return coverage;
 }
 
@@ -263,6 +304,11 @@ public struct LumenRadianceCacheRead
 	public RadianceCacheCoverage coverage(float3 world_pos, float dither)
 	{
 		return get_radiance_cache_coverage(rc, world_pos, dither);
+	}
+
+	public RadianceCacheCoverage coverage_checked(float3 world_pos, float dither)
+	{
+		return get_radiance_cache_coverage_with_indirection(rc, indirection, world_pos, dither);
 	}
 
 	public RadianceCacheSample sample_probe(uint probe_index, float3 world_dir)

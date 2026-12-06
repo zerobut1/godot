@@ -440,6 +440,8 @@ void YutrelMaterial::_publish() {
 		if (standard) {
 			data.flags |= YutrelMaterialData::EMISSION_OP_MULTIPLY;
 			settings.possible_shading_models = YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_STANDARD);
+			settings.render_config.has_emissive_output = false;
+			settings.render_config.uses_world_position = false;
 		}
 		for (const auto &field : active->get_parameters()) {
 			const String param_name = field.property.name;

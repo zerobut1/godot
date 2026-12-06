@@ -19,7 +19,8 @@ void spatial(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	}
 	float3 center = rgb_to_denoiser_space(sample.rgb);
 	float lum = luma(center), std_dev = sqrt(max(sample.w - lum * lum, 0.0));
-	float roughness = gbuffer_c[px + rf.viewport_origin].r;
+	LumenReflectionLobe lobe = reflection_lobe_at(px);
+	float roughness = lobe.roughness;
 	float radius = REFLECTION_SPATIAL_KERNEL_RADIUS * saturate(roughness * 8.0);
 	float max_frames = get_max_frames_accumulated(REFLECTION_TEMPORAL_MAX_FRAMES, roughness);
 	float disocclusion = max_frames > 1 ? 1.0 - saturate(unpack_num_frames(num_frames[px]) / REFLECTION_SPATIAL_MAX_DISOCCLUSION_FRAMES) : 0;
@@ -27,7 +28,7 @@ void spatial(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	{
 		float3 sum = center / (1.0 + disocclusion * lum);
 		float total = 1;
-		float3 world = world_at(px), n = normal_at(px);
+		float3 world = world_at(px), n = lobe.normal;
 		float depth = max(view_depth(world), 1e-5);
 		float angle = clamp((get_specular_lobe_half_angle(roughness) + 0.01) * lerp(1.0, 4.0, disocclusion), 0.01, 1.57079633);
 		uint count = uint(lerp(float(REFLECTION_SPATIAL_SAMPLES), 2.0 * REFLECTION_SPATIAL_SAMPLES, disocclusion) + 0.5);

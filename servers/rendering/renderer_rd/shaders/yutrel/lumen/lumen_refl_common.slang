@@ -25,6 +25,7 @@ public struct LumenReflectionUniforms
 [[vk::binding(0)]] public ConstantBuffer<LumenReflectionUniforms> rf;
 [[vk::binding(1)]] public ConstantBuffer<FrameData> frame;
 [[vk::binding(2)]] public Texture2D<float> scene_depth;
+[[vk::binding(3)]] public Texture2D<float4> gbuffer_d;
 [[vk::binding(4)]] public Texture2D<float4> gbuffer_b;
 [[vk::binding(5)]] public StructuredBuffer<uint> tile_list;
 // Word 0 counts compacted rays. Word 1 retains the unpadded active tile count.
@@ -81,10 +82,32 @@ public float2 previous_uv(float2 uv, float3 motion) { return uv + motion.xy + fr
 public bool reflective(uint2 px, out float roughness)
 {
 	uint2 pos = rf.viewport_origin + px;
+	if (scene_depth[pos] <= 0.0)
+	{
+		roughness = 1.0;
+		return false;
+	}
 	float4 c = gbuffer_c[pos];
-	roughness = c.r;
-	return scene_depth[pos] > 0 && c.a != 0 &&
-			lumen_combine_reflections_alpha(roughness, rf.max_roughness_to_trace, rcp(rf.inv_roughness_fade_length)) > 0;
+	uint shading_model_id = decode_shading_model_id(c.a);
+	float4 gd = (shading_model_id == SHADING_CLEAR_COAT || shading_model_id == SHADING_SUBSURFACE_PROFILE)
+			? gbuffer_d[pos]
+			: float4(0.0);
+	bool traced, is_top_coat;
+	roughness = lumen_resolve_reflection_roughness(shading_model_id, c.r, gd,
+			rf.max_roughness_to_trace, rcp(rf.inv_roughness_fade_length), traced, is_top_coat);
+	return traced;
+}
+public LumenReflectionLobe reflection_lobe_at(uint2 px)
+{
+	uint2 pos = rf.viewport_origin + px;
+	float4 c = gbuffer_c[pos];
+	uint shading_model_id = decode_shading_model_id(c.a);
+	float3 base_n = normalize_or(gbuffer_b[pos].xyz * 2.0 - 1.0, float3(0, 1, 0));
+	float4 gd = (shading_model_id == SHADING_CLEAR_COAT || shading_model_id == SHADING_SUBSURFACE_PROFILE)
+			? gbuffer_d[pos]
+			: float4(0.0);
+	return lumen_resolve_reflection_lobe(shading_model_id, c.r, base_n, gd,
+			rf.max_roughness_to_trace, rcp(rf.inv_roughness_fade_length));
 }
 public static const float3 INVALID_LIGHTING = float3(65024.0, 65024.0, 64512.0);
 public bool is_lighting_valid(float3 color) { return all(color < 64000.0); }
@@ -120,16 +143,26 @@ public float d_ggx(float a2, float NoH)
 }
 public float4 importance_sample_visible_ggx_pdf(float2 e, float alpha, float3 tangent_v)
 {
-	float NoV = max(tangent_v.z, 0.0);
+	float NoV = max(tangent_v.z, 1e-4);
 	float3 stretched = normalize_or(float3(alpha * tangent_v.xy, NoV), float3(0, 0, 1));
-	float z = lerp(1.0, -stretched.z, e.y);
+	// Bounded VNDF spherical cap (Dupuy & Benyoub 2023 / UE 5.8.4 MonteCarlo.ush:451-472)
+	// keeps reflected directions in the upper hemisphere and outputs half-vector PDF for Resolve.
+	float a = saturate(alpha);
+	float s = 1.0 + length(tangent_v.xy);
+	float ka2 = a * a;
+	float s2 = s * s;
+	float k = (s2 - ka2 * s2) / max(s2 + ka2 * NoV * NoV, 1e-12);
+	float z = lerp(1.0, -k * stretched.z, e.y);
 	float phi = 6.2831853 * e.x;
-	float3 cap = float3(sqrt(saturate(1.0 - z*z)) * float2(cos(phi), sin(phi)), z);
+	float sin_phi, cos_phi;
+	sincos(phi, sin_phi, cos_phi);
+	float3 cap = float3(sqrt(saturate(1.0 - z * z)) * float2(cos_phi, sin_phi), z);
 	float3 h = cap + stretched;
 	h = normalize_or(float3(alpha * h.xy, max(0.0, h.z)), float3(0, 0, 1));
 	float a2 = alpha * alpha;
-	// Visible-normal PDF after the reflection Jacobian, with NoV cancelled.
-	float pdf = d_ggx(a2, h.z) / (2.0 * (NoV + sqrt(a2 + (1.0 - a2) * NoV * NoV)));
+	float VoH = max(dot(tangent_v, h), 1e-5);
+	float len_v = length(float3(alpha * tangent_v.xy, NoV));
+	float pdf = (2.0 * d_ggx(a2, h.z) * VoH) / max(k * NoV + len_v, 1e-12);
 	return float4(h, pdf);
 }
 public float3 sample_reflection_direction(float3 n, float3 v, float roughness, uint2 seed, out float cone)

@@ -230,6 +230,8 @@ struct YutrelShaderRenderConfig {
 	bool has_custom_vertex = false;
 	bool has_custom_prepass = false;
 	bool cast_shadow = true;
+	bool has_emissive_output = false;
+	bool uses_world_position = false;
 	YutrelPassRenderState prepass;
 	YutrelPassRenderState forward;
 };

@@ -40,13 +40,33 @@ namespace RendererSceneRenderImplementation {
 class LumenMeshCardsCache;
 
 class LumenIndirectProvider : public IndirectLightingProvider {
+	struct SharedWorldKey {
+		uint64_t scenario_id = 0;
+		uint32_t layer_mask = 0;
+		int atlas_size = 0;
+		bool compress = false;
+
+		bool operator==(const SharedWorldKey &p_other) const {
+			return scenario_id == p_other.scenario_id && layer_mask == p_other.layer_mask &&
+					atlas_size == p_other.atlas_size && compress == p_other.compress;
+		}
+		bool operator!=(const SharedWorldKey &p_other) const { return !(*this == p_other); }
+		uint32_t hash() const {
+			uint32_t h = hash_murmur3_one_64(scenario_id);
+			h = hash_murmur3_one_32(layer_mask, h);
+			h = hash_murmur3_one_32((uint32_t(atlas_size) << 1) | uint32_t(compress), h);
+			return hash_fmix32(h);
+		}
+	};
+
 	struct SharedResources;
 	struct Resources;
-	// Scene caches are shared per scenario + visibility layer mask. Screen probes and their history belong to the viewport.
-	HashMap<Pair<uint64_t, uint32_t>, ObjectID> scenario_worlds;
+	// Scene caches are shared per scenario + visibility layer mask + compatible surface-cache atlas config.
+	// Screen probes and their history belong to the viewport.
+	HashMap<SharedWorldKey, ObjectID> scenario_worlds;
 	std::unique_ptr<LumenMeshCardsCache> mesh_cards_cache;
 
-	Ref<SharedResources> _acquire_scenario_world(const Pair<uint64_t, uint32_t> &p_world_key);
+	Ref<SharedResources> _acquire_scenario_world(const SharedWorldKey &p_world_key);
 
 public:
 	LumenIndirectProvider();

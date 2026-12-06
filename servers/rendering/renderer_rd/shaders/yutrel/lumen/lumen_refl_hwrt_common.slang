@@ -113,18 +113,20 @@ public float3 skylight_leaking_for_reflections(float3 hit_normal)
 	return evaluate_sh3(sky_sh, rotated) * (rf.sky_params.x * rf.sky_light_leaking * REFLECTION_SKYLIGHT_LEAKING_AVERAGE_ALBEDO);
 }
 
-public float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, inout float dist)
+public float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, inout float dist, inout bool is_finite_hit)
 {
 	if (use_rc && rf.rc_enabled != 0)
 	{
 		float dither = rand3d_pcg16(uint3(px, rf.state_frame_index)).z / 65536.0;
-		RadianceCacheCoverage coverage = rc_read.coverage(world, dither);
+		RadianceCacheCoverage coverage = rc_read.coverage_checked(world, dither);
 		if (coverage.valid)
 		{
 			RadianceCacheSample sample = rc_read.sample_interpolated(coverage, world, dir);
-			dist = min(sample.trace_hit_distance, rf.max_trace_distance);
-			// Radiance Cache probes omit skylight leaking, and a cache hit has no geometry normal.
-			return sample.radiance + skylight_leaking_for_reflections(float3(0.0));
+			// Keep the ray's traced distance (do not replace with probe-origin hit depth)
+			// and do not add skylight_leaking on Radiance Cache fallback (UE6 724e71cf8a95).
+			if (sample.trace_hit_distance < 600.0)
+				is_finite_hit = true;
+			return sample.radiance;
 		}
 	}
 	dir = inverse_sky_rotation(dir, rf.sky_params.y, rf.sky_params.z);

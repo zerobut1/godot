@@ -13,7 +13,7 @@ groupshared uint group_count, base_index;
 
 bool covered_by_earlier_sample(uint index, uint2 pixel, ProbeMaterial m)
 {
-	uint2 base = first_corner(pixel - get_screen_tile_jitter(sp.frame_index_mod8));
+	uint2 base = first_corner(uint2(max(int2(pixel) - int2(get_screen_tile_jitter(sp.frame_index_mod8)), int2(0))));
 	float4 weights = 0;
 	for (uint i = 0; i < 4; ++i)
 	{
@@ -25,7 +25,7 @@ bool covered_by_earlier_sample(uint index, uint2 pixel, ProbeMaterial m)
 			if (earlier >= index)
 				break;
 			mask &= mask - 1u;
-			uint2 other_pixel = adaptive_sample_coord(neighbor, earlier);
+			uint2 other_pixel = uint2(adaptive_sample_coord(neighbor, earlier));
 			ProbeMaterial other = read_probe_material(other_pixel);
 			float w = get_adaptive_probe_interpolation_weight(pixel, m, other_pixel, other.position, false).x;
 			weights[i] = max(weights[i], w);
@@ -45,7 +45,8 @@ void ScreenProbeAdaptivePlacementSpawnCS(uint3 group : SV_GroupID, uint3 lane : 
 	GroupMemoryBarrierWithGroupSync();
 	uint2 tile = group.xy * uint2(2, 4) + lane.xy / uint2(4, 2);
 	uint index = (lane.x & 3u) + 4u * (lane.y & 1u);
-	uint2 pixel = adaptive_sample_coord(tile, index);
+	int2 pixel_i = adaptive_sample_coord(tile, index);
+	uint2 pixel = uint2(max(pixel_i, int2(0)));
 	bool place = false;
 	ProbeMaterial m = {};
 	if (all(tile < sp.view_size) && (placement_mask.Load(int3(tile, 0)) & (1u << index)) != 0)

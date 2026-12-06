@@ -63,7 +63,7 @@ void LumenRadiosityIntegrateCS(uint3 group : SV_GroupID, uint2 lane : SV_GroupTh
 			irradiance = max(float3(dot(red, transfer), dot(green, transfer), dot(blue, transfer)), 0.0) / weight_sum;
 		}
 		float alpha = 1.0 / (1.0 + num_frames_accumulated);
-		irradiance = lerp(indirect_lighting[texel.pixel].rgb, irradiance, alpha);
+		irradiance = lerp(indirect_lighting[texel.pixel].rgb, irradiance * SURFACE_CACHE_EXPOSURE, alpha);
 		irradiance = quantize_for_float_render_target(irradiance, uint3(texel.pixel, texel.temporal + 2), params.quantization_error);
 	}
 	indirect_lighting[texel.pixel] = float4(irradiance, 0);

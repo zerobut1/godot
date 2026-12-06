@@ -13,8 +13,17 @@ struct DirectionalLight
 [[vk::binding(14)]] Texture2D<float2> dfg_lut;
 [[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
 
+float3 sample_directional_disk(float3 L, float tan_radius, float2 u)
+{
+	float2 disk = uniform_sample_disk_concentric(u) * tan_radius;
+	float3 up = abs(L.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+	float3 right = normalize(cross(up, L));
+	float3 bitangent = cross(L, right);
+	return normalize(L + right * disk.x + bitangent * disk.y);
+}
+
 float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, float3 V, float NoV,
-		float3 diffuse, float3 f0, float roughness_squared, float3 compensation)
+		float3 diffuse, float3 f0, float roughness_squared, float3 compensation, uint2 px, uint bounce)
 {
 	float3 radiance = 0;
 	for (uint i = 0; i < rf.directional_light_count; ++i)
@@ -24,11 +33,27 @@ float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, fl
 		float NoL = dot(N, L);
 		if (NoL <= 0 || dot(shadow.normal, L) <= 0)
 			continue;
-		if (light.has_shadow != 0 && trace_shadow_ray(shadow.origin, L, shadow.t_min, rf.max_trace_distance))
-			continue;
+		float visibility = 1.0;
+		if (light.has_shadow != 0)
+		{
+			float3 shadow_dir = L;
+			if (light.direction.w > 0.0)
+			{
+				uint2 sun_seed = rand3d_pcg16(uint3(px, rf.state_frame_index * 8u + bounce * 2u + i)).xy;
+				shadow_dir = sample_directional_disk(L, tan(light.direction.w), float2(sun_seed) * (1.0 / 65536.0));
+			}
+			bool occluded = dot(shadow.normal, shadow_dir) <= 0.0 ||
+					trace_shadow_ray(shadow.origin, shadow_dir, shadow.t_min, rf.max_trace_distance);
+			if (occluded)
+			{
+				visibility = 1.0 - saturate(float(light.has_shadow) / 255.0);
+				if (visibility <= 0.0)
+					continue;
+			}
+		}
 		float3 H = normalize_or(V + L, N);
 		radiance += evaluate_brdf(diffuse, f0, roughness_squared, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), compensation)
-				* light.radiance * NoL;
+				* light.radiance * (NoL * visibility);
 	}
 	for (uint i = 0; i < rf.local_light_count; ++i)
 	{
@@ -57,7 +82,9 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 	bool use_rc;
 	RayDesc ray = primary_reflection_ray(px, world, solid_angle, first_hit_dist, use_rc);
 	float2 ray_cone = float2(0.001, clamp(sqrt(solid_angle / PI), 0.001, 0.5));
-	float path_roughness = gbuffer_c[px + rf.viewport_origin].r;
+	// Match UE 5.8.4 LumenHardwareRayTracingCommon.ush:997: accumulate path roughness
+	// starting at 0 on the already-qualified primary ray so subsequent bounces combine hit roughnesses only.
+	float path_roughness = 0.0;
 	float3 throughput = 1;
 	float3 total_radiance = 0;
 	bool first_hit = false;
@@ -67,9 +94,13 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		if (!trace_reflection_ray(ray, bounce == 0 ? 0.01 : 0.005, true, ray_cone, hit))
 		{
 			float miss_dist = first_hit_dist;
-			total_radiance += throughput * reflection_miss(bounce == 0 ? world : ray.Origin, ray.Direction, px, bounce == 0 && use_rc, miss_dist);
+			bool miss_finite = false;
+			total_radiance += throughput * reflection_miss(bounce == 0 ? world : ray.Origin, ray.Direction, px, bounce == 0 && use_rc, miss_dist, miss_finite);
 			if (bounce == 0)
+			{
 				first_hit_dist = miss_dist;
+				first_hit = miss_finite;
+			}
 			break;
 		}
 		if (bounce == 0)
@@ -106,12 +137,13 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		float3 hit_pos = ray.Origin + hit.t * ray.Direction;
 		float3 hit_origin = offset_ray_origin(hit_pos, hit.geom_normal);
 		LocalLightRay shadow = { hit_origin, hit.geom_normal, max(0.002, hit.t * 0.0005) };
-		float3 hit_radiance = surface.emissive + direct_lighting_at_hit(hit_pos, shadow, N, V, NoV, diffuse_albedo * diffuse_weight, f0, roughness * roughness, comp);
+		float3 hit_radiance = surface.emissive + direct_lighting_at_hit(hit_pos, shadow, N, V, NoV, diffuse_albedo * diffuse_weight, f0, roughness * roughness, comp, px, bounce);
 		ray_cone.x += hit.t * ray_cone.y;
 		float3 irradiance = sample_card_lighting(hit.instance, hit_pos, hit.geom_normal, px, ray_cone.x, false) * surface.material_ao;
-		float3 indirect_diffuse = apply_diffuse_color_boost(diffuse_albedo, surface_cache.scene.diffuse_color_boost) * diffuse_weight;
 		float3 rough_spec = spec_response * (1.0 - next_alpha);
-		hit_radiance += (indirect_diffuse + rough_spec) * (1.0 / PI) * irradiance;
+		// UE6 fe37688a36e9: combine diffuse and rough specular fallback before applying DiffuseColorBoost.
+		float3 combined_albedo = apply_diffuse_color_boost(diffuse_albedo * diffuse_weight + rough_spec, surface_cache.scene.diffuse_color_boost);
+		hit_radiance += combined_albedo * (1.0 / PI) * irradiance;
 		hit_radiance += skylight_leaking_for_reflections(hit.geom_normal);
 		total_radiance += throughput * hit_radiance;
 
