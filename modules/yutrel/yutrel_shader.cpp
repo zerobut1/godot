@@ -46,6 +46,7 @@ void YutrelShader::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_last_error"), &YutrelShader::get_last_error);
 	ClassDB::bind_method(D_METHOD("reload_from_file"), &YutrelShader::reload_from_file);
 	ClassDB::bind_method(D_METHOD("_reload_material", "source_changed"), &YutrelShader::_reload_material);
+	ClassDB::bind_static_method("YutrelShader", D_METHOD("get_builtin_shader", "filename"), &YutrelShader::get_builtin_shader);
 	ClassDB::bind_static_method("YutrelShader", D_METHOD("get_standard_shader"), &YutrelShader::get_standard_shader);
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "code", PROPERTY_HINT_MULTILINE_TEXT), "set_code", "get_code");
 }
@@ -490,32 +491,39 @@ void YutrelShader::reload_from_file() {
 	}
 }
 
-static Mutex g_standard_shader_mutex;
-static Ref<YutrelShader> g_standard_shader;
-static bool g_standard_shader_shutdown = false;
+static Mutex g_builtin_shaders_mutex;
+static HashMap<String, Ref<YutrelShader>> g_builtin_shaders;
+static bool g_builtin_shaders_shutdown = false;
 
-Ref<YutrelShader> YutrelShader::get_standard_shader() {
-	MutexLock lock(g_standard_shader_mutex);
-	if (g_standard_shader_shutdown) {
+Ref<YutrelShader> YutrelShader::get_builtin_shader(const String &p_filename) {
+	ERR_FAIL_COND_V(p_filename.is_empty(), Ref<YutrelShader>());
+	MutexLock lock(g_builtin_shaders_mutex);
+	if (g_builtin_shaders_shutdown) {
 		return Ref<YutrelShader>();
 	}
-	if (g_standard_shader.is_valid()) {
-		return g_standard_shader;
+	if (Ref<YutrelShader> *cached = g_builtin_shaders.getptr(p_filename); cached && cached->is_valid()) {
+		return *cached;
 	}
 	String builtin_code;
 	String builtin_path;
-	if (!YutrelShaderRegistry::load_builtin_material_source("standard_pbr.slang", builtin_code, builtin_path)) {
-		ERR_PRINT("Yutrel: Failed to load built-in materials/standard_pbr.slang shader.");
+	if (!YutrelShaderRegistry::load_builtin_material_source(p_filename.utf8().get_data(), builtin_code, builtin_path)) {
+		ERR_PRINT(vformat("Yutrel: Failed to load built-in materials/%s shader.", p_filename));
 		return Ref<YutrelShader>();
 	}
 	Ref<YutrelShader> created;
 	created.instantiate();
-	created->set_name("StandardPBR");
+	created->set_name(p_filename == "standard_pbr.slang" ? String("StandardPBR") : p_filename.get_basename());
 	created->_compile(builtin_code, builtin_path);
-	ERR_FAIL_COND_V_MSG(created->get_version() == 0, Ref<YutrelShader>(), "Yutrel: Failed to compile built-in standard_pbr.slang shader.");
-	g_standard_shader = created;
-	YutrelShaderRegistry::set_standard_shader_rid(created->get_rid());
-	return g_standard_shader;
+	ERR_FAIL_COND_V_MSG(created->get_version() == 0, Ref<YutrelShader>(), vformat("Yutrel: Failed to compile built-in %s shader.", p_filename));
+	g_builtin_shaders.insert(p_filename, created);
+	if (p_filename == "standard_pbr.slang") {
+		YutrelShaderRegistry::set_standard_shader_rid(created->get_rid());
+	}
+	return created;
+}
+
+Ref<YutrelShader> YutrelShader::get_standard_shader() {
+	return get_builtin_shader("standard_pbr.slang");
 }
 
 RID YutrelShader::get_standard_shader_rid() {
@@ -524,10 +532,10 @@ RID YutrelShader::get_standard_shader_rid() {
 }
 
 void YutrelShader::clear_standard_shader() {
-	MutexLock lock(g_standard_shader_mutex);
-	g_standard_shader_shutdown = true;
+	MutexLock lock(g_builtin_shaders_mutex);
+	g_builtin_shaders_shutdown = true;
 	YutrelShaderRegistry::set_standard_shader_rid(RID());
-	g_standard_shader.unref();
+	g_builtin_shaders.clear();
 }
 
 YutrelShader::~YutrelShader() {

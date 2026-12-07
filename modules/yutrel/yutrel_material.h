@@ -40,6 +40,11 @@ class YutrelMaterial : public Material {
 	GDCLASS(YutrelMaterial, Material);
 
 public:
+	enum ShaderType {
+		SHADER_STANDARD_PBR = 0,
+		SHADER_CUSTOM = 100,
+	};
+
 	enum AlphaMode {
 		ALPHA_MODE_OPAQUE,
 		ALPHA_MODE_MASK,
@@ -67,6 +72,7 @@ public:
 	};
 
 private:
+	ShaderType shader_type = SHADER_STANDARD_PBR;
 	Ref<YutrelShader> shader;
 	Ref<YutrelShader> connected_shader;
 	Ref<YutrelSubsurfaceProfile> subsurface_profile;
@@ -118,6 +124,8 @@ public:
 	void set_stencil_ref_override(int p_value);
 	int get_stencil_ref_override() const { return stencil_ref_override; }
 
+	void set_shader_type(ShaderType p_type);
+	ShaderType get_shader_type() const { return shader_type; }
 	void set_shader(const Ref<YutrelShader> &p_shader);
 	Ref<YutrelShader> get_shader() const { return shader; }
 	bool is_standard_shader() const;
@@ -135,6 +143,7 @@ public:
 	~YutrelMaterial();
 };
 
+VARIANT_ENUM_CAST(YutrelMaterial::ShaderType);
 VARIANT_ENUM_CAST(YutrelMaterial::AlphaMode);
 VARIANT_ENUM_CAST(YutrelMaterial::BlendMode);
 VARIANT_ENUM_CAST(YutrelMaterial::CullMode);

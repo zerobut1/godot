@@ -41,6 +41,8 @@ using RendererSceneRenderImplementation::YutrelMaterialData;
 using RendererSceneRenderImplementation::YutrelMaterialSettings;
 
 void YutrelMaterial::_bind_methods() {
+	BIND_ENUM_CONSTANT(SHADER_STANDARD_PBR);
+	BIND_ENUM_CONSTANT(SHADER_CUSTOM);
 	BIND_ENUM_CONSTANT(ALPHA_MODE_OPAQUE);
 	BIND_ENUM_CONSTANT(ALPHA_MODE_MASK);
 	BIND_ENUM_CONSTANT(ALPHA_MODE_BLEND);
@@ -68,12 +70,15 @@ void YutrelMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_cull_mode_override"), &YutrelMaterial::get_cull_mode_override);
 	ClassDB::bind_method(D_METHOD("set_stencil_ref_override", "value"), &YutrelMaterial::set_stencil_ref_override);
 	ClassDB::bind_method(D_METHOD("get_stencil_ref_override"), &YutrelMaterial::get_stencil_ref_override);
+	ClassDB::bind_method(D_METHOD("set_shader_type", "type"), &YutrelMaterial::set_shader_type);
+	ClassDB::bind_method(D_METHOD("get_shader_type"), &YutrelMaterial::get_shader_type);
 	ClassDB::bind_method(D_METHOD("set_shader", "shader"), &YutrelMaterial::set_shader);
 	ClassDB::bind_method(D_METHOD("get_shader"), &YutrelMaterial::get_shader);
 	ClassDB::bind_method(D_METHOD("set_subsurface_profile", "profile"), &YutrelMaterial::set_subsurface_profile);
 	ClassDB::bind_method(D_METHOD("get_subsurface_profile"), &YutrelMaterial::get_subsurface_profile);
 	ClassDB::bind_method(D_METHOD("set_shader_parameter", "name", "value"), &YutrelMaterial::set_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_shader_parameter", "name"), &YutrelMaterial::get_shader_parameter);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shader_type", PROPERTY_HINT_ENUM, "Standard PBR:0,Custom:100"), "set_shader_type", "get_shader_type");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "shader", PROPERTY_HINT_RESOURCE_TYPE, "YutrelShader"), "set_shader", "get_shader");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "subsurface_profile", PROPERTY_HINT_RESOURCE_TYPE, "YutrelSubsurfaceProfile"), "set_subsurface_profile", "get_subsurface_profile");
 	ADD_GROUP("Rendering", "");
@@ -154,16 +159,46 @@ void YutrelMaterial::set_rt_metallic(float p_value) {
 	_publish();
 }
 
+static const char *_builtin_shader_filename(YutrelMaterial::ShaderType p_type) {
+	switch (p_type) {
+		case YutrelMaterial::SHADER_STANDARD_PBR:
+			return "standard_pbr.slang";
+		case YutrelMaterial::SHADER_CUSTOM:
+			return nullptr;
+	}
+	return nullptr;
+}
+
 Ref<YutrelShader> YutrelMaterial::_get_effective_shader() const {
-	return shader.is_valid() ? shader : YutrelShader::get_standard_shader();
+	if (shader_type == SHADER_CUSTOM) {
+		return shader.is_valid() ? shader : YutrelShader::get_standard_shader();
+	}
+	const char *filename = _builtin_shader_filename(shader_type);
+	return filename ? YutrelShader::get_builtin_shader(filename) : YutrelShader::get_standard_shader();
 }
 
 bool YutrelMaterial::is_standard_shader() const {
+	if (shader_type == SHADER_STANDARD_PBR) {
+		return true;
+	}
+	if (shader_type != SHADER_CUSTOM) {
+		return false;
+	}
 	if (shader.is_null()) {
 		return true;
 	}
 	Ref<YutrelShader> std_shader = YutrelShader::get_standard_shader();
 	return std_shader.is_valid() && shader == std_shader;
+}
+
+void YutrelMaterial::set_shader_type(ShaderType p_type) {
+	ERR_FAIL_COND(p_type != SHADER_CUSTOM && _builtin_shader_filename(p_type) == nullptr);
+	if (shader_type == p_type) {
+		return;
+	}
+	shader_type = p_type;
+	_sync_shader_connection();
+	_shader_changed();
 }
 
 void YutrelMaterial::_sync_shader_connection() {
@@ -182,10 +217,14 @@ void YutrelMaterial::_sync_shader_connection() {
 }
 
 void YutrelMaterial::set_shader(const Ref<YutrelShader> &p_shader) {
-	if (shader == p_shader) {
+	const bool switch_to_custom = p_shader.is_valid() && shader_type != SHADER_CUSTOM;
+	if (shader == p_shader && !switch_to_custom) {
 		return;
 	}
 	shader = p_shader;
+	if (switch_to_custom) {
+		shader_type = SHADER_CUSTOM;
+	}
 	_sync_shader_connection();
 	_shader_changed();
 }
@@ -308,6 +347,9 @@ void YutrelMaterial::_get_property_list(List<PropertyInfo> *p_list) const {
 }
 
 void YutrelMaterial::_validate_property(PropertyInfo &p_property) const {
+	if (p_property.name == "shader" && shader_type != SHADER_CUSTOM) {
+		p_property.usage = PROPERTY_USAGE_NONE;
+	}
 	const bool standard = is_standard_shader();
 	Ref<YutrelShader> active = _get_effective_shader();
 	const bool forward = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::FORWARD;
