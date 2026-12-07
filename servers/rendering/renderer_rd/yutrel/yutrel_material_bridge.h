@@ -110,6 +110,7 @@ struct CustomTextureBinding {
 enum class YutrelShaderDomain : uint8_t {
 	DEFERRED = 0,
 	FORWARD = 1,
+	LIGHT_FUNCTION = 2,
 };
 
 enum class YutrelForwardQueue : uint8_t {
@@ -321,6 +322,7 @@ public:
 		RID textures[TEXTURE_COUNT];
 
 		bool is_forward() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::FORWARD; }
+		bool is_light_function() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION; }
 	};
 
 #ifdef TOOLS_ENABLED
@@ -379,7 +381,7 @@ public:
 	RID get_point_clamp_sampler();
 	void warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const String &p_slot_name);
 	void warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const char *p_slot_name);
-	bool get_material(RID p_material, Material &r_material, bool p_fetch_next_pass = false, bool p_resolve_proxy_textures = true);
+	bool get_material(RID p_material, Material &r_material, bool p_fetch_next_pass = false, bool p_resolve_proxy_textures = true, bool p_allow_light_function = false);
 
 private:
 	void _ensure_bindless_initialized();

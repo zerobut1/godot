@@ -52,7 +52,9 @@ enum class CustomPass {
 	FORWARD_PREPASS,
 	FORWARD,
 	FORWARD_TRANSPARENT,
-	FORWARD_SHADOW
+	FORWARD_SHADOW,
+	LIGHT_FUNCTION_SCREEN,
+	LIGHT_FUNCTION_LUMEN
 };
 
 struct YutrelShaderSource {
@@ -112,11 +114,13 @@ struct YutrelCustomProgram {
 	SlangCompilerService::SlangMaterialReflection reflection;
 	PipelineCacheRD pipelines[YutrelMaterialBridge::BLEND_MODE_COUNT];
 	HashMap<uint64_t, RID> state_pipelines;
+	RID compute_pipeline;
 	mutable RID cached_material_set;
 	mutable RID cached_param_buffer;
 	mutable uint64_t cached_texture_gen = 0;
 	mutable uint64_t cached_texture_array_gen = 0;
 	bool compile(const YutrelShaderSource &p_source, CustomPass p_pass, RID p_id);
+	RID get_compute_pipeline();
 	RID get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,
 			const YutrelPassRenderState &p_state, uint32_t p_color_attachment_count, bool p_transparent_reactive = false);
 	static void apply_forward_dynamic_state(RD::DrawListID p_list, const YutrelPassRenderState &p_state, bool p_mirrored, YutrelForwardDynamicStateTracker &r_tracker);

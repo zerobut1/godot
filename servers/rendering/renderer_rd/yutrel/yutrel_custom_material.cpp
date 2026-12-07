@@ -401,6 +401,166 @@ bool is_forward_pass(CustomPass p_pass) {
 			p_pass == CustomPass::FORWARD_TRANSPARENT || p_pass == CustomPass::FORWARD_SHADOW;
 }
 
+bool is_light_function_pass(CustomPass p_pass) {
+	return p_pass == CustomPass::LIGHT_FUNCTION_SCREEN || p_pass == CustomPass::LIGHT_FUNCTION_LUMEN;
+}
+
+String light_function_pass_source(CustomPass p_pass) {
+	switch (p_pass) {
+		case CustomPass::LIGHT_FUNCTION_SCREEN:
+			return R"(
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> lf_frame;
+[[vk::binding(1, 0)]] Texture2D<float> lf_scene_depth;
+[[vk::binding(2, 0)]] [[vk::image_format("r16f")]] RWTexture2D<float> lf_shadow_mask;
+[[vk::binding(3, 0)]] SamplerState lf_linear_repeat;
+[[vk::binding(4, 0)]] SamplerState lf_linear_clamp;
+
+struct LightFunctionScreenParams
+{
+	float4 light_dir;
+	int2 region_origin;
+	int2 region_size;
+	uint has_existing_shadow;
+	uint _pad0;
+	uint _pad1;
+	uint _pad2;
+};
+[[vk::push_constant]] ConstantBuffer<LightFunctionScreenParams> lf_params;
+
+float3 lf_neighbor_world_delta(int2 pixel, int2 offset, float depth, float3 world_pos)
+{
+	int2 min_px = lf_params.region_origin;
+	int2 max_px = lf_params.region_origin + lf_params.region_size - 1;
+	int2 p_pos = clamp(pixel + offset, min_px, max_px);
+	int2 p_neg = clamp(pixel - offset, min_px, max_px);
+	float d_pos = lf_scene_depth.Load(int3(p_pos, 0));
+	float d_neg = lf_scene_depth.Load(int3(p_neg, 0));
+	float err_pos = d_pos > 0.0 ? abs(d_pos - depth) : 1e9;
+	float err_neg = d_neg > 0.0 ? abs(d_neg - depth) : 1e9;
+	float threshold = depth * 0.05;
+	if (err_pos <= err_neg && d_pos > 0.0 && err_pos < threshold)
+		return reconstruct_world_position(float2(p_pos) + 0.5, d_pos, lf_frame) - world_pos;
+	if (d_neg > 0.0 && err_neg < threshold)
+		return world_pos - reconstruct_world_position(float2(p_neg) + 0.5, d_neg, lf_frame);
+	return reconstruct_world_position(float2(pixel + offset) + 0.5, depth, lf_frame) - world_pos;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void compute_main(uint3 tid : SV_DispatchThreadID)
+{
+	if (int(tid.x) >= lf_params.region_size.x || int(tid.y) >= lf_params.region_size.y)
+		return;
+	int2 pixel = lf_params.region_origin + int2(tid.xy);
+	float depth = lf_scene_depth.Load(int3(pixel, 0));
+	if (depth <= 0.0)
+	{
+		if (lf_params.has_existing_shadow == 0u)
+			lf_shadow_mask[pixel] = 1.0;
+		return;
+	}
+	float prev = 1.0;
+	if (lf_params.has_existing_shadow != 0u)
+	{
+		prev = lf_shadow_mask[pixel];
+		if (prev <= 0.0)
+			return;
+	}
+	float2 pixel_center = float2(pixel) + 0.5;
+	float3 world_pos = reconstruct_world_position(pixel_center, depth, lf_frame);
+	LightFunctionInput lf_in;
+	lf_in.world_pos = world_pos;
+	lf_in.world_ddx = lf_neighbor_world_delta(pixel, int2(1, 0), depth, world_pos);
+	lf_in.world_ddy = lf_neighbor_world_delta(pixel, int2(0, 1), depth, world_pos);
+	lf_in.light_dir = lf_params.light_dir.xyz;
+	lf_in.camera_pos = lf_frame.camera_position.xyz;
+	lf_in.camera_distance = length(world_pos - lf_frame.camera_position.xyz);
+	lf_in.screen_uv = (pixel_center - lf_frame.viewport_origin) * lf_frame.inv_viewport_size;
+	lf_in.frame_index = lf_frame.frame_index;
+	lf_in.time = lf_frame.time;
+	lf_in.is_world_pass = false;
+	lf_in.sampler = lf_linear_repeat;
+	lf_in.linear_clamp = lf_linear_clamp;
+	float factor = light_function_to_scalar(evaluate_light_function(lf_in, g_material_params[0]));
+	lf_shadow_mask[pixel] = prev * factor;
+}
+)";
+		case CustomPass::LIGHT_FUNCTION_LUMEN:
+			return R"(
+import lumen_lighting_surface;
+
+[[vk::binding(8, 0)]] StructuredBuffer<uint> lf_counts;
+[[vk::binding(9, 0)]] StructuredBuffer<uint> lf_offsets;
+[[vk::binding(10, 0)]] StructuredBuffer<uint2> lf_compact_tiles;
+[[vk::binding(11, 0)]] RWStructuredBuffer<uint> lf_shadow_masks;
+[[vk::binding(12, 0)]] SamplerState lf_linear_repeat;
+[[vk::binding(13, 0)]] SamplerState lf_linear_clamp;
+
+struct LightFunctionLumenParams
+{
+	float4 camera_pos_time;
+	uint slot;
+	uint frame_index;
+	uint _pad0;
+	uint _pad1;
+};
+[[vk::push_constant]] ConstantBuffer<LightFunctionLumenParams> lf_params;
+
+groupshared uint lf_group_masks[16];
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void compute_main(uint3 group : SV_GroupID, uint2 lane : SV_GroupThreadID, uint i : SV_GroupIndex)
+{
+	uint index = linear_group(group);
+	if (index >= lf_counts[lf_params.slot])
+		return;
+	if (i < 16)
+		lf_group_masks[i] = 0;
+	GroupMemoryBarrierWithGroupSync();
+
+	index += lf_offsets[lf_params.slot];
+	uint2 tile = lf_compact_tiles[index];
+	uint2 pixel;
+	SurfaceCacheData surface = load_surface(tile.y, lane, pixel);
+	uint raw_word = lf_shadow_masks[index * 16 + i / 4];
+	uint shift = 8 * (i % 4);
+	uint raw_byte = (raw_word >> shift) & 0xFFu;
+	uint vis7 = raw_byte & 127u;
+	uint flags_bit = raw_byte & 128u;
+	if (surface.valid && vis7 > 0u)
+	{
+		LumenPackedLight light = lights[tile.x];
+		LumenCardPageData page = pages[tile.y & 0xffffff];
+		LumenCardData card = cards[page.card_index];
+		LightFunctionInput lf_in;
+		lf_in.world_pos = surface.world_position;
+		lf_in.world_ddx = card.world_to_card_x.xyz * (2.0 * card.world_extent.x * page.card_uv_texel_scale.x);
+		lf_in.world_ddy = -card.world_to_card_y.xyz * (2.0 * card.world_extent.y * page.card_uv_texel_scale.y);
+		lf_in.light_dir = light.light.direction;
+		lf_in.camera_pos = lf_params.camera_pos_time.xyz;
+		lf_in.camera_distance = length(surface.world_position - lf_params.camera_pos_time.xyz);
+		lf_in.screen_uv = float2(0.5, 0.5);
+		lf_in.frame_index = lf_params.frame_index;
+		lf_in.time = lf_params.camera_pos_time.w;
+		lf_in.is_world_pass = true;
+		lf_in.sampler = lf_linear_repeat;
+		lf_in.linear_clamp = lf_linear_clamp;
+		float factor = light_function_to_scalar(evaluate_light_function(lf_in, g_material_params[0]));
+		vis7 = uint(round(float(vis7) * factor));
+	}
+	uint out_byte = min(vis7, 127u) | flags_bit;
+	InterlockedOr(lf_group_masks[i / 4], out_byte << shift);
+	GroupMemoryBarrierWithGroupSync();
+	if (i < 16)
+		lf_shadow_masks[index * 16 + i] = lf_group_masks[i];
+}
+)";
+		default:
+			ERR_FAIL_V_MSG(String(), "Unknown custom light function pass.");
+	}
+}
+
 String forward_pass_source(CustomPass p_pass, const YutrelShaderRenderConfig &p_cfg) {
 	const String vertex_call = p_cfg.has_custom_vertex ? "evaluate_vertex(vin, g_material_params[material.param_index])" : "default_vertex_transform(vin)";
 	const String vertex_helper = vformat(R"(
@@ -607,9 +767,16 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	Service::SlangCompileRequest request;
 	HashMap<String, String> files;
 	const bool forward = is_forward_pass(p_pass);
+	const bool light_function = is_light_function_pass(p_pass);
+	const bool is_fwd_domain = p_source.render_config.domain == YutrelShaderDomain::FORWARD;
+	const bool is_lf_domain = p_source.render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION;
+	if (light_function != is_lf_domain || forward != is_fwd_domain) {
+		r_result.diagnostics = "Shader domain does not match requested custom pass.";
+		return ERR_INVALID_PARAMETER;
+	}
 	request.module_path = "yutrel_pass_wrapper.slang";
 	request.reflect_parameter_block = "g_material_params";
-	request.reflect_function = forward ? "" : "evaluate_material";
+	request.reflect_function = (forward || light_function) ? "" : "evaluate_material";
 	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	request.virtual_files = &files;
 	request.virtual_files_overlay = true;
@@ -645,7 +812,14 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 		request.search_paths.push_back("materials");
 	}
 
-	if (forward) {
+	if (light_function) {
+		const String wrapper = R"(import common;
+import yutrel_light_function;
+import yutrel_user_material;
+[[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
+)";
+		files.insert(request.module_path, wrapper + light_function_pass_source(p_pass));
+	} else if (forward) {
 		const String wrapper = R"(import common;
 import yutrel_forward;
 import yutrel_user_material;
@@ -674,12 +848,27 @@ bool YutrelCustomProgram::compile(const YutrelShaderSource &p_source, CustomPass
 	ERR_FAIL_COND_V_MSG(error != OK, false, result.diagnostics);
 	Vector<RD::ShaderStageSPIRVData> stages;
 	for (const auto &entry : result.entry_points) {
-		const auto stage = entry.stage == SlangCompilerService::ShaderStage::VERTEX ? RD::SHADER_STAGE_VERTEX : RD::SHADER_STAGE_FRAGMENT;
+		RD::ShaderStage stage = RD::SHADER_STAGE_FRAGMENT;
+		if (entry.stage == SlangCompilerService::ShaderStage::VERTEX) {
+			stage = RD::SHADER_STAGE_VERTEX;
+		} else if (entry.stage == SlangCompilerService::ShaderStage::COMPUTE) {
+			stage = RD::SHADER_STAGE_COMPUTE;
+		}
 		stages.push_back({ stage, entry.spirv });
 	}
 	shader = RD::get_singleton()->shader_create_from_spirv(stages, vformat("Yutrel %s pass %d", p_source.path, int(p_pass)));
 	reflection = std::move(result.reflection);
 	return shader.is_valid();
+}
+
+RID YutrelCustomProgram::get_compute_pipeline() {
+	if (shader.is_null()) {
+		return RID();
+	}
+	if (compute_pipeline.is_null()) {
+		compute_pipeline = RD::get_singleton()->compute_pipeline_create(shader);
+	}
+	return compute_pipeline;
 }
 
 namespace {
@@ -1025,6 +1214,10 @@ YutrelCustomProgram::~YutrelCustomProgram() {
 			}
 		}
 		state_pipelines.clear();
+		if (compute_pipeline.is_valid()) {
+			rd->free_rid(compute_pipeline);
+		}
+		compute_pipeline = RID();
 		if (shader.is_valid()) {
 			rd->free_rid(shader);
 		}

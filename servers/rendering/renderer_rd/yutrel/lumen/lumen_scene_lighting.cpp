@@ -35,6 +35,7 @@
 
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/light_function_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
@@ -230,10 +231,15 @@ bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, L
 		memcpy(light.light.radiance, sun.params.radiance, sizeof(light.light.radiance));
 		light.light.shadow_opacity = sun.shadow_opacity;
 		light.flags = STANDALONE;
-		if (sun.shadow_enabled) {
-			light.flags |= HAS_MASK | CAST_SHADOWS;
+		const bool has_light_function = p_inputs.light_function_pass && p_inputs.material_bridge &&
+				p_inputs.light_function_pass->is_valid_light_function(sun.light_function_material, *p_inputs.material_bridge);
+		if (sun.shadow_enabled || has_light_function) {
+			light.flags |= HAS_MASK;
+			if (sun.shadow_enabled) {
+				light.flags |= CAST_SHADOWS;
+				++r_shadowed;
+			}
 			r_shadow_slots.push_back(3 + lights.size());
-			++r_shadowed;
 		}
 		lights.push_back(light);
 		spheres.push_back({ 0, 0, 0, 1e30f });
@@ -397,6 +403,35 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	}
 	dispatch(SHADOW_ARGS, 1);
 	dispatch(SHADOW_HWRT, { trace_args, 0 }, &p_inputs.environment.lumen.max_trace_distance, sizeof(float));
+	if (p_inputs.light_function_pass && p_inputs.material_bridge) {
+		const auto &dir_lights = p_inputs.light_snapshot.directional_lights;
+		for (uint32_t i = 0; i < dir_lights.size(); ++i) {
+			const DirectionalLightItem &sun = dir_lights[i];
+			if (!sun.light_function_material.is_valid()) {
+				continue;
+			}
+			LightFunctionPass::LumenInputs lf;
+			lf.pages = page_buffer;
+			lf.cards = cards;
+			lf.scene_uniforms = p_scene.get_uniform_buffer();
+			lf.depths = depth;
+			lf.normals = p_cache.get_atlas(LumenSurfaceCache::NORMAL);
+			lf.albedo = albedo;
+			lf.emissive = emissive;
+			lf.lights = lights;
+			lf.slot_counts = slot_counts.rid;
+			lf.slot_offsets = slot_offsets.rid;
+			lf.compact_tiles = compact_tiles.rid;
+			lf.shadow_masks = masks.rid;
+			lf.slot_args = slot_args.rid;
+			lf.slot = 3u + i;
+			lf.slot_args_offset = lf.slot * uint32_t(sizeof(LumenDispatchIndirectArgs));
+			lf.camera_pos = Vector3(p_inputs.frame.camera_position[0], p_inputs.frame.camera_position[1], p_inputs.frame.camera_position[2]);
+			lf.time = p_inputs.frame.time;
+			lf.frame_index = p_inputs.frame.frame_index;
+			p_inputs.light_function_pass->render_lumen(lf, sun.light_function_material, *p_inputs.material_bridge);
+		}
+	}
 	const float direct_error[3] = { 1.0f / 1024, 1.0f / 1024, 1.0f / 1024 };
 	dispatch(BATCH_DIRECT, { card_args, 1 }, direct_error, sizeof(direct_error));
 	return combine_lighting(card_count.rid, card_tiles.rid, card_args.rid, p_scene, p_cache,

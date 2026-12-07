@@ -297,6 +297,8 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 				cfg.domain = YutrelShaderDomain::FORWARD;
 			} else if (arg.to_lower() == "deferred") {
 				cfg.domain = YutrelShaderDomain::DEFERRED;
+			} else if (arg.to_lower() == "light_function") {
+				cfg.domain = YutrelShaderDomain::LIGHT_FUNCTION;
 			}
 		} else if (tag == "queue") {
 			if (arg.to_lower() == "transparent") {
@@ -326,6 +328,9 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 	}
 	if (RegEx::create_from_string(R"(\bevaluate_forward\s*\()")->search(stripped).is_valid()) {
 		cfg.domain = YutrelShaderDomain::FORWARD;
+	}
+	if (RegEx::create_from_string(R"(\bevaluate_light_function\s*\()")->search(stripped).is_valid()) {
+		cfg.domain = YutrelShaderDomain::LIGHT_FUNCTION;
 	}
 	if (RegEx::create_from_string(R"(\bevaluate_prepass\s*\()")->search(stripped).is_valid()) {
 		cfg.has_custom_prepass = true;
@@ -440,11 +445,14 @@ void YutrelShader::_compile(const String &p_code, const String &p_path) {
 	const String &path = source_path;
 	const RenderConfig parsed = _parse_render_config(code);
 	YutrelShaderSource source = { code, path, version + 1, parsed };
-	const CustomPass initial_pass = parsed.domain == YutrelShaderDomain::FORWARD
-			? ((!parsed.forward.enabled && parsed.prepass.enabled)
-							? CustomPass::FORWARD_PREPASS
-							: (parsed.queue == YutrelForwardQueue::TRANSPARENT ? CustomPass::FORWARD_TRANSPARENT : CustomPass::FORWARD))
-			: CustomPass::BASE;
+	CustomPass initial_pass = CustomPass::BASE;
+	if (parsed.domain == YutrelShaderDomain::LIGHT_FUNCTION) {
+		initial_pass = CustomPass::LIGHT_FUNCTION_SCREEN;
+	} else if (parsed.domain == YutrelShaderDomain::FORWARD) {
+		initial_pass = (!parsed.forward.enabled && parsed.prepass.enabled)
+				? CustomPass::FORWARD_PREPASS
+				: (parsed.queue == YutrelForwardQueue::TRANSPARENT ? CustomPass::FORWARD_TRANSPARENT : CustomPass::FORWARD);
+	}
 	SlangCompilerService::SlangCompileResult result;
 	Error error = compile_custom_material(source, initial_pass, result);
 	if (error == OK) {
@@ -452,6 +460,8 @@ void YutrelShader::_compile(const String &p_code, const String &p_path) {
 		_reflect(result.reflection);
 		if (render_config.domain == YutrelShaderDomain::FORWARD) {
 			shading_model_mask = RendererSceneRenderImplementation::YutrelMaterialBridge::shading_model_bit(RendererSceneRenderImplementation::YutrelMaterialBridge::SHADING_UNLIT);
+		} else if (render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION) {
+			shading_model_mask = 0;
 		}
 		version = source.version;
 		YutrelShaderRegistry::publish(get_rid(), source, result, initial_pass);

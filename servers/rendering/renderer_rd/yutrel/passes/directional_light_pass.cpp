@@ -34,6 +34,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_light_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 namespace RendererSceneRenderImplementation {
@@ -121,6 +122,11 @@ LocalVector<DirectionalLightItem> DirectionalLightPass::collect(const RenderData
 			}
 			DirectionalLightItem item;
 			item.instance = instance;
+			YutrelLightSettings light_settings;
+			if (YutrelLightSettings::get(light, light_settings) && light_settings.light_function_enabled && light_settings.light_function_material_rid.is_valid()) {
+				item.light_function_material = light_settings.light_function_material_rid;
+				item.light_function_revision = light_settings.revision;
+			}
 			item.shadow_enabled = lights->light_has_shadow(light);
 			item.shadow_opacity = lights->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_OPACITY);
 			const float angular_diameter = lights->light_get_param(light, RSE::LIGHT_PARAM_SIZE);
@@ -147,6 +153,10 @@ bool DirectionalLightPass::upload_lights(const LocalVector<DirectionalLightItem>
 		records.push_back(record);
 	}
 	r_hash = rt_hash_bytes(5381, records.ptr(), records.size() * sizeof(DirectionalLightParams));
+	for (const DirectionalLightItem &light : p_lights) {
+		const uint64_t lf_state[2] = { light.light_function_material.get_id(), light.light_function_revision };
+		r_hash = rt_hash_bytes(r_hash, lf_state, sizeof(lf_state));
+	}
 	if (records.is_empty()) {
 		records.push_back({});
 	}

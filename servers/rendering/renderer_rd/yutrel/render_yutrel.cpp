@@ -647,9 +647,10 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		Math::cos(environment.sky_rotation_radians),
 	};
 	material_bridge.begin_frame();
+	light_function_pass.begin_frame();
 	IndirectLightingInputs indirect_inputs = {
 		*p_render_data, targets, frame_buffer, frame, environment, settings.debug_view,
-		light_snapshot, ibl_pass, sky_params, rt_scene, reset, &material_bridge,
+		light_snapshot, ibl_pass, sky_params, rt_scene, reset, &material_bridge, &light_function_pass,
 	};
 	indirect_inputs.bypass_reflection_denoiser = dlss_rr_active;
 	if (custom->active_indirect_provider != active_provider || !custom->indirect_history) {
@@ -888,6 +889,14 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 					RENDER_TIMESTAMP("Yutrel Shadow Mask");
 					shadow_mask_pass.render(targets, frame_buffer, csm_shadow_pass.get_depth_array(), light.shadow, debug_cascades);
 				}
+			}
+			if (light.light_function_material.is_valid() && !debug_cascades) {
+				RENDER_TIMESTAMP("Yutrel Light Function");
+				if (light_function_pass.render_screen(targets, frame_buffer, light, light.params.has_shadow != 0, material_bridge)) {
+					light.params.has_shadow = 1;
+				}
+			}
+			if (light.params.has_shadow) {
 				primary_shadow = true;
 				if (debug_mask || debug_cascades) {
 					break;

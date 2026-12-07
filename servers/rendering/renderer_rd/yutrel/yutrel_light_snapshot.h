@@ -54,6 +54,8 @@ static_assert(sizeof(YutrelForwardDirectionalLight) == 32);
 
 struct DirectionalLightItem {
 	RID instance;
+	RID light_function_material;
+	uint64_t light_function_revision = 0;
 	DirectionalLightParams params;
 	CSMShadowData shadow;
 	bool shadow_enabled = false;

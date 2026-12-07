@@ -850,7 +850,7 @@ void YutrelMaterialBridge::warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_t
 	warn_if_missing_mipmaps(p_texture_rid, p_rd_texture, String(p_slot_name));
 }
 
-bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bool p_fetch_next_pass, bool p_resolve_proxy_textures) {
+bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bool p_fetch_next_pass, bool p_resolve_proxy_textures, bool p_allow_light_function) {
 	get_white_texture();
 	if (flat_normal_texture.is_null()) {
 		flat_normal_texture = make_fallback({ 128, 128, 255, 255 }, "Yutrel Flat Normal");
@@ -882,6 +882,12 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bo
 		if (r_material.is_forward()) {
 			r_material.possible_shading_models = shading_model_bit(SHADING_UNLIT);
 			r_material.transparent = r_material.render_config.queue == YutrelForwardQueue::TRANSPARENT;
+		} else if (r_material.is_light_function()) {
+			if (!p_allow_light_function) {
+				return false;
+			}
+			r_material.possible_shading_models = 0;
+			r_material.transparent = false;
 		} else {
 			if (r_material.custom_shader_rid.is_null() || r_material.possible_shading_models == 0) {
 				r_material.possible_shading_models = (r_material.data.flags & YutrelMaterialData::UNLIT) ? shading_model_bit(SHADING_UNLIT) : shading_model_bit(SHADING_STANDARD);

@@ -107,7 +107,7 @@ protected:
 	bool _can_do_next_pass() const override { return true; }
 
 public:
-	Shader::Mode get_shader_mode() const override { return Shader::MODE_SPATIAL; }
+	Shader::Mode get_shader_mode() const override { return is_light_function() ? Shader::MODE_MAX : Shader::MODE_SPATIAL; }
 	RID get_shader_rid() const override { return RID(); }
 	void set_render_priority(int p_priority) override;
 
@@ -129,6 +129,7 @@ public:
 	void set_shader(const Ref<YutrelShader> &p_shader);
 	Ref<YutrelShader> get_shader() const { return shader; }
 	bool is_standard_shader() const;
+	bool is_light_function() const;
 	void set_subsurface_profile(const Ref<YutrelSubsurfaceProfile> &p_profile);
 	Ref<YutrelSubsurfaceProfile> get_subsurface_profile() const { return subsurface_profile; }
 	void set_shader_parameter(const StringName &p_name, const Variant &p_value);
