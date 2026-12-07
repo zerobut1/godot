@@ -190,6 +190,9 @@ protected:
 	bool upload_geometry();
 	static PipelineTemplate make_pass_template(Pass p_pass);
 	BatchMaterial resolve_material(RID p_material, YutrelMaterialBridge &p_bridge, bool p_include_transparent);
+	void add_mesh_geometry(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
+			bool p_camera_mirrored, YutrelMaterialBridge &p_bridge, bool p_include_transparent = false, uint32_t p_view_id = 0,
+			const Color &p_instance_color = Color(1, 1, 1, 1), const Color &p_instance_custom = Color(0, 0, 0, 0));
 	void add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge,
 			bool p_include_transparent = false, uint32_t p_view_id = 0);
 	bool bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array, BoundDynamicCull &r_bound_cull);

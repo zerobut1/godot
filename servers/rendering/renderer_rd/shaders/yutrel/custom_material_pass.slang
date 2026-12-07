@@ -19,6 +19,8 @@ public SurfaceData evaluate_custom_surface(VertexOutput v, bool front, RasterMat
 	input.uv0 = v.raw_uv;
 	input.uv1 = v.uv2;
 	input.vertex_color = v.raw_color;
+	input.instance_color = v.instance_color;
+	input.instance_custom = v.instance_custom;
 	input.screen_pos = v.position.xy;
 	input.is_front_face = front;
 	input.is_capture = is_capture;

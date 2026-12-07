@@ -106,6 +106,8 @@ public struct SurfaceInput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 instance_color;
+	public float4 instance_custom;
 	public float2 screen_pos;
 	public uint frame_index;
 	public uint subsurface_profile_id;

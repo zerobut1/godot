@@ -118,6 +118,9 @@ public VertexOutput pack_vertex_transform_output(VertexTransformOutput v, Instan
 	o.raw_uv = v.uv0;
 	o.uv2 = v.uv1;
 	o.material_id = instance.material_id;
+	o.instance_flags = instance.flags;
+	o.instance_color = instance.instance_color;
+	o.instance_custom = instance.instance_custom;
 	if (v.use_custom_clip)
 	{
 		o.position = v.clip_pos;

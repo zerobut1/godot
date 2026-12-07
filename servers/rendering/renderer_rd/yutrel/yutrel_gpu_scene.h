@@ -152,10 +152,12 @@ private:
 		uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided
 		uint32_t primitive_count = 0;
 		uint32_t surface_index = 0;
+		uint32_t sub_instance = 0;
 		int32_t priority = 0;
 		uint8_t blend_bucket = 0;
 		bool is_transparent = false;
 		bool is_shadow_only = false;
+		bool mirrored = false;
 		Vector3 world_aabb_center;
 		YutrelGpuDrawRecord draw_record;
 	};
@@ -185,11 +187,13 @@ private:
 		const RenderGeometryInstanceBase *owner = nullptr;
 		InstanceSyncState *sync = nullptr;
 		RID mesh_rid;
+		RID multimesh_rid;
 		const YutrelGeometryPool::MeshEntry *mesh_entry = nullptr;
 		uint64_t synced_structural_version = 0;
 		uint64_t synced_transform_version = 0;
 		uint64_t synced_pool_version = 0;
 		uint64_t synced_mesh_mat_version = 0;
+		uint64_t synced_multimesh_version = 0;
 		uint64_t synced_mat_structural_version = 0;
 		uint64_t motion_frame = 0;
 		uint64_t shadow_seen_serial = 0;

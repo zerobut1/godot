@@ -112,6 +112,8 @@ struct alignas(16) YutrelInstanceData {
 	float aabb_size[3] = {};
 	uint32_t material_id = 0;
 	float uv_scale[4] = {};
+	float instance_color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	float instance_custom[4] = {};
 
 	void set_transform(const Transform3D &p_transform, const Basis &p_normal) {
 		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_transform, &model[0][0]);
@@ -120,6 +122,17 @@ struct alignas(16) YutrelInstanceData {
 				normal[row][column] = p_normal.rows[row][column];
 			}
 		}
+	}
+
+	void set_instance_data(const Color &p_color, const Color &p_custom) {
+		instance_color[0] = p_color.r;
+		instance_color[1] = p_color.g;
+		instance_color[2] = p_color.b;
+		instance_color[3] = p_color.a;
+		instance_custom[0] = p_custom.r;
+		instance_custom[1] = p_custom.g;
+		instance_custom[2] = p_custom.b;
+		instance_custom[3] = p_custom.a;
 	}
 
 	void set_compressed_aabb(const AABB &p_aabb) {
@@ -131,7 +144,7 @@ struct alignas(16) YutrelInstanceData {
 	}
 };
 
-static_assert(sizeof(YutrelInstanceData) == 192);
+static_assert(sizeof(YutrelInstanceData) == 224);
 static_assert(alignof(YutrelInstanceData) == 16);
 static_assert(offsetof(YutrelInstanceData, model) == 0);
 static_assert(offsetof(YutrelInstanceData, normal) == 48);
@@ -141,6 +154,8 @@ static_assert(offsetof(YutrelInstanceData, flags) == 156);
 static_assert(offsetof(YutrelInstanceData, aabb_size) == 160);
 static_assert(offsetof(YutrelInstanceData, material_id) == 172);
 static_assert(offsetof(YutrelInstanceData, uv_scale) == 176);
+static_assert(offsetof(YutrelInstanceData, instance_color) == 192);
+static_assert(offsetof(YutrelInstanceData, instance_custom) == 208);
 
 struct YutrelPipelineTargets {
 	RID render_target;

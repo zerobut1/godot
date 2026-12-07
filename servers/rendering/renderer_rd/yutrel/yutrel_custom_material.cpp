@@ -443,6 +443,8 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	s_in.uv0 = v.raw_uv;
 	s_in.uv1 = v.uv2;
 	s_in.vertex_color = v.raw_color;
+	s_in.instance_color = v.instance_color;
+	s_in.instance_custom = v.instance_custom;
 	s_in.screen_pos = v.position.xy;
 	s_in.frame_index = yutrel_frame.frame_index;
 	s_in.is_front_face = front;
@@ -558,6 +560,8 @@ float4 fragment_main(VertexOutput v, bool front : SV_IsFrontFace) : SV_Target0
 	s_in.uv0 = v.raw_uv;
 	s_in.uv1 = v.uv2;
 	s_in.vertex_color = v.raw_color;
+	s_in.instance_color = v.instance_color;
+	s_in.instance_custom = v.instance_custom;
 	s_in.screen_pos = v.position.xy;
 	s_in.frame_index = draw.frame_index;
 	s_in.is_front_face = front;

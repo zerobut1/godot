@@ -75,10 +75,10 @@ class EditorGizmoPass {
 		uint32_t flags;
 		float padding[2] = {};
 	};
-	static_assert(sizeof(GizmoData) == 256);
-	static_assert(offsetof(GizmoData, albedo) == 192);
-	static_assert(offsetof(GizmoData, uv_scale) == 224);
-	static_assert(offsetof(GizmoData, flags) == 244);
+	static_assert(sizeof(GizmoData) == 288);
+	static_assert(offsetof(GizmoData, albedo) == 224);
+	static_assert(offsetof(GizmoData, uv_scale) == 256);
+	static_assert(offsetof(GizmoData, flags) == 276);
 
 	struct DrawItem {
 		void *surface = nullptr;

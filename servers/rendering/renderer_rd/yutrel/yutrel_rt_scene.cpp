@@ -88,7 +88,8 @@ LocalVector<SceneInstance> collect_instances(const RenderDataRD &p_data, RID p_s
 		const uint32_t layers = p_data.scene_data->camera_visible_layers & SCENE_LAYER_MASK;
 		for (uint32_t i = 0; i < scenario->instance_data.size(); i++) {
 			const InstanceData &data = scenario->instance_data[i];
-			if ((data.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH || !(data.layer_mask & layers) || !data.instance->visible) {
+			const uint32_t btype = data.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+			if ((btype != RSE::INSTANCE_MESH && btype != RSE::INSTANCE_MULTIMESH) || !(data.layer_mask & layers) || !data.instance->visible) {
 				continue;
 			}
 			const uint32_t visibility = data.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
@@ -404,7 +405,7 @@ struct YutrelRayTracingScene::InstanceUpdate {
 		LocalVector<bool> retained;
 		retained.resize_initialized(slot_count);
 		for (YutrelSceneInstanceSnapshot &item : active) {
-			const uint32_t *slot = p_state.geometry_to_slot.getptr(item.geometry);
+			const uint32_t *slot = p_state.geometry_to_slot.getptr(ScenarioState::make_instance_key(item.geometry, item.sub_index));
 			if (slot) {
 				const YutrelSceneInstanceSnapshot &old = previous[*slot];
 				retained[*slot] = true;
@@ -445,14 +446,18 @@ struct YutrelRayTracingScene::InstanceUpdate {
 			++r_state.reset_generation;
 			r_state.free_slots.clear();
 			r_state.geometry_to_slot.clear();
+			r_state.geometry_max_sub.clear();
 			out.instances.clear();
 		} else {
 			r_state.free_slots.resize(remaining_free);
 			for (uint32_t slot : delta.removed_slots) {
 				YutrelSceneInstanceSnapshot &old = out.instances[slot];
-				r_state.geometry_to_slot.erase(old.geometry);
+				if (old.geometry) {
+					r_state.geometry_to_slot.erase(ScenarioState::make_instance_key(old.geometry, old.sub_index));
+				}
 				old.active = false;
 				old.geometry = nullptr;
+				old.sub_index = 0;
 				r_state.free_slots.push_back(slot);
 			}
 		}
@@ -461,7 +466,12 @@ struct YutrelRayTracingScene::InstanceUpdate {
 			out.instances[item.slot_id] = item;
 		}
 		for (uint32_t slot : delta.added_slots) {
-			r_state.geometry_to_slot.insert(out.instances[slot].geometry, slot);
+			const YutrelSceneInstanceSnapshot &inst = out.instances[slot];
+			r_state.geometry_to_slot.insert(ScenarioState::make_instance_key(inst.geometry, inst.sub_index), slot);
+			uint32_t &max_sub = r_state.geometry_max_sub[inst.geometry];
+			if (inst.sub_index + 1 > max_sub) {
+				max_sub = inst.sub_index + 1;
+			}
 		}
 		delta.revision = out.delta.revision + uint64_t(delta.has_changes() || p_hash != out.scene_hash);
 		out.delta = std::move(delta);
@@ -501,13 +511,22 @@ void YutrelRayTracingScene::_mark_mesh_deleted(RID p_mesh) {
 void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry) {
 	for (const KeyValue<WorldKey, ScenarioState *> &entry : scenarios) {
 		ScenarioState &state = *entry.value;
-		if (const uint32_t *slot = state.geometry_to_slot.getptr(p_geometry)) {
-			// Retire the old slot even if the allocator reuses this geometry's address.
-			state.scene_invalidated = true;
-			state.fast_check_valid = false;
-			state.snapshot.instances[*slot].geometry = nullptr;
-			state.geometry_to_slot.erase(p_geometry);
+		const uint32_t *max_sub_ptr = state.geometry_max_sub.getptr(p_geometry);
+		if (!max_sub_ptr) {
+			continue;
 		}
+		const uint32_t max_sub = *max_sub_ptr;
+		for (uint32_t sub = 0; sub < max_sub; ++sub) {
+			const ScenarioState::InstanceKey key = ScenarioState::make_instance_key(p_geometry, sub);
+			if (const uint32_t *slot = state.geometry_to_slot.getptr(key)) {
+				// Retire the old slot even if the allocator reuses this geometry's address.
+				state.scene_invalidated = true;
+				state.fast_check_valid = false;
+				state.snapshot.instances[*slot].geometry = nullptr;
+				state.geometry_to_slot.erase(key);
+			}
+		}
+		state.geometry_max_sub.erase(p_geometry);
 	}
 }
 
@@ -586,9 +605,11 @@ bool YutrelRayTracingScene::_try_fast_unchanged(ScenarioState &r_state, RID p_sc
 	const uint32_t check_count = r_state.fast_check.size();
 	const ScenarioState::FastCheckEntry *entries = r_state.fast_check.ptr();
 	const RID *surf_mats = r_state.fast_check_surface_materials.ptr();
+	auto *storage = RendererRD::MeshStorage::get_singleton();
 	for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
 		const InstanceData &data = scenario->instance_data[i];
-		if ((data.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH || !(data.layer_mask & p_layer_mask) || !data.instance->visible) {
+		const uint32_t btype = data.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+		if ((btype != RSE::INSTANCE_MESH && btype != RSE::INSTANCE_MULTIMESH) || !(data.layer_mask & p_layer_mask) || !data.instance->visible) {
 			continue;
 		}
 		const uint32_t visibility = data.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
@@ -602,8 +623,11 @@ bool YutrelRayTracingScene::_try_fast_unchanged(ScenarioState &r_state, RID p_sc
 		const auto *geom = static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry);
 		const auto &gdata = *geom->data;
 		const uint32_t flags = (data.flags & (InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS)) |
+				(gdata.use_baked_light ? (1u << 29) : 0u) |
+				(gdata.use_dynamic_gi ? (1u << 30) : 0u) |
 				(gdata.cast_double_sided_shadows ? (1u << 31) : 0u);
-		if (geom != expected.geometry || flags != expected.flags || geom->layer_mask != expected.layer_mask) {
+		const uint64_t mm_ver = btype == RSE::INSTANCE_MULTIMESH ? storage->multimesh_get_data_version(gdata.base) : 0;
+		if (geom != expected.geometry || flags != expected.flags || geom->layer_mask != expected.layer_mask || mm_ver != expected.multimesh_version) {
 			return false;
 		}
 		if (gdata.base != expected.base || gdata.skeleton != expected.skeleton || gdata.material_override != expected.material_override ||
@@ -639,9 +663,11 @@ void YutrelRayTracingScene::_record_fast_check(ScenarioState &r_state, RID p_sce
 	const uint32_t layers = r_state.last_layer_mask;
 	r_state.fast_check_scenario_size = scenario->instance_data.size();
 	r_state.fast_check.reserve(scenario->instance_data.size());
+	auto *storage = RendererRD::MeshStorage::get_singleton();
 	for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
 		const InstanceData &data = scenario->instance_data[i];
-		if ((data.flags & InstanceData::FLAG_BASE_TYPE_MASK) != RSE::INSTANCE_MESH || !(data.layer_mask & layers) || !data.instance->visible) {
+		const uint32_t btype = data.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+		if ((btype != RSE::INSTANCE_MESH && btype != RSE::INSTANCE_MULTIMESH) || !(data.layer_mask & layers) || !data.instance->visible) {
 			continue;
 		}
 		const uint32_t visibility = data.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
@@ -655,6 +681,7 @@ void YutrelRayTracingScene::_record_fast_check(ScenarioState &r_state, RID p_sce
 		entry.base = gdata.base;
 		entry.skeleton = gdata.skeleton;
 		entry.material_override = gdata.material_override;
+		entry.multimesh_version = btype == RSE::INSTANCE_MULTIMESH ? storage->multimesh_get_data_version(gdata.base) : 0;
 		entry.surface_materials_offset = r_state.fast_check_surface_materials.size();
 		entry.surface_materials_count = uint32_t(gdata.surface_materials.size());
 		for (int k = 0; k < gdata.surface_materials.size(); ++k) {
@@ -662,6 +689,8 @@ void YutrelRayTracingScene::_record_fast_check(ScenarioState &r_state, RID p_sce
 		}
 		entry.layer_mask = geom->layer_mask;
 		entry.flags = (data.flags & (InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS)) |
+				(gdata.use_baked_light ? (1u << 29) : 0u) |
+				(gdata.use_dynamic_gi ? (1u << 30) : 0u) |
 				(gdata.cast_double_sided_shadows ? (1u << 31) : 0u);
 		entry.transform = geom->transform;
 		r_state.fast_check.push_back(entry);
@@ -693,6 +722,12 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 	LocalVector<RD::AccelerationStructureInstance> builds;
 	LocalVector<YutrelRTInstance> records;
 	LocalVector<YutrelRTSurface> surface_records;
+	struct SurfaceSlice {
+		uint32_t first_surface = 0;
+		uint32_t surface_count = 0;
+		RID mesh_rid;
+	};
+	LocalVector<SurfaceSlice> surface_slices;
 	InstanceUpdate frame;
 	frame.delta.full_reset = !state.initialized;
 	HashSet<RID> used;
@@ -710,10 +745,33 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		previous_geometry = candidate.geometry;
 		const RenderGeometryInstanceBase &instance = *candidate.geometry;
 		const auto &data = *instance.data;
-		const RID rid = data.base;
-		const real_t det = instance.transform.basis.determinant();
-		if (!(instance.layer_mask & layer_mask) || data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid() ||
-				!Math::is_finite(det) || det == 0 || storage->mesh_get_blend_shape_count(rid)) {
+		const bool is_multimesh = data.base_type == RSE::INSTANCE_MULTIMESH;
+		if (!(instance.layer_mask & layer_mask) || (!is_multimesh && data.base_type != RSE::INSTANCE_MESH) || data.skeleton.is_valid()) {
+			continue;
+		}
+
+		bool eff_shadows_only = candidate.shadows_only;
+		RendererRD::MeshStorage::MultiMeshCPUView mm_view;
+		RID rid = data.base;
+		if (is_multimesh) {
+			const bool participates_in_gi = data.use_baked_light || data.use_dynamic_gi;
+			if (!participates_in_gi) {
+				if (!candidate.casts_shadow) {
+					continue;
+				}
+				eff_shadows_only = true;
+			}
+			if (!storage->multimesh_get_cpu_view(data.base, mm_view)) {
+				continue;
+			}
+			rid = mm_view.mesh;
+		} else {
+			const real_t det = instance.transform.basis.determinant();
+			if (!Math::is_finite(det) || det == 0) {
+				continue;
+			}
+		}
+		if (storage->mesh_get_blend_shape_count(rid)) {
 			continue;
 		}
 		MeshEntry **cached = meshes.getptr(rid);
@@ -741,14 +799,13 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 			++mesh_versions[rid];
 		}
 		const MeshEntry &mesh = *meshes[rid];
-		YutrelRTInstance record = {};
-		record.first_surface = surface_records.size();
-		record.surface_count = mesh.surfaces.size();
-		bool all_opaque = !candidate.shadows_only;
-		bool needs_force_no_opaque = candidate.shadows_only;
+		const uint32_t first_surface = surface_records.size();
+		const uint32_t surface_count = mesh.surfaces.size();
+		bool all_opaque = !eff_shadows_only;
+		bool needs_force_no_opaque = eff_shadows_only;
 		uint32_t mask = 0;
 		uint64_t material_hash = 5381;
-		for (uint32_t si = 0; si < mesh.surfaces.size(); ++si) {
+		for (uint32_t si = 0; si < surface_count; ++si) {
 			const MeshGeometryView::Surface &s = mesh.surfaces[si];
 			const int id = frame_materials.resolve(p_bridge, YutrelMaterialBridge::get_surface_material(instance, rid, s.mesh_surface));
 			material_hash = hash_djb2_one_64(id < 0 ? 0 : frame_materials.material_hashes[id], material_hash);
@@ -759,7 +816,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 				const uint32_t flags = frame_materials.material_records[id].flags;
 				const bool transparent = (flags & YutrelMaterialData::TRANSPARENT) != 0;
 				surface_any_hit = transparent || ((flags & (YutrelMaterialData::ALPHA_SCISSOR | YutrelMaterialData::CULL_FRONT)) != 0);
-				if (!candidate.shadows_only) {
+				if (!eff_shadows_only) {
 					mask |= transparent ? MASK_TRANSLUCENT : MASK_SURFACE;
 				}
 				if (!transparent && candidate.casts_shadow) {
@@ -775,51 +832,79 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 			surface_records.push_back({ 0, s.first_index, uint32_t(MAX(0, id)), uint32_t(id < 0) });
 		}
 		if (!mask) {
-			surface_records.resize(record.first_surface);
+			surface_records.resize(first_surface);
 			continue;
 		}
+		surface_slices.push_back({ first_surface, surface_count, rid });
 
-		record.flags = uint32_t(det < 0) | (uint32_t(candidate.shadows_only) << 1) | (uint32_t(candidate.double_sided_shadow) << 2);
-		const Basis normal = instance.transform.basis.inverse().transposed();
-		RendererRD::MaterialStorage::store_transform_transposed_3x4(instance.transform, record.model[0]);
-		for (int row = 0; row < 3; row++) {
-			for (int col = 0; col < 3; col++) {
-				record.normal[row][col] = normal[row][col];
-			}
-		}
-		RD::AccelerationStructureInstance build;
-		build.transform = instance.transform;
-		build.blas = mesh.blas;
-		build.mask = mask;
-		build.hit_sbt_range = int64_t(1) << 32; // RD requires a nonempty range even for inline queries.
 		BitField<RD::AccelerationStructureInstanceFlagBits> inst_flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
 		if (all_opaque) {
 			inst_flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT);
 		} else if (needs_force_no_opaque) {
 			inst_flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
 		}
-		build.flags = inst_flags;
-		builds.push_back(build);
-		records.push_back(record);
-		used.insert(rid);
-		YutrelSceneInstanceSnapshot item;
-		item.geometry = candidate.geometry;
-		item.mesh_rid = rid;
-		item.mesh_version = mesh_versions[rid];
-		item.transform = instance.transform;
-		item.local_aabb = mesh.local_aabb;
-		item.first_surface = record.first_surface;
-		item.surface_count = record.surface_count;
-		item.ray_mask = mask;
-		item.transform_hash = rt_hash_bytes(5381, record.model, sizeof(record.model));
-		item.material_hash = material_hash;
-		item.shadows_only = candidate.shadows_only;
-		item.casts_shadow = candidate.casts_shadow;
-		item.active = true;
-		frame.active.push_back(item);
-		hash = hash_djb2_one_64(rid.get_id(), hash);
-		hash = hash_djb2_one_64(mesh.blas.get_id(), hash);
-		hash = hash_djb2_one_64(build.mask, hash);
+
+		const uint32_t sub_count = is_multimesh ? mm_view.count : 1u;
+		bool any_emitted = false;
+		const uint64_t m_ver = mesh_versions[rid];
+		for (uint32_t sub = 0; sub < sub_count; ++sub) {
+			const Transform3D world_xform = is_multimesh ? (instance.transform * mm_view.get_transform(sub)) : instance.transform;
+			const real_t sub_det = world_xform.basis.determinant();
+			if (!Math::is_finite(sub_det) || sub_det == 0) {
+				continue;
+			}
+			any_emitted = true;
+
+			YutrelRTInstance record = {};
+			record.first_surface = first_surface;
+			record.surface_count = surface_count;
+			record.flags = uint32_t(sub_det < 0) | (uint32_t(eff_shadows_only) << 1) | (uint32_t(candidate.double_sided_shadow) << 2);
+			const Basis normal = world_xform.basis.inverse().transposed();
+			RendererRD::MaterialStorage::store_transform_transposed_3x4(world_xform, record.model[0]);
+			for (int row = 0; row < 3; row++) {
+				for (int col = 0; col < 3; col++) {
+					record.normal[row][col] = normal[row][col];
+				}
+			}
+			RD::AccelerationStructureInstance build;
+			build.transform = world_xform;
+			build.blas = mesh.blas;
+			build.mask = mask;
+			build.hit_sbt_range = int64_t(1) << 32; // RD requires a nonempty range even for inline queries.
+			build.flags = inst_flags;
+			builds.push_back(build);
+			records.push_back(record);
+
+			YutrelSceneInstanceSnapshot item;
+			item.geometry = candidate.geometry;
+			item.sub_index = sub;
+			item.mesh_rid = rid;
+			item.mesh_version = m_ver;
+			item.transform = world_xform;
+			item.local_aabb = mesh.local_aabb;
+			if (is_multimesh) {
+				item.instance_color = mm_view.get_color(sub);
+				item.instance_custom = mm_view.get_custom_data(sub);
+			}
+			item.first_surface = first_surface;
+			item.surface_count = surface_count;
+			item.ray_mask = mask;
+			item.transform_hash = rt_hash_bytes(5381, record.model, sizeof(record.model));
+			item.material_hash = material_hash;
+			item.shadows_only = eff_shadows_only;
+			item.casts_shadow = candidate.casts_shadow;
+			item.active = true;
+			frame.active.push_back(item);
+			hash = hash_djb2_one_64(rid.get_id(), hash);
+			hash = hash_djb2_one_64(mesh.blas.get_id(), hash);
+			hash = hash_djb2_one_64(build.mask, hash);
+		}
+		if (any_emitted) {
+			used.insert(rid);
+		} else {
+			surface_records.resize(first_surface);
+			surface_slices.resize(surface_slices.size() - 1);
+		}
 	}
 
 	if (!frame.assign_slots(state)) {
@@ -835,10 +920,10 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		state.snapshot.tlas = RID();
 		return false;
 	}
-	for (uint32_t i = 0; i < records.size(); i++) {
-		const ScenarioState::ArenaOffset &offset = state.arena_offsets[frame.active[i].mesh_rid];
-		for (uint32_t j = 0; j < records[i].surface_count; j++) {
-			YutrelRTSurface &s = surface_records[records[i].first_surface + j];
+	for (const SurfaceSlice &slice : surface_slices) {
+		const ScenarioState::ArenaOffset &offset = state.arena_offsets[slice.mesh_rid];
+		for (uint32_t j = 0; j < slice.surface_count; j++) {
+			YutrelRTSurface &s = surface_records[slice.first_surface + j];
 			s.vertex_offset = offset.vertex;
 			s.index_offset += offset.index;
 		}

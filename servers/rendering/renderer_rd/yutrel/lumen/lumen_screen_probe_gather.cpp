@@ -65,6 +65,7 @@ struct LumenScreenProbeGather::Pool {
 	YutrelStorageBuffer previous_models;
 	struct InstanceHistory {
 		const RenderGeometryInstanceBase *geometry = nullptr;
+		uint32_t sub_index = 0;
 		uint32_t generation = 0;
 		Transform3D transform;
 	};
@@ -174,9 +175,9 @@ struct LumenScreenProbeGather::Pool {
 		for (uint32_t i = 0; i < snapshot.instances.size(); ++i) {
 			const auto &instance = snapshot.instances[i];
 			InstanceHistory &previous = instances[i];
-			const bool reuse = continuous && instance.active && previous.geometry == instance.geometry && previous.generation == instance.generation;
+			const bool reuse = continuous && instance.active && previous.geometry == instance.geometry && previous.sub_index == instance.sub_index && previous.generation == instance.generation;
 			RendererRD::MaterialStorage::store_transform_transposed_3x4(reuse ? previous.transform : instance.transform, models[i].rows);
-			previous = { instance.geometry, instance.generation, instance.transform };
+			previous = { instance.geometry, instance.sub_index, instance.generation, instance.transform };
 		}
 		last_frame = p_inputs.frame.frame_index;
 		return previous_models.upload(models, "Lumen Screen Probe Previous Instance Transforms");

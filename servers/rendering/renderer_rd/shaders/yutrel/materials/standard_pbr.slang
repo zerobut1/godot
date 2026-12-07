@@ -81,7 +81,7 @@ public SurfaceData evaluate_material(SurfaceInput input, MaterialParams p)
 	float4 base = p.base_color * albedo;
 	if (p.vertex_color_use_as_albedo)
 	{
-		float4 vc = input.vertex_color;
+		float4 vc = input.vertex_color * input.instance_color;
 		if (p.vertex_color_is_srgb)
 			vc.rgb = srgb_to_linear(vc.rgb);
 		base *= vc;

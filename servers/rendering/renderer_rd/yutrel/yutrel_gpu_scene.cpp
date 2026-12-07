@@ -700,6 +700,76 @@ void YutrelGpuScene::begin_view(uint64_t p_frame, bool p_camera_mirrored, const 
 
 void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance,
 		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant) {
+	if (unlikely(r_rec.multimesh_rid.is_valid())) {
+		auto *meshes = RendererRD::MeshStorage::get_singleton();
+		RendererRD::MeshStorage::MultiMeshCPUView mm_view;
+		if (!meshes->multimesh_get_cpu_view(r_rec.multimesh_rid, mm_view)) {
+			return;
+		}
+		const bool has_motion = (&p_prev_transform != &p_instance.transform) && (p_prev_transform != p_instance.transform);
+		r_rec.has_motion_prev = has_motion;
+		if (has_motion) {
+			r_rec.motion_frame = current_frame;
+		}
+		uint32_t cached_sub = UINT32_MAX;
+		Transform3D world_xform;
+		YutrelInstanceData inst;
+		bool sub_mirrored = false;
+#ifdef TOOLS_ENABLED
+		uint64_t h = 14695981039346656037ull;
+#endif
+		for (SurfaceSlot &s : r_rec.slots) {
+			if (s.sub_instance >= mm_view.count) {
+				continue;
+			}
+			if (s.sub_instance != cached_sub) {
+				cached_sub = s.sub_instance;
+				const Transform3D local_xform = mm_view.get_transform(cached_sub);
+				world_xform = p_instance.transform * local_xform;
+				const real_t sub_det = world_xform.basis.determinant();
+				if (!Math::is_finite(sub_det) || sub_det == 0) {
+					continue;
+				}
+				sub_mirrored = sub_det < 0;
+				inst = YutrelInstanceData();
+				inst.set_transform(world_xform, world_xform.basis.inverse().transposed());
+				inst.set_instance_data(mm_view.get_color(cached_sub), mm_view.get_custom_data(cached_sub));
+				if (sub_mirrored) {
+					inst.flags |= YutrelInstanceData::MIRRORED;
+				}
+				if (has_motion) {
+					const Transform3D prev_world = p_prev_transform * local_xform;
+					RendererRD::MaterialStorage::store_transform_transposed_3x4(prev_world, &inst.prev_model[0][0]);
+				} else {
+					memcpy(inst.prev_model, inst.model, sizeof(inst.model));
+				}
+#ifdef TOOLS_ENABLED
+				h = hash_bytes_fnv64(h, &inst.model[0][0], sizeof(inst.model) + sizeof(inst.normal) + sizeof(inst.prev_model));
+#endif
+			}
+			const bool mirrored_changed = sub_mirrored != s.mirrored;
+			s.mirrored = sub_mirrored;
+			inst.material_id = s.material_id;
+			dirty_instance_indices.push_back(s.slot_id);
+			dirty_instance_data.push_back(inst);
+			if (s.is_transparent) {
+				s.world_aabb_center = world_xform.xform(Vector3(s.draw_record.local_aabb_center[0], s.draw_record.local_aabb_center[1], s.draw_record.local_aabb_center[2]));
+			} else if (mirrored_changed) {
+				s.flags ^= 2u;
+				s.draw_record.flags = s.flags;
+				dirty_draw_indices.push_back(s.slot_id);
+				dirty_draw_data.push_back(s.draw_record);
+			}
+		}
+#ifdef TOOLS_ENABLED
+		h = hash_djb2_one_64(r_rec.mesh_rid.get_id(), h);
+		h = hash_djb2_one_64(r_rec.synced_pool_version, h);
+		h = hash_djb2_one_64(r_rec.synced_multimesh_version, h);
+		r_rec.cached_hash = h;
+#endif
+		return;
+	}
+
 	const real_t det = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
 	if (!Math::is_finite(det) || det == 0) {
 		return;
@@ -731,6 +801,7 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 			s.world_aabb_center = p_instance.transform.xform(Vector3(s.draw_record.local_aabb_center[0], s.draw_record.local_aabb_center[1], s.draw_record.local_aabb_center[2]));
 		} else if (mirrored_changed) {
 			s.flags ^= 2u;
+			s.mirrored = new_mirrored;
 			s.draw_record.flags = s.flags;
 			dirty_draw_indices.push_back(s.slot_id);
 			dirty_draw_data.push_back(s.draw_record);
@@ -753,50 +824,69 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 	r_rec.cast_double_sided_shadows = p_instance.data->cast_double_sided_shadows;
 	r_rec.visible_shading_models = 0;
 	r_rec.mesh_rid = RID();
+	r_rec.multimesh_rid = RID();
+	r_rec.synced_multimesh_version = 0;
 	r_rec.mesh_entry = nullptr;
 
 	const auto &data = *p_instance.data;
-	if (data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid()) {
+	const bool is_multimesh = data.base_type == RSE::INSTANCE_MULTIMESH;
+	if ((!is_multimesh && data.base_type != RSE::INSTANCE_MESH) || data.skeleton.is_valid()) {
 		return;
 	}
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
+	RendererRD::MeshStorage::MultiMeshCPUView mm_view;
+	RID mesh_rid = data.base;
+	if (is_multimesh) {
+		r_rec.multimesh_rid = data.base;
+		r_rec.synced_multimesh_version = meshes->multimesh_get_data_version(data.base);
+		if (!meshes->multimesh_get_cpu_view(data.base, mm_view)) {
+			return;
+		}
+		mesh_rid = mm_view.mesh;
+	}
+
 	void *const *surfaces = nullptr;
 	uint32_t surface_count = 0;
-	meshes->mesh_get_surfaces_if_rigid(data.base, surfaces, surface_count);
+	meshes->mesh_get_surfaces_if_rigid(mesh_rid, surfaces, surface_count);
 	if (surface_count == 0) {
 		return;
 	}
-	const real_t det = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
-	if (!Math::is_finite(det) || det == 0) {
-		return;
+	if (!is_multimesh) {
+		const real_t det = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
+		if (!Math::is_finite(det) || det == 0) {
+			return;
+		}
+		r_rec.mirrored = det < 0;
+	} else {
+		r_rec.mirrored = false;
 	}
 
-	const YutrelGeometryPool::MeshEntry *pool_mesh = geometry_pool.ensure_mesh(data.base);
+	const YutrelGeometryPool::MeshEntry *pool_mesh = geometry_pool.ensure_mesh(mesh_rid);
 	if (!pool_mesh) {
 		return;
 	}
-	r_rec.mesh_rid = data.base;
+	r_rec.mesh_rid = mesh_rid;
 	r_rec.mesh_entry = pool_mesh;
 	r_rec.synced_pool_version = pool_mesh->pool_version;
-	r_rec.synced_mesh_mat_version = meshes->mesh_get_material_version(data.base);
-	r_rec.mirrored = det < 0;
+	r_rec.synced_mesh_mat_version = meshes->mesh_get_material_version(mesh_rid);
 
-	YutrelInstanceData inst;
-	inst.set_transform(p_instance.transform, p_normal_basis ? *p_normal_basis : p_instance.transform.basis.inverse().transposed());
-	if (r_rec.mirrored) {
-		inst.flags |= YutrelInstanceData::MIRRORED;
-	}
-	const bool has_motion = (&p_prev_transform != &p_instance.transform) && (p_prev_transform != p_instance.transform);
-	if (has_motion) {
-		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_prev_transform, &inst.prev_model[0][0]);
-		r_rec.has_motion_prev = true;
-		r_rec.motion_frame = current_frame;
-	} else {
-		memcpy(inst.prev_model, inst.model, sizeof(inst.model));
-		r_rec.has_motion_prev = false;
-	}
-
+	struct ResolvedSurface {
+		YutrelGpuDrawRecord draw_record;
+		Vector3 aabb_center;
+		uint32_t material_id = 0;
+		uint32_t shader_index = 0;
+		uint32_t base_flags = 0; // without mirrored bit 1
+		uint32_t primitive_count = 0;
+		uint32_t surface_index = 0;
+		int32_t priority = 0;
+		uint8_t blend_bucket = 0;
+		bool cull_front = false;
+		bool is_transparent = false;
+		bool is_shadow_only = false;
+	};
+	LocalVector<ResolvedSurface> resolved_surfaces;
 	const uint32_t count = MIN(surface_count, uint32_t(pool_mesh->surfaces.size()));
+	resolved_surfaces.reserve(count);
 	for (uint32_t s_idx = 0; s_idx < count; ++s_idx) {
 		const YutrelGeometryPool::SurfaceRange &sr = pool_mesh->surfaces[s_idx];
 		if (!sr.valid) {
@@ -828,59 +918,133 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 		const bool double_sided = (me.structural_flags & 2u) != 0;
 		const bool cull_front = (me.structural_flags & 4u) != 0;
 		const bool shadow_ds = data.cast_double_sided_shadows || double_sided;
-		const bool eff_mirrored = r_rec.mirrored != cull_front;
-		const uint32_t flags = (eff_mirrored ? 2u : 0u) | (double_sided ? 1u : 0u) | (alpha_scissor ? 4u : 0u) | (shadow_ds ? 8u : 0u);
 
-		const uint32_t slot_id = _alloc_slot();
 		const Vector3 aabb_center = sr.local_aabb.position + sr.local_aabb.size * 0.5f;
 		const Vector3 aabb_extent = sr.local_aabb.size * 0.5f;
 		const uint32_t mat_id = shadow_only ? 0u : me.material_id;
 		const uint32_t sh_idx = shadow_only ? 0u : me.shader_index;
 
-		YutrelGpuDrawRecord rec;
-		rec.local_aabb_center[0] = aabb_center.x;
-		rec.local_aabb_center[1] = aabb_center.y;
-		rec.local_aabb_center[2] = aabb_center.z;
-		rec.first_index = sr.first_index;
-		rec.local_aabb_extent[0] = aabb_extent.x;
-		rec.local_aabb_extent[1] = aabb_extent.y;
-		rec.local_aabb_extent[2] = aabb_extent.z;
-		rec.index_count = sr.index_count;
-		rec.vertex_offset = int32_t(sr.first_vertex);
-		rec.shader_index = sh_idx;
-		rec.flags = flags;
+		ResolvedSurface rs;
+		rs.aabb_center = aabb_center;
+		rs.material_id = mat_id;
+		rs.shader_index = sh_idx;
+		rs.base_flags = (double_sided ? 1u : 0u) | (alpha_scissor ? 4u : 0u) | (shadow_ds ? 8u : 0u);
+		rs.primitive_count = sr.index_count / 3u;
+		rs.surface_index = s_idx;
+		rs.priority = me.priority;
+		rs.blend_bucket = me.is_transparent ? transparent_blend_bucket(me.blend_mode) : 0u;
+		rs.cull_front = cull_front;
+		rs.is_transparent = me.is_transparent;
+		rs.is_shadow_only = shadow_only;
+		rs.draw_record.local_aabb_center[0] = aabb_center.x;
+		rs.draw_record.local_aabb_center[1] = aabb_center.y;
+		rs.draw_record.local_aabb_center[2] = aabb_center.z;
+		rs.draw_record.first_index = sr.first_index;
+		rs.draw_record.local_aabb_extent[0] = aabb_extent.x;
+		rs.draw_record.local_aabb_extent[1] = aabb_extent.y;
+		rs.draw_record.local_aabb_extent[2] = aabb_extent.z;
+		rs.draw_record.index_count = sr.index_count;
+		rs.draw_record.vertex_offset = int32_t(sr.first_vertex);
+		rs.draw_record.shader_index = sh_idx;
+		resolved_surfaces.push_back(rs);
+	}
+	if (resolved_surfaces.is_empty()) {
+		return;
+	}
 
-		inst.material_id = mat_id;
-		dirty_instance_indices.push_back(slot_id);
-		dirty_instance_data.push_back(inst);
-		dirty_draw_indices.push_back(slot_id);
-		dirty_draw_data.push_back(rec);
+	const bool has_motion = (&p_prev_transform != &p_instance.transform) && (p_prev_transform != p_instance.transform);
+	r_rec.has_motion_prev = has_motion;
+	if (has_motion) {
+		r_rec.motion_frame = current_frame;
+	}
 
-		SurfaceSlot slot;
-		slot.slot_id = slot_id;
-		slot.material_id = mat_id;
-		slot.shader_index = sh_idx;
-		slot.flags = flags;
-		slot.primitive_count = sr.index_count / 3u;
-		slot.surface_index = s_idx;
-		slot.priority = me.priority;
-		slot.blend_bucket = me.is_transparent ? transparent_blend_bucket(me.blend_mode) : 0u;
-		slot.is_transparent = me.is_transparent;
-		slot.is_shadow_only = shadow_only;
-		if (me.is_transparent) {
-			slot.world_aabb_center = p_instance.transform.xform(aabb_center);
+	const uint32_t sub_count = is_multimesh ? mm_view.count : 1u;
+	r_rec.slots.reserve(sub_count * resolved_surfaces.size());
+#ifdef TOOLS_ENABLED
+	uint64_t h = 14695981039346656037ull;
+#endif
+	for (uint32_t sub = 0; sub < sub_count; ++sub) {
+		Transform3D world_xform = p_instance.transform;
+		Transform3D local_xform;
+		Color sub_color(1, 1, 1, 1);
+		Color sub_custom(0, 0, 0, 0);
+		real_t sub_det = 1.0;
+		if (is_multimesh) {
+			local_xform = mm_view.get_transform(sub);
+			world_xform = p_instance.transform * local_xform;
+			sub_det = world_xform.basis.determinant();
+			if (!Math::is_finite(sub_det) || sub_det == 0) {
+				continue;
+			}
+			sub_color = mm_view.get_color(sub);
+			sub_custom = mm_view.get_custom_data(sub);
+		} else {
+			sub_det = p_determinant ? *p_determinant : world_xform.basis.determinant();
 		}
-		slot.draw_record = rec;
-		r_rec.slots.push_back(slot);
+		const bool sub_mirrored = sub_det < 0;
+
+		YutrelInstanceData inst;
+		inst.set_transform(world_xform, (!is_multimesh && p_normal_basis) ? *p_normal_basis : world_xform.basis.inverse().transposed());
+		inst.set_instance_data(sub_color, sub_custom);
+		if (sub_mirrored) {
+			inst.flags |= YutrelInstanceData::MIRRORED;
+		}
+		if (has_motion) {
+			const Transform3D prev_world = is_multimesh ? (p_prev_transform * local_xform) : p_prev_transform;
+			RendererRD::MaterialStorage::store_transform_transposed_3x4(prev_world, &inst.prev_model[0][0]);
+		} else {
+			memcpy(inst.prev_model, inst.model, sizeof(inst.model));
+		}
+#ifdef TOOLS_ENABLED
+		h = hash_bytes_fnv64(h, &inst.model[0][0], sizeof(inst.model) + sizeof(inst.normal) + sizeof(inst.prev_model));
+		if (is_multimesh) {
+			h = hash_bytes_fnv64(h, &inst.instance_color[0], sizeof(inst.instance_color) + sizeof(inst.instance_custom));
+		}
+#endif
+		for (const ResolvedSurface &rs : resolved_surfaces) {
+			const bool eff_mirrored = sub_mirrored != rs.cull_front;
+			const uint32_t flags = rs.base_flags | (eff_mirrored ? 2u : 0u);
+			const uint32_t slot_id = _alloc_slot();
+			YutrelGpuDrawRecord rec = rs.draw_record;
+			rec.flags = flags;
+
+			inst.material_id = rs.material_id;
+			dirty_instance_indices.push_back(slot_id);
+			dirty_instance_data.push_back(inst);
+			dirty_draw_indices.push_back(slot_id);
+			dirty_draw_data.push_back(rec);
+
+			SurfaceSlot slot;
+			slot.slot_id = slot_id;
+			slot.material_id = rs.material_id;
+			slot.shader_index = rs.shader_index;
+			slot.flags = flags;
+			slot.primitive_count = rs.primitive_count;
+			slot.surface_index = rs.surface_index;
+			slot.sub_instance = sub;
+			slot.priority = rs.priority;
+			slot.blend_bucket = rs.blend_bucket;
+			slot.is_transparent = rs.is_transparent;
+			slot.is_shadow_only = rs.is_shadow_only;
+			slot.mirrored = sub_mirrored;
+			if (rs.is_transparent) {
+				slot.world_aabb_center = world_xform.xform(rs.aabb_center);
+			}
+			slot.draw_record = rec;
+			r_rec.slots.push_back(slot);
+		}
 	}
 
 #ifdef TOOLS_ENABLED
-	r_rec.cached_hash = hash_bytes_fnv64(14695981039346656037ull, &inst.model[0][0], sizeof(inst.model) + sizeof(inst.normal) + sizeof(inst.prev_model));
-	r_rec.cached_hash = hash_djb2_one_64(r_rec.mesh_rid.get_id(), r_rec.cached_hash);
-	r_rec.cached_hash = hash_djb2_one_64(r_rec.synced_pool_version, r_rec.cached_hash);
-	for (const SurfaceSlot &s : r_rec.slots) {
-		r_rec.cached_hash = hash_djb2_one_64((uint64_t(s.material_id) << 32) | s.flags, r_rec.cached_hash);
+	h = hash_djb2_one_64(r_rec.mesh_rid.get_id(), h);
+	h = hash_djb2_one_64(r_rec.synced_pool_version, h);
+	if (is_multimesh) {
+		h = hash_djb2_one_64(r_rec.synced_multimesh_version, h);
 	}
+	for (const SurfaceSlot &s : r_rec.slots) {
+		h = hash_djb2_one_64((uint64_t(s.material_id) << 32) | s.flags, h);
+	}
+	r_rec.cached_hash = h;
 #endif
 }
 
@@ -906,10 +1070,16 @@ YutrelGpuScene::InstanceRecord *YutrelGpuScene::_sync_record(const RenderGeometr
 		}
 	}
 
+	const bool is_mm = p_instance.data->base_type == RSE::INSTANCE_MULTIMESH;
+	const RID mm_rid = is_mm ? p_instance.data->base : RID();
+	const uint64_t mm_ver = is_mm ? RendererRD::MeshStorage::get_singleton()->multimesh_get_data_version(mm_rid) : 0;
+
 	const bool structural_dirty =
 			rec->synced_structural_version != r_sync.structural_version ||
 			rec->synced_mat_structural_version != mat_structural_version ||
 			rec->cast_double_sided_shadows != p_instance.data->cast_double_sided_shadows ||
+			rec->multimesh_rid != mm_rid ||
+			(is_mm && rec->synced_multimesh_version != mm_ver) ||
 			(rec->mesh_entry && (rec->mesh_entry->dirty || rec->synced_pool_version != rec->mesh_entry->pool_version)) ||
 			(rec->mesh_rid.is_valid() && rec->synced_mesh_mat_version != mesh_mat_ver);
 

@@ -60,16 +60,40 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 		const Vector3 &p_camera_position, const Vector3 &p_camera_forward, const Transform3D &p_prev_transform,
 		const Basis *p_normal_basis, const real_t *p_determinant) {
 	const auto &data = *p_instance.data;
-	if (data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid()) {
+	if (data.skeleton.is_valid()) {
 		return;
 	}
+	if (data.base_type == RSE::INSTANCE_MESH) {
+		_add_mesh(p_instance, data.base, p_instance.transform, p_prev_transform, p_camera_mirrored, p_material_bridge,
+				p_camera_position, p_camera_forward, p_normal_basis, p_determinant, Color(1, 1, 1, 1), Color(0, 0, 0, 0));
+	} else if (data.base_type == RSE::INSTANCE_MULTIMESH) {
+		RendererRD::MeshStorage::MultiMeshCPUView mm_view;
+		if (!RendererRD::MeshStorage::get_singleton()->multimesh_get_cpu_view(data.base, mm_view)) {
+			return;
+		}
+		const bool has_motion = (&p_prev_transform != &p_instance.transform) && (p_prev_transform != p_instance.transform);
+		for (uint32_t i = 0; i < mm_view.count; ++i) {
+			const Transform3D local = mm_view.get_transform(i);
+			const Transform3D world = p_instance.transform * local;
+			const Transform3D prev_world = has_motion ? (p_prev_transform * local) : world;
+			_add_mesh(p_instance, mm_view.mesh, world, prev_world, p_camera_mirrored, p_material_bridge,
+					p_camera_position, p_camera_forward, nullptr, nullptr, mm_view.get_color(i), mm_view.get_custom_data(i));
+		}
+	}
+}
+
+void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
+		const Transform3D &p_prev_transform, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
+		const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
+		const Basis *p_normal_basis, const real_t *p_determinant,
+		const Color &p_instance_color, const Color &p_instance_custom) {
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	void *const *surfaces = nullptr;
 	uint32_t surface_count = 0;
-	if (!meshes->mesh_get_surfaces_if_rigid(data.base, surfaces, surface_count)) {
+	if (!meshes->mesh_get_surfaces_if_rigid(p_mesh_rid, surfaces, surface_count)) {
 		return;
 	}
-	const real_t determinant = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
+	const real_t determinant = p_determinant ? *p_determinant : p_transform.basis.determinant();
 	if (!Math::is_finite(determinant) || determinant == 0) {
 		return;
 	}
@@ -172,8 +196,9 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 			}
 
 			if (!gpu_instance_ready) {
-				gpu_instance.set_transform(p_instance.transform, p_normal_basis ? *p_normal_basis : p_instance.transform.basis.inverse().transposed());
-				if (&p_prev_transform == &p_instance.transform) {
+				gpu_instance.set_transform(p_transform, p_normal_basis ? *p_normal_basis : p_transform.basis.inverse().transposed());
+				gpu_instance.set_instance_data(p_instance_color, p_instance_custom);
+				if (&p_prev_transform == &p_transform || p_prev_transform == p_transform) {
 					memcpy(gpu_instance.prev_model, gpu_instance.model, sizeof(gpu_instance.model));
 				} else {
 					RendererRD::MaterialStorage::store_transform_transposed_3x4(p_prev_transform, &gpu_instance.prev_model[0][0]);
@@ -217,7 +242,7 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 			item.priority = cached.priority;
 			item.instance_id = instance_id;
 			item.primitive_count = vertices_drawn / 3;
-			const Vector3 world_center = p_instance.transform.xform(surface_aabb.get_center());
+			const Vector3 world_center = p_transform.xform(surface_aabb.get_center());
 			item.distance = (p_camera_position - world_center).dot(p_camera_forward);
 			item.mirrored = mirrored;
 			item.surface = surface;

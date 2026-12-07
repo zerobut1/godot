@@ -38,6 +38,8 @@ public struct InstanceData
 	public float3 aabb_size;
 	public uint material_id;
 	public float4 uv_scale;
+	public float4 instance_color;
+	public float4 instance_custom;
 };
 
 public struct MaterialData

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/math/aabb.h"
+#include "core/math/color.h"
 #include "core/math/transform_3d.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
@@ -44,10 +45,13 @@ struct YutrelSceneInstanceSnapshot {
 	uint32_t slot_id = UINT32_MAX;
 	uint32_t generation = 0;
 	const RenderGeometryInstanceBase *geometry = nullptr;
+	uint32_t sub_index = 0;
 	RID mesh_rid;
 	uint64_t mesh_version = 0;
 	Transform3D transform;
 	AABB local_aabb;
+	Color instance_color = Color(1, 1, 1, 1);
+	Color instance_custom = Color(0, 0, 0, 0);
 	uint32_t first_surface = 0;
 	uint32_t surface_count = 0;
 	uint32_t ray_mask = 0;

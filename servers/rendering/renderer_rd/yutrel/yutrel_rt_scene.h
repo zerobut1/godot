@@ -117,6 +117,7 @@ class YutrelRayTracingScene {
 			RID base;
 			RID skeleton;
 			RID material_override;
+			uint64_t multimesh_version = 0;
 			uint32_t surface_materials_offset = 0;
 			uint32_t surface_materials_count = 0;
 			uint32_t layer_mask = 0;
@@ -124,7 +125,13 @@ class YutrelRayTracingScene {
 			Transform3D transform;
 		};
 
-		HashMap<const RenderGeometryInstanceBase *, uint32_t> geometry_to_slot;
+		using InstanceKey = Pair<uint64_t, uint32_t>; // (uintptr_t(geometry), sub_index)
+		static InstanceKey make_instance_key(const RenderGeometryInstanceBase *p_geometry, uint32_t p_sub_index) {
+			return InstanceKey(uint64_t(uintptr_t(p_geometry)), p_sub_index);
+		}
+
+		HashMap<InstanceKey, uint32_t> geometry_to_slot;
+		HashMap<const RenderGeometryInstanceBase *, uint32_t> geometry_max_sub;
 		LocalVector<uint32_t> free_slots;
 		YutrelSceneSnapshot snapshot;
 		uint32_t last_layer_mask = 0;

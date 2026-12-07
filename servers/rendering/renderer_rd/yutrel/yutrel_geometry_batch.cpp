@@ -156,28 +156,26 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 	return entry;
 }
 
-void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge,
-		bool p_include_transparent, uint32_t p_view_id) {
+void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
+		bool p_camera_mirrored, YutrelMaterialBridge &p_bridge, bool p_include_transparent, uint32_t p_view_id,
+		const Color &p_instance_color, const Color &p_instance_custom) {
 	const auto &data = *p_instance.data;
-	if (data.base_type != RSE::INSTANCE_MESH || data.skeleton.is_valid()) {
-		return;
-	}
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	void *const *surfaces = nullptr;
 	uint32_t surface_count = 0;
-	if (data.base == last_mesh_rid) {
+	if (p_mesh_rid == last_mesh_rid) {
 		surfaces = last_mesh_surfaces;
 		surface_count = last_mesh_surface_count;
 	} else {
-		meshes->mesh_get_surfaces_if_rigid(data.base, surfaces, surface_count);
-		last_mesh_rid = data.base;
+		meshes->mesh_get_surfaces_if_rigid(p_mesh_rid, surfaces, surface_count);
+		last_mesh_rid = p_mesh_rid;
 		last_mesh_surfaces = surfaces;
 		last_mesh_surface_count = surface_count;
 	}
 	if (surface_count == 0) {
 		return;
 	}
-	const real_t determinant = p_instance.transform.basis.determinant();
+	const real_t determinant = p_transform.basis.determinant();
 	if (!Math::is_finite(determinant) || determinant == 0) {
 		return;
 	}
@@ -186,7 +184,8 @@ void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_insta
 	bool gpu_instance_ready = false;
 	YutrelInstanceData gpu_instance;
 	auto init_transform = [&](YutrelInstanceData &r_inst) {
-		r_inst.set_transform(p_instance.transform, p_instance.transform.basis.inverse().transposed());
+		r_inst.set_transform(p_transform, p_transform.basis.inverse().transposed());
+		r_inst.set_instance_data(p_instance_color, p_instance_custom);
 	};
 
 	for (uint32_t surface_index = 0; surface_index < surface_count; surface_index++) {
@@ -254,6 +253,26 @@ void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_insta
 		item.material = entry;
 		item.mirrored = mirrored != ((material.flags & YutrelMaterialData::CULL_FRONT) != 0);
 		item.double_sided = (pass == SHADOW && data.cast_double_sided_shadows) || (material.flags & YutrelMaterialData::DOUBLE_SIDED) != 0;
+	}
+}
+
+void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge,
+		bool p_include_transparent, uint32_t p_view_id) {
+	const auto &data = *p_instance.data;
+	if (data.skeleton.is_valid()) {
+		return;
+	}
+	if (data.base_type == RSE::INSTANCE_MESH) {
+		add_mesh_geometry(p_instance, data.base, p_instance.transform, p_camera_mirrored, p_bridge, p_include_transparent, p_view_id);
+	} else if (data.base_type == RSE::INSTANCE_MULTIMESH) {
+		RendererRD::MeshStorage::MultiMeshCPUView mm_view;
+		if (!RendererRD::MeshStorage::get_singleton()->multimesh_get_cpu_view(data.base, mm_view)) {
+			return;
+		}
+		for (uint32_t i = 0; i < mm_view.count; ++i) {
+			add_mesh_geometry(p_instance, mm_view.mesh, p_instance.transform * mm_view.get_transform(i),
+					p_camera_mirrored, p_bridge, p_include_transparent, p_view_id, mm_view.get_color(i), mm_view.get_custom_data(i));
+		}
 	}
 }
 

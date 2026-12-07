@@ -134,7 +134,15 @@ bool YutrelOffscreenCaptureBatch::add_instance(uint32_t p_view_id, const RenderG
 }
 
 bool YutrelOffscreenCaptureBatch::add_instance(uint32_t p_view_id, const YutrelSceneInstanceSnapshot &p_snapshot, YutrelMaterialBridge &p_bridge, bool p_include_transparent) {
-	return p_snapshot.active && p_snapshot.geometry != nullptr && add_instance(p_view_id, *p_snapshot.geometry, p_bridge, p_include_transparent);
+	ERR_FAIL_UNSIGNED_INDEX_V(p_view_id, views.size(), false);
+	if (!p_snapshot.active || !p_snapshot.geometry || !p_snapshot.geometry->data) {
+		return false;
+	}
+	const uint32_t before = draws.size();
+	add_mesh_geometry(*p_snapshot.geometry, p_snapshot.mesh_rid, p_snapshot.transform,
+			view_regions[p_view_id].camera_mirrored, p_bridge, p_include_transparent, p_view_id,
+			p_snapshot.instance_color, p_snapshot.instance_custom);
+	return draws.size() != before;
 }
 
 bool YutrelOffscreenCaptureBatch::_validate_capture_views(RID p_framebuffer) const {
