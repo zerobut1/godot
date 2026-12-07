@@ -635,6 +635,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, sp_probe_pos),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, sp_sh_ambient),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, sp_sh_directional),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, use_spg ? gather.get_backface_diffuse_indirect() : black),
 	};
 	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
 	const LumenCompositeParams params = {

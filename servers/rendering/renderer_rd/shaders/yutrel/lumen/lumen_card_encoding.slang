@@ -31,6 +31,11 @@ public CaptureTargets encode_card(SurfaceData surface, CaptureView view)
 				diffuse = diffuse * transmission + saturate(cloth.fuzz_color) * (dir_albedo * cloth_weight);
 			}
 		}
+		else if (surface.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+		{
+			TwoSidedFoliageData foliage = unpack_two_sided_foliage(surface.custom_data);
+			diffuse += saturate(foliage.subsurface_color) * saturate(foliage.opacity);
+		}
 	}
 
 	// Orthographic clip rows are scaled camera axes. Undo Vulkan's Y correction.

@@ -36,20 +36,21 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	}
 	float3 world = reconstruct_world_position(pixel + 0.5, depth, frame);
 	float3 Ng = geometric_normal(scene_depth, frame, pixel, params.grid.full_size, depth, world, N);
-	bool is_hair = decode_shading_model_id(gbuffer_c.Load(int3(pixel, 0)).a) == SHADING_HAIR;
+	uint model = decode_shading_model_id(gbuffer_c.Load(int3(pixel, 0)).a);
+	bool is_two_sided = model == SHADING_HAIR || model == SHADING_TWO_SIDED_FOLIAGE;
 	float3 L = params.direction.xyz;
 	float radius = params.direction.w;
-	if (!is_hair && dot(Ng, L) <= -sin(radius))
+	if (!is_two_sided && dot(Ng, L) <= -sin(radius))
 	{
 		raw_shadow[tid.xy] = 0;
 		return;
 	}
 	float3 origin = offset_ray_origin(world, Ng);
-	float3 back_origin = is_hair ? offset_ray_origin(world, -Ng) : origin;
+	float3 back_origin = is_two_sided ? offset_ray_origin(world, -Ng) : origin;
 	float t_min = max(0.002, length(frame.camera_position.xyz - world) * 0.0005);
 	if (radius <= 0)
 	{
-		float3 ray_origin = (is_hair && dot(Ng, L) < 0) ? back_origin : origin;
+		float3 ray_origin = (is_two_sided && dot(Ng, L) < 0) ? back_origin : origin;
 		raw_shadow[tid.xy] = float2(trace_shadow_ray(ray_origin, L, t_min, 1e20) ? 0 : 1, 0);
 		return;
 	}
@@ -66,11 +67,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		uint index = params.frame_index * params.samples + i;
 		float2 u = float2((rotation + index * uint2(0xc13fa9a9u, 0x91e10da5u)) >> 8) / 16777216.0;
 		float3 dir = sample_sun_disk(L, tan_radius, u);
-		if (!is_hair && dot(dir, Ng) <= 0)
+		if (!is_two_sided && dot(dir, Ng) <= 0)
 			++blocked;
 		else
 		{
-			float3 sample_origin = (is_hair && dot(dir, Ng) < 0) ? back_origin : origin;
+			float3 sample_origin = (is_two_sided && dot(dir, Ng) < 0) ? back_origin : origin;
 			float hit_t;
 			if (trace_shadow_ray_distance(sample_origin, dir, t_min, 1e20, hit_t))
 			{

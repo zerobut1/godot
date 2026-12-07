@@ -13,6 +13,7 @@ import shading_models;
 [[vk::binding(23)]] RWTexture2D<float> out_light_is_moving;
 [[vk::binding(24)]] Texture2D<uint> raw_short_range_ao;
 [[vk::binding(25)]] Texture2D<float4> gbuffer_d;
+[[vk::binding(26)]] RWTexture2D<float4> out_backface_diffuse;
 [[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 float2 full_res_jitter(uint2 pixel, ProbeMaterial m)
@@ -27,8 +28,9 @@ float2 full_res_jitter(uint2 pixel, ProbeMaterial m)
 	{
 		float3 world = world_from_uv((float2(jittered) + 0.5) / float2(sp.viewport_size), device_z);
 		float relative = dot(world - m.position, m.normal) / max(m.scene_z, 1e-4);
-		// exp2(-1e6 * r^2) > 0.01 <=> r^2 < log2(100) / 1e6
-		if (relative * relative < 6.64385619e-6)
+		// exp2(-1e6 * r^2) > 0.01 <=> r^2 < log2(100) / 1e6; foliage tolerates curved/vein-mapped leaf planes.
+		float max_r2 = m.is_foliage ? 2.65754248e-5 : 6.64385619e-6;
+		if (relative * relative < max_r2)
 			return offset;
 	}
 	return 0;
@@ -111,6 +113,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	if (device_z <= 0.0 || !is_lit_shading_model(shading_model_id))
 	{
 		out_diffuse[pixel] = 0;
+		out_backface_diffuse[pixel] = 0;
 		out_rough_specular[pixel] = 0;
 		out_light_is_moving[pixel] = 0;
 		return;
@@ -131,10 +134,13 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		uint2 srao_px = min(pixel / max(sp.srao_downsample_factor, 1u), max(sp.srao_size, uint2(1u)) - 1u);
 		bent_normal = unpack_screen_bent_normal(raw_short_range_ao.Load(int3(srao_px, 0)));
 		ao = saturate(length(bent_normal));
+		if (m.is_foliage)
+			ao = lerp(1.0, ao, 0.5);
 		float3 unit_bent = ao > 1e-4 ? bent_normal / ao : m.normal;
 		lighting_normal = normalize_or(lerp(unit_bent, m.normal, ao), m.normal);
 	}
 	float3 diffuse = 0;
+	float3 backface_diffuse = 0;
 	if (valid)
 	{
 		if (shading_model_id == SHADING_HAIR)
@@ -158,6 +164,14 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 			{
 				diffuse = sclera_irr;
 			}
+		}
+		else if (shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+		{
+			// Match UE 5.8.4 LumenScreenProbeGather.usf:988, 1002-1003 so backface indirect
+			// uses the same jittered & adaptive-probe-interpolated SH and full temporal filter.
+			ProbeLightingSH probe_sh = interpolate_probe_sh(probes);
+			diffuse = 4.0 * evaluate_sh_irradiance(lighting_normal, ao, probe_sh);
+			backface_diffuse = 4.0 * evaluate_sh_irradiance(-m.normal, 1.0, probe_sh);
 		}
 		else
 		{
@@ -191,6 +205,9 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	}
 	float random_scalar = sample_blue_noise_scalar(blue_noise, pixel, sp.frame_index_mod8);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
+	out_backface_diffuse[pixel] = shading_model_id == SHADING_TWO_SIDED_FOLIAGE
+			? float4(quantize_for_float_render_target(backface_diffuse, random_scalar, sp.quantization_error), 0)
+			: float4(0);
 	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
 	out_light_is_moving[pixel] = valid ? max(moving, 0.004) : 0.0;
 }

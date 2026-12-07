@@ -52,7 +52,15 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 		float3 albedo_weight = p.cloth_weight > 0.0
 				? (p.diffuse * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight))
 				: p.diffuse * saturate(1.0 - p.clear_coat_response);
-		return { gi_diffuse * albedo_weight * material_ao, 0 };
+		float3 result = gi_diffuse * albedo_weight * material_ao;
+		if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+		{
+			float back_vis;
+			float3 back_gi;
+			sample_world_indirect(world, -p.N, -p.N, -p.V, 1e20, sky, sh, gi_data, gi_res, back_vis, back_gi, false);
+			result += back_gi * p.foliage_subsurface * material_ao;
+		}
+		return { result, 0 };
 	}
 	float3 fallback = float3(0);
 	if (need_fallback)
@@ -76,6 +84,13 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 		specular = lerp(specular, secondary, p.dual_lobe_weight);
 	}
 	float3 diffuse = indirect * p.diffuse * saturate(1 - p.specular_albedo) * material_ao;
+	if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+	{
+		float back_vis;
+		float3 back_gi;
+		float3 back_indirect = sample_world_indirect(world, -p.N, -p.N, -p.V, 1e20, sky, sh, gi_data, gi_res, back_vis, back_gi, false);
+		diffuse += back_indirect * p.foliage_subsurface * saturate(1 - p.specular_albedo) * material_ao;
+	}
 	if (p.cloth_weight > 0.0)
 	{
 		specular *= p.cloth_transmission;

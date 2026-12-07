@@ -63,6 +63,8 @@ public uint encode_screen_probe_speed(float speed, bool foliage, bool hair)
 	return (f32tof16(speed) & 0x7ffeu) | (foliage ? 0x8000u : 0u) | uint(hair);
 }
 public float decode_screen_probe_speed(uint data) { return f16tof32(data & 0x7ffeu); }
+public bool decode_screen_probe_is_foliage(uint data) { return (data & 0x8000u) != 0u; }
+public bool decode_screen_probe_is_hair(uint data) { return (data & 1u) != 0u; }
 
 public uint encode_screen_probe_trace_texel(uint index, uint2 coord)
 {
@@ -170,7 +172,7 @@ public float3 world_from_uv(float2 uv, float device_z)
 public float view_depth(float3 position) { return dot(frame.camera_position.xyz - position, frame.camera_forward.xyz); }
 public float2 previous_uv(float2 uv, float3 motion) { return uv + motion.xy + (frame.prev_jitter_uv - frame.jitter_uv); }
 
-public struct ProbeMaterial { public float3 normal, position; public float scene_z, device_z; public bool valid, is_hair; };
+public struct ProbeMaterial { public float3 normal, position; public float scene_z, device_z; public bool valid, is_hair, is_foliage; };
 public ProbeMaterial make_probe_material(float2 uv, float device_z, SurfaceData surface)
 {
 	ProbeMaterial m;
@@ -180,6 +182,7 @@ public ProbeMaterial make_probe_material(float2 uv, float device_z, SurfaceData 
 	m.scene_z = view_depth(m.position);
 	m.valid = m.device_z > 0 && is_lit_shading_model(surface.shading_model_id);
 	m.is_hair = surface.shading_model_id == SHADING_HAIR;
+	m.is_foliage = surface.shading_model_id == SHADING_TWO_SIDED_FOLIAGE;
 	return m;
 }
 public ProbeMaterial read_probe_material(uint2 pixel, float2 uv)
@@ -202,7 +205,7 @@ public void write_probe_material(RWTexture2D<uint> out_depth, RWTexture2D<float2
 	float signed_depth = m.valid ? m.scene_z : -max(m.scene_z, 1.0);
 	out_depth[atlas] = asuint(signed_depth);
 	out_normal[atlas] = pack_octahedral_normal(m.normal);
-	out_speed[atlas] = encode_screen_probe_speed(length(world_velocity), false, m.is_hair);
+	out_speed[atlas] = encode_screen_probe_speed(length(world_velocity), m.is_foliage, m.is_hair);
 	out_position[atlas] = float4(m.position, signed_depth);
 }
 
@@ -254,7 +257,7 @@ public ProbeSample calculate_uniform_upsample_interpolation_weights(float2 pixel
 public ProbeSample calculate_upsample_interpolation_weights(Texture2D<uint> adaptive_header, Texture2D<uint> adaptive_indices,
 		uint2 pixel, float2 noise_offset, ProbeMaterial m)
 {
-	ProbeSample result = calculate_uniform_upsample_interpolation_weights(pixel, noise_offset, m, false);
+	ProbeSample result = calculate_uniform_upsample_interpolation_weights(pixel, noise_offset, m, m.is_foliage);
 	float2 adaptive_query = clamp(float2(pixel) + noise_offset, 0.0, float2(sp.viewport_size - 1u));
 	[unroll] for (uint i = 0; i < 4; ++i)
 	{
@@ -266,7 +269,7 @@ public ProbeSample calculate_upsample_interpolation_weights(Texture2D<uint> adap
 		{
 			uint index = sp.num_uniform + adaptive_indices.Load(int3(adaptive_list_coord(tile, j), 0));
 			uint2 coord = atlas_coord(index);
-			float2 w = get_adaptive_probe_interpolation_weight(adaptive_query, m, probe_pixel(index), probe_position.Load(int3(coord, 0)).xyz, false);
+			float2 w = get_adaptive_probe_interpolation_weight(adaptive_query, m, probe_pixel(index), probe_position.Load(int3(coord, 0)).xyz, m.is_foliage);
 			if (w.x > result.weights[i])
 			{
 				result.weights[i] = w.x;

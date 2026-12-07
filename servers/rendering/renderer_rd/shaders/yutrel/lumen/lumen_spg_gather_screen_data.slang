@@ -10,13 +10,13 @@ groupshared uint disocc_count;
 
 SH3 calc_probe_brdf_pdf_sh(ProbeMaterial m)
 {
-	if (m.is_hair)
+	if (m.is_hair || m.is_foliage)
 	{
 		// Match UE 5.8.4 LumenScreenProbeGatherScreenData.usf:135-146:
-		// Hair integrates spherical mean radiance (L0), so keep isotropic full-sphere PDF
-		// (dot_sh3({1, 0, 0, 0}, sh_basis(dir)) = Y00 = 0.282095 >= 0.1 over all directions).
-		SH3 hair_sh = { float4(1.0, 0.0, 0.0, 0.0), float4(0.0), 0.0 };
-		return hair_sh;
+		// Hair and two-sided foliage integrate over the full sphere (+N and -N hemispheres),
+		// so keep isotropic full-sphere PDF (dot_sh3({1, 0, 0, 0}, sh_basis(dir)) = Y00 = 0.282095 >= 0.1).
+		SH3 sphere_sh = { float4(1.0, 0.0, 0.0, 0.0), float4(0.0), 0.0 };
+		return sphere_sh;
 	}
 	return calc_diffuse_transfer_sh3(m.normal);
 }
@@ -72,8 +72,9 @@ void accumulate_probe_sample(float2 uv, float4 probe_pos_depth, uint2 sample_lan
 	uint2 px = uint2(pixel_center);
 	ProbeMaterial m = read_probe_material(px);
 	float relative = dot(probe_pos_depth.xyz - m.position, m.normal) * rcp(probe_pos_depth.w);
-	// exp2(-10000.0 * r^2) > 0.01 <=> r^2 < log2(100) / 10000 = 6.64385619e-4
-	if (m.valid && (relative * relative < 6.64385619e-4 || center))
+	// exp2(-10000 * r^2) > 0.01 <=> r^2 < 6.64385619e-4; foliage uses -2500 <=> 2.65754248e-3.
+	float max_r2 = m.is_foliage ? 2.65754248e-3 : 6.64385619e-4;
+	if (m.valid && (relative * relative < max_r2 || center))
 	{
 		acc_sh = add_sh3(acc_sh, calc_probe_brdf_pdf_sh(m));
 		acc_count += 1u;
@@ -144,7 +145,8 @@ void ScreenProbeGatherScreenDataCS(uint3 group : SV_GroupID, uint3 lane : SV_Gro
 	uint2 px = uint2(pixel_center);
 	ProbeMaterial m = read_probe_material(px);
 	float relative = dot(probe_pos_depth.xyz - m.position, m.normal) / probe_pos_depth.w;
-	if (m.valid && (relative * relative < 6.64385619e-4 || center))
+	float max_r2 = m.is_foliage ? 2.65754248e-3 : 6.64385619e-4;
+	if (m.valid && (relative * relative < max_r2 || center))
 	{
 		uint dst;
 		InterlockedAdd(sample_count, 1, dst);

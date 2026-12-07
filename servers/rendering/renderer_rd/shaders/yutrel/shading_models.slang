@@ -99,3 +99,19 @@ public ClearCoatData unpack_clear_coat(float4 raw)
 {
 	return { raw.r, raw.g, unpack_octahedral_normal(raw.ba) };
 }
+
+public struct TwoSidedFoliageData
+{
+	public float3 subsurface_color;
+	public float opacity;
+};
+
+public float4 pack_two_sided_foliage(TwoSidedFoliageData data)
+{
+	return float4(sqrt(saturate(data.subsurface_color)), saturate(data.opacity));
+}
+
+public TwoSidedFoliageData unpack_two_sided_foliage(float4 raw)
+{
+	return { raw.rgb * raw.rgb, raw.a };
+}

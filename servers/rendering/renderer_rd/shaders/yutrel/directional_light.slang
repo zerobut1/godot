@@ -57,6 +57,11 @@ Output::Targets evaluate_directional_light<Output : IOpaqueLightingOutput>(float
 		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
 		lighting = evaluate_hair_direct(p, L, light.radiance, visibility);
 	}
+	else if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+	{
+		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
+		lighting = evaluate_two_sided_foliage_direct(p, L, light.radiance, visibility);
+	}
 	else if (NoL > 0.0)
 	{
 		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;

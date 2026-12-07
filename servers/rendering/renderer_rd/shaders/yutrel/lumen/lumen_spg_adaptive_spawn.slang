@@ -27,7 +27,7 @@ bool covered_by_earlier_sample(uint index, uint2 pixel, ProbeMaterial m)
 			mask &= mask - 1u;
 			uint2 other_pixel = uint2(adaptive_sample_coord(neighbor, earlier));
 			ProbeMaterial other = read_probe_material(other_pixel);
-			float w = get_adaptive_probe_interpolation_weight(pixel, m, other_pixel, other.position, false).x;
+			float w = get_adaptive_probe_interpolation_weight(pixel, m, other_pixel, other.position, m.is_foliage).x;
 			weights[i] = max(weights[i], w);
 			if (dot(weights, float4(1)) >= 0.01)
 				return true;

@@ -55,6 +55,7 @@ import lumen_common;
 [[vk::binding(15, 0)]] Texture2D<float4> sp_probe_position;
 [[vk::binding(16, 0)]] Texture2D<float4> sp_sh_ambient;
 [[vk::binding(17, 0)]] Texture2D<float4> sp_sh_directional;
+[[vk::binding(18, 0)]] Texture2D<float4> backface_diffuse_indirect;
 
 struct LumenCompositeParams
 {
@@ -249,6 +250,8 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		{
 			srao_bent_normal = unpack_screen_bent_normal(short_range_ao.Load(local_px));
 			srao_ao = saturate(length(srao_bent_normal));
+			if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+				srao_ao = lerp(1.0, srao_ao, 0.5);
 			diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), srao_ao);
 			specular_occlusion = calculate_specular_occlusion(p.N, p.perceptual_roughness, srao_ao, p.V, srao_bent_normal);
 		}
@@ -300,6 +303,12 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			return Output::pack(value, 0.0);
 		}
 		float3 diffuse = raw_diffuse * p.diffuse;
+		if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+		{
+			float3 back_mat_ao = ao_multi_bounce(min(p.foliage_subsurface, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), surface.material_ao);
+			float3 back_irr = backface_diffuse_indirect.Load(local_px).rgb * back_mat_ao;
+			diffuse += back_irr * saturate(1.0 - response) * diffuse_occlusion * p.foliage_subsurface;
+		}
 		if (p.dual_lobe_weight > 0.0)
 		{
 			float3 secondary_lighting = rough_specular * (1.0 - sec_fade) + reflection * sec_fade;
@@ -352,6 +361,11 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		return Output::pack(value, 0.0);
 	}
 	float3 diffuse = sclera_irr * p.diffuse;
+	if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+	{
+		float3 back_n = inverse_sky_rotation(-p.N, params.sky.sin_rot, params.sky.cos_rot);
+		diffuse += evaluate_sh3(sky_sh, back_n) * transmittance * p.foliage_subsurface;
+	}
 	if (p.dual_lobe_weight > 0.0)
 	{
 		float sec_spec_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.secondary_roughness - 1.0)) - 1.0 + surface.material_ao);

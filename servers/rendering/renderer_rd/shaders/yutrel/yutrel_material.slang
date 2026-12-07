@@ -356,6 +356,33 @@ public ClearCoatSurface default_clear_coat(SurfaceInput input)
 	return ClearCoatSurface(input.normal_ws);
 }
 
+public struct TwoSidedFoliageSurface : ISurfaceOutput
+{
+	public float3 normal_ws;
+	public float3 base_color = float3(1);
+	public float roughness = 0.5;
+	public float metallic = 0.0;
+	public float specular = 0.5;
+	public float material_ao = 1.0;
+	public float3 emissive = float3(0);
+	public float alpha = 1.0;
+	public float3 subsurface_color = float3(0);
+	public float subsurface_opacity = 1.0;
+
+	public SurfaceData to_surface_data()
+	{
+		SurfaceData s = make_lit_surface(SHADING_TWO_SIDED_FOLIAGE, base_color, normal_ws, roughness,
+				metallic, specular, material_ao, emissive, alpha);
+		s.custom_data = pack_two_sided_foliage(TwoSidedFoliageData(subsurface_color, subsurface_opacity));
+		return s;
+	}
+};
+
+public TwoSidedFoliageSurface default_two_sided_foliage(SurfaceInput input)
+{
+	return TwoSidedFoliageSurface(input.normal_ws);
+}
+
 public float3 apply_normal_map(SurfaceInput input, float2 normal_rg, float scale = 1.0)
 {
 	float2 xy = normal_rg * 2.0 - 1.0;

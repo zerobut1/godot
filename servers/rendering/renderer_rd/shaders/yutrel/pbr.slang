@@ -48,6 +48,7 @@ public struct ShadingData
 	public float clear_coat_NoV;
 	public float clear_coat_compensation;
 	public float clear_coat_response;
+	public float3 foliage_subsurface;
 };
 
 public float3 specular_response(float2 dfg, float3 f0, float f90, float3 compensation)
@@ -76,7 +77,8 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			is_sss, surface.shading_model_id, perceptual_roughness, roughness, 0, dfg, compensation, N, N, 0, 1,
 			float3(0, 1, 0), 0, 0, 0.35, 0.5,
 			float3(0.0), 0.0, perceptual_roughness, 0.0, 1.0,
-			0.0, perceptual_roughness, roughness, N, NoV, 1.0, 0.0 };
+			0.0, perceptual_roughness, roughness, N, NoV, 1.0, 0.0,
+			float3(0.0) };
 	if (enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
 		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
@@ -137,6 +139,11 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			p.clear_coat_compensation = cc_comp.x;
 			p.clear_coat_response = specular_response(cc_dfg, cc_f0, 1.0, cc_comp).x * p.clear_coat;
 		}
+	}
+	else if (surface.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+	{
+		TwoSidedFoliageData foliage = unpack_two_sided_foliage(surface.custom_data);
+		p.foliage_subsurface = saturate(foliage.subsurface_color) * saturate(foliage.opacity);
 	}
 	return p;
 }
@@ -245,4 +252,20 @@ public LightingContribution evaluate_hair_direct(ShadingData p, float3 L, float3
 	float3 bsdf = evaluate_hair_bsdf(p.diffuse, p.hair_roughness, p.hair_specular, p.hair_scatter, p.hair_backlit,
 			p.hair_tangent, p.N, p.V, L, visibility);
 	return { bsdf * radiance * visibility, float3(0.0) };
+}
+
+// Match UE 5.8.4 TwoSidedBxDF (ShadingModels.ush:942-955).
+// Yutrel's D_GGX takes alpha (not a2), so alpha = 0.6 matches UE5's D_GGX(0.6 * 0.6, saturate(-VoL)).
+public LightingContribution evaluate_two_sided_foliage_direct(ShadingData p, float3 L, float3 radiance, float visibility)
+{
+	float NoL = saturate(dot(p.N, L));
+	float3 front = NoL > 0.0 ? direct_brdf(p, L, NoL) * NoL : float3(0.0);
+
+	const float wrap = 0.5;
+	float wrap_NoL = saturate((-dot(p.N, L) + wrap) / ((1.0 + wrap) * (1.0 + wrap)));
+	float VoL = dot(p.V, L);
+	float scatter = D_GGX(0.6, saturate(-VoL));
+	float3 transmission = p.foliage_subsurface * (wrap_NoL * scatter);
+
+	return { (front + transmission) * radiance * visibility, float3(0.0) };
 }

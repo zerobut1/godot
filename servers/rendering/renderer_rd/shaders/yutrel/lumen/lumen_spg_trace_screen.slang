@@ -16,9 +16,15 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 		return;
 	uint index = probe_index(atlas);
 	ProbeRay ray = get_probe_ray(index, tid.xy % sp.tracing_oct_res);
+	float3 probe_n = get_screen_probe_normal(atlas);
+	uint spd = probe_speed.Load(int3(atlas, 0));
+	// Match UE 5.8.4 LumenScreenProbeTracing.usf: skip screen-space HZB trace for backface hemisphere
+	// rays on two-sided probes so HWRT traces them directly from t = 0 without depth self-hits.
+	if ((decode_screen_probe_is_foliage(spd) || decode_screen_probe_is_hair(spd)) && dot(ray.direction, probe_n) < 0.0)
+		return;
 	float2 uv = probe_screen_uv(index);
 	float z = scene_depth.Load(int3(sp.viewport_origin + pixel_from_uv(uv), 0));
-	float3 origin = apply_screen_space_ray_bias(ray.world, get_screen_probe_normal(atlas), uv, z);
+	float3 origin = apply_screen_space_ray_bias(ray.world, probe_n, uv, z);
 	float4 clip = mul_4x4(frame.view_projection, float4(origin, 1));
 	if (clip.w <= 0 || any(abs(clip.xy) > clip.w))
 		return;

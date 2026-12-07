@@ -20,7 +20,7 @@ void ScreenProbeAdaptivePlacementMarkCS(uint3 group : SV_GroupID, uint3 lane : S
 		ProbeMaterial m = read_probe_material(pixel);
 		if (m.valid)
 		{
-			ProbeSample probes = calculate_uniform_upsample_interpolation_weights(pixel, 0, m, false);
+			ProbeSample probes = calculate_uniform_upsample_interpolation_weights(pixel, 0, m, m.is_foliage);
 			if (dot(probes.weights, float4(1)) < 0.01)
 				InterlockedOr(masks[local.x][local.y], 1u << sample_index);
 		}

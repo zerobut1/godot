@@ -91,6 +91,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		normal_ws = normalize_or(lerp(normal_ws, p.clear_coat_normal, w_coat), normal_ws);
 		roughness = clamp(lerp(roughness, p.clear_coat_perceptual_roughness, w_coat), 0.0, 1.0);
 	}
+	else if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+	{
+		diffuse_albedo = saturate(p.diffuse + p.foliage_subsurface * (1.0 / PI));
+		specular_albedo = saturate(p.specular_albedo);
+	}
 	else
 	{
 		diffuse_albedo = saturate(p.diffuse);

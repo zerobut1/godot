@@ -257,7 +257,8 @@ public:
 		SHADING_HAIR = 4,
 		SHADING_CLOTH = 5,
 		SHADING_CLEAR_COAT = 6,
-		SHADING_MODEL_COUNT = 7,
+		SHADING_TWO_SIDED_FOLIAGE = 7,
+		SHADING_MODEL_COUNT = 8,
 	};
 
 	static constexpr uint32_t shading_model_bit(ShadingModel p_model) { return 1u << uint32_t(p_model); }
@@ -286,6 +287,9 @@ public:
 		}
 		if (p_type == "ClearCoatSurface") {
 			return shading_model_bit(SHADING_CLEAR_COAT);
+		}
+		if (p_type == "TwoSidedFoliageSurface") {
+			return shading_model_bit(SHADING_TWO_SIDED_FOLIAGE);
 		}
 		return SHADING_ALL_MODELS;
 	}

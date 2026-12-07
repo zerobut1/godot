@@ -137,6 +137,21 @@ float3 evaluate_translucency_volume(ShadingData p, float material_ao, float3 wor
 		specular = lerp(specular, sec_spec_lighting * p.secondary_response * sec_specular_ao, p.dual_lobe_weight);
 	}
 	float3 diffuse = irradiance * p.diffuse * saturate(1.0 - p.specular_albedo) * material_ao;
+	if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+	{
+		float3 back_irr = fade > 0 ? sample_volume_sh_irradiance(lighting, -p.N) : float3(0.0);
+		if (draw.has_ibl != 0 && draw.sky_intensity > 0)
+		{
+			if (fade < 1)
+			{
+				float3 sky_back = evaluate_sh3(sh, inverse_sky_rotation(-p.N, draw.sky_sin_rot, draw.sky_cos_rot)) * draw.sky_intensity;
+				back_irr = lerp(sky_back, back_irr, fade);
+			}
+		}
+		else
+			back_irr *= fade;
+		diffuse += back_irr * p.foliage_subsurface * saturate(1.0 - p.specular_albedo) * material_ao;
+	}
 	if (p.cloth_weight > 0.0)
 	{
 		specular *= p.cloth_transmission;

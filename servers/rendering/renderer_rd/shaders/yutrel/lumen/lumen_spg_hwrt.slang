@@ -59,7 +59,11 @@ void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint l
 	float tmax = max(limit, bias);
 	if (tmin < tmax)
 		tmin = max(tmin - 0.08, bias);
-	RayDesc ray = { probe.world + 0.001 * get_screen_probe_normal(probe.atlas), tmin, probe.direction, tmax };
+	float3 probe_n = get_screen_probe_normal(probe.atlas);
+	uint spd = probe_speed.Load(int3(probe.atlas, 0));
+	if ((decode_screen_probe_is_foliage(spd) || decode_screen_probe_is_hair(spd)) && dot(probe.direction, probe_n) < 0.0)
+		probe_n = -probe_n;
+	RayDesc ray = { probe.world + 0.001 * probe_n, tmin, probe.direction, tmax };
 	float distance = ray.TMax;
 	bool hit = false, moving = false;
 	if (ray.TMin < ray.TMax)

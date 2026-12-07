@@ -17,6 +17,9 @@ import lumen_screen_probe_common;
 [[vk::binding(27)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> out_normal_history;
 [[vk::binding(28)]] SamplerState point_clamp;
 [[vk::binding(29)]] SamplerState linear_clamp;
+[[vk::binding(30)]] Texture2D<float4> in_backface_diffuse;
+[[vk::binding(31)]] Texture2D<float4> history_backface_diffuse;
+[[vk::binding(32)]] RWTexture2D<float4> out_backface_diffuse;
 [[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 float4 clamp_srao_history(float4 history, int2 center)
@@ -200,6 +203,7 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
 	if (!m.valid)
 	{
 		out_diffuse[pixel] = 0;
+		out_backface_diffuse[pixel] = 0;
 		out_rough_specular[pixel] = 0;
 		out_fast_update_num_frames[pixel] = 0;
 		out_normal_history[pixel] = 0;
@@ -254,9 +258,10 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
 		out_fast_update_num_frames[pixel] = 0.0;
 	}
 
-	// Phase 3: Diffuse and rough-specular blend and write-out.
+	// Phase 3: Diffuse, backface diffuse (foliage), and rough-specular blend and write-out.
 	float3 diffuse = in_diffuse.Load(int3(pixel, 0)).rgb;
 	float3 specular = in_rough_specular.Load(int3(pixel, 0)).rgb;
+	float exposure_corr = frame.exposure / max(frame.prev_exposure, 1e-6);
 	if (has_history)
 	{
 		float3 hist_diffuse = 0, hist_specular = 0;
@@ -279,7 +284,6 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
 				}
 			}
 		}
-		float exposure_corr = frame.exposure / max(frame.prev_exposure, 1e-6);
 		diffuse = lerp(hist_diffuse * exposure_corr, diffuse, alpha);
 		specular = lerp(hist_specular * exposure_corr, specular, alpha);
 	}
@@ -287,6 +291,37 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
 	specular = max(sanitize_finite(specular), 0.0);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
 	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
+	if (m.is_foliage)
+	{
+		float3 backface = in_backface_diffuse.Load(int3(pixel, 0)).rgb;
+		if (has_history)
+		{
+			float3 hist_backface = 0;
+			if (all(valid))
+			{
+				hist_backface = history_backface_diffuse.SampleLevel(linear_clamp, reproj_uv, 0).rgb;
+			}
+			else
+			{
+				int2 max_coord = int2(sp.viewport_size) - 1;
+				[unroll] for (uint i = 0; i < 4; ++i)
+				{
+					if (valid[i])
+					{
+						int2 tap = clamped_history_tap(base, i, max_coord);
+						hist_backface += history_backface_diffuse.Load(int3(tap, 0)).rgb * nw4[i];
+					}
+				}
+			}
+			backface = lerp(hist_backface * exposure_corr, backface, alpha);
+		}
+		backface = max(sanitize_finite(backface), 0.0);
+		out_backface_diffuse[pixel] = float4(quantize_for_float_render_target(backface, random_scalar, sp.quantization_error), 0);
+	}
+	else
+	{
+		out_backface_diffuse[pixel] = 0;
+	}
 
 	// Phase 4: Short-range AO blend and write-out.
 	if (sp.srao_enabled != 0)

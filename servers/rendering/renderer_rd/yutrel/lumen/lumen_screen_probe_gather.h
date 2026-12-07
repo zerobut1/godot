@@ -78,6 +78,7 @@ public:
 	bool integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao = RID(), bool p_apply_during_integration = false, Size2i p_raw_srao_size = Size2i(), uint32_t p_raw_srao_downsample = 1);
 	bool has_indirect_lighting() const { return diffuse_indirect.is_valid(); }
 	RID get_diffuse_indirect() const { return diffuse_indirect; }
+	RID get_backface_diffuse_indirect() const { return backface_diffuse_indirect; }
 	RID get_rough_specular_indirect() const { return rough_specular_indirect; }
 	RID get_sh_ambient() const;
 	RID get_sh_directional() const;
@@ -118,7 +119,7 @@ private:
 	struct Pool;
 	Pool *pool = nullptr;
 	Outputs outputs;
-	RID diffuse_indirect, rough_specular_indirect;
+	RID diffuse_indirect, backface_diffuse_indirect, rough_specular_indirect;
 	RID short_range_ao;
 	bool short_range_ao_applied_in_integrate = false;
 	// Composite and SPG need an R32_UINT descriptor even when Short-Range AO is disabled.

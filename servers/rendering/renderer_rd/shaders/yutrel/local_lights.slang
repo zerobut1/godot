@@ -200,7 +200,9 @@ public struct ClusteredLocalLights
 	{
 		LightingContribution sum = {};
 		uint count = cluster_light_count(list);
-		bool two_sided_model = p.shading_model_id == SHADING_HAIR || p.shading_model_id == SHADING_EYE;
+		bool two_sided_model = p.shading_model_id == SHADING_HAIR
+				|| p.shading_model_id == SHADING_EYE
+				|| p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE;
 		for (uint i = 0; i < count; ++i)
 		{
 			LocalLightData light = lights[indices[list.x + i]];
@@ -230,6 +232,12 @@ public struct ClusteredLocalLights
 			{
 				float shadow_vis = shadows.local_visibility_two_sided(light, L, dist, world);
 				LightingContribution value = evaluate_hair_direct(p, L, light.radiance * atten, shadow_vis);
+				sum.scene_color += value.scene_color;
+			}
+			else if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+			{
+				float shadow_vis = shadows.local_visibility_two_sided(light, L, dist, world);
+				LightingContribution value = evaluate_two_sided_foliage_direct(p, L, light.radiance * atten, shadow_vis);
 				sum.scene_color += value.scene_color;
 			}
 			else if (NoL > 0)

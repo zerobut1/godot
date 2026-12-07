@@ -75,6 +75,11 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 				float visibility = shadows.visibility(light, world, p.N, true);
 				color += evaluate_hair_direct(p, L, light.radiance, visibility).scene_color;
 			}
+			else if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+			{
+				float visibility = shadows.visibility(light, world, p.N, true);
+				color += evaluate_two_sided_foliage_direct(p, L, light.radiance, visibility).scene_color;
+			}
 			else if (NoL > 0.0)
 			{
 				float visibility = shadows.visibility(light, world, p.N);

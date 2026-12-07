@@ -128,6 +128,7 @@ public static const uint SHADING_EYE = 3;
 public static const uint SHADING_HAIR = 4;
 public static const uint SHADING_CLOTH = 5;
 public static const uint SHADING_CLEAR_COAT = 6;
+public static const uint SHADING_TWO_SIDED_FOLIAGE = 7;
 
 public uint decode_shading_model_id(float encoded)
 {
