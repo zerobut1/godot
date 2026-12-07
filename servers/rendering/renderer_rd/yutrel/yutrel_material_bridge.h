@@ -104,6 +104,7 @@ struct CustomTextureBinding {
 	bool srgb = false;
 	bool is_normal_hint = false;
 	bool is_rd_texture = false;
+	bool is_array = false;
 };
 
 enum class YutrelShaderDomain : uint8_t {
@@ -342,6 +343,7 @@ public:
 #endif
 
 	static constexpr uint32_t MAX_BINDLESS_TEXTURES = 2048;
+	static constexpr uint32_t MAX_BINDLESS_TEXTURE_ARRAYS = 256;
 	static constexpr uint32_t BINDLESS_SLOT_WHITE = 0;
 	static constexpr uint32_t BINDLESS_SLOT_FLAT_NORMAL = 1;
 	static constexpr uint32_t BINDLESS_BOUND_BIT = 0x80000000u;
@@ -354,12 +356,19 @@ public:
 	uint64_t get_change_revision() const;
 	RID get_white_texture();
 	RID get_flat_normal_texture();
+	RID get_white_texture_array();
+	RID get_flat_normal_texture_array();
 	RID get_empty_sh_buffer();
 	void begin_frame();
 	uint32_t resolve_bindless_texture(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name = nullptr);
 	uint32_t resolve_bindless_rd_texture(RID p_rd_texture, bool p_is_normal_hint);
+	uint32_t resolve_bindless_texture_array(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name = nullptr);
+	uint32_t resolve_bindless_rd_texture_array(RID p_rd_texture, bool p_is_normal_hint);
+	uint32_t resolve_custom_texture(const CustomTextureBinding &p_binding);
 	const Vector<RID> &get_bindless_textures();
 	uint64_t get_bindless_texture_generation() const { return bindless_texture_generation; }
+	const Vector<RID> &get_bindless_texture_arrays();
+	uint64_t get_bindless_texture_array_generation() const { return bindless_texture_array_generation; }
 	void set_sampler_state(float p_mip_lod_bias, float p_anisotropy_max);
 	RID get_material_sampler() const;
 	RID get_linear_clamp_sampler();
@@ -371,6 +380,8 @@ public:
 private:
 	void _ensure_bindless_initialized();
 	void _prune_dead_bindless_textures();
+	void _ensure_bindless_arrays_initialized();
+	void _prune_dead_bindless_texture_arrays();
 	void _pack_standard_material(const YutrelMaterialData &p_data, const RID (&p_rd_textures)[TEXTURE_COUNT], Material &r_material);
 
 	HashMap<uint64_t, RID> material_samplers;
@@ -386,11 +397,17 @@ private:
 	RID point_clamp_sampler;
 	RID white_texture;
 	RID flat_normal_texture;
+	RID white_texture_array;
+	RID flat_normal_texture_array;
 	RID empty_sh_buffer;
 	Vector<RID> bindless_textures;
 	HashMap<RID, uint32_t> bindless_texture_slots;
 	uint32_t bindless_used_count = 0;
 	uint64_t bindless_texture_generation = 1;
+	Vector<RID> bindless_texture_arrays;
+	HashMap<RID, uint32_t> bindless_texture_array_slots;
+	uint32_t bindless_array_used_count = 0;
+	uint64_t bindless_texture_array_generation = 1;
 	uint64_t standard_layout_version = 0;
 	uint32_t standard_param_size = 0;
 	struct StandardFieldOffsets {

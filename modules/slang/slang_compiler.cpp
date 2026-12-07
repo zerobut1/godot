@@ -61,7 +61,7 @@
 namespace {
 
 constexpr char DISK_CACHE_MAGIC[8] = { 'Y', 'S', 'P', 'V', 'C', 'A', 'C', 'H' };
-constexpr uint32_t DISK_CACHE_FORMAT_VERSION = 5;
+constexpr uint32_t DISK_CACHE_FORMAT_VERSION = 6;
 constexpr uint32_t SPIRV_MAGIC_WORD = 0x07230203u;
 
 struct TrackedDependency {
@@ -379,9 +379,16 @@ bool reflect_material(slang::ProgramLayout *p_layout, const String &p_name, Slan
 			auto *type = field->getTypeLayout();
 			const String name = String::utf8(field->getName());
 			const uint32_t field_offset = uint32_t(field->getOffset(Category::Uniform));
-			if (type->getKind() == Type::Kind::Struct && type->getName() && String::utf8(type->getName()) == "Tex2D") {
-				out.textures.push_back({ name, out.ubo_set, field_offset });
-				continue;
+			if (type->getKind() == Type::Kind::Struct && type->getName()) {
+				const String struct_name = String::utf8(type->getName());
+				if (struct_name == "Tex2D") {
+					out.textures.push_back({ name, out.ubo_set, field_offset, false });
+					continue;
+				}
+				if (struct_name == "Tex2DArray") {
+					out.textures.push_back({ name, out.ubo_set, field_offset, true });
+					continue;
+				}
 			}
 			Reflection::FieldKind kind;
 			if (type->getKind() == Type::Kind::Vector && type->getScalarType() == Type::Float32 && type->getElementCount() >= 2 && type->getElementCount() <= 4) {
@@ -792,10 +799,12 @@ bool try_load_disk_cache(
 	}
 	for (uint32_t i = 0; i < tex_count; ++i) {
 		SlangCompilerService::SlangMaterialReflection::ReflectedTexture tex;
-		if (!reader.read_string(tex.name) || !reader.read_u32(tex.set) || !reader.read_u32(tex.offset)) {
+		uint8_t is_array = 0;
+		if (!reader.read_string(tex.name) || !reader.read_u32(tex.set) || !reader.read_u32(tex.offset) || !reader.read_u8(is_array)) {
 			remove_cache_file(p_cache_dir, filename);
 			return false;
 		}
+		tex.is_array = is_array != 0;
 		parsed.reflection.textures.push_back(tex);
 	}
 
@@ -898,6 +907,7 @@ void save_disk_cache(
 		payload.write_string(tex.name);
 		payload.write_u32(tex.set);
 		payload.write_u32(tex.offset);
+		payload.write_u8(tex.is_array ? 1 : 0);
 	}
 
 	payload.write_u32(uint32_t(p_result.reflection.samplers.size()));

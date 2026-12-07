@@ -962,13 +962,15 @@ RID YutrelCustomProgram::uniform_set(uint32_t p_set, const LocalVector<RD::Unifo
 RID YutrelCustomProgram::material_set(RID p_param_buffer, YutrelMaterialBridge &p_bridge) const {
 	const bool uses_params = reflection.uses(1, 0);
 	const bool uses_textures = reflection.uses(1, 1);
-	if (!uses_params && !uses_textures) {
+	const bool uses_texture_arrays = reflection.uses(1, 2);
+	if (!uses_params && !uses_textures && !uses_texture_arrays) {
 		return RID();
 	}
 	RD *rd = RD::get_singleton();
 	const uint64_t tex_gen = uses_textures ? p_bridge.get_bindless_texture_generation() : 0;
+	const uint64_t tex_array_gen = uses_texture_arrays ? p_bridge.get_bindless_texture_array_generation() : 0;
 	const RID effective_buf = uses_params ? p_param_buffer : RID();
-	if (cached_material_set.is_valid() && cached_param_buffer == effective_buf && cached_texture_gen == tex_gen && rd->uniform_set_is_valid(cached_material_set)) {
+	if (cached_material_set.is_valid() && cached_param_buffer == effective_buf && cached_texture_gen == tex_gen && cached_texture_array_gen == tex_array_gen && rd->uniform_set_is_valid(cached_material_set)) {
 		return cached_material_set;
 	}
 	if (cached_material_set.is_valid()) {
@@ -991,9 +993,19 @@ RID YutrelCustomProgram::material_set(RID p_param_buffer, YutrelMaterialBridge &
 		}
 		uniforms.push_back(std::move(tex_uniform));
 	}
+	if (uses_texture_arrays) {
+		RD::Uniform arr_uniform;
+		arr_uniform.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		arr_uniform.binding = 2;
+		for (const RID &tex : p_bridge.get_bindless_texture_arrays()) {
+			arr_uniform.append_id(tex);
+		}
+		uniforms.push_back(std::move(arr_uniform));
+	}
 	cached_material_set = rd->uniform_set_create(uniforms, shader, 1);
 	cached_param_buffer = effective_buf;
 	cached_texture_gen = tex_gen;
+	cached_texture_array_gen = tex_array_gen;
 	return cached_material_set;
 }
 

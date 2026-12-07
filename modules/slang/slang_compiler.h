@@ -101,6 +101,7 @@ public:
 			String name;
 			uint32_t set;
 			uint32_t offset;
+			bool is_array = false;
 		};
 		using ReflectedSampler = ReflectedTexture;
 		bool has_ubo = false;

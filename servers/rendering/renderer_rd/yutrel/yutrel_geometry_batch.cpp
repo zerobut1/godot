@@ -137,9 +137,7 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 				if (tex.param_offset + sizeof(uint32_t) > param_size) {
 					continue;
 				}
-				const uint32_t packed = tex.is_rd_texture
-						? p_bridge.resolve_bindless_rd_texture(tex.texture_rid, tex.is_normal_hint)
-						: p_bridge.resolve_bindless_texture(tex.texture_rid, tex.srgb, tex.is_normal_hint, &tex.name);
+				const uint32_t packed = p_bridge.resolve_custom_texture(tex);
 				memcpy(dst + tex.param_offset, &packed, sizeof(uint32_t));
 			}
 		}

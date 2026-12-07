@@ -363,10 +363,12 @@ void YutrelShader::_reflect(const Reflection &p_reflection) {
 	}
 	for (const auto &t : p_reflection.textures) {
 		ParamDef &def = fields[t.name];
-		def.property = PropertyInfo(Variant::OBJECT, t.name, PROPERTY_HINT_RESOURCE_TYPE, "Texture2D");
+		def.property = PropertyInfo(Variant::OBJECT, t.name, PROPERTY_HINT_RESOURCE_TYPE,
+				t.is_array ? "Texture2DArray,CompressedTexture2DArray,Texture2DArrayRD,PlaceholderTexture2DArray" : "Texture2D");
 		def.offset = t.offset;
 		def.size = sizeof(uint32_t);
 		def.is_normal = t.name.containsn("normal");
+		def.is_array = t.is_array;
 	}
 	// Reflection owns types and offsets. Read annotations and literal defaults in declaration order.
 	auto body = RegEx::create_from_string(R"(\bstruct\s+MaterialParams\s*\{([^}]*)\})")->search(code);

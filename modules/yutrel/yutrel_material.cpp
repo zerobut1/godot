@@ -267,7 +267,16 @@ void YutrelMaterial::_shader_changed() {
 		auto current = it;
 		++it;
 		const auto *field = _find(current->key);
-		if (!field || field->property.type != current->value.get_type()) {
+		bool type_ok = field && field->property.type == current->value.get_type();
+		if (type_ok && field->property.type == Variant::OBJECT) {
+			if (field->is_array) {
+				const TextureLayered *layered = Object::cast_to<TextureLayered>(current->value);
+				type_ok = layered && layered->get_layered_type() == TextureLayered::LAYERED_TYPE_2D_ARRAY;
+			} else {
+				type_ok = Object::cast_to<Texture2D>(current->value) != nullptr;
+			}
+		}
+		if (!type_ok) {
 			overrides.remove(current);
 		}
 	}
@@ -294,7 +303,14 @@ void YutrelMaterial::set_shader_parameter(const StringName &p_name, const Varian
 			value = double(value);
 		}
 		ERR_FAIL_COND(value.get_type() != field->property.type);
-		ERR_FAIL_COND(field->property.type == Variant::OBJECT && !Object::cast_to<Texture2D>(value));
+		if (field->property.type == Variant::OBJECT) {
+			if (field->is_array) {
+				const TextureLayered *layered = Object::cast_to<TextureLayered>(value);
+				ERR_FAIL_COND(!layered || layered->get_layered_type() != TextureLayered::LAYERED_TYPE_2D_ARRAY);
+			} else {
+				ERR_FAIL_COND(!Object::cast_to<Texture2D>(value));
+			}
+		}
 		if (value == field->default_value) {
 			overrides.erase(p_name);
 		} else {
@@ -555,10 +571,17 @@ void YutrelMaterial::_publish() {
 				}
 				continue;
 			}
+			if (field.is_array) {
+				Ref<TextureLayered> texture = value;
+				const RID rid = (texture.is_valid() && texture->get_layered_type() == TextureLayered::LAYERED_TYPE_2D_ARRAY) ? texture->get_rid() : RID();
+				const bool normal = field.is_normal || param_name.containsn("normal");
+				settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, true });
+				continue;
+			}
 			Ref<Texture2D> texture = value;
 			const RID rid = texture.is_valid() ? texture->get_rid() : RID();
 			const bool normal = field.is_normal || param_name.containsn("normal");
-			settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false });
+			settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, false });
 			if (rid.is_null()) {
 				continue;
 			}

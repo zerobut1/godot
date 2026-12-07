@@ -227,6 +227,7 @@ private:
 	HashMap<RID, MaterialEntry> material_entries;
 	uint64_t last_bridge_revision = 0;
 	uint64_t last_tex_gen = 0;
+	uint64_t last_tex_array_gen = 0;
 	uint64_t mat_structural_version = 1;
 
 	LocalVector<InstanceRecord *> all_records;
