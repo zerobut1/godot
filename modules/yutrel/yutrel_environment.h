@@ -87,6 +87,7 @@ public:
 		TONE_MAPPING_AGX_PUNCHY,
 		TONE_MAPPING_ACES,
 		TONE_MAPPING_NONE,
+		TONE_MAPPING_ACES_NARKOWICZ,
 	};
 
 	void set_shadow_mode(ShadowMode p_mode);

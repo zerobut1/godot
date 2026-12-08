@@ -47,6 +47,12 @@ public float3 tonemap_aces(float3 color)
 	return saturate(mul(odt_to_rgb, view));
 }
 
+public float3 tonemap_aces_narkowicz(float3 color)
+{
+	// Krzysztof Narkowicz ACES filmic approximation (per-channel Rec.709).
+	return saturate((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14));
+}
+
 public float3 output_transform(float3 linear, OutputData output_data)
 {
 	float3 color = min(max(sanitize_finite(linear), 0.0) * output_data.exposure, 65504.0);
@@ -57,6 +63,10 @@ public float3 output_transform(float3 linear, OutputData output_data)
 	else if (output_data.tone_mapping == 2)
 	{
 		color = tonemap_aces(color);
+	}
+	else if (output_data.tone_mapping == 4)
+	{
+		color = tonemap_aces_narkowicz(color);
 	}
 	else if (output_data.output_linear == 0)
 	{

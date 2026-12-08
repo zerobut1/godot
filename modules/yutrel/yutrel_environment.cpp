@@ -46,6 +46,7 @@ static_assert(int(YutrelEnvironment::TONE_MAPPING_AGX) == int(ToneMappingMode::A
 static_assert(int(YutrelEnvironment::TONE_MAPPING_AGX_PUNCHY) == int(ToneMappingMode::AGX_PUNCHY));
 static_assert(int(YutrelEnvironment::TONE_MAPPING_ACES) == int(ToneMappingMode::ACES));
 static_assert(int(YutrelEnvironment::TONE_MAPPING_NONE) == int(ToneMappingMode::NONE));
+static_assert(int(YutrelEnvironment::TONE_MAPPING_ACES_NARKOWICZ) == int(ToneMappingMode::ACES_NARKOWICZ));
 static_assert(int(YutrelEnvironment::SKY_MODE_CONSTANT_COLOR) == int(RendererSceneRenderImplementation::SkyMode::CONSTANT_COLOR));
 static_assert(int(YutrelEnvironment::SKY_MODE_HDRI) == int(RendererSceneRenderImplementation::SkyMode::HDRI));
 
@@ -104,6 +105,7 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(TONE_MAPPING_AGX_PUNCHY);
 	BIND_ENUM_CONSTANT(TONE_MAPPING_ACES);
 	BIND_ENUM_CONSTANT(TONE_MAPPING_NONE);
+	BIND_ENUM_CONSTANT(TONE_MAPPING_ACES_NARKOWICZ);
 	BIND_ENUM_CONSTANT(SKY_MODE_CONSTANT_COLOR);
 	BIND_ENUM_CONSTANT(SKY_MODE_HDRI);
 	BIND_ENUM_CONSTANT(GI_MODE_OFF);
@@ -280,7 +282,7 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bloom_scatter", PROPERTY_HINT_RANGE, "0.05,0.95,0.02"), "set_bloom_scatter", "get_bloom_scatter");
 
 	ADD_GROUP("Tone Mapping & Color Grading", "");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "tone_mapping", PROPERTY_HINT_ENUM, "AgX,AgX Punchy,ACES,None"), "set_tone_mapping", "get_tone_mapping");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "tone_mapping", PROPERTY_HINT_ENUM, "AgX:0,AgX Punchy:1,ACES:2,ACES (Narkowicz):4,None:3"), "set_tone_mapping", "get_tone_mapping");
 	ADD_SUBGROUP("Color Grading", "grading_");
 	ClassDB::bind_method(D_METHOD("set_grading_temperature", "value"), &YutrelEnvironment::set_grading_temperature);
 	ClassDB::bind_method(D_METHOD("get_grading_temperature"), &YutrelEnvironment::get_grading_temperature);
@@ -529,7 +531,7 @@ void YutrelEnvironment::set_sky_rotation(float p_degrees) {
 }
 
 void YutrelEnvironment::set_tone_mapping(ToneMapping p_tone_mapping) {
-	ERR_FAIL_COND(p_tone_mapping < TONE_MAPPING_AGX || p_tone_mapping > TONE_MAPPING_NONE);
+	ERR_FAIL_COND(p_tone_mapping < TONE_MAPPING_AGX || p_tone_mapping > TONE_MAPPING_ACES_NARKOWICZ);
 	tone_mapping = p_tone_mapping;
 	_publish_settings();
 }

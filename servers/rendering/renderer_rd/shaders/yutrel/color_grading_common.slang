@@ -65,6 +65,7 @@ public float3 apply_tonemap(float3 c, uint mode)
 {
 	if (mode < 2) return tonemap_agx(c, mode == 1);
 	if (mode == 2) return tonemap_aces(c);
+	if (mode == 4) return tonemap_aces_narkowicz(c);
 	return c;
 }
 

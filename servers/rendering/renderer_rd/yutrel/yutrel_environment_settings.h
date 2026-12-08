@@ -43,6 +43,7 @@ enum class ToneMappingMode : uint32_t {
 	AGX_PUNCHY,
 	ACES,
 	NONE,
+	ACES_NARKOWICZ,
 };
 
 enum class ShadowMode : uint32_t {
