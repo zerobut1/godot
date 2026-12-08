@@ -45,6 +45,8 @@ class RTShadowPass {
 	struct LightHistory {
 		RID visibility[2];
 		float direction[4] = {};
+		float fade_start = 0.0f;
+		float max_distance = 0.0f;
 		int samples = 0;
 		uint32_t frame_index = 0;
 		uint64_t shader_version = 0;

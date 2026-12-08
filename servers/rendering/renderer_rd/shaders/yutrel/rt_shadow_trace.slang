@@ -15,6 +15,7 @@ struct TraceParams
 	ShadowGrid grid;
 	uint samples;
 	uint frame_index, has_tlas;
+	float fade_start, max_distance;
 };
 [[vk::push_constant]] ConstantBuffer<TraceParams> params;
 
@@ -35,6 +36,15 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		return;
 	}
 	float3 world = reconstruct_world_position(pixel + 0.5, depth, frame);
+	float view_dist = dot(frame.camera_position.xyz - world, frame.camera_forward.xyz);
+	if (params.max_distance > 0.0 && view_dist >= params.max_distance)
+	{
+		raw_shadow[tid.xy] = float2(1.0, 0.0);
+		return;
+	}
+	float fade = params.max_distance > 0.0
+			? smoothstep(0.0, 1.0, (params.max_distance - view_dist) / max(params.max_distance - params.fade_start, 1e-5))
+			: 1.0;
 	float3 Ng = geometric_normal(scene_depth, frame, pixel, params.grid.full_size, depth, world, N);
 	uint model = decode_shading_model_id(gbuffer_c.Load(int3(pixel, 0)).a);
 	bool is_two_sided = model == SHADING_HAIR || model == SHADING_TWO_SIDED_FOLIAGE;
@@ -42,7 +52,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	float radius = params.direction.w;
 	if (!is_two_sided && dot(Ng, L) <= -sin(radius))
 	{
-		raw_shadow[tid.xy] = 0;
+		raw_shadow[tid.xy] = float2(1.0 - fade, 0.0);
 		return;
 	}
 	float3 origin = offset_ray_origin(world, Ng);
@@ -51,7 +61,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	if (radius <= 0)
 	{
 		float3 ray_origin = (is_two_sided && dot(Ng, L) < 0) ? back_origin : origin;
-		raw_shadow[tid.xy] = float2(trace_shadow_ray(ray_origin, L, t_min, 1e20) ? 0 : 1, 0);
+		float vis = trace_shadow_ray(ray_origin, L, t_min, 1e20) ? 0.0 : 1.0;
+		raw_shadow[tid.xy] = float2(lerp(1.0, vis, fade), 0.0);
 		return;
 	}
 	// A constant-depth neighbor measures the pixel footprint even at a silhouette.
@@ -80,5 +91,6 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 			}
 		}
 	}
-	raw_shadow[tid.xy] = float2(1 - float(blocked) / params.samples, penumbra / max(blocked, 1u));
+	float vis = 1.0 - float(blocked) / params.samples;
+	raw_shadow[tid.xy] = float2(lerp(1.0, vis, fade), penumbra / max(blocked, 1u));
 }

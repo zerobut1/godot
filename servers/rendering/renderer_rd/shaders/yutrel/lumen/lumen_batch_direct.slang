@@ -42,7 +42,7 @@ void LumenCardBatchDirectLightingCS(uint3 group : SV_GroupID, uint2 lane : SV_Gr
 				LumenPackedLight light = lights[entry.x];
 				float3 L;
 				float attenuation = light_attenuation(light, surface.world_position, L);
-				irradiance += light.light.radiance * (saturate(dot(surface.world_normal, L)) * attenuation) * factor;
+				irradiance += light.light.radiance * (surface_cache_ndl(surface, L) * attenuation) * factor;
 			}
 		}
 		if (i == 0)

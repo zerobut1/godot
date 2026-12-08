@@ -94,6 +94,19 @@ bool is_emissive(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBr
 	return false;
 }
 
+bool has_two_sided_foliage(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBridge &p_bridge) {
+	const uint32_t foliage_bit = YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_TWO_SIDED_FOLIAGE);
+	const int count = RendererRD::MeshStorage::get_singleton()->mesh_get_surface_count(p_instance.mesh_rid);
+	for (int i = 0; i < count; ++i) {
+		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
+		YutrelMaterialBridge::Material resolved;
+		if (p_bridge.get_material(material, resolved) && !resolved.transparent && (resolved.possible_shading_models & foliage_bit)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool allows_card_sharing(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBridge &p_bridge) {
 	const int count = RendererRD::MeshStorage::get_singleton()->mesh_get_surface_count(p_instance.mesh_rid);
 	for (int i = 0; i < count; ++i) {
@@ -492,9 +505,15 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 			mesh.mesh_version != p_instance.mesh_version || mesh.cards_version != cards_version || mesh.cards_variant_id != cards_variant_id ||
 			mesh.mirrored != mirrored || !mesh.scale.is_equal_approx(scale);
 	bool emissive = mesh.emissive;
+	bool two_sided_foliage = mesh.two_sided_foliage;
 	if (rebuild || mesh.material_hash != p_instance.material_hash) {
 		emissive = is_emissive(p_instance, p_bridge);
+		two_sided_foliage = build->mostly_two_sided && has_two_sided_foliage(p_instance, p_bridge);
 		rebuild |= mesh.emissive != emissive;
+		if (mesh.two_sided_foliage != two_sided_foliage) {
+			mesh.two_sided_foliage = two_sided_foliage;
+			gpu_dirty = true;
+		}
 	}
 	if (rebuild) {
 		release_instance(p_slot);
@@ -508,6 +527,7 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 		mesh.mirrored = mirrored;
 		mesh.gpu.flags = uint32_t(build->mostly_two_sided);
 		mesh.emissive = emissive;
+		mesh.two_sided_foliage = two_sided_foliage;
 		const float min_area = emissive ? 0.002f : 0.01f;
 		const Vector3 bounds = build->bounds.size * scale;
 		if (MAX(bounds.x * bounds.y, MAX(bounds.y * bounds.z, bounds.x * bounds.z)) <= min_area) {
@@ -1082,7 +1102,7 @@ bool LumenScene::upload_tables() {
 		store_xyz(out.mesh_cards_extent, card.mesh_cards_extent);
 		store_size(out.res_level_xy_bias, card.res_level_xy_bias);
 		out.axis_aligned_dir = card.axis_aligned_direction_index;
-		out.flags = uint32_t(card.axis_x_flipped) << 1;
+		out.flags = (uint32_t(card.axis_x_flipped) << 1) | (uint32_t(meshes[card.instance_slot].two_sided_foliage) << 2);
 		if (card.max_allocated_res_level >= 0) {
 			const auto &lo = card.surface_mip_maps[card.min_allocated_res_level - MIN_LEVEL];
 			const auto &hi = card.surface_mip_maps[card.max_allocated_res_level - MIN_LEVEL];

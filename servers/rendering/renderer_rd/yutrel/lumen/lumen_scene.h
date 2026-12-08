@@ -176,6 +176,7 @@ private:
 		Vector3 scale;
 		bool mirrored = false;
 		bool emissive = false;
+		bool two_sided_foliage = false;
 		uint32_t generation = 0;
 		RID mesh;
 		uint64_t mesh_version = 0;

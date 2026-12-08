@@ -46,7 +46,10 @@ void LumenSceneDirectLightingHardwareRayTracingCS(uint3 group : SV_GroupID, uint
 		dist = length(to_light);
 		L = dist > 1e-5 ? to_light / dist : surface.world_normal;
 	}
-	float bias = 0.01 + 0.02 * saturate(1.0 - dot(L, surface.world_normal));
+	float ndl = dot(L, surface.world_normal);
+	float bias = (surface.two_sided_foliage && ndl < 0.0)
+			? (0.04 + 0.04 * saturate(1.0 + ndl))
+			: (0.01 + 0.02 * saturate(1.0 - ndl));
 	float t_max = light.light_type != 0 ? min(params.max_trace_distance, max(dist - bias - 0.01, 0.0)) : params.max_trace_distance;
 	bool occluded = t_max > 0.0 && trace_card_shadow_ray(surface.world_position + L * bias, L, 0.0, t_max);
 	// Share the traced occlusion across the quad. Each receiver keeps its own

@@ -69,11 +69,31 @@ public float light_attenuation(LumenPackedLight light, float3 position, out floa
 	return evaluate_local_light_attenuation(light.light, position, L, dist);
 }
 
+public static const uint CARD_FLAG_TWO_SIDED_FOLIAGE = 4;
+
 public struct SurfaceCacheData
 {
 	public bool valid;
+	public bool two_sided_foliage;
 	public float3 world_normal, world_position, albedo, emissive;
 };
+
+// Direct-light cosine + hemispherical back-side transmission for Lumen surface cache cards.
+// Two-sided foliage cards already fold subsurface_color * opacity into card albedo
+// (lumen_card_encoding.slang), so back-lit irradiance uses the wrap-cosine transmission
+// lobe normalized to 0.5 at N·L = -1 matching pbr.slang's TwoSidedFoliage BRDF.
+public float surface_cache_ndl(SurfaceCacheData surface, float3 L)
+{
+	float ndl = dot(surface.world_normal, L);
+	float front = saturate(ndl);
+	if (!surface.two_sided_foliage)
+	{
+		return front;
+	}
+	const float wrap = 0.5;
+	float back = saturate((-ndl + wrap) / ((1.0 + wrap) * (1.0 + wrap))) * 0.75;
+	return min(front + back, 1.0);
+}
 
 public SurfaceCacheData get_surface_cache_data(LumenCardPageData page, LumenCardData card, uint2 in_page, uint2 pixel,
 		Texture2D<float> depths, Texture2D<float2> normals, Texture2D<float4> albedo, Texture2D<float3> emissive, float boost)
@@ -81,6 +101,7 @@ public SurfaceCacheData get_surface_cache_data(LumenCardPageData page, LumenCard
 	SurfaceCacheData data = {};
 	float depth = depths.Load(int3(pixel, 0));
 	data.valid = is_surface_cache_depth_valid(depth);
+	data.two_sided_foliage = (card.flags & CARD_FLAG_TWO_SIDED_FOLIAGE) != 0;
 	float2 normal = 0.5;
 	if (data.valid)
 	{

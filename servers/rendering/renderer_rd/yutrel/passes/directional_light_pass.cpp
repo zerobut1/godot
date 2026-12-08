@@ -129,6 +129,8 @@ LocalVector<DirectionalLightItem> DirectionalLightPass::collect(const RenderData
 			}
 			item.shadow_enabled = lights->light_has_shadow(light);
 			item.shadow_opacity = lights->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_OPACITY);
+			item.shadow_max_distance = lights->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_MAX_DISTANCE);
+			item.shadow_fade_start = lights->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_FADE_START);
 			const float angular_diameter = lights->light_get_param(light, RSE::LIGHT_PARAM_SIZE);
 			item.params.direction[3] = Math::deg_to_rad(CLAMP(angular_diameter, 0.0f, 90.0f) * 0.5f);
 			for (int axis = 0; axis < 3; axis++) {

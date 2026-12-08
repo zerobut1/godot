@@ -67,6 +67,7 @@ struct TraceParams {
 	float direction[4];
 	ShadowGrid grid;
 	uint32_t samples, frame_index, has_tlas;
+	float fade_start, max_distance;
 };
 struct TemporalParams {
 	ShadowGrid grid;
@@ -83,7 +84,7 @@ struct UpsampleParams {
 	ShadowGrid grid;
 	float opacity;
 };
-static_assert(sizeof(TraceParams) == 44 && sizeof(TemporalParams) == 28 && sizeof(FilterParams) == 28 && sizeof(UpsampleParams) == 20);
+static_assert(sizeof(TraceParams) == 52 && sizeof(TemporalParams) == 28 && sizeof(FilterParams) == 28 && sizeof(UpsampleParams) == 20);
 
 } // namespace
 
@@ -177,7 +178,9 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_c),
 	};
 
-	TraceParams trace_params = { {}, grid, uint32_t(p_environment.shadow_rt_samples), 0, p_scene.has_tlas() };
+	const float max_distance = p_light.shadow_max_distance > 0.0f ? p_light.shadow_max_distance : 0.0f;
+	const float fade_start = max_distance * CLAMP(p_light.shadow_fade_start, 0.0f, 1.0f);
+	TraceParams trace_params = { {}, grid, uint32_t(p_environment.shadow_rt_samples), 0, p_scene.has_tlas(), fade_start, max_distance };
 	memcpy(trace_params.direction, p_light.params.direction, sizeof(trace_params.direction));
 	const Color label_color(0.4, 0.5, 0.8);
 	const YutrelScopedLabel pass_label("Yutrel RT Shadow", label_color);
@@ -195,6 +198,7 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 		}
 		const uint64_t version = p_geo.shader_version + trace.shader.get_version() + temporal.shader.get_version() + denoise.shader.get_version() + (resolve ? upsample.shader.get_version() : 0);
 		const bool reuse = h.has_history && p_geo.has_history && light.shader_version == version && light.samples == p_environment.shadow_rt_samples &&
+				light.fade_start == fade_start && light.max_distance == max_distance &&
 				memcmp(light.direction, trace_params.direction, sizeof(light.direction)) == 0;
 		trace_params.frame_index = reuse ? light.frame_index : 0;
 		const Uniform temporal_uniforms[] = {
@@ -240,6 +244,8 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 		}
 #endif
 		memcpy(light.direction, trace_params.direction, sizeof(light.direction));
+		light.fade_start = fade_start;
+		light.max_distance = max_distance;
 		light.samples = p_environment.shadow_rt_samples;
 		light.frame_index = trace_params.frame_index + 1;
 		light.shader_version = version;

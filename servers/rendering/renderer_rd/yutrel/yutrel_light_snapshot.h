@@ -60,6 +60,8 @@ struct DirectionalLightItem {
 	CSMShadowData shadow;
 	bool shadow_enabled = false;
 	float shadow_opacity = 1.0f;
+	float shadow_max_distance = 0.0f;
+	float shadow_fade_start = 0.8f;
 };
 
 struct alignas(16) YutrelLocalLightData {
