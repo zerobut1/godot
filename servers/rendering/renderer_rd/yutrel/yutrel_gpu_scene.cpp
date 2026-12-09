@@ -175,6 +175,66 @@ void YutrelGpuScene::_free_record_slots(InstanceRecord &r_rec) {
 		deferred_free_slots.push_back({ s.slot_id, current_frame });
 	}
 	r_rec.slots.clear();
+	r_rec.opaque_slot_ids.clear();
+	r_rec.opaque_bucket_counts.clear();
+	r_rec.shadow_slot_ids.clear();
+	r_rec.shadow_bucket_counts.clear();
+	r_rec.opaque_primitive_count = 0;
+	r_rec.has_transparent_slots = false;
+}
+
+void YutrelGpuScene::_rebuild_record_slot_cache(InstanceRecord &r_rec) {
+	r_rec.opaque_slot_ids.clear();
+	r_rec.opaque_bucket_counts.clear();
+	r_rec.shadow_slot_ids.clear();
+	r_rec.shadow_bucket_counts.clear();
+	r_rec.opaque_primitive_count = 0;
+	r_rec.has_transparent_slots = false;
+	if (r_rec.slots.is_empty()) {
+		return;
+	}
+	r_rec.opaque_slot_ids.reserve(r_rec.slots.size());
+	r_rec.shadow_slot_ids.reserve(r_rec.slots.size());
+	for (const SurfaceSlot &s : r_rec.slots) {
+		if (!s.is_transparent) {
+			r_rec.shadow_slot_ids.push_back(s.slot_id);
+			const uint32_t base_cull = (s.flags & 2u) | ((s.flags & 8u) ? 1u : 0u);
+			const bool scissor = (s.flags & 4u) != 0;
+			const uint32_t s_bucket = scissor ? (4u + s.shader_index * 4u + base_cull) : base_cull;
+			bool found_shadow = false;
+			for (CachedShadowBucket &sb : r_rec.shadow_bucket_counts) {
+				if (sb.bucket == s_bucket) {
+					++sb.count;
+					found_shadow = true;
+					break;
+				}
+			}
+			if (!found_shadow) {
+				r_rec.shadow_bucket_counts.push_back({ s_bucket, 1u });
+			}
+		}
+		if (unlikely(s.is_shadow_only)) {
+			continue;
+		}
+		if (unlikely(s.is_transparent)) {
+			r_rec.has_transparent_slots = true;
+			continue;
+		}
+		r_rec.opaque_slot_ids.push_back(s.slot_id);
+		r_rec.opaque_primitive_count += s.primitive_count;
+		const uint32_t opaque_flags = s.flags & 7u;
+		bool found_opaque = false;
+		for (CachedOpaqueBucket &ob : r_rec.opaque_bucket_counts) {
+			if (ob.shader_index == s.shader_index && ob.flags == opaque_flags) {
+				++ob.count;
+				found_opaque = true;
+				break;
+			}
+		}
+		if (!found_opaque) {
+			r_rec.opaque_bucket_counts.push_back({ s.shader_index, opaque_flags, 1u });
+		}
+	}
 }
 
 void YutrelGpuScene::_reclaim_slots() {
@@ -715,6 +775,7 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 		Transform3D world_xform;
 		YutrelInstanceData inst;
 		bool sub_mirrored = false;
+		bool any_mirrored_changed = false;
 #ifdef TOOLS_ENABLED
 		uint64_t h = 14695981039346656037ull;
 #endif
@@ -759,7 +820,11 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 				s.draw_record.flags = s.flags;
 				dirty_draw_indices.push_back(s.slot_id);
 				dirty_draw_data.push_back(s.draw_record);
+				any_mirrored_changed = true;
 			}
+		}
+		if (any_mirrored_changed) {
+			_rebuild_record_slot_cache(r_rec);
 		}
 #ifdef TOOLS_ENABLED
 		h = hash_djb2_one_64(r_rec.mesh_rid.get_id(), h);
@@ -806,6 +871,9 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 			dirty_draw_indices.push_back(s.slot_id);
 			dirty_draw_data.push_back(s.draw_record);
 		}
+	}
+	if (mirrored_changed) {
+		_rebuild_record_slot_cache(r_rec);
 	}
 #ifdef TOOLS_ENABLED
 	r_rec.cached_hash = hash_bytes_fnv64(14695981039346656037ull, &inst.model[0][0], sizeof(inst.model) + sizeof(inst.normal) + sizeof(inst.prev_model));
@@ -1035,6 +1103,7 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 		}
 	}
 
+	_rebuild_record_slot_cache(r_rec);
 #ifdef TOOLS_ENABLED
 	h = hash_djb2_one_64(r_rec.mesh_rid.get_id(), h);
 	h = hash_djb2_one_64(r_rec.synced_pool_version, h);
@@ -1121,29 +1190,35 @@ void YutrelGpuScene::add_instance(const RenderGeometryInstanceBase &p_instance, 
 
 	if (!rec->slots.is_empty()) {
 		visible_shading_models |= rec->visible_shading_models;
-		const uint32_t cam_flip = camera_mirrored ? 2u : 0u;
-		uint32_t *dmax = depth_bucket_max.ptr();
-		uint32_t *bmax = base_bucket_max.ptr();
-		for (const SurfaceSlot &s : rec->slots) {
-			if (unlikely(s.is_shadow_only)) {
-				continue;
+		if (!rec->opaque_slot_ids.is_empty()) {
+			const uint32_t add_count = rec->opaque_slot_ids.size();
+			const uint32_t prev_size = visible_slots.size();
+			visible_slots.resize_uninitialized(prev_size + add_count);
+			memcpy(visible_slots.ptr() + prev_size, rec->opaque_slot_ids.ptr(), add_count * sizeof(uint32_t));
+			visible_object_count += add_count;
+			visible_primitive_count += rec->opaque_primitive_count;
+			const uint32_t cam_flip = camera_mirrored ? 2u : 0u;
+			uint32_t *dmax = depth_bucket_max.ptr();
+			uint32_t *bmax = base_bucket_max.ptr();
+			for (const CachedOpaqueBucket &ob : rec->opaque_bucket_counts) {
+				const uint32_t eff_cull = (ob.flags & 3u) ^ cam_flip;
+				const bool scissor = (ob.flags & 4u) != 0;
+				const uint32_t d_bucket = scissor ? (4u + ob.shader_index * 4u + eff_cull) : eff_cull;
+				const uint32_t b_bucket = ob.shader_index * 8u + (scissor ? 4u : 0u) + eff_cull;
+				dmax[d_bucket] += ob.count;
+				bmax[b_bucket] += ob.count;
 			}
-			if (unlikely(s.is_transparent)) {
+		}
+		if (unlikely(rec->has_transparent_slots)) {
+			for (const SurfaceSlot &s : rec->slots) {
+				if (likely(!s.is_transparent || s.is_shadow_only)) {
+					continue;
+				}
 				const float dist = (camera_position - s.world_aabb_center).dot(camera_forward);
 				const uint32_t state_key = (s.shader_index << 2u) | uint32_t(s.blend_bucket);
 				transparent_items.push_back({ s.priority, dist, state_key, s.slot_id, s.shader_index, s.blend_bucket });
 				++transparent_object_count;
 				transparent_primitive_count += s.primitive_count;
-			} else {
-				visible_slots.push_back(s.slot_id);
-				++visible_object_count;
-				visible_primitive_count += s.primitive_count;
-				const uint32_t eff_cull = (s.flags & 3u) ^ cam_flip;
-				const bool scissor = (s.flags & 4u) != 0;
-				const uint32_t d_bucket = scissor ? (4u + s.shader_index * 4u + eff_cull) : eff_cull;
-				const uint32_t b_bucket = s.shader_index * 8u + (scissor ? 4u : 0u) + eff_cull;
-				++dmax[d_bucket];
-				++bmax[b_bucket];
 			}
 		}
 #ifdef TOOLS_ENABLED
@@ -1169,17 +1244,14 @@ bool YutrelGpuScene::add_shadow_instance(const RenderGeometryInstanceBase &p_ins
 	InstanceRecord *rec = _sync_record(p_instance, r_sync, p_prev_transform, p_normal_basis, p_determinant, p_bridge);
 	if (rec->shadow_seen_serial != shadow_pass_serial) {
 		rec->shadow_seen_serial = shadow_pass_serial;
-		if (!rec->slots.is_empty()) {
+		if (!rec->shadow_slot_ids.is_empty()) {
+			const uint32_t add_count = rec->shadow_slot_ids.size();
+			const uint32_t prev_size = shadow_slots.size();
+			shadow_slots.resize_uninitialized(prev_size + add_count);
+			memcpy(shadow_slots.ptr() + prev_size, rec->shadow_slot_ids.ptr(), add_count * sizeof(uint32_t));
 			uint32_t *smax = shadow_bucket_max.ptr();
-			for (const SurfaceSlot &s : rec->slots) {
-				if (unlikely(s.is_transparent)) {
-					continue;
-				}
-				shadow_slots.push_back(s.slot_id);
-				const uint32_t base_cull = (s.flags & 2u) | ((s.flags & 8u) ? 1u : 0u);
-				const bool scissor = (s.flags & 4u) != 0;
-				const uint32_t s_bucket = scissor ? (4u + s.shader_index * 4u + base_cull) : base_cull;
-				++smax[s_bucket];
+			for (const CachedShadowBucket &sb : rec->shadow_bucket_counts) {
+				smax[sb.bucket] += sb.count;
 			}
 		}
 	}

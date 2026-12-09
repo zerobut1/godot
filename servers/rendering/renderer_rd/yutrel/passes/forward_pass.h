@@ -157,6 +157,8 @@ class ForwardPass {
 			RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
 			YutrelRayTracingScene *p_rt_scene, bool p_clear_reactive, RenderingServerTypes::RenderInfo *p_render_info);
 
+	CachedForwardMaterial _resolve_material(RID p_mat_rid, YutrelMaterialBridge &p_material_bridge);
+	bool _mesh_has_forward_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, YutrelMaterialBridge &p_material_bridge);
 	void _add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
 			const Transform3D &p_prev_transform, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
 			const Vector3 &p_camera_position, const Vector3 &p_camera_forward,

@@ -183,6 +183,17 @@ private:
 		}
 	};
 
+	struct CachedOpaqueBucket {
+		uint32_t shader_index = 0;
+		uint32_t flags = 0;
+		uint32_t count = 0;
+	};
+
+	struct CachedShadowBucket {
+		uint32_t bucket = 0;
+		uint32_t count = 0;
+	};
+
 	struct InstanceRecord {
 		const RenderGeometryInstanceBase *owner = nullptr;
 		InstanceSyncState *sync = nullptr;
@@ -201,8 +212,14 @@ private:
 		bool mirrored = false;
 		bool cast_double_sided_shadows = false;
 		bool has_forward_custom_shadow = false;
+		bool has_transparent_slots = false;
 		uint32_t visible_shading_models = 0;
+		uint32_t opaque_primitive_count = 0;
 		LocalVector<SurfaceSlot> slots;
+		LocalVector<uint32_t> opaque_slot_ids;
+		LocalVector<CachedOpaqueBucket> opaque_bucket_counts;
+		LocalVector<uint32_t> shadow_slot_ids;
+		LocalVector<CachedShadowBucket> shadow_bucket_counts;
 #ifdef TOOLS_ENABLED
 		uint64_t cached_hash = 0;
 #endif
@@ -304,6 +321,7 @@ private:
 
 	uint32_t _alloc_slot();
 	void _free_record_slots(InstanceRecord &r_rec);
+	void _rebuild_record_slot_cache(InstanceRecord &r_rec);
 	void _reclaim_slots();
 	uint32_t _alloc_material_id();
 	void _free_material_id(uint32_t p_material_id);

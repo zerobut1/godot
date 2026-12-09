@@ -61,10 +61,17 @@ constexpr uint32_t CARD_BUILD_TARGET_SURFELS = 10000;
 constexpr uint32_t CARD_BUILD_SAMPLES_PER_CELL = 32;
 constexpr float CARD_BUILD_NORMAL_THRESHOLD = 0.25f;
 
-// Surface cache capture
+// Surface cache capture & streaming (LumenSceneRendering.cpp / LumenSceneGPUDrivenUpdate.cpp)
 constexpr uint32_t DEFAULT_ATLAS_SIZE = 4096;
 constexpr uint32_t CAPTURE_SIZE = 1024;
 constexpr uint32_t CARD_CAPTURES_PER_FRAME = 300;
+constexpr uint32_t MAX_MESH_CARDS_TO_ADD_PER_FRAME = 2 * CARD_CAPTURES_PER_FRAME;
+constexpr uint32_t MAX_MESH_CARDS_REMOVES_PER_FRAME = 512;
+constexpr uint32_t PRIMITIVES_PER_TASK = 128;
+constexpr uint32_t MESH_CARDS_PER_TASK = 128;
+constexpr uint32_t CARD_MIN_RESOLUTION = 4;
+constexpr float CARD_TEXEL_DENSITY_SCALE = 100.0f;
+constexpr float CARD_MAX_TEXEL_DENSITY_M = 20.0f;
 constexpr uint32_t CARD_CAPTURE_FACTOR = 64;
 constexpr uint32_t CARD_MAX_RESOLUTION = 512;
 constexpr float CARD_CAPTURE_REFRESH_FRACTION = 0.125f;

@@ -74,7 +74,10 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 				p_camera_position, p_camera_forward, p_normal_basis, p_determinant, Color(1, 1, 1, 1), Color(0, 0, 0, 0));
 	} else if (data.base_type == RSE::INSTANCE_MULTIMESH) {
 		RendererRD::MeshStorage::MultiMeshCPUView mm_view;
-		if (!RendererRD::MeshStorage::get_singleton()->multimesh_get_cpu_view(data.base, mm_view)) {
+		if (!RendererRD::MeshStorage::get_singleton()->multimesh_get_cpu_view(data.base, mm_view) || mm_view.count == 0) {
+			return;
+		}
+		if (!_mesh_has_forward_material(p_instance, mm_view.mesh, p_material_bridge)) {
 			return;
 		}
 		const bool has_motion = (&p_prev_transform != &p_instance.transform) && (p_prev_transform != p_instance.transform);
@@ -86,6 +89,111 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 					p_camera_position, p_camera_forward, nullptr, nullptr, mm_view.get_color(i), mm_view.get_custom_data(i));
 		}
 	}
+}
+
+ForwardPass::CachedForwardMaterial ForwardPass::_resolve_material(RID p_mat_rid, YutrelMaterialBridge &p_material_bridge) {
+	if (has_last_resolved && p_mat_rid == last_resolved_rid) {
+		return last_resolved_entry;
+	}
+	if (const CachedForwardMaterial *existing = resolved_materials.getptr(p_mat_rid)) {
+		last_resolved_rid = p_mat_rid;
+		last_resolved_entry = *existing;
+		has_last_resolved = true;
+		return *existing;
+	}
+	CachedForwardMaterial cached;
+	YutrelMaterialBridge::Material material;
+	if (p_material_bridge.get_material(p_mat_rid, material, true, false)) {
+		cached.valid = true;
+		cached.next_pass = material.next_pass;
+		if (material.is_forward()) {
+			cached.mat_id = materials.size();
+			cached.custom_shader = material.custom_shader_rid;
+			cached.revision = material.revision;
+			cached.priority = material.render_priority;
+			cached.prepass_enabled = material.render_config.prepass.enabled;
+			cached.forward_enabled = material.render_config.forward.enabled;
+			cached.forward_queue = material.render_config.queue;
+			cached.uses_scene_color = material.render_config.uses_scene_color;
+			cached.uses_rt_scene = material.render_config.uses_rt_scene;
+
+			uint32_t param_index = 0;
+			const uint32_t param_size = uint32_t(material.custom_ubo_bytes.size());
+			if (param_size > 0) {
+				ShaderParamPool &pool = shader_param_pools[material.custom_shader_rid];
+				param_index = pool.count++;
+				const uint32_t byte_offset = pool.bytes.size();
+				pool.bytes.resize_uninitialized(byte_offset + param_size);
+				uint8_t *dst = pool.bytes.ptr() + byte_offset;
+				memcpy(dst, material.custom_ubo_bytes.ptr(), param_size);
+				for (const CustomTextureBinding &tex : material.custom_textures) {
+					if (tex.param_offset + sizeof(uint32_t) > param_size) {
+						continue;
+					}
+					const uint32_t packed = p_material_bridge.resolve_custom_texture(tex);
+					memcpy(dst + tex.param_offset, &packed, sizeof(uint32_t));
+				}
+			}
+
+			YutrelRasterMaterialData raster_mat;
+			raster_mat.param_index = param_index;
+			raster_mat.flags = material.data.flags;
+			raster_mat.alpha_scissor_threshold = material.data.alpha_scissor_threshold;
+			raster_mat.blend_mode = uint32_t(material.blend_mode);
+			materials.push_back(raster_mat);
+			custom_materials.insert(p_mat_rid, material);
+		}
+	}
+	resolved_materials.insert(p_mat_rid, cached);
+	last_resolved_rid = p_mat_rid;
+	last_resolved_entry = cached;
+	has_last_resolved = true;
+	return cached;
+}
+
+bool ForwardPass::_mesh_has_forward_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, YutrelMaterialBridge &p_material_bridge) {
+	auto *meshes = RendererRD::MeshStorage::get_singleton();
+	void *const *surfaces = nullptr;
+	uint32_t surface_count = 0;
+	if (!meshes->mesh_get_surfaces_if_rigid(p_mesh_rid, surfaces, surface_count) || surface_count == 0) {
+		return false;
+	}
+	constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
+	constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
+	for (uint32_t surface_index = 0; surface_index < surface_count; ++surface_index) {
+		void *surface = surfaces[surface_index];
+		const uint64_t format = meshes->mesh_surface_get_format(surface);
+		if ((format & required) != required || (format & unsupported) ||
+				meshes->mesh_surface_get_primitive(surface) != RSE::PRIMITIVE_TRIANGLES ||
+				meshes->mesh_surface_get_vertices_drawn_count(surface) == 0) {
+			continue;
+		}
+		RID mat_rid = YutrelMaterialBridge::get_surface_material_from_surface(p_instance, surface, int(surface_index));
+		RID visited[8];
+		int chain_depth = 0;
+		while (mat_rid.is_valid() && chain_depth < 8) {
+			bool cycle = false;
+			for (int v = 0; v < chain_depth; ++v) {
+				if (visited[v] == mat_rid) {
+					cycle = true;
+					break;
+				}
+			}
+			if (cycle) {
+				break;
+			}
+			visited[chain_depth++] = mat_rid;
+			const CachedForwardMaterial cached = _resolve_material(mat_rid, p_material_bridge);
+			if (!cached.valid) {
+				break;
+			}
+			if (cached.mat_id >= 0 && (cached.prepass_enabled || cached.forward_enabled)) {
+				return true;
+			}
+			mat_rid = cached.next_pass;
+		}
+	}
+	return false;
 }
 
 void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
@@ -138,62 +246,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 			}
 			visited[chain_depth++] = mat_rid;
 
-			CachedForwardMaterial cached;
-			if (has_last_resolved && mat_rid == last_resolved_rid) {
-				cached = last_resolved_entry;
-			} else if (const CachedForwardMaterial *existing = resolved_materials.getptr(mat_rid)) {
-				cached = *existing;
-				last_resolved_rid = mat_rid;
-				last_resolved_entry = cached;
-				has_last_resolved = true;
-			} else {
-				YutrelMaterialBridge::Material material;
-				if (p_material_bridge.get_material(mat_rid, material, true, false)) {
-					cached.valid = true;
-					cached.next_pass = material.next_pass;
-					if (material.is_forward()) {
-						cached.mat_id = materials.size();
-						cached.custom_shader = material.custom_shader_rid;
-						cached.revision = material.revision;
-						cached.priority = material.render_priority;
-						cached.prepass_enabled = material.render_config.prepass.enabled;
-						cached.forward_enabled = material.render_config.forward.enabled;
-						cached.forward_queue = material.render_config.queue;
-						cached.uses_scene_color = material.render_config.uses_scene_color;
-						cached.uses_rt_scene = material.render_config.uses_rt_scene;
-
-						uint32_t param_index = 0;
-						const uint32_t param_size = uint32_t(material.custom_ubo_bytes.size());
-						if (param_size > 0) {
-							ShaderParamPool &pool = shader_param_pools[material.custom_shader_rid];
-							param_index = pool.count++;
-							const uint32_t byte_offset = pool.bytes.size();
-							pool.bytes.resize_uninitialized(byte_offset + param_size);
-							uint8_t *dst = pool.bytes.ptr() + byte_offset;
-							memcpy(dst, material.custom_ubo_bytes.ptr(), param_size);
-							for (const CustomTextureBinding &tex : material.custom_textures) {
-								if (tex.param_offset + sizeof(uint32_t) > param_size) {
-									continue;
-								}
-								const uint32_t packed = p_material_bridge.resolve_custom_texture(tex);
-								memcpy(dst + tex.param_offset, &packed, sizeof(uint32_t));
-							}
-						}
-
-						YutrelRasterMaterialData raster_mat;
-						raster_mat.param_index = param_index;
-						raster_mat.flags = material.data.flags;
-						raster_mat.alpha_scissor_threshold = material.data.alpha_scissor_threshold;
-						raster_mat.blend_mode = uint32_t(material.blend_mode);
-						materials.push_back(raster_mat);
-						custom_materials.insert(mat_rid, material);
-					}
-				}
-				resolved_materials.insert(mat_rid, cached);
-				last_resolved_rid = mat_rid;
-				last_resolved_entry = cached;
-				has_last_resolved = true;
-			}
+			const CachedForwardMaterial cached = _resolve_material(mat_rid, p_material_bridge);
 			if (!cached.valid) {
 				break;
 			}

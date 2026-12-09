@@ -171,13 +171,57 @@ private:
 		void release(uint32_t p_start, uint32_t p_count);
 	};
 
+	struct PersistentScatterBuffer {
+		RID buffer;
+		uint32_t capacity = 0;
+		YutrelStorageBuffer upload_indices;
+		YutrelStorageBuffer upload_data;
+
+		void free_gpu();
+		bool ensure_capacity(uint32_t p_required, uint32_t p_stride, const char *p_name);
+	};
+
+	// O(1) deduplicated dirty index list (matches UE TSparseUniqueList).
+	struct SparseDirtyList {
+		LocalVector<uint32_t> indices;
+		LocalVector<uint8_t> present;
+
+		void add(uint32_t p_index);
+		void clear();
+		void reset();
+		bool is_empty() const { return indices.is_empty(); }
+	};
+
+	// Compact per-instance culling data (matches UE FLumenPrimitiveGroupCullingInfo).
+	struct PrimitiveCullingInfo {
+		Vector3 bounds_min;
+		Vector3 bounds_max;
+		float max_extent = 0.0f;
+		bool valid_mesh_cards = false;
+		bool cards_active = false;
+		bool emissive = false;
+	};
+
+	// Compact per-card culling data (matches UE FLumenCardCullingInfo).
+	struct CardCullingInfo {
+		Vector3 mesh_cards_origin;
+		Vector3 mesh_cards_extent;
+		float max_card_extent = 0.0f;
+		int last_requested_level = -1;
+		bool visible = false;
+	};
+
 	struct MeshCards {
 		LumenMeshCardsDataGPU gpu = {};
+		Transform3D transform;
+		AABB local_bounds;
 		Vector3 scale;
 		bool mirrored = false;
 		bool emissive = false;
 		bool two_sided_foliage = false;
+		bool mostly_two_sided = false;
 		uint32_t generation = 0;
+		uint32_t active_list_index = UINT32_MAX;
 		RID mesh;
 		uint64_t mesh_version = 0;
 		uint64_t cards_version = 0;
@@ -187,10 +231,13 @@ private:
 	};
 
 	LocalVector<MeshCards> meshes;
+	LocalVector<PrimitiveCullingInfo> primitive_culling_infos;
+	LocalVector<uint32_t> active_mesh_card_slots;
 	HashSet<uint32_t> pending_card_slots;
 	LocalVector<uint32_t> scene_instance_to_mesh_cards;
 	SpanPool card_spans, page_spans;
 	LocalVector<LumenCard> cards;
+	LocalVector<CardCullingInfo> card_culling_infos;
 	LocalVector<LumenVirtualPage> pages;
 	struct LockedEvalView {
 		Vector3 origin;
@@ -207,6 +254,7 @@ private:
 	LocalVector<LockedEvalView> last_locked_eval_views;
 	bool locked_levels_converged = false;
 	bool last_process_had_unsatisfied_locked = false;
+	bool has_pending_primitive_ops = false;
 	LumenSurfaceCacheAllocator allocator;
 	LumenBinaryHeap unlocked_allocation_heap, last_captured_page_heap, pages_to_recapture_heap;
 	std::unique_ptr<LumenSurfaceCacheFeedback> feedback;
@@ -225,8 +273,13 @@ private:
 	uint64_t revision = UINT64_MAX;
 	uint64_t mesh_cards_completion_revision = 0;
 	int atlas_size = 0;
-	bool gpu_dirty = true;
-	YutrelStorageBuffer mesh_buffer, card_buffer, page_buffer, table_buffer, instance_buffer;
+	bool full_reupload = true;
+	SparseDirtyList dirty_gpu_meshes;
+	SparseDirtyList dirty_gpu_cards;
+	SparseDirtyList dirty_gpu_pages;
+	SparseDirtyList dirty_gpu_instances;
+	YutrelComputeShader scatter_shader;
+	PersistentScatterBuffer mesh_buffer, card_buffer, page_buffer, table_buffer, instance_buffer;
 	RID uniform_buffer, page_lighting_state_buffer;
 	uint32_t lighting_state_capacity = 0;
 	uint32_t mapped_tiles = 0;
@@ -236,20 +289,23 @@ private:
 	LumenSceneUniformsGPU uniforms = {};
 
 	void release_instance(uint32_t p_slot);
+	void add_mesh_cards(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene &p_rt_scene);
+	void remove_mesh_cards(uint32_t p_slot);
 	void sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene &p_rt_scene);
-	void free_mip(LumenCard &r_card, int p_level);
+	void cull_primitives(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache);
+	void free_mip(uint32_t p_card_index, int p_level);
 	LumenSurfaceMipMap &allocate_mip(uint32_t p_card, int p_level, bool p_lock);
 	void unmap_page(uint32_t p_index);
 	bool evict_oldest_allocation(uint32_t p_age);
 	void update_surface_cache_feedback(Requests &r_requests);
-	void process_requests(Requests &r_requests);
+	void process_requests(const LocalVector<SurfaceCacheRequest> &p_sorted_requests, bool p_had_truncated_locked);
 	const SharingEntry *find_matching_card_for_copy(const LumenCard &p_card, int p_level) const;
 	void remove_card_sharing(LumenCard &r_card);
 	void flush_pending_card_sharing();
 	void update_sharing_readiness(uint32_t p_card);
 	void queue_capture(uint32_t p_index, LumenSurfaceCacheAllocator &r_capture, int p_copy = -1, bool p_flip = false, bool p_resample_lighting = false);
 	void map_page(uint32_t p_index, LumenSurfaceMipMap &r_mip);
-	void update_card_mip_map_hierarchy(LumenCard &r_card);
+	void update_card_mip_map_hierarchy(uint32_t p_card_index);
 	bool upload_tables();
 
 public:
@@ -293,11 +349,11 @@ public:
 
 	uint32_t get_mapped_tile_count() const { return mapped_tiles; }
 	RID get_page_lighting_state_buffer() const { return page_lighting_state_buffer; }
-	RID get_card_buffer() const { return card_buffer.get_buffer(); }
-	RID get_mesh_buffer() const { return mesh_buffer.get_buffer(); }
-	RID get_page_buffer() const { return page_buffer.get_buffer(); }
-	RID get_table_buffer() const { return table_buffer.get_buffer(); }
-	RID get_instance_buffer() const { return instance_buffer.get_buffer(); }
+	RID get_card_buffer() const { return card_buffer.buffer; }
+	RID get_mesh_buffer() const { return mesh_buffer.buffer; }
+	RID get_page_buffer() const { return page_buffer.buffer; }
+	RID get_table_buffer() const { return table_buffer.buffer; }
+	RID get_instance_buffer() const { return instance_buffer.buffer; }
 	RID get_uniform_buffer() const { return uniform_buffer; }
 };
 
