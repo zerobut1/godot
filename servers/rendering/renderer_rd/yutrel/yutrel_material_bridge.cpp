@@ -881,7 +881,7 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bo
 		r_material.data = native.data;
 		if (r_material.is_forward()) {
 			r_material.possible_shading_models = shading_model_bit(SHADING_UNLIT);
-			r_material.transparent = r_material.render_config.queue == YutrelForwardQueue::TRANSPARENT;
+			r_material.transparent = r_material.render_config.queue != YutrelForwardQueue::OPAQUE;
 		} else if (r_material.is_light_function()) {
 			if (!p_allow_light_function) {
 				return false;

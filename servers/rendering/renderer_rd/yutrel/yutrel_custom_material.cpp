@@ -397,8 +397,8 @@ CaptureTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 }
 
 bool is_forward_pass(CustomPass p_pass) {
-	return p_pass == CustomPass::FORWARD_PREPASS || p_pass == CustomPass::FORWARD ||
-			p_pass == CustomPass::FORWARD_TRANSPARENT || p_pass == CustomPass::FORWARD_SHADOW;
+	return p_pass == CustomPass::FORWARD_PREPASS || p_pass == CustomPass::FORWARD || p_pass == CustomPass::FORWARD_RT ||
+			p_pass == CustomPass::FORWARD_TRANSPARENT || p_pass == CustomPass::FORWARD_TRANSPARENT_RT || p_pass == CustomPass::FORWARD_SHADOW;
 }
 
 bool is_light_function_pass(CustomPass p_pass) {
@@ -629,8 +629,10 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 )", prepass_call);
 		}
 		case CustomPass::FORWARD:
-		case CustomPass::FORWARD_TRANSPARENT: {
-			const bool is_transparent = p_pass == CustomPass::FORWARD_TRANSPARENT;
+		case CustomPass::FORWARD_RT:
+		case CustomPass::FORWARD_TRANSPARENT:
+		case CustomPass::FORWARD_TRANSPARENT_RT: {
+			const bool is_transparent = p_pass == CustomPass::FORWARD_TRANSPARENT || p_pass == CustomPass::FORWARD_TRANSPARENT_RT;
 			return vertex_helper + vformat(R"(
 [[vk::push_constant]] ConstantBuffer<ForwardDrawData> draw;
 
@@ -820,6 +822,9 @@ import yutrel_user_material;
 )";
 		files.insert(request.module_path, wrapper + light_function_pass_source(p_pass));
 	} else if (forward) {
+		const bool is_rt_pass = p_pass == CustomPass::FORWARD_RT || p_pass == CustomPass::FORWARD_TRANSPARENT_RT;
+		const String rt_bridge = is_rt_pass ? "__exported import yutrel_forward_rt_impl;\n" : "__exported import yutrel_forward_rt_stub;\n";
+		files.insert(dir.path_join("yutrel_forward_rt.slang").simplify_path(), rt_bridge);
 		const String wrapper = R"(import common;
 import yutrel_forward;
 import yutrel_user_material;

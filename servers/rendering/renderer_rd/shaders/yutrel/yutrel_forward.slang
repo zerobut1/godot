@@ -37,6 +37,7 @@ public struct ForwardDrawData
 [[vk::binding(11, 0)]] public StructuredBuffer<float4> yutrel_sh;
 [[vk::binding(12, 0)]] public SamplerState yutrel_linear_repeat;
 [[vk::binding(13, 0)]] public SamplerState yutrel_point_clamp;
+[[vk::binding(14, 0)]] public Texture2D<float4> yutrel_scene_color_copy;
 
 public struct VertexTransformInput
 {
@@ -191,6 +192,36 @@ public float yutrel_load_scene_depth(int2 pixel)
 	yutrel_scene_depth_copy.GetDimensions(w, h);
 	int2 clamped = clamp(pixel, int2(0, 0), int2(int(w) - 1, int(h) - 1));
 	return yutrel_scene_depth_copy.Load(int3(clamped, 0));
+}
+
+public float2 yutrel_pixel_to_scene_uv(float2 pixel_xy)
+{
+	uint w, h;
+	yutrel_scene_color_copy.GetDimensions(w, h);
+	return pixel_xy / max(float2(w, h), float2(1.0, 1.0));
+}
+
+public float3 yutrel_load_scene_color(int2 pixel)
+{
+	uint w, h;
+	yutrel_scene_color_copy.GetDimensions(w, h);
+	int2 clamped = clamp(pixel, int2(0, 0), int2(int(w) - 1, int(h) - 1));
+	return yutrel_scene_color_copy.Load(int3(clamped, 0)).rgb;
+}
+
+public float3 yutrel_sample_scene_color(float2 uv)
+{
+	return yutrel_scene_color_copy.SampleLevel(yutrel_linear_clamp, uv, 0.0).rgb;
+}
+
+public float yutrel_sample_scene_depth(float2 uv)
+{
+	return yutrel_scene_depth_copy.SampleLevel(yutrel_point_clamp, uv, 0.0);
+}
+
+public float3 yutrel_reconstruct_scene_world_pos(float2 pixel_xy, float depth)
+{
+	return reconstruct_world_position(pixel_xy, depth, yutrel_frame);
 }
 
 public float4 yutrel_load_prepass_aux(int2 pixel)

@@ -136,7 +136,7 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 		const YutrelGpuScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
 		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
-		RenderingServerTypes::RenderInfo *p_render_info) {
+		RenderingServerTypes::RenderInfo *p_render_info, bool p_clear_reactive) {
 	ERR_FAIL_COND(!prepare());
 	const bool use_extension = p_indirect_extension.is_valid();
 	const YutrelScopedLabel pass_label("Yutrel TransparentPass", Color(0.5, 0.7, 0.9));
@@ -196,7 +196,9 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 	static_assert(sizeof(draw) == 32);
 
 	const RID indirect_buf = p_gpu_scene.get_transparent_indirect_buffer();
-	const RD::DrawListID list = rd->draw_list_begin(framebuffer, RD::DRAW_CLEAR_COLOR_1, Vector<Color>{ Color(), Color(0, 0, 0, 0) }, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::TRANSPARENT_PASS);
+	const BitField<RD::DrawFlags> draw_flags = p_clear_reactive ? RD::DRAW_CLEAR_COLOR_1 : RD::DRAW_DEFAULT_ALL;
+	const Vector<Color> clear_colors = p_clear_reactive ? Vector<Color>{ Color(), Color(0, 0, 0, 0) } : Vector<Color>();
+	const RD::DrawListID list = rd->draw_list_begin(framebuffer, draw_flags, clear_colors, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::TRANSPARENT_PASS);
 	rd->draw_list_bind_index_array(list, p_gpu_scene.get_index_array());
 
 	RID bound_pipeline;

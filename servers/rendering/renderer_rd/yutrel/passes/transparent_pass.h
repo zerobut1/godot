@@ -76,7 +76,7 @@ public:
 			const YutrelGpuScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 			YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
 			const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
-			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+			RenderingServerTypes::RenderInfo *p_render_info = nullptr, bool p_clear_reactive = true);
 };
 
 } // namespace RendererSceneRenderImplementation

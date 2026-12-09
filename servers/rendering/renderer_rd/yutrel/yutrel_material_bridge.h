@@ -116,6 +116,7 @@ enum class YutrelShaderDomain : uint8_t {
 enum class YutrelForwardQueue : uint8_t {
 	OPAQUE = 0,
 	TRANSPARENT = 1,
+	PRE_TRANSPARENT = 2,
 };
 
 enum class YutrelCullMode : uint8_t {
@@ -234,6 +235,8 @@ struct YutrelShaderRenderConfig {
 	bool cast_shadow = true;
 	bool has_emissive_output = false;
 	bool uses_world_position = false;
+	bool uses_scene_color = false;
+	bool uses_rt_scene = false;
 	YutrelPassRenderState prepass;
 	YutrelPassRenderState forward;
 };

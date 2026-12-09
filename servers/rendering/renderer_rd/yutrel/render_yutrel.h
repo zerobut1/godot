@@ -128,6 +128,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	YutrelShaderProgram depth_copy_shader;
 	PipelineCacheRD depth_copy_pipeline;
 	YutrelComputeShader scene_depth_copy_shader;
+	YutrelComputeShader scene_color_copy_shader;
 	DebugViewPass debug_view_pass;
 	YutrelRayTracingScene rt_scene;
 	PathTracerPass path_tracer_pass;
@@ -144,6 +145,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	bool _is_provider_debug_view(DebugViewMode p_mode) const;
 	void _copy_output_depth(const YutrelPipelineTargets &p_targets, Vector2 p_jitter_px);
 	bool _copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, YutrelPipelineTargets &r_targets);
+	bool _copy_scene_color(const Ref<RenderSceneBuffersRD> &p_buffers, YutrelPipelineTargets &r_targets);
 	void _collect_geometry(const RenderDataRD &p_data);
 	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction, YutrelPipelineTargets &r_targets) const;
 	bool _prepare_passes();

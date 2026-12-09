@@ -301,8 +301,11 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 				cfg.domain = YutrelShaderDomain::LIGHT_FUNCTION;
 			}
 		} else if (tag == "queue") {
-			if (arg.to_lower() == "transparent") {
+			const String q = arg.to_lower();
+			if (q == "transparent") {
 				cfg.queue = YutrelForwardQueue::TRANSPARENT;
+			} else if (q == "pre_transparent") {
+				cfg.queue = YutrelForwardQueue::PRE_TRANSPARENT;
 			} else {
 				cfg.queue = YutrelForwardQueue::OPAQUE;
 			}
@@ -346,6 +349,14 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 	}
 	if (RegEx::create_from_string(R"(\b(?:world_pos|view_dir_ws|camera_position)\b)")->search(stripped).is_valid()) {
 		cfg.uses_world_position = true;
+	}
+	if (RegEx::create_from_string(R"(\byutrel_(?:scene_color_copy|load_scene_color|sample_scene_color|pixel_to_scene_uv)\b)")->search(stripped).is_valid()) {
+		cfg.uses_scene_color = true;
+	}
+	if (RegEx::create_from_string(R"(\byutrel_(?:forward_rt|rt_has_scene|rt_trace_)\w*\b)")->search(stripped).is_valid()) {
+		cfg.uses_rt_scene = true;
+		// Hybrid RT reflection reuses scene_color_copy for on-screen hits.
+		cfg.uses_scene_color = true;
 	}
 	if (!cast_shadow_explicit) {
 		cfg.cast_shadow = (cfg.queue == YutrelForwardQueue::OPAQUE);
@@ -451,7 +462,7 @@ void YutrelShader::_compile(const String &p_code, const String &p_path) {
 	} else if (parsed.domain == YutrelShaderDomain::FORWARD) {
 		initial_pass = (!parsed.forward.enabled && parsed.prepass.enabled)
 				? CustomPass::FORWARD_PREPASS
-				: (parsed.queue == YutrelForwardQueue::TRANSPARENT ? CustomPass::FORWARD_TRANSPARENT : CustomPass::FORWARD);
+				: (parsed.queue != YutrelForwardQueue::OPAQUE ? CustomPass::FORWARD_TRANSPARENT : CustomPass::FORWARD);
 	}
 	SlangCompilerService::SlangCompileResult result;
 	Error error = compile_custom_material(source, initial_pass, result);
