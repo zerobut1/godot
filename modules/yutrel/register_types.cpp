@@ -32,6 +32,7 @@
 
 #include "yutrel_ddgi_volume.h"
 #include "yutrel_environment.h"
+#include "yutrel_fog_volume.h"
 #include "yutrel_light_function.h"
 #include "yutrel_material.h"
 #include "yutrel_subsurface_profile.h"
@@ -68,6 +69,7 @@ void initialize_yutrel_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::add_resource_format_saver(shader_saver);
 		SceneTree::add_idle_callback(RendererSceneRenderImplementation::YutrelShaderRegistry::poll);
 		GDREGISTER_CLASS(YutrelEnvironment);
+		GDREGISTER_CLASS(YutrelFogVolume);
 		GDREGISTER_CLASS(YutrelLightFunction);
 		GDREGISTER_CLASS(YutrelDDGIVolume);
 #ifdef MODULE_GLTF_ENABLED

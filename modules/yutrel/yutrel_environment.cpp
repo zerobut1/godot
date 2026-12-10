@@ -241,6 +241,132 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective_start_depth_km", PROPERTY_HINT_RANGE, "0.0,10.0,0.005,or_greater,suffix:km"), "set_atmosphere_aerial_perspective_start_depth_km", "get_atmosphere_aerial_perspective_start_depth_km");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective_max_distance_km", PROPERTY_HINT_RANGE, "1.0,256.0,1.0,or_greater,suffix:km"), "set_atmosphere_aerial_perspective_max_distance_km", "get_atmosphere_aerial_perspective_max_distance_km");
 
+	ClassDB::bind_method(D_METHOD("set_fog_enabled", "value"), &YutrelEnvironment::set_fog_enabled);
+	ClassDB::bind_method(D_METHOD("get_fog_enabled"), &YutrelEnvironment::get_fog_enabled);
+	ClassDB::bind_method(D_METHOD("set_fog_density", "value"), &YutrelEnvironment::set_fog_density);
+	ClassDB::bind_method(D_METHOD("get_fog_density"), &YutrelEnvironment::get_fog_density);
+	ClassDB::bind_method(D_METHOD("set_fog_height_falloff", "value"), &YutrelEnvironment::set_fog_height_falloff);
+	ClassDB::bind_method(D_METHOD("get_fog_height_falloff"), &YutrelEnvironment::get_fog_height_falloff);
+	ClassDB::bind_method(D_METHOD("set_fog_height_offset", "value"), &YutrelEnvironment::set_fog_height_offset);
+	ClassDB::bind_method(D_METHOD("get_fog_height_offset"), &YutrelEnvironment::get_fog_height_offset);
+	ClassDB::bind_method(D_METHOD("set_fog_secondary_density", "value"), &YutrelEnvironment::set_fog_secondary_density);
+	ClassDB::bind_method(D_METHOD("get_fog_secondary_density"), &YutrelEnvironment::get_fog_secondary_density);
+	ClassDB::bind_method(D_METHOD("set_fog_secondary_height_falloff", "value"), &YutrelEnvironment::set_fog_secondary_height_falloff);
+	ClassDB::bind_method(D_METHOD("get_fog_secondary_height_falloff"), &YutrelEnvironment::get_fog_secondary_height_falloff);
+	ClassDB::bind_method(D_METHOD("set_fog_secondary_height_offset", "value"), &YutrelEnvironment::set_fog_secondary_height_offset);
+	ClassDB::bind_method(D_METHOD("get_fog_secondary_height_offset"), &YutrelEnvironment::get_fog_secondary_height_offset);
+	ClassDB::bind_method(D_METHOD("set_fog_inscattering_color", "value"), &YutrelEnvironment::set_fog_inscattering_color);
+	ClassDB::bind_method(D_METHOD("get_fog_inscattering_color"), &YutrelEnvironment::get_fog_inscattering_color);
+	ClassDB::bind_method(D_METHOD("set_fog_directional_inscattering_color", "value"), &YutrelEnvironment::set_fog_directional_inscattering_color);
+	ClassDB::bind_method(D_METHOD("get_fog_directional_inscattering_color"), &YutrelEnvironment::get_fog_directional_inscattering_color);
+	ClassDB::bind_method(D_METHOD("set_fog_directional_inscattering_exponent", "value"), &YutrelEnvironment::set_fog_directional_inscattering_exponent);
+	ClassDB::bind_method(D_METHOD("get_fog_directional_inscattering_exponent"), &YutrelEnvironment::get_fog_directional_inscattering_exponent);
+	ClassDB::bind_method(D_METHOD("set_fog_directional_inscattering_start_distance", "value"), &YutrelEnvironment::set_fog_directional_inscattering_start_distance);
+	ClassDB::bind_method(D_METHOD("get_fog_directional_inscattering_start_distance"), &YutrelEnvironment::get_fog_directional_inscattering_start_distance);
+	ClassDB::bind_method(D_METHOD("set_fog_start_distance", "value"), &YutrelEnvironment::set_fog_start_distance);
+	ClassDB::bind_method(D_METHOD("get_fog_start_distance"), &YutrelEnvironment::get_fog_start_distance);
+	ClassDB::bind_method(D_METHOD("set_fog_max_opacity", "value"), &YutrelEnvironment::set_fog_max_opacity);
+	ClassDB::bind_method(D_METHOD("get_fog_max_opacity"), &YutrelEnvironment::get_fog_max_opacity);
+	ClassDB::bind_method(D_METHOD("set_fog_cutoff_distance", "value"), &YutrelEnvironment::set_fog_cutoff_distance);
+	ClassDB::bind_method(D_METHOD("get_fog_cutoff_distance"), &YutrelEnvironment::get_fog_cutoff_distance);
+	ClassDB::bind_method(D_METHOD("set_fog_affects_sky", "value"), &YutrelEnvironment::set_fog_affects_sky);
+	ClassDB::bind_method(D_METHOD("get_fog_affects_sky"), &YutrelEnvironment::get_fog_affects_sky);
+
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_enabled", "value"), &YutrelEnvironment::set_fog_volumetric_enabled);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_enabled"), &YutrelEnvironment::get_fog_volumetric_enabled);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_colored_transmittance", "value"), &YutrelEnvironment::set_fog_volumetric_colored_transmittance);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_colored_transmittance"), &YutrelEnvironment::get_fog_volumetric_colored_transmittance);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_grid_pixel_size", "value"), &YutrelEnvironment::set_fog_volumetric_grid_pixel_size);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_grid_pixel_size"), &YutrelEnvironment::get_fog_volumetric_grid_pixel_size);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_depth_slices", "value"), &YutrelEnvironment::set_fog_volumetric_depth_slices);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_depth_slices"), &YutrelEnvironment::get_fog_volumetric_depth_slices);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_view_distance", "value"), &YutrelEnvironment::set_fog_volumetric_view_distance);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_view_distance"), &YutrelEnvironment::get_fog_volumetric_view_distance);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_depth_distribution_scale", "value"), &YutrelEnvironment::set_fog_volumetric_depth_distribution_scale);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_depth_distribution_scale"), &YutrelEnvironment::get_fog_volumetric_depth_distribution_scale);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_temporal_reprojection", "value"), &YutrelEnvironment::set_fog_volumetric_temporal_reprojection);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_temporal_reprojection"), &YutrelEnvironment::get_fog_volumetric_temporal_reprojection);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_temporal_history_weight", "value"), &YutrelEnvironment::set_fog_volumetric_temporal_history_weight);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_temporal_history_weight"), &YutrelEnvironment::get_fog_volumetric_temporal_history_weight);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_albedo", "value"), &YutrelEnvironment::set_fog_volumetric_albedo);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_albedo"), &YutrelEnvironment::get_fog_volumetric_albedo);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_absorption_color", "value"), &YutrelEnvironment::set_fog_volumetric_absorption_color);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_absorption_color"), &YutrelEnvironment::get_fog_volumetric_absorption_color);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_extinction_scale", "value"), &YutrelEnvironment::set_fog_volumetric_extinction_scale);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_extinction_scale"), &YutrelEnvironment::get_fog_volumetric_extinction_scale);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_emissive", "value"), &YutrelEnvironment::set_fog_volumetric_emissive);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_emissive"), &YutrelEnvironment::get_fog_volumetric_emissive);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_scattering_distribution", "value"), &YutrelEnvironment::set_fog_volumetric_scattering_distribution);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_scattering_distribution"), &YutrelEnvironment::get_fog_volumetric_scattering_distribution);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_directional_intensity", "value"), &YutrelEnvironment::set_fog_volumetric_directional_intensity);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_directional_intensity"), &YutrelEnvironment::get_fog_volumetric_directional_intensity);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_local_light_intensity", "value"), &YutrelEnvironment::set_fog_volumetric_local_light_intensity);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_local_light_intensity"), &YutrelEnvironment::get_fog_volumetric_local_light_intensity);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_indirect_intensity", "value"), &YutrelEnvironment::set_fog_volumetric_indirect_intensity);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_indirect_intensity"), &YutrelEnvironment::get_fog_volumetric_indirect_intensity);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_noise_intensity", "value"), &YutrelEnvironment::set_fog_volumetric_noise_intensity);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_noise_intensity"), &YutrelEnvironment::get_fog_volumetric_noise_intensity);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_noise_scale", "value"), &YutrelEnvironment::set_fog_volumetric_noise_scale);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_noise_scale"), &YutrelEnvironment::get_fog_volumetric_noise_scale);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_noise_wind_velocity", "value"), &YutrelEnvironment::set_fog_volumetric_noise_wind_velocity);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_noise_wind_velocity"), &YutrelEnvironment::get_fog_volumetric_noise_wind_velocity);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_heightmap", "value"), &YutrelEnvironment::set_fog_volumetric_heightmap);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_heightmap"), &YutrelEnvironment::get_fog_volumetric_heightmap);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_heightmap_world_min_xz", "value"), &YutrelEnvironment::set_fog_volumetric_heightmap_world_min_xz);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_heightmap_world_min_xz"), &YutrelEnvironment::get_fog_volumetric_heightmap_world_min_xz);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_heightmap_world_max_xz", "value"), &YutrelEnvironment::set_fog_volumetric_heightmap_world_max_xz);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_heightmap_world_max_xz"), &YutrelEnvironment::get_fog_volumetric_heightmap_world_max_xz);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_heightmap_scale", "value"), &YutrelEnvironment::set_fog_volumetric_heightmap_scale);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_heightmap_scale"), &YutrelEnvironment::get_fog_volumetric_heightmap_scale);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_heightmap_offset", "value"), &YutrelEnvironment::set_fog_volumetric_heightmap_offset);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_heightmap_offset"), &YutrelEnvironment::get_fog_volumetric_heightmap_offset);
+	ClassDB::bind_method(D_METHOD("set_fog_volumetric_material", "value"), &YutrelEnvironment::set_fog_volumetric_material);
+	ClassDB::bind_method(D_METHOD("get_fog_volumetric_material"), &YutrelEnvironment::get_fog_volumetric_material);
+
+	ADD_GROUP("Fog", "fog_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fog_enabled"), "set_fog_enabled", "get_fog_enabled");
+	ADD_SUBGROUP("Height Fog", "fog_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_density", PROPERTY_HINT_RANGE, "0.0,1.0,0.001,or_greater"), "set_fog_density", "get_fog_density");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_height_falloff", PROPERTY_HINT_RANGE, "0.001,2.0,0.005,or_greater"), "set_fog_height_falloff", "get_fog_height_falloff");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_height_offset", PROPERTY_HINT_RANGE, "-500.0,500.0,0.5,or_less,or_greater,suffix:m"), "set_fog_height_offset", "get_fog_height_offset");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_secondary_density", PROPERTY_HINT_RANGE, "0.0,1.0,0.001,or_greater"), "set_fog_secondary_density", "get_fog_secondary_density");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_secondary_height_falloff", PROPERTY_HINT_RANGE, "0.001,2.0,0.005,or_greater"), "set_fog_secondary_height_falloff", "get_fog_secondary_height_falloff");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_secondary_height_offset", PROPERTY_HINT_RANGE, "-500.0,500.0,0.5,or_less,or_greater,suffix:m"), "set_fog_secondary_height_offset", "get_fog_secondary_height_offset");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "fog_inscattering_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_fog_inscattering_color", "get_fog_inscattering_color");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "fog_directional_inscattering_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_fog_directional_inscattering_color", "get_fog_directional_inscattering_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_directional_inscattering_exponent", PROPERTY_HINT_RANGE, "1.0,64.0,0.25,or_greater"), "set_fog_directional_inscattering_exponent", "get_fog_directional_inscattering_exponent");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_directional_inscattering_start_distance", PROPERTY_HINT_RANGE, "0.0,2000.0,1.0,or_greater,suffix:m"), "set_fog_directional_inscattering_start_distance", "get_fog_directional_inscattering_start_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_start_distance", PROPERTY_HINT_RANGE, "0.0,1000.0,0.5,or_greater,suffix:m"), "set_fog_start_distance", "get_fog_start_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_max_opacity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_fog_max_opacity", "get_fog_max_opacity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_cutoff_distance", PROPERTY_HINT_RANGE, "0.0,10000.0,1.0,or_greater,suffix:m"), "set_fog_cutoff_distance", "get_fog_cutoff_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fog_affects_sky"), "set_fog_affects_sky", "get_fog_affects_sky");
+	ADD_SUBGROUP("Volumetric Fog", "fog_volumetric_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fog_volumetric_enabled"), "set_fog_volumetric_enabled", "get_fog_volumetric_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fog_volumetric_colored_transmittance"), "set_fog_volumetric_colored_transmittance", "get_fog_volumetric_colored_transmittance");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "fog_volumetric_grid_pixel_size", PROPERTY_HINT_ENUM, "4 px:4,8 px:8,16 px:16"), "set_fog_volumetric_grid_pixel_size", "get_fog_volumetric_grid_pixel_size");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "fog_volumetric_depth_slices", PROPERTY_HINT_ENUM, "32:32,64:64,128:128"), "set_fog_volumetric_depth_slices", "get_fog_volumetric_depth_slices");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_view_distance", PROPERTY_HINT_RANGE, "1.0,2000.0,1.0,or_greater,suffix:m"), "set_fog_volumetric_view_distance", "get_fog_volumetric_view_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_depth_distribution_scale", PROPERTY_HINT_RANGE, "1.0,128.0,0.5,or_greater"), "set_fog_volumetric_depth_distribution_scale", "get_fog_volumetric_depth_distribution_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fog_volumetric_temporal_reprojection"), "set_fog_volumetric_temporal_reprojection", "get_fog_volumetric_temporal_reprojection");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_temporal_history_weight", PROPERTY_HINT_RANGE, "0.0,0.98,0.01"), "set_fog_volumetric_temporal_history_weight", "get_fog_volumetric_temporal_history_weight");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "fog_volumetric_albedo", PROPERTY_HINT_COLOR_NO_ALPHA), "set_fog_volumetric_albedo", "get_fog_volumetric_albedo");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "fog_volumetric_absorption_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_fog_volumetric_absorption_color", "get_fog_volumetric_absorption_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_extinction_scale", PROPERTY_HINT_RANGE, "0.0,10.0,0.05,or_greater"), "set_fog_volumetric_extinction_scale", "get_fog_volumetric_extinction_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "fog_volumetric_emissive", PROPERTY_HINT_COLOR_NO_ALPHA), "set_fog_volumetric_emissive", "get_fog_volumetric_emissive");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_scattering_distribution", PROPERTY_HINT_RANGE, "-0.9,0.9,0.01"), "set_fog_volumetric_scattering_distribution", "get_fog_volumetric_scattering_distribution");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_directional_intensity", PROPERTY_HINT_RANGE, "0.0,8.0,0.05,or_greater"), "set_fog_volumetric_directional_intensity", "get_fog_volumetric_directional_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_local_light_intensity", PROPERTY_HINT_RANGE, "0.0,8.0,0.05,or_greater"), "set_fog_volumetric_local_light_intensity", "get_fog_volumetric_local_light_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_indirect_intensity", PROPERTY_HINT_RANGE, "0.0,8.0,0.05,or_greater"), "set_fog_volumetric_indirect_intensity", "get_fog_volumetric_indirect_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_noise_intensity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_fog_volumetric_noise_intensity", "get_fog_volumetric_noise_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_noise_scale", PROPERTY_HINT_RANGE, "0.001,2.0,0.005,or_greater"), "set_fog_volumetric_noise_scale", "get_fog_volumetric_noise_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "fog_volumetric_noise_wind_velocity"), "set_fog_volumetric_noise_wind_velocity", "get_fog_volumetric_noise_wind_velocity");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "fog_volumetric_heightmap", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"), "set_fog_volumetric_heightmap", "get_fog_volumetric_heightmap");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "fog_volumetric_heightmap_world_min_xz"), "set_fog_volumetric_heightmap_world_min_xz", "get_fog_volumetric_heightmap_world_min_xz");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "fog_volumetric_heightmap_world_max_xz"), "set_fog_volumetric_heightmap_world_max_xz", "get_fog_volumetric_heightmap_world_max_xz");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_heightmap_scale", PROPERTY_HINT_RANGE, "0.0,1000.0,0.5,or_greater,suffix:m"), "set_fog_volumetric_heightmap_scale", "get_fog_volumetric_heightmap_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fog_volumetric_heightmap_offset", PROPERTY_HINT_RANGE, "-500.0,500.0,0.5,or_less,or_greater,suffix:m"), "set_fog_volumetric_heightmap_offset", "get_fog_volumetric_heightmap_offset");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "fog_volumetric_material", PROPERTY_HINT_RESOURCE_TYPE, "YutrelMaterial"), "set_fog_volumetric_material", "get_fog_volumetric_material");
+
 	ADD_GROUP("Shadows", "shadow_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_mode", PROPERTY_HINT_ENUM, "CSM,Ray Traced"), "set_shadow_mode", "get_shadow_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_resolution", PROPERTY_HINT_ENUM, "1024:1024,2048:2048,4096:4096"), "set_shadow_resolution", "get_shadow_resolution");
@@ -482,6 +608,27 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 	}
 	if (sky_mode != SKY_MODE_ATMOSPHERE && name.operator String().begins_with("atmosphere_")) {
 		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
+	if (!fog_enabled) {
+		if (name.operator String().begins_with("fog_") && name != SNAME("fog_enabled")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	} else if (!fog_volumetric_enabled) {
+		if (name.operator String().begins_with("fog_volumetric_") && name != SNAME("fog_volumetric_enabled")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	} else {
+		if (!fog_volumetric_temporal_reprojection && name == SNAME("fog_volumetric_temporal_history_weight")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+		if (fog_volumetric_heightmap.is_null() &&
+				(name == SNAME("fog_volumetric_heightmap_world_min_xz") ||
+						name == SNAME("fog_volumetric_heightmap_world_max_xz") ||
+						name == SNAME("fog_volumetric_heightmap_scale") ||
+						name == SNAME("fog_volumetric_heightmap_offset"))) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
 	}
 
 	if (shadow_mode == SHADOW_MODE_CSM) {
@@ -826,6 +973,270 @@ void YutrelEnvironment::set_atmosphere_aerial_perspective_start_depth_km(float p
 void YutrelEnvironment::set_atmosphere_aerial_perspective_max_distance_km(float p_value) {
 	ERR_FAIL_COND(!Math::is_finite(p_value));
 	atmosphere_aerial_perspective_max_distance_km = MAX(p_value, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_enabled(bool p_value) {
+	if (fog_enabled == p_value) {
+		return;
+	}
+	fog_enabled = p_value;
+	notify_property_list_changed();
+	update_configuration_warnings();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_density(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_density = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_height_falloff(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_height_falloff = MAX(p_value, 0.0001f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_height_offset(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_height_offset = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_secondary_density(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_secondary_density = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_secondary_height_falloff(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_secondary_height_falloff = MAX(p_value, 0.0001f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_secondary_height_offset(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_secondary_height_offset = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_inscattering_color(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b) || !Math::is_finite(p_value.a));
+	fog_inscattering_color = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_directional_inscattering_color(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b) || !Math::is_finite(p_value.a));
+	fog_directional_inscattering_color = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_directional_inscattering_exponent(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_directional_inscattering_exponent = MAX(p_value, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_directional_inscattering_start_distance(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_directional_inscattering_start_distance = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_start_distance(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_start_distance = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_max_opacity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_max_opacity = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_cutoff_distance(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_cutoff_distance = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_affects_sky(bool p_value) {
+	fog_affects_sky = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_enabled(bool p_value) {
+	if (fog_volumetric_enabled == p_value) {
+		return;
+	}
+	fog_volumetric_enabled = p_value;
+	notify_property_list_changed();
+	update_configuration_warnings();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_colored_transmittance(bool p_value) {
+	fog_volumetric_colored_transmittance = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_grid_pixel_size(int p_value) {
+	fog_volumetric_grid_pixel_size = CLAMP(p_value, 4, 16);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_depth_slices(int p_value) {
+	fog_volumetric_depth_slices = CLAMP(p_value, 16, 256);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_view_distance(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_view_distance = MAX(p_value, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_depth_distribution_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_depth_distribution_scale = CLAMP(p_value, 1.0f, 512.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_temporal_reprojection(bool p_value) {
+	if (fog_volumetric_temporal_reprojection == p_value) {
+		return;
+	}
+	fog_volumetric_temporal_reprojection = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_temporal_history_weight(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_temporal_history_weight = CLAMP(p_value, 0.0f, 0.98f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_albedo(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b) || !Math::is_finite(p_value.a));
+	fog_volumetric_albedo = Color(CLAMP(p_value.r, 0.0f, 1.0f), CLAMP(p_value.g, 0.0f, 1.0f), CLAMP(p_value.b, 0.0f, 1.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_absorption_color(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b) || !Math::is_finite(p_value.a));
+	fog_volumetric_absorption_color = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_extinction_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_extinction_scale = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_emissive(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b) || !Math::is_finite(p_value.a));
+	fog_volumetric_emissive = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_scattering_distribution(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_scattering_distribution = CLAMP(p_value, -0.95f, 0.95f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_directional_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_directional_intensity = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_local_light_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_local_light_intensity = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_indirect_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_indirect_intensity = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_noise_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_noise_intensity = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_noise_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_noise_scale = MAX(p_value, 0.0001f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_noise_wind_velocity(const Vector3 &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.x) || !Math::is_finite(p_value.y) || !Math::is_finite(p_value.z));
+	fog_volumetric_noise_wind_velocity = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_heightmap(const Ref<Texture2D> &p_value) {
+	const bool had = fog_volumetric_heightmap.is_valid();
+	fog_volumetric_heightmap = p_value;
+	if (had != fog_volumetric_heightmap.is_valid()) {
+		notify_property_list_changed();
+	}
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_heightmap_world_min_xz(const Vector2 &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.x) || !Math::is_finite(p_value.y));
+	fog_volumetric_heightmap_world_min_xz = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_heightmap_world_max_xz(const Vector2 &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.x) || !Math::is_finite(p_value.y));
+	fog_volumetric_heightmap_world_max_xz = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_heightmap_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_heightmap_scale = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_heightmap_offset(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	fog_volumetric_heightmap_offset = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::_fog_volumetric_material_changed() {
+	update_configuration_warnings();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_fog_volumetric_material(const Ref<YutrelMaterial> &p_value) {
+	if (fog_volumetric_material == p_value) {
+		return;
+	}
+	if (fog_volumetric_material.is_valid()) {
+		fog_volumetric_material->disconnect_changed(callable_mp(this, &YutrelEnvironment::_fog_volumetric_material_changed));
+	}
+	fog_volumetric_material = p_value;
+	if (fog_volumetric_material.is_valid()) {
+		fog_volumetric_material->connect_changed(callable_mp(this, &YutrelEnvironment::_fog_volumetric_material_changed));
+	}
+	update_configuration_warnings();
 	_publish_settings();
 }
 
@@ -1261,6 +1672,46 @@ void YutrelEnvironment::_publish_settings() {
 		settings.atmosphere.aerial_perspective_view_distance_scale = atmosphere_aerial_perspective_view_distance_scale;
 		settings.atmosphere.aerial_perspective_start_depth_km = atmosphere_aerial_perspective_start_depth_km;
 		settings.atmosphere.aerial_perspective_max_distance_km = atmosphere_aerial_perspective_max_distance_km;
+		settings.fog.enabled = fog_enabled;
+		settings.fog.primary.density = fog_density;
+		settings.fog.primary.height_falloff = fog_height_falloff;
+		settings.fog.primary.height_offset = fog_height_offset;
+		settings.fog.secondary.density = fog_secondary_density;
+		settings.fog.secondary.height_falloff = fog_secondary_height_falloff;
+		settings.fog.secondary.height_offset = fog_secondary_height_offset;
+		settings.fog.linear_inscattering_color = fog_inscattering_color.srgb_to_linear();
+		settings.fog.linear_directional_inscattering_color = fog_directional_inscattering_color.srgb_to_linear();
+		settings.fog.directional_inscattering_exponent = fog_directional_inscattering_exponent;
+		settings.fog.directional_inscattering_start_distance = fog_directional_inscattering_start_distance;
+		settings.fog.start_distance = fog_start_distance;
+		settings.fog.max_opacity = fog_max_opacity;
+		settings.fog.cutoff_distance = fog_cutoff_distance;
+		settings.fog.fog_affects_sky = fog_affects_sky;
+		settings.fog.volumetric_enabled = fog_volumetric_enabled;
+		settings.fog.volumetric_colored_transmittance = fog_volumetric_colored_transmittance;
+		settings.fog.volumetric_grid_pixel_size = fog_volumetric_grid_pixel_size;
+		settings.fog.volumetric_depth_slices = fog_volumetric_depth_slices;
+		settings.fog.volumetric_view_distance = fog_volumetric_view_distance;
+		settings.fog.volumetric_depth_distribution_scale = fog_volumetric_depth_distribution_scale;
+		settings.fog.volumetric_temporal_reprojection = fog_volumetric_temporal_reprojection;
+		settings.fog.volumetric_temporal_history_weight = fog_volumetric_temporal_history_weight;
+		settings.fog.linear_volumetric_albedo = fog_volumetric_albedo.srgb_to_linear();
+		settings.fog.linear_volumetric_absorption_color = fog_volumetric_absorption_color.srgb_to_linear();
+		settings.fog.volumetric_extinction_scale = fog_volumetric_extinction_scale;
+		settings.fog.linear_volumetric_emissive = fog_volumetric_emissive.srgb_to_linear();
+		settings.fog.volumetric_scattering_distribution = fog_volumetric_scattering_distribution;
+		settings.fog.volumetric_directional_intensity = fog_volumetric_directional_intensity;
+		settings.fog.volumetric_local_light_intensity = fog_volumetric_local_light_intensity;
+		settings.fog.volumetric_indirect_intensity = fog_volumetric_indirect_intensity;
+		settings.fog.volumetric_noise_intensity = fog_volumetric_noise_intensity;
+		settings.fog.volumetric_noise_scale = fog_volumetric_noise_scale;
+		settings.fog.volumetric_noise_wind_velocity = fog_volumetric_noise_wind_velocity;
+		settings.fog.volumetric_heightmap_rid = fog_volumetric_heightmap.is_valid() ? fog_volumetric_heightmap->get_rid() : RID();
+		settings.fog.volumetric_heightmap_world_min_xz = fog_volumetric_heightmap_world_min_xz;
+		settings.fog.volumetric_heightmap_world_max_xz = fog_volumetric_heightmap_world_max_xz;
+		settings.fog.volumetric_heightmap_scale = fog_volumetric_heightmap_scale;
+		settings.fog.volumetric_heightmap_offset = fog_volumetric_heightmap_offset;
+		settings.fog.volumetric_material_rid = fog_volumetric_material.is_valid() ? fog_volumetric_material->get_rid() : RID();
 		settings.shadow_mode = RendererSceneRenderImplementation::ShadowMode(shadow_mode);
 		settings.shadow_resolution = shadow_resolution;
 		settings.shadow_rt_half_resolution = shadow_rt_half_resolution;
@@ -1332,12 +1783,18 @@ PackedStringArray YutrelEnvironment::get_configuration_warnings() const {
 			warnings.push_back(RTR("Assigned sky_material does not use a @domain(sky) shader (falling back to sky_color)."));
 		}
 	}
+	if (fog_enabled && fog_volumetric_enabled && fog_volumetric_material.is_valid() && !fog_volumetric_material->is_volumetric_fog()) {
+		warnings.push_back(RTR("Assigned fog_volumetric_material does not use a @domain(volumetric_fog) shader (falling back to built-in medium)."));
+	}
 	return warnings;
 }
 
 YutrelEnvironment::~YutrelEnvironment() {
 	if (sky_material.is_valid()) {
 		sky_material->disconnect_changed(callable_mp(this, &YutrelEnvironment::_sky_material_changed));
+	}
+	if (fog_volumetric_material.is_valid()) {
+		fog_volumetric_material->disconnect_changed(callable_mp(this, &YutrelEnvironment::_fog_volumetric_material_changed));
 	}
 	if (grading_lut.is_valid()) {
 		grading_lut->disconnect_changed(callable_mp(this, &YutrelEnvironment::_grading_lut_changed));

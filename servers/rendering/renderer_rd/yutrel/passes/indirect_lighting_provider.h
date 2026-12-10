@@ -88,6 +88,7 @@ struct IndirectLightingInputs {
 	RID blue_noise = RID();
 	bool has_opaque_draws = false;
 	bool has_transparent_draws = false;
+	bool wants_volumetric_indirect = false;
 	bool ibl_ready = false;
 	bool rt_ready = false;
 	bool bypass_reflection_denoiser = false;

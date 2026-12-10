@@ -136,7 +136,7 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 		const YutrelGpuScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
 		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
-		RenderingServerTypes::RenderInfo *p_render_info, bool p_clear_reactive) {
+		const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info, bool p_clear_reactive) {
 	ERR_FAIL_COND(!prepare());
 	const bool use_extension = p_indirect_extension.is_valid();
 	const YutrelScopedLabel pass_label("Yutrel TransparentPass", Color(0.5, 0.7, 0.9));
@@ -175,6 +175,9 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 	} else {
 		ERR_FAIL_COND(p_world_gi.uniform_buffer.is_null());
 		p_world_gi.append_uniforms(frame_uniforms, 12);
+	}
+	if (p_fog) {
+		p_fog->append_inline_uniforms(frame_uniforms);
 	}
 	const LocalVector<Uniform> clustered_uniforms = p_local.get_clustered_uniforms();
 

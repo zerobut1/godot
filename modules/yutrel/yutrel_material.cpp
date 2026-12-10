@@ -201,6 +201,11 @@ bool YutrelMaterial::is_sky() const {
 	return active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::SKY;
 }
 
+bool YutrelMaterial::is_volumetric_fog() const {
+	Ref<YutrelShader> active = _get_effective_shader();
+	return active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::VOLUMETRIC_FOG;
+}
+
 void YutrelMaterial::set_shader_type(ShaderType p_type) {
 	ERR_FAIL_COND(p_type != SHADER_CUSTOM && _builtin_shader_filename(p_type) == nullptr);
 	if (shader_type == p_type) {
@@ -381,10 +386,11 @@ void YutrelMaterial::_validate_property(PropertyInfo &p_property) const {
 	const bool forward = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::FORWARD;
 	const bool light_function = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::LIGHT_FUNCTION;
 	const bool sky = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::SKY;
-	if ((standard || light_function || sky) && (p_property.name == "rt_base_color" || p_property.name == "rt_roughness" || p_property.name == "rt_metallic" || p_property.name == "subsurface_profile")) {
+	const bool volumetric_fog = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::VOLUMETRIC_FOG;
+	if ((standard || light_function || sky || volumetric_fog) && (p_property.name == "rt_base_color" || p_property.name == "rt_roughness" || p_property.name == "rt_metallic" || p_property.name == "subsurface_profile")) {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
-	if ((light_function || sky) && (p_property.name == "alpha_mode" || p_property.name == "alpha_cutoff" || p_property.name == "blend_mode" || p_property.name == "cull_mode")) {
+	if ((light_function || sky || volumetric_fog) && (p_property.name == "alpha_mode" || p_property.name == "alpha_cutoff" || p_property.name == "blend_mode" || p_property.name == "cull_mode")) {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
 	if (!forward && (p_property.name == "cull_mode_override" || p_property.name == "stencil_ref_override")) {

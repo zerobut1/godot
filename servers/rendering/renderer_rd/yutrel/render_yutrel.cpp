@@ -30,6 +30,7 @@
 
 #include "render_yutrel.h"
 
+#include "yutrel_fog_volume_settings.h"
 #include "yutrel_material_settings.h"
 #include "yutrel_render_data.h"
 #include "yutrel_subsurface_profile_settings.h"
@@ -72,6 +73,7 @@ public:
 	std::unique_ptr<IndirectLightingProvider::History> indirect_history;
 	RTGeometryPass::History rt_geometry_history;
 	RTShadowPass::History rt_shadow_history;
+	VolumetricFogPass::History volumetric_fog_history;
 	uint64_t pt_state_hash = 0;
 	uint32_t pt_sample_count = 0;
 
@@ -159,6 +161,7 @@ public:
 		active_indirect_provider = nullptr;
 		rt_geometry_history.clear();
 		rt_shadow_history.clear();
+		volumetric_fog_history.clear();
 	}
 };
 
@@ -470,7 +473,8 @@ bool RenderYutrel::_prepare_passes() {
 	const bool output_ready = output_pass.prepare();
 	const bool debug_ready = debug_view_pass.prepare();
 	const bool dfg_ready = directional_light_pass.prepare_dfg_lut();
-	return mask_ready && gpu_scene_ready && base_ready && transparent_ready && output_ready && debug_ready && dfg_ready;
+	const bool fog_ready = fog_pass.ensure_resources();
+	return mask_ready && gpu_scene_ready && base_ready && transparent_ready && output_ready && debug_ready && dfg_ready && fog_ready;
 }
 
 IndirectLightingProvider *RenderYutrel::_select_indirect_provider(YutrelEnvironmentSettings &r_environment) {
@@ -548,6 +552,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool scenario_changed = custom->prev_scenario != scenario;
 	if (scenario_changed) {
 		custom->auto_exposure_history.clear();
+		custom->volumetric_fog_history.clear();
 	}
 	constexpr uint32_t SCENE_LAYER_MASK = (1u << 20) - 1;
 	const uint32_t camera_layers = scene.camera_visible_layers & SCENE_LAYER_MASK;
@@ -680,6 +685,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	material_bridge.begin_frame();
 	light_function_pass.begin_frame();
 	custom_sky_pass.begin_frame();
+	volumetric_fog_pass.begin_frame();
 	IndirectLightingInputs indirect_inputs = {
 		*p_render_data, targets, frame_buffer, frame, environment, settings.debug_view,
 		light_snapshot, ibl_pass, sky_params, rt_scene, reset, &material_bridge, &light_function_pass,
@@ -697,6 +703,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->release_sss_targets(p_render_data->render_buffers.ptr());
 		custom->frame_history.clear();
 		custom->hzb_history.clear();
+		custom->volumetric_fog_history.clear();
 		custom->indirect_frame_passes.unref();
 		ERR_FAIL_COND(!upload_directional_lights());
 		custom->rt_geometry_history.invalidate();
@@ -747,6 +754,13 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	const bool probes = settings.debug_view == DebugViewMode::DDGI_PROBES;
 	const bool indirect_only = settings.debug_view == DebugViewMode::DDGI_INDIRECT;
 	const bool final = settings.debug_view == DebugViewMode::FINAL || auto_exposure_debug || probes;
+	const bool fog_active = environment.fog.enabled && final && !rt_surface_debug;
+	const bool fog_volumetric_active = fog_active && environment.fog.volumetric_enabled;
+	LocalVector<YutrelFogVolumeSettings> fog_volumes;
+	uint64_t fog_volumes_revision = 0;
+	if (fog_volumetric_active) {
+		YutrelFogVolumeSettings::get_all(scenario, fog_volumes, fog_volumes_revision);
+	}
 	const bool lighting_only = settings.debug_view == DebugViewMode::LIGHTING;
 	const bool draw_forward_opaque = indirect_inputs.is_lighting_view() && forward_pass.has_opaque_draws() &&
 			settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
@@ -756,6 +770,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
 	indirect_inputs.has_opaque_draws = gpu_scene.has_draws() || forward_pass.has_prepass_draws() || forward_pass.has_opaque_draws();
 	indirect_inputs.has_transparent_draws = gpu_scene.has_transparent_draws() && settings.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
+	indirect_inputs.wants_volumetric_indirect = fog_volumetric_active && environment.fog.volumetric_indirect_intensity > 0.0f;
 	indirect_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
 	const bool provider_debug = active_provider->handles_debug_view(settings.debug_view);
 	const bool any_provider_debug = provider_debug || _is_provider_debug_view(settings.debug_view);
@@ -852,7 +867,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	} else {
 		custom->hzb_history.clear();
 	}
-	const bool need_sky_ibl = indirect_requirements.needs_sky() || draw_lighting || draw_sky || draw_transparent || draw_forward_opaque || draw_forward_pre_transparent || draw_forward_transparent;
+	const bool need_sky_ibl = indirect_requirements.needs_sky() || draw_lighting || draw_sky || draw_transparent || draw_forward_opaque || draw_forward_pre_transparent || draw_forward_transparent || fog_volumetric_active;
 	const bool want_aerial_perspective = atmosphere_mode && final && !rt_surface_debug && environment.atmosphere.aerial_perspective_view_distance_scale > 0.0f;
 	bool atmosphere_ready = false;
 	if (atmosphere_mode && (need_sky_ibl || want_aerial_perspective)) {
@@ -874,7 +889,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			YutrelSubsurfaceProfileRegistry::has_transmission() && YutrelRayTracingScene::is_supported(SubsurfacePass::RT_SAMPLED_IMAGES);
 	const bool forward_needs_rt = (draw_forward_opaque || draw_forward_pre_transparent || draw_forward_transparent) &&
 			forward_pass.needs_rt_scene() && YutrelRayTracingScene::is_supported(ForwardPass::RT_SAMPLED_IMAGES);
-	if (indirect_requirements.needs_rt_scene() || needs_rt_shadow || needs_local_rt_shadow || sss_transmission_rt || forward_needs_rt || rt_surface_debug) {
+	const bool vol_fog_needs_rt = fog_volumetric_active && want_rt_shadow && (has_shadow_light || light_snapshot.has_shadowed_local_lights) &&
+			YutrelRayTracingScene::is_supported(VolumetricFogPass::RT_SAMPLED_IMAGES);
+	if (indirect_requirements.needs_rt_scene() || needs_rt_shadow || needs_local_rt_shadow || sss_transmission_rt || forward_needs_rt || vol_fog_needs_rt || rt_surface_debug) {
 		RENDER_TIMESTAMP("Yutrel RT Scene Update");
 		rt_ready = rt_scene.update(*p_render_data, material_bridge);
 	} else {
@@ -988,7 +1005,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	} else {
 		custom->rt_shadow_history.invalidate();
 	}
-	if (draw_local || draw_transparent || (sss_transmission_rt && rt_ready)) {
+	const bool build_local_clusters = draw_local || draw_transparent || (sss_transmission_rt && rt_ready) || (fog_volumetric_active && light_snapshot.get_local_count() > 0);
+	if (build_local_clusters) {
 		ERR_FAIL_COND(!local_light_pass.build_clusters(*p_render_data, targets.region, projection));
 	}
 	if (draw_local) {
@@ -1008,7 +1026,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Opaque");
-		ERR_FAIL_COND(!forward_pass.render_opaque(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_opaque(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, &fog_pass, p_render_data->render_info));
 	}
 	if (!rt_surface_debug) {
 		if (atmosphere_ready) {
@@ -1038,12 +1056,46 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Pre-Transparent");
-		ERR_FAIL_COND(!forward_pass.render_pre_transparent(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, true, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_pre_transparent(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, true, &fog_pass, p_render_data->render_info));
 	}
 
-	if (atmosphere_ready && want_aerial_perspective && (indirect_inputs.has_opaque_draws || draw_forward_pre_transparent)) {
-		RENDER_TIMESTAMP("Yutrel Aerial Perspective");
-		sky_atmosphere_pass.render_aerial_perspective(targets, frame_buffer);
+	if (fog_active) {
+		if (fog_volumetric_active) {
+			RENDER_TIMESTAMP("> Yutrel Volumetric Fog");
+		}
+		VolumetricFogPass::RenderInputs vf_inputs = {
+			*p_render_data, targets, frame, frame_buffer, environment, light_snapshot, sky_params,
+			indirect_outputs, fog_volumes,
+			atmosphere_ready ? &sky_atmosphere_pass : nullptr,
+			ibl_ready ? &ibl_pass : nullptr,
+			&local_light_pass,
+			&csm_shadow_pass,
+			rt_ready ? &rt_scene : nullptr,
+			&light_function_pass,
+			&material_bridge,
+			fog_volumetric_active ? fog_blue_noise.get_texture() : RID(),
+			shadow_mask_pass.get_comparison_sampler(),
+			ibl_ready,
+			rt_ready,
+			!want_rt_shadow && !rt_surface_debug,
+			build_local_clusters && light_snapshot.get_local_count() > 0,
+			atmosphere_ready,
+			want_aerial_perspective,
+			reset,
+		};
+		volumetric_fog_pass.prepare_and_render(vf_inputs, custom->volumetric_fog_history, fog_pass);
+		if (fog_volumetric_active) {
+			RENDER_TIMESTAMP("< Yutrel Volumetric Fog");
+		}
+		RENDER_TIMESTAMP("Yutrel Fog");
+		fog_pass.render(targets, frame_buffer);
+	} else {
+		custom->volumetric_fog_history.clear();
+		fog_pass.update_disabled();
+		if (atmosphere_ready && want_aerial_perspective && (indirect_inputs.has_opaque_draws || draw_forward_pre_transparent)) {
+			RENDER_TIMESTAMP("Yutrel Aerial Perspective");
+			sky_atmosphere_pass.render_aerial_perspective(targets, frame_buffer);
+		}
 	}
 
 	if (draw_transparent) {
@@ -1063,7 +1115,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		transparent_pass.render(targets, frame_buffer, gpu_scene, material_bridge, opaque_hzb, lights, local_light_pass,
 				(needs_rt_shadow || transparent_local_rt) && rt_ready ? &rt_scene : nullptr, csm_shadow_pass.get_depth_array(),
 				shadow_mask_pass.get_comparison_sampler(), directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params,
-				indirect_outputs.world_gi, indirect_outputs.transparent_indirect, p_render_data->render_info, !draw_forward_pre_transparent);
+				indirect_outputs.world_gi, indirect_outputs.transparent_indirect, &fog_pass, p_render_data->render_info, !draw_forward_pre_transparent);
 	}
 	if (draw_forward_transparent) {
 		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
@@ -1073,7 +1125,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Transparent");
-		ERR_FAIL_COND(!forward_pass.render_transparent(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, !draw_transparent && !draw_forward_pre_transparent, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_transparent(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, !draw_transparent && !draw_forward_pre_transparent, &fog_pass, p_render_data->render_info));
 	}
 
 	if (active) {
@@ -1095,6 +1147,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			custom->prev_scene_hash = 0;
 		} else {
 			uint64_t hash = hash_djb2_one_64(environment.revision, light_snapshot.local_hash);
+			hash = hash_djb2_one_64(fog_volumes_revision, hash);
 			hash = hash_djb2_one_64(ibl_pass.get_bake_input_hash(), hash);
 			hash = hash_djb2_one_64(indirect_outputs.volume_config_version, hash);
 			if (rt_ready) {

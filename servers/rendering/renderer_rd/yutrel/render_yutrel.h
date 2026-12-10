@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "lumen/lumen_blue_noise.h"
 #include "lumen/lumen_indirect_provider.h"
 #include "passes/auto_exposure_pass.h"
 #include "passes/base_pass.h"
@@ -37,6 +38,7 @@
 #include "passes/csm_shadow_pass.h"
 #include "passes/debug_view_pass.h"
 #include "passes/directional_light_pass.h"
+#include "passes/fog_pass.h"
 #include "passes/forward_pass.h"
 #include "passes/frame_history_pass.h"
 #include "passes/hzb_pass.h"
@@ -55,6 +57,7 @@
 #include "passes/subsurface_pass.h"
 #include "passes/transparent_pass.h"
 #include "passes/upscaler_pass.h"
+#include "passes/volumetric_fog_pass.h"
 #include "yutrel_material_bridge.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
@@ -124,6 +127,9 @@ class RenderYutrel : public RendererSceneRenderRD {
 	CustomSkyPass custom_sky_pass;
 	SkyAtmospherePass sky_atmosphere_pass;
 	SkyboxPass skybox_pass;
+	LumenBlueNoise fog_blue_noise;
+	VolumetricFogPass volumetric_fog_pass;
+	FogPass fog_pass;
 	TransparentPass transparent_pass;
 	AutoExposurePass auto_exposure_pass;
 	BloomPass bloom_pass;

@@ -72,11 +72,23 @@ public:
 		uint32_t frame_index = 0;
 	};
 
+	struct VolumetricInputs {
+		RID frame_buffer;
+		RID fog_uniforms;
+		RID blue_noise;
+		RID output_3d;
+		uint32_t grid_w = 0;
+		uint32_t grid_h = 0;
+		uint32_t grid_d = 0;
+		float light_dir[4] = {};
+	};
+
 	void begin_frame();
 	bool is_valid_light_function(RID p_material_rid, YutrelMaterialBridge &p_bridge) const;
 	bool render_screen(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightItem &p_light,
 			bool p_has_existing_shadow, YutrelMaterialBridge &p_bridge);
 	bool render_lumen(const LumenInputs &p_lumen, RID p_material_rid, YutrelMaterialBridge &p_bridge);
+	bool render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, YutrelMaterialBridge &p_bridge);
 
 	~LightFunctionPass();
 };

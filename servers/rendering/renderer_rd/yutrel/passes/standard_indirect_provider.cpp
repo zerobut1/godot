@@ -110,7 +110,7 @@ WorldGIBindings StandardIndirectProvider::_prepare_world_gi(History &r_history, 
 	if (p_inputs.environment.gi_mode == GIMode::DDGI && !p_plan.has_volume) {
 		r_history.ddgi_history.clear();
 	}
-	if ((p_inputs.is_lighting_view() && (p_inputs.has_opaque_draws || p_inputs.has_transparent_draws)) || p_plan.reflection) {
+	if ((p_inputs.is_lighting_view() && (p_inputs.has_opaque_draws || p_inputs.has_transparent_draws || p_inputs.wants_volumetric_indirect)) || p_plan.reflection) {
 		return ddgi_pass.get_inactive_ddgi();
 	}
 	return {};

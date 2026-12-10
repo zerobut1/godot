@@ -351,7 +351,7 @@ IndirectLightingRequirements LumenIndirectProvider::get_requirements(const Indir
 	const bool lighting = p_inputs.is_lighting_view() || handles_debug_view(p_inputs.debug_view);
 	IndirectLightingRequirements requirements;
 	requirements.rt_scene = requirements.sky = requirements.hzb = requirements.frame_history = lighting;
-	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && p_inputs.environment.lumen.translucency_volume_enabled) {
+	if ((p_inputs.has_transparent_draws || p_inputs.wants_volumetric_indirect) && p_inputs.is_lighting_view() && p_inputs.environment.lumen.translucency_volume_enabled) {
 		requirements.transparent_rt_textures = LumenTranslucencyVolume::RT_SAMPLED_IMAGES;
 	}
 	return requirements;
@@ -424,7 +424,7 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 	if (!radiance_cache_enabled || (!p_lighting && p_inputs.reset)) {
 		radiance_cache.disable();
 	}
-	const bool want_translucency = p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && p_inputs.environment.lumen.translucency_volume_enabled;
+	const bool want_translucency = (p_inputs.has_transparent_draws || p_inputs.wants_volumetric_indirect) && p_inputs.is_lighting_view() && p_inputs.environment.lumen.translucency_volume_enabled;
 	if (!want_translucency) {
 		translucency_volume.disable();
 	}

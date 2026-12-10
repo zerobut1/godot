@@ -1,4 +1,5 @@
 import common;
+import fog_common;
 import pbr;
 import surface;
 import local_lights;
@@ -28,6 +29,10 @@ public interface ITransparentIndirect
 [[vk::binding(9, 0)]] public TextureCube<float4> prefilter_cubemap;
 [[vk::binding(10, 0)]] public SamplerState cube_sampler;
 [[vk::binding(11, 0)]] public StructuredBuffer<float4> sh;
+[[vk::binding(27, 0)]] public ConstantBuffer<FogUniforms> yutrel_fog;
+[[vk::binding(28, 0)]] public Texture3D<float4> yutrel_fog_inscatter_3d;
+[[vk::binding(29, 0)]] public Texture3D<float4> yutrel_fog_transmittance_3d;
+[[vk::binding(30, 0)]] public Texture3D<float4> yutrel_fog_ap_volume;
 [[vk::binding(0, 4)]] ParameterBlock<ClusteredLocalLights> clustered_lights;
 
 public struct DrawData
@@ -91,6 +96,25 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 	}
 	color = clamp(sanitize_finite(color), 0.0, 65504.0);
 	uint blend_mode = material_blend_mode(input.material_id);
+	if ((yutrel_fog.grid_size_flags.w & FOG_FLAG_ENABLED) != 0u)
+	{
+		float2 vp_uv = (input.position.xy - frame.viewport_origin) * frame.inv_viewport_size;
+		FogResult fog_res = evaluate_fog_at_world_pos(world, vp_uv, false, -frame.camera_forward.xyz, frame, yutrel_fog,
+				yutrel_fog_inscatter_3d, yutrel_fog_transmittance_3d, yutrel_fog_ap_volume, linear_clamp);
+		if (multiply)
+		{
+			color = lerp(float3(1.0), color, fog_res.transmittance);
+		}
+		else if (blend_mode == 0u)
+		{
+			color = color * fog_res.transmittance + fog_res.inscatter;
+		}
+		else
+		{
+			color *= fog_res.transmittance;
+		}
+		color = clamp(sanitize_finite(color), 0.0, 65504.0);
+	}
 	TransparentTargets result;
 	if (multiply)
 	{

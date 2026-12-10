@@ -31,6 +31,7 @@
 #pragma once
 
 #include "directional_light_pass.h"
+#include "fog_pass.h"
 #include "ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
@@ -155,7 +156,7 @@ class ForwardPass {
 	static void _submit_draws(RD *p_rd, RD::DrawListID p_list, const LocalVector<DrawItem> &p_draws, PushConstT &r_pc, RenderingServerTypes::RenderInfo *p_render_info);
 	bool _render_forward(YutrelForwardQueue p_queue, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
 			RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
-			YutrelRayTracingScene *p_rt_scene, bool p_clear_reactive, RenderingServerTypes::RenderInfo *p_render_info);
+			YutrelRayTracingScene *p_rt_scene, bool p_clear_reactive, const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info);
 
 	CachedForwardMaterial _resolve_material(RID p_mat_rid, YutrelMaterialBridge &p_material_bridge);
 	bool _mesh_has_forward_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, YutrelMaterialBridge &p_material_bridge);
@@ -166,7 +167,7 @@ class ForwardPass {
 			const Color &p_instance_color, const Color &p_instance_custom);
 
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = YutrelMaterialBridge::MAX_BINDLESS_TEXTURES + 6;
+	static constexpr uint32_t RT_SAMPLED_IMAGES = YutrelMaterialBridge::MAX_BINDLESS_TEXTURES + 6 + FogPass::INLINE_SAMPLED_IMAGES;
 
 	void clear();
 	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_material_bridge,
@@ -186,13 +187,13 @@ public:
 			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 	bool render_opaque(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
 			RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
-			YutrelRayTracingScene *p_rt_scene = nullptr, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+			YutrelRayTracingScene *p_rt_scene = nullptr, const FogPass *p_fog = nullptr, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 	bool render_pre_transparent(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
 			RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
-			YutrelRayTracingScene *p_rt_scene, bool p_clear_reactive, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+			YutrelRayTracingScene *p_rt_scene, bool p_clear_reactive, const FogPass *p_fog = nullptr, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 	bool render_transparent(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const LocalVector<DirectionalLightItem> &p_lights,
 			RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
-			YutrelRayTracingScene *p_rt_scene, bool p_clear_reactive, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
+			YutrelRayTracingScene *p_rt_scene, bool p_clear_reactive, const FogPass *p_fog = nullptr, RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 
 #ifdef TOOLS_ENABLED
 	uint64_t get_render_hash(uint64_t p_hash) const;

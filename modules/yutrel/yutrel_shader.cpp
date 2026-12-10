@@ -301,6 +301,8 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 				cfg.domain = YutrelShaderDomain::LIGHT_FUNCTION;
 			} else if (arg.to_lower() == "sky") {
 				cfg.domain = YutrelShaderDomain::SKY;
+			} else if (arg.to_lower() == "volumetric_fog") {
+				cfg.domain = YutrelShaderDomain::VOLUMETRIC_FOG;
 			}
 		} else if (tag == "queue") {
 			const String q = arg.to_lower();
@@ -339,6 +341,9 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 	}
 	if (RegEx::create_from_string(R"(\bevaluate_sky\s*\()")->search(stripped).is_valid()) {
 		cfg.domain = YutrelShaderDomain::SKY;
+	}
+	if (RegEx::create_from_string(R"(\bevaluate_volumetric_fog\s*\()")->search(stripped).is_valid()) {
+		cfg.domain = YutrelShaderDomain::VOLUMETRIC_FOG;
 	}
 	if (RegEx::create_from_string(R"(\bevaluate_prepass\s*\()")->search(stripped).is_valid()) {
 		cfg.has_custom_prepass = true;
@@ -466,6 +471,8 @@ void YutrelShader::_compile(const String &p_code, const String &p_path) {
 		initial_pass = CustomPass::LIGHT_FUNCTION_SCREEN;
 	} else if (parsed.domain == YutrelShaderDomain::SKY) {
 		initial_pass = CustomPass::SKY_IBL_CUBE;
+	} else if (parsed.domain == YutrelShaderDomain::VOLUMETRIC_FOG) {
+		initial_pass = CustomPass::VOLUMETRIC_FOG_SETUP;
 	} else if (parsed.domain == YutrelShaderDomain::FORWARD) {
 		initial_pass = (!parsed.forward.enabled && parsed.prepass.enabled)
 				? CustomPass::FORWARD_PREPASS
@@ -478,7 +485,7 @@ void YutrelShader::_compile(const String &p_code, const String &p_path) {
 		_reflect(result.reflection);
 		if (render_config.domain == YutrelShaderDomain::FORWARD) {
 			shading_model_mask = RendererSceneRenderImplementation::YutrelMaterialBridge::shading_model_bit(RendererSceneRenderImplementation::YutrelMaterialBridge::SHADING_UNLIT);
-		} else if (render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION || render_config.domain == YutrelShaderDomain::SKY) {
+		} else if (render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION || render_config.domain == YutrelShaderDomain::SKY || render_config.domain == YutrelShaderDomain::VOLUMETRIC_FOG) {
 			shading_model_mask = 0;
 		}
 		version = source.version;

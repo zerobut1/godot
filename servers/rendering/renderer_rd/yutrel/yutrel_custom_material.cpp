@@ -402,11 +402,15 @@ bool is_forward_pass(CustomPass p_pass) {
 }
 
 bool is_light_function_pass(CustomPass p_pass) {
-	return p_pass == CustomPass::LIGHT_FUNCTION_SCREEN || p_pass == CustomPass::LIGHT_FUNCTION_LUMEN;
+	return p_pass == CustomPass::LIGHT_FUNCTION_SCREEN || p_pass == CustomPass::LIGHT_FUNCTION_LUMEN || p_pass == CustomPass::LIGHT_FUNCTION_VOLUMETRIC;
 }
 
 bool is_sky_pass(CustomPass p_pass) {
 	return p_pass == CustomPass::SKY_SCREEN || p_pass == CustomPass::SKY_IBL_CUBE;
+}
+
+bool is_volumetric_fog_pass(CustomPass p_pass) {
+	return p_pass == CustomPass::VOLUMETRIC_FOG_SETUP;
 }
 
 String sky_pass_source(CustomPass p_pass) {
@@ -687,8 +691,128 @@ void compute_main(uint3 group : SV_GroupID, uint2 lane : SV_GroupThreadID, uint 
 		lf_shadow_masks[index * 16 + i] = lf_group_masks[i];
 }
 )";
+		case CustomPass::LIGHT_FUNCTION_VOLUMETRIC:
+			return R"(
+import fog_common;
+
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> lf_frame;
+[[vk::binding(1, 0)]] ConstantBuffer<FogUniforms> lf_fog;
+[[vk::binding(2, 0)]] Texture2D<float4> lf_stbn;
+[[vk::binding(3, 0)]] [[vk::image_format("r16f")]] RWTexture3D<float> lf_volumetric_out;
+[[vk::binding(4, 0)]] SamplerState lf_linear_repeat;
+[[vk::binding(5, 0)]] SamplerState lf_linear_clamp;
+
+struct LightFunctionVolumetricParams
+{
+	float4 light_dir;
+};
+[[vk::push_constant]] ConstantBuffer<LightFunctionVolumetricParams> lf_params;
+
+[shader("compute")]
+[numthreads(4, 4, 4)]
+void compute_main(uint3 cell : SV_DispatchThreadID)
+{
+	if (any(cell >= lf_fog.grid_size_flags.xyz))
+		return;
+	float3 jitter = fog_froxel_jitter(cell, lf_fog, lf_stbn);
+	float linear_depth;
+	float3 world_pos = fog_froxel_world_pos(cell, jitter, lf_fog, linear_depth);
+	float dummy_d;
+	float3 world_dx = fog_froxel_world_pos(cell + uint3(1, 0, 0), jitter, lf_fog, dummy_d) - world_pos;
+	float3 world_dy = fog_froxel_world_pos(cell + uint3(0, 1, 0), jitter, lf_fog, dummy_d) - world_pos;
+
+	LightFunctionInput lf_in;
+	lf_in.world_pos = world_pos;
+	lf_in.world_ddx = world_dx;
+	lf_in.world_ddy = world_dy;
+	lf_in.light_dir = lf_params.light_dir.xyz;
+	lf_in.camera_pos = lf_frame.camera_position.xyz;
+	lf_in.camera_distance = length(world_pos - lf_frame.camera_position.xyz);
+	lf_in.screen_uv = (float2(cell.xy) + jitter.xy) * lf_fog.inv_grid_size_dist_scale.xy;
+	lf_in.frame_index = lf_frame.frame_index;
+	lf_in.time = lf_frame.time;
+	lf_in.is_world_pass = true;
+	lf_in.sampler = lf_linear_repeat;
+	lf_in.linear_clamp = lf_linear_clamp;
+	lf_volumetric_out[cell] = light_function_to_scalar(evaluate_light_function(lf_in, g_material_params[0]));
+}
+)";
 		default:
 			ERR_FAIL_V_MSG(String(), "Unknown custom light function pass.");
+	}
+}
+
+String volumetric_fog_pass_source(CustomPass p_pass) {
+	switch (p_pass) {
+		case CustomPass::VOLUMETRIC_FOG_SETUP:
+			return R"(
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> vf_frame;
+[[vk::binding(1, 0)]] ConstantBuffer<FogUniforms> vf_fog;
+[[vk::binding(2, 0)]] Texture2D<float4> vf_stbn;
+[[vk::binding(3, 0)]] Texture2D<float4> vf_heightmap;
+[[vk::binding(4, 0)]] StructuredBuffer<FogVolumeGPU> vf_volumes;
+[[vk::binding(5, 0)]] [[vk::image_format("rgba16f")]] RWTexture3D<float4> vf_vbuffer_a;
+[[vk::binding(6, 0)]] [[vk::image_format("rgba16f")]] RWTexture3D<float4> vf_vbuffer_b;
+[[vk::binding(7, 0)]] [[vk::image_format("rgba16f")]] RWTexture3D<float4> vf_vbuffer_c;
+[[vk::binding(8, 0)]] RWTexture3D<float4> vf_vbuffer_emissive;
+[[vk::binding(9, 0)]] SamplerState vf_linear_repeat;
+[[vk::binding(10, 0)]] SamplerState vf_linear_clamp;
+
+[shader("compute")]
+[numthreads(4, 4, 4)]
+void compute_main(uint3 cell : SV_DispatchThreadID)
+{
+	if (any(cell >= vf_fog.grid_size_flags.xyz))
+		return;
+	// Match UE 5.8.4 MaterialSetupCS: evaluate custom medium & local volumes at unjittered
+	// cell centers so steep heightmaps and fog volumes stay temporally stable across thick far slices.
+	float3 center_offset = float3(0.5, 0.5, 0.5);
+	float linear_depth, d_front, d_back;
+	float3 world_pos = fog_froxel_world_pos(cell, center_offset, vf_fog, linear_depth);
+	float3 p_front = fog_froxel_world_pos(cell, float3(0.5, 0.5, 0.0), vf_fog, d_front);
+	float3 p_back = fog_froxel_world_pos(cell, float3(0.5, 0.5, 1.0), vf_fog, d_back);
+	float3 delta = world_pos - vf_frame.camera_position.xyz;
+	float view_dist = length(delta);
+	float3 view_dir = view_dist > 1e-6 ? (delta / view_dist) : -vf_frame.camera_forward.xyz;
+
+	VolumetricFogInput vf_in;
+	vf_in.world_pos = world_pos;
+	vf_in.slice_front_pos = p_front;
+	vf_in.slice_back_pos = p_back;
+	vf_in.slice_thickness = length(p_back - p_front);
+	vf_in.view_dir = view_dir;
+	vf_in.view_distance = view_dist;
+	vf_in.linear_depth = linear_depth;
+	vf_in.froxel_uvw = (float3(cell) + center_offset) * vf_fog.inv_grid_size_dist_scale.xyz;
+	vf_in.camera_pos = vf_frame.camera_position.xyz;
+	vf_in.sun_dir = vf_fog.sun_dir_and_dir_start.xyz;
+	vf_in.sun_color = vf_fog.sun_radiance_and_sky.xyz;
+	vf_in.time = vf_frame.time;
+	vf_in.delta_time = vf_frame.delta_time;
+	vf_in.frame_index = vf_frame.frame_index;
+	vf_in.has_sun = (vf_fog.grid_size_flags.w & FOG_FLAG_HAS_SUN) != 0u;
+	vf_in.sampler = vf_linear_repeat;
+	vf_in.linear_clamp = vf_linear_clamp;
+	vf_in.base_sample = evaluate_builtin_volumetric_global(world_pos, p_front, p_back, view_dist, vf_fog, vf_heightmap, vf_linear_clamp);
+
+	VolumetricFogSample s = evaluate_volumetric_fog(vf_in, g_material_params[0]);
+	apply_volumetric_fog_volumes(s, p_front, p_back, vf_fog, vf_volumes);
+	float3 mie = clamp(sanitize_finite(s.mie_scattering), 0.0, 65504.0);
+	float3 ray = clamp(sanitize_finite(s.rayleigh_scattering), 0.0, 65504.0);
+	float3 abs_c = clamp(sanitize_finite(s.absorption), 0.0, 65504.0);
+	float3 em = clamp(sanitize_finite(s.emissive), 0.0, 65504.0);
+	float phase_g = clamp(isfinite(s.phase_g) ? s.phase_g : 0.0, -0.95, 0.95);
+	float lf_weight = saturate(isfinite(s.light_function_weight) ? s.light_function_weight : 1.0);
+	float main_scale = clamp(isfinite(s.main_light_scale) ? s.main_light_scale : 1.0, 0.0, 65504.0);
+
+	vf_vbuffer_a[cell] = float4(mie, phase_g);
+	vf_vbuffer_b[cell] = float4(ray, lf_weight);
+	vf_vbuffer_c[cell] = float4(abs_c, main_scale);
+	vf_vbuffer_emissive[cell] = float4(em, 0.0);
+}
+)";
+		default:
+			ERR_FAIL_V_MSG(String(), "Unknown custom volumetric fog pass.");
 	}
 }
 
@@ -902,16 +1026,18 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	const bool forward = is_forward_pass(p_pass);
 	const bool light_function = is_light_function_pass(p_pass);
 	const bool sky = is_sky_pass(p_pass);
+	const bool volumetric_fog = is_volumetric_fog_pass(p_pass);
 	const bool is_fwd_domain = p_source.render_config.domain == YutrelShaderDomain::FORWARD;
 	const bool is_lf_domain = p_source.render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION;
 	const bool is_sky_domain = p_source.render_config.domain == YutrelShaderDomain::SKY;
-	if (light_function != is_lf_domain || forward != is_fwd_domain || sky != is_sky_domain) {
+	const bool is_vf_domain = p_source.render_config.domain == YutrelShaderDomain::VOLUMETRIC_FOG;
+	if (light_function != is_lf_domain || forward != is_fwd_domain || sky != is_sky_domain || volumetric_fog != is_vf_domain) {
 		r_result.diagnostics = "Shader domain does not match requested custom pass.";
 		return ERR_INVALID_PARAMETER;
 	}
 	request.module_path = "yutrel_pass_wrapper.slang";
 	request.reflect_parameter_block = "g_material_params";
-	request.reflect_function = (forward || light_function || sky) ? "" : "evaluate_material";
+	request.reflect_function = (forward || light_function || sky || volumetric_fog) ? "" : "evaluate_material";
 	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	request.virtual_files = &files;
 	request.virtual_files_overlay = true;
@@ -954,6 +1080,14 @@ import yutrel_user_material;
 [[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
 )";
 		files.insert(request.module_path, wrapper + sky_pass_source(p_pass));
+	} else if (volumetric_fog) {
+		const String wrapper = R"(import common;
+import fog_common;
+import yutrel_volumetric_fog;
+import yutrel_user_material;
+[[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
+)";
+		files.insert(request.module_path, wrapper + volumetric_fog_pass_source(p_pass));
 	} else if (light_function) {
 		const String wrapper = R"(import common;
 import yutrel_light_function;

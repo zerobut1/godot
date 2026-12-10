@@ -53,6 +53,11 @@ struct LightFunctionLumenParams {
 };
 static_assert(sizeof(LightFunctionLumenParams) == 32);
 
+struct LightFunctionVolumetricParams {
+	float light_dir[4] = {};
+};
+static_assert(sizeof(LightFunctionVolumetricParams) == 16);
+
 } // namespace
 
 LightFunctionPass::~LightFunctionPass() {
@@ -231,6 +236,49 @@ bool LightFunctionPass::render_lumen(const LumenInputs &p_lumen, RID p_material_
 	}
 	rd->compute_list_set_push_constant(list, &params, sizeof(params));
 	rd->compute_list_dispatch_indirect(list, p_lumen.slot_args, p_lumen.slot_args_offset);
+	rd->compute_list_end();
+	return true;
+}
+
+bool LightFunctionPass::render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, YutrelMaterialBridge &p_bridge) {
+	if (p_volumetric.grid_w == 0 || p_volumetric.grid_h == 0 || p_volumetric.grid_d == 0 || p_volumetric.output_3d.is_null()) {
+		return false;
+	}
+	YutrelCustomProgram *program = nullptr;
+	RID param_buffer;
+	if (!_prepare_material(p_material_rid, CustomPass::LIGHT_FUNCTION_VOLUMETRIC, p_bridge, program, param_buffer)) {
+		return false;
+	}
+
+	const LocalVector<RD::Uniform> set0_uniforms = {
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_volumetric.frame_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_volumetric.fog_uniforms),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_volumetric.blue_noise),
+		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_volumetric.output_3d),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, p_bridge.get_material_sampler()),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, p_bridge.get_linear_clamp_sampler()),
+	};
+	const RID set0 = program->uniform_set(0, set0_uniforms);
+	const RID set1 = program->material_set(param_buffer, p_bridge);
+	if (program->reflection.uses(0, 3) && set0.is_null()) {
+		return false;
+	}
+
+	LightFunctionVolumetricParams params;
+	memcpy(params.light_dir, p_volumetric.light_dir, sizeof(params.light_dir));
+
+	const YutrelScopedLabel pass_label("Yutrel LightFunctionPass (Volumetric)", Color(0.95, 0.75, 0.25));
+	RD *rd = RD::get_singleton();
+	const RD::ComputeListID list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, program->get_compute_pipeline());
+	if (set0.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, set0, 0);
+	}
+	if (set1.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, set1, 1);
+	}
+	rd->compute_list_set_push_constant(list, &params, sizeof(params));
+	rd->compute_list_dispatch(list, (p_volumetric.grid_w + 3u) / 4u, (p_volumetric.grid_h + 3u) / 4u, (p_volumetric.grid_d + 3u) / 4u);
 	rd->compute_list_end();
 	return true;
 }

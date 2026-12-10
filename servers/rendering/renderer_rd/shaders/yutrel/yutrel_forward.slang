@@ -1,4 +1,5 @@
 __exported import common;
+__exported import fog_common;
 __exported import surface_geometry;
 __exported import yutrel_material;
 __exported import ibl_common;
@@ -38,6 +39,10 @@ public struct ForwardDrawData
 [[vk::binding(12, 0)]] public SamplerState yutrel_linear_repeat;
 [[vk::binding(13, 0)]] public SamplerState yutrel_point_clamp;
 [[vk::binding(14, 0)]] public Texture2D<float4> yutrel_scene_color_copy;
+[[vk::binding(27, 0)]] public ConstantBuffer<FogUniforms> yutrel_fog;
+[[vk::binding(28, 0)]] public Texture3D<float4> yutrel_fog_inscatter_3d;
+[[vk::binding(29, 0)]] public Texture3D<float4> yutrel_fog_transmittance_3d;
+[[vk::binding(30, 0)]] public Texture3D<float4> yutrel_fog_ap_volume;
 
 public struct VertexTransformInput
 {
@@ -258,4 +263,21 @@ public float3 yutrel_sample_ibl_prefilter(float3 dir_ws, float mip, float sky_si
 public float3 yutrel_evaluate_ambient_sh(float3 normal_ws, float sky_sin_rot, float sky_cos_rot, float sky_intensity)
 {
 	return evaluate_sh3(yutrel_sh, inverse_sky_rotation(normal_ws, sky_sin_rot, sky_cos_rot)) * sky_intensity;
+}
+
+public FogResult yutrel_evaluate_fog(float3 world_pos, float2 frag_coord_xy)
+{
+	float2 vp_uv = (frag_coord_xy - yutrel_frame.viewport_origin) * yutrel_frame.inv_viewport_size;
+	return evaluate_fog_at_world_pos(world_pos, vp_uv, false, -yutrel_frame.camera_forward.xyz, yutrel_frame, yutrel_fog,
+			yutrel_fog_inscatter_3d, yutrel_fog_transmittance_3d, yutrel_fog_ap_volume, yutrel_linear_clamp);
+}
+
+public float3 yutrel_apply_fog(float3 color, float3 world_pos, float2 frag_coord_xy)
+{
+	if ((yutrel_fog.grid_size_flags.w & FOG_FLAG_ENABLED) == 0u)
+	{
+		return color;
+	}
+	FogResult r = yutrel_evaluate_fog(world_pos, frag_coord_xy);
+	return color * r.transmittance + r.inscatter;
 }

@@ -182,6 +182,88 @@ public:
 	void set_atmosphere_aerial_perspective_max_distance_km(float p_value);
 	float get_atmosphere_aerial_perspective_max_distance_km() const { return atmosphere_aerial_perspective_max_distance_km; }
 
+	void set_fog_enabled(bool p_value);
+	bool get_fog_enabled() const { return fog_enabled; }
+	void set_fog_density(float p_value);
+	float get_fog_density() const { return fog_density; }
+	void set_fog_height_falloff(float p_value);
+	float get_fog_height_falloff() const { return fog_height_falloff; }
+	void set_fog_height_offset(float p_value);
+	float get_fog_height_offset() const { return fog_height_offset; }
+	void set_fog_secondary_density(float p_value);
+	float get_fog_secondary_density() const { return fog_secondary_density; }
+	void set_fog_secondary_height_falloff(float p_value);
+	float get_fog_secondary_height_falloff() const { return fog_secondary_height_falloff; }
+	void set_fog_secondary_height_offset(float p_value);
+	float get_fog_secondary_height_offset() const { return fog_secondary_height_offset; }
+	void set_fog_inscattering_color(const Color &p_value);
+	Color get_fog_inscattering_color() const { return fog_inscattering_color; }
+	void set_fog_directional_inscattering_color(const Color &p_value);
+	Color get_fog_directional_inscattering_color() const { return fog_directional_inscattering_color; }
+	void set_fog_directional_inscattering_exponent(float p_value);
+	float get_fog_directional_inscattering_exponent() const { return fog_directional_inscattering_exponent; }
+	void set_fog_directional_inscattering_start_distance(float p_value);
+	float get_fog_directional_inscattering_start_distance() const { return fog_directional_inscattering_start_distance; }
+	void set_fog_start_distance(float p_value);
+	float get_fog_start_distance() const { return fog_start_distance; }
+	void set_fog_max_opacity(float p_value);
+	float get_fog_max_opacity() const { return fog_max_opacity; }
+	void set_fog_cutoff_distance(float p_value);
+	float get_fog_cutoff_distance() const { return fog_cutoff_distance; }
+	void set_fog_affects_sky(bool p_value);
+	bool get_fog_affects_sky() const { return fog_affects_sky; }
+
+	void set_fog_volumetric_enabled(bool p_value);
+	bool get_fog_volumetric_enabled() const { return fog_volumetric_enabled; }
+	void set_fog_volumetric_colored_transmittance(bool p_value);
+	bool get_fog_volumetric_colored_transmittance() const { return fog_volumetric_colored_transmittance; }
+	void set_fog_volumetric_grid_pixel_size(int p_value);
+	int get_fog_volumetric_grid_pixel_size() const { return fog_volumetric_grid_pixel_size; }
+	void set_fog_volumetric_depth_slices(int p_value);
+	int get_fog_volumetric_depth_slices() const { return fog_volumetric_depth_slices; }
+	void set_fog_volumetric_view_distance(float p_value);
+	float get_fog_volumetric_view_distance() const { return fog_volumetric_view_distance; }
+	void set_fog_volumetric_depth_distribution_scale(float p_value);
+	float get_fog_volumetric_depth_distribution_scale() const { return fog_volumetric_depth_distribution_scale; }
+	void set_fog_volumetric_temporal_reprojection(bool p_value);
+	bool get_fog_volumetric_temporal_reprojection() const { return fog_volumetric_temporal_reprojection; }
+	void set_fog_volumetric_temporal_history_weight(float p_value);
+	float get_fog_volumetric_temporal_history_weight() const { return fog_volumetric_temporal_history_weight; }
+	void set_fog_volumetric_albedo(const Color &p_value);
+	Color get_fog_volumetric_albedo() const { return fog_volumetric_albedo; }
+	void set_fog_volumetric_absorption_color(const Color &p_value);
+	Color get_fog_volumetric_absorption_color() const { return fog_volumetric_absorption_color; }
+	void set_fog_volumetric_extinction_scale(float p_value);
+	float get_fog_volumetric_extinction_scale() const { return fog_volumetric_extinction_scale; }
+	void set_fog_volumetric_emissive(const Color &p_value);
+	Color get_fog_volumetric_emissive() const { return fog_volumetric_emissive; }
+	void set_fog_volumetric_scattering_distribution(float p_value);
+	float get_fog_volumetric_scattering_distribution() const { return fog_volumetric_scattering_distribution; }
+	void set_fog_volumetric_directional_intensity(float p_value);
+	float get_fog_volumetric_directional_intensity() const { return fog_volumetric_directional_intensity; }
+	void set_fog_volumetric_local_light_intensity(float p_value);
+	float get_fog_volumetric_local_light_intensity() const { return fog_volumetric_local_light_intensity; }
+	void set_fog_volumetric_indirect_intensity(float p_value);
+	float get_fog_volumetric_indirect_intensity() const { return fog_volumetric_indirect_intensity; }
+	void set_fog_volumetric_noise_intensity(float p_value);
+	float get_fog_volumetric_noise_intensity() const { return fog_volumetric_noise_intensity; }
+	void set_fog_volumetric_noise_scale(float p_value);
+	float get_fog_volumetric_noise_scale() const { return fog_volumetric_noise_scale; }
+	void set_fog_volumetric_noise_wind_velocity(const Vector3 &p_value);
+	Vector3 get_fog_volumetric_noise_wind_velocity() const { return fog_volumetric_noise_wind_velocity; }
+	void set_fog_volumetric_heightmap(const Ref<Texture2D> &p_value);
+	Ref<Texture2D> get_fog_volumetric_heightmap() const { return fog_volumetric_heightmap; }
+	void set_fog_volumetric_heightmap_world_min_xz(const Vector2 &p_value);
+	Vector2 get_fog_volumetric_heightmap_world_min_xz() const { return fog_volumetric_heightmap_world_min_xz; }
+	void set_fog_volumetric_heightmap_world_max_xz(const Vector2 &p_value);
+	Vector2 get_fog_volumetric_heightmap_world_max_xz() const { return fog_volumetric_heightmap_world_max_xz; }
+	void set_fog_volumetric_heightmap_scale(float p_value);
+	float get_fog_volumetric_heightmap_scale() const { return fog_volumetric_heightmap_scale; }
+	void set_fog_volumetric_heightmap_offset(float p_value);
+	float get_fog_volumetric_heightmap_offset() const { return fog_volumetric_heightmap_offset; }
+	void set_fog_volumetric_material(const Ref<YutrelMaterial> &p_value);
+	Ref<YutrelMaterial> get_fog_volumetric_material() const { return fog_volumetric_material; }
+
 	void set_tone_mapping(ToneMapping p_tone_mapping);
 	ToneMapping get_tone_mapping() const { return tone_mapping; }
 
@@ -394,6 +476,47 @@ private:
 	float atmosphere_aerial_perspective_view_distance_scale = 1.0f;
 	float atmosphere_aerial_perspective_start_depth_km = 0.01f;
 	float atmosphere_aerial_perspective_max_distance_km = 64.0f;
+	bool fog_enabled = false;
+	float fog_density = 0.02f;
+	float fog_height_falloff = 0.2f;
+	float fog_height_offset = 0.0f;
+	float fog_secondary_density = 0.0f;
+	float fog_secondary_height_falloff = 0.2f;
+	float fog_secondary_height_offset = 0.0f;
+	Color fog_inscattering_color = Color(0.700f, 0.819f, 1.0f);
+	Color fog_directional_inscattering_color = Color(0.537f, 0.537f, 0.391f);
+	float fog_directional_inscattering_exponent = 4.0f;
+	float fog_directional_inscattering_start_distance = 100.0f;
+	float fog_start_distance = 0.0f;
+	float fog_max_opacity = 1.0f;
+	float fog_cutoff_distance = 0.0f;
+	bool fog_affects_sky = true;
+	bool fog_volumetric_enabled = false;
+	bool fog_volumetric_colored_transmittance = false;
+	int fog_volumetric_grid_pixel_size = 8;
+	int fog_volumetric_depth_slices = 64;
+	float fog_volumetric_view_distance = 100.0f;
+	float fog_volumetric_depth_distribution_scale = 32.0f;
+	bool fog_volumetric_temporal_reprojection = true;
+	float fog_volumetric_temporal_history_weight = 0.9f;
+	Color fog_volumetric_albedo = Color(1.0f, 1.0f, 1.0f);
+	Color fog_volumetric_absorption_color = Color(0.0f, 0.0f, 0.0f);
+	float fog_volumetric_extinction_scale = 1.0f;
+	Color fog_volumetric_emissive = Color(0.0f, 0.0f, 0.0f);
+	float fog_volumetric_scattering_distribution = 0.2f;
+	float fog_volumetric_directional_intensity = 1.0f;
+	float fog_volumetric_local_light_intensity = 1.0f;
+	float fog_volumetric_indirect_intensity = 1.0f;
+	float fog_volumetric_noise_intensity = 0.0f;
+	float fog_volumetric_noise_scale = 0.05f;
+	Vector3 fog_volumetric_noise_wind_velocity = Vector3(0.5f, 0.0f, 0.2f);
+	Ref<Texture2D> fog_volumetric_heightmap;
+	Vector2 fog_volumetric_heightmap_world_min_xz = Vector2(-500.0f, -500.0f);
+	Vector2 fog_volumetric_heightmap_world_max_xz = Vector2(500.0f, 500.0f);
+	float fog_volumetric_heightmap_scale = 100.0f;
+	float fog_volumetric_heightmap_offset = 0.0f;
+	Ref<YutrelMaterial> fog_volumetric_material;
+	void _fog_volumetric_material_changed();
 	ToneMapping tone_mapping = TONE_MAPPING_AGX_PUNCHY;
 	float exposure = 1.0f;
 	GIMode gi_mode = GI_MODE_DDGI;

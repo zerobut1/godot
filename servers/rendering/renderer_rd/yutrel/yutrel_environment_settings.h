@@ -31,6 +31,8 @@
 #pragma once
 
 #include "core/math/color.h"
+#include "core/math/vector2.h"
+#include "core/math/vector3.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/rid.h"
@@ -128,6 +130,61 @@ struct YutrelSkyAtmosphereSettings {
 	float aerial_perspective_max_distance_km = 64.0f;
 };
 
+struct YutrelFogLayerSettings {
+	float density = 0.0f;
+	float height_falloff = 0.2f;
+	float height_offset = 0.0f;
+};
+
+struct YutrelFogSettings {
+	bool enabled = false;
+
+	// Dual-layer Exponential Height Fog (UE 5.8.4 FExponentialHeightFogData[2]).
+	YutrelFogLayerSettings primary = { 0.02f, 0.2f, 0.0f };
+	YutrelFogLayerSettings secondary = { 0.0f, 0.2f, 0.0f };
+	Color linear_inscattering_color = Color(0.447f, 0.638f, 1.0f);
+	Color linear_directional_inscattering_color = Color(0.25f, 0.25f, 0.125f);
+	float directional_inscattering_exponent = 4.0f;
+	float directional_inscattering_start_distance = 100.0f;
+	float start_distance = 0.0f;
+	float max_opacity = 1.0f;
+	float cutoff_distance = 0.0f; // 0 = disabled (infinite).
+	bool fog_affects_sky = true;
+
+	// Froxel 3D Volumetric Fog.
+	bool volumetric_enabled = false;
+	bool volumetric_colored_transmittance = false; // false = single RGBA16F + ONE/SRC_ALPHA; true = 2x R11G11B10F + dualSrcBlend.
+	int volumetric_grid_pixel_size = 8;
+	int volumetric_depth_slices = 64;
+	float volumetric_view_distance = 100.0f;
+	float volumetric_depth_distribution_scale = 32.0f;
+	bool volumetric_temporal_reprojection = true;
+	float volumetric_temporal_history_weight = 0.9f;
+	Color linear_volumetric_albedo = Color(1.0f, 1.0f, 1.0f);
+	Color linear_volumetric_absorption_color = Color(0.0f, 0.0f, 0.0f);
+	float volumetric_extinction_scale = 1.0f;
+	Color linear_volumetric_emissive = Color(0.0f, 0.0f, 0.0f);
+	float volumetric_scattering_distribution = 0.2f; // Henyey-Greenstein phase g.
+	float volumetric_directional_intensity = 1.0f;
+	float volumetric_local_light_intensity = 1.0f;
+	float volumetric_indirect_intensity = 1.0f;
+
+	// Optional 3D procedural noise modulation.
+	float volumetric_noise_intensity = 0.0f;
+	float volumetric_noise_scale = 0.05f;
+	Vector3 volumetric_noise_wind_velocity = Vector3(0.5f, 0.0f, 0.2f);
+
+	// Optional world-space 2D heightmap texture (terrain-following fog).
+	RID volumetric_heightmap_rid;
+	Vector2 volumetric_heightmap_world_min_xz = Vector2(-500.0f, -500.0f);
+	Vector2 volumetric_heightmap_world_max_xz = Vector2(500.0f, 500.0f);
+	float volumetric_heightmap_scale = 100.0f;
+	float volumetric_heightmap_offset = 0.0f;
+
+	// Optional @domain(volumetric_fog) custom medium material.
+	RID volumetric_material_rid;
+};
+
 struct YutrelLumenSettings {
 	int surface_cache_atlas_size = 4096;
 	bool surface_cache_compress = true;
@@ -160,6 +217,7 @@ struct YutrelEnvironmentSettings {
 	float sky_intensity = 1.0f;
 	float sky_rotation_radians = 0.0f;
 	YutrelSkyAtmosphereSettings atmosphere;
+	YutrelFogSettings fog;
 	ShadowMode shadow_mode = ShadowMode::RAY_TRACED;
 	int shadow_resolution = 2048;
 	bool shadow_rt_half_resolution = true;

@@ -102,6 +102,13 @@ SUITES = {
         "expected_images": 3,
         "reload_deps": {},
     },
+    "fog": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "FOG PASS",
+        "image_pattern": r"^IMAGE .+$",
+        "expected_images": 3,
+        "reload_deps": {},
+    },
     "transparent": {
         "has_editor": True, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {
