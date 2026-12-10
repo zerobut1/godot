@@ -2,7 +2,7 @@ __exported import yutrel_material;
 
 // Input passed to user-defined `evaluate_sky(SkyInput input, MaterialParams params)`.
 // Note: Custom sky shaders execute in both screen fragment and IBL cubemap compute passes,
-// so sample Tex2D / Tex2DArray with SampleLevel(), SampleGrad(), or Load().
+// so sample Tex2D / Tex2DArray / Tex3D with SampleLevel(), SampleGrad(), or Load().
 public struct SkyInput
 {
 	public float3 view_dir; // Normalized world-space ray direction.

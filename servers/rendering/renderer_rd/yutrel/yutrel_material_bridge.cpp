@@ -237,6 +237,22 @@ RID make_fallback_array(const Vector<uint8_t> &p_pixel, const char *p_name) {
 	return texture;
 }
 
+RID make_fallback_3d(const Vector<uint8_t> &p_pixel, const char *p_name) {
+	RD *rd = RD::get_singleton();
+	RD::TextureFormat format;
+	format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+	format.texture_type = RD::TEXTURE_TYPE_3D;
+	format.width = 1;
+	format.height = 1;
+	format.depth = 1;
+	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+	const RID texture = rd->texture_create(format, {}, Vector<Vector<uint8_t>>{ p_pixel });
+	if (texture.is_valid()) {
+		rd->set_resource_name(texture, p_name);
+	}
+	return texture;
+}
+
 void store_mask(float (&r_mask)[4], const Vector4 &p_mask) {
 	for (int i = 0; i < 4; ++i) {
 		r_mask[i] = p_mask[i];
@@ -335,6 +351,12 @@ YutrelMaterialBridge::~YutrelMaterialBridge() {
 	if (flat_normal_texture_array.is_valid()) {
 		rd->free_rid(flat_normal_texture_array);
 	}
+	if (white_texture_3d.is_valid()) {
+		rd->free_rid(white_texture_3d);
+	}
+	if (flat_normal_texture_3d.is_valid()) {
+		rd->free_rid(flat_normal_texture_3d);
+	}
 	if (empty_sh_buffer.is_valid()) {
 		rd->free_rid(empty_sh_buffer);
 	}
@@ -403,6 +425,20 @@ RID YutrelMaterialBridge::get_flat_normal_texture_array() {
 		flat_normal_texture_array = make_fallback_array({ 128, 128, 255, 255 }, "Yutrel Flat Normal Array");
 	}
 	return flat_normal_texture_array;
+}
+
+RID YutrelMaterialBridge::get_white_texture_3d() {
+	if (white_texture_3d.is_null()) {
+		white_texture_3d = make_fallback_3d({ 255, 255, 255, 255 }, "Yutrel White 3D");
+	}
+	return white_texture_3d;
+}
+
+RID YutrelMaterialBridge::get_flat_normal_texture_3d() {
+	if (flat_normal_texture_3d.is_null()) {
+		flat_normal_texture_3d = make_fallback_3d({ 128, 128, 255, 255 }, "Yutrel Flat Normal 3D");
+	}
+	return flat_normal_texture_3d;
 }
 
 RID YutrelMaterialBridge::get_empty_sh_buffer() {
@@ -521,6 +557,58 @@ void YutrelMaterialBridge::_prune_dead_bindless_texture_arrays() {
 	++bindless_texture_array_generation;
 }
 
+void YutrelMaterialBridge::_ensure_bindless_3d_initialized() {
+	if (!bindless_textures_3d.is_empty()) {
+		return;
+	}
+	const RID white = get_white_texture_3d();
+	const RID flat_normal = get_flat_normal_texture_3d();
+	ERR_FAIL_COND(white.is_null() || flat_normal.is_null());
+	bindless_textures_3d.resize(MAX_BINDLESS_TEXTURES_3D);
+	RID *dst = bindless_textures_3d.ptrw();
+	dst[BINDLESS_SLOT_WHITE] = white;
+	dst[BINDLESS_SLOT_FLAT_NORMAL] = flat_normal;
+	for (uint32_t i = 2; i < MAX_BINDLESS_TEXTURES_3D; ++i) {
+		dst[i] = white;
+	}
+	bindless_texture_3d_slots.clear();
+	bindless_3d_used_count = 2;
+	++bindless_texture_3d_generation;
+}
+
+void YutrelMaterialBridge::_prune_dead_bindless_textures_3d() {
+	_ensure_bindless_3d_initialized();
+	RD *rd = RD::get_singleton();
+	const RID white = get_white_texture_3d();
+	RID *dst = bindless_textures_3d.ptrw();
+	uint32_t write_idx = 2;
+	bool changed = false;
+	for (uint32_t i = 2; i < bindless_3d_used_count; ++i) {
+		const RID tex = dst[i];
+		if (tex.is_valid() && rd->texture_is_valid(tex)) {
+			if (write_idx != i) {
+				dst[write_idx] = tex;
+				changed = true;
+			}
+			++write_idx;
+		} else {
+			changed = true;
+		}
+	}
+	if (!changed) {
+		return;
+	}
+	for (uint32_t i = write_idx; i < bindless_3d_used_count; ++i) {
+		dst[i] = white;
+	}
+	bindless_3d_used_count = write_idx;
+	bindless_texture_3d_slots.clear();
+	for (uint32_t i = 2; i < bindless_3d_used_count; ++i) {
+		bindless_texture_3d_slots.insert(dst[i], i);
+	}
+	++bindless_texture_3d_generation;
+}
+
 void YutrelMaterialBridge::begin_frame() {
 	_ensure_bindless_initialized();
 	RD *rd = RD::get_singleton();
@@ -536,6 +624,15 @@ void YutrelMaterialBridge::begin_frame() {
 		for (uint32_t i = 2; i < bindless_array_used_count; ++i) {
 			if (!rd->texture_is_valid(arr_ptr[i])) {
 				_prune_dead_bindless_texture_arrays();
+				break;
+			}
+		}
+	}
+	if (!bindless_textures_3d.is_empty()) {
+		const RID *t3d_ptr = bindless_textures_3d.ptr();
+		for (uint32_t i = 2; i < bindless_3d_used_count; ++i) {
+			if (!rd->texture_is_valid(t3d_ptr[i])) {
+				_prune_dead_bindless_textures_3d();
 				break;
 			}
 		}
@@ -658,11 +755,61 @@ uint32_t YutrelMaterialBridge::resolve_bindless_texture_array(RID p_rs_texture, 
 	return resolve_bindless_rd_texture_array(rd_tex, p_is_normal_hint);
 }
 
+uint32_t YutrelMaterialBridge::resolve_bindless_rd_texture_3d(RID p_rd_texture, bool p_is_normal_hint) {
+	_ensure_bindless_3d_initialized();
+	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
+	if (p_rd_texture.is_null() || p_rd_texture == white_texture_3d || p_rd_texture == flat_normal_texture_3d) {
+		return fallback;
+	}
+	if (const uint32_t *existing = bindless_texture_3d_slots.getptr(p_rd_texture)) {
+		return BINDLESS_BOUND_BIT | *existing;
+	}
+	RD *rd = RD::get_singleton();
+	if (!rd->texture_is_valid(p_rd_texture) || rd->texture_get_format(p_rd_texture).texture_type != RD::TEXTURE_TYPE_3D) {
+		WARN_PRINT_ONCE("Yutrel: Expected a TEXTURE_TYPE_3D resource for Tex3D shader parameter; falling back to default.");
+		return fallback;
+	}
+	if (bindless_3d_used_count >= MAX_BINDLESS_TEXTURES_3D) {
+		_prune_dead_bindless_textures_3d();
+		if (const uint32_t *existing = bindless_texture_3d_slots.getptr(p_rd_texture)) {
+			return BINDLESS_BOUND_BIT | *existing;
+		}
+		if (bindless_3d_used_count >= MAX_BINDLESS_TEXTURES_3D) {
+			WARN_PRINT_ONCE("Yutrel: Bindless material 3D texture table reached MAX_BINDLESS_TEXTURES_3D (256); additional 3D textures will fall back to default.");
+			return fallback;
+		}
+	}
+	const uint32_t slot = bindless_3d_used_count++;
+	bindless_textures_3d.write[slot] = p_rd_texture;
+	bindless_texture_3d_slots.insert(p_rd_texture, slot);
+	++bindless_texture_3d_generation;
+	return BINDLESS_BOUND_BIT | slot;
+}
+
+uint32_t YutrelMaterialBridge::resolve_bindless_texture_3d(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String * /*p_slot_name*/) {
+	_ensure_bindless_3d_initialized();
+	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
+	if (p_rs_texture.is_null()) {
+		return fallback;
+	}
+	auto *storage = TextureStorage::get_singleton();
+	const RID rd_tex = storage->texture_get_rd_texture(p_rs_texture, p_srgb);
+	if (rd_tex.is_null()) {
+		return fallback;
+	}
+	return resolve_bindless_rd_texture_3d(rd_tex, p_is_normal_hint);
+}
+
 uint32_t YutrelMaterialBridge::resolve_custom_texture(const CustomTextureBinding &p_binding) {
-	if (p_binding.is_array) {
+	if (p_binding.kind == YutrelTextureKind::TEX_2D_ARRAY) {
 		return p_binding.is_rd_texture
 				? resolve_bindless_rd_texture_array(p_binding.texture_rid, p_binding.is_normal_hint)
 				: resolve_bindless_texture_array(p_binding.texture_rid, p_binding.srgb, p_binding.is_normal_hint, &p_binding.name);
+	}
+	if (p_binding.kind == YutrelTextureKind::TEX_3D) {
+		return p_binding.is_rd_texture
+				? resolve_bindless_rd_texture_3d(p_binding.texture_rid, p_binding.is_normal_hint)
+				: resolve_bindless_texture_3d(p_binding.texture_rid, p_binding.srgb, p_binding.is_normal_hint, &p_binding.name);
 	}
 	return p_binding.is_rd_texture
 			? resolve_bindless_rd_texture(p_binding.texture_rid, p_binding.is_normal_hint)
@@ -672,6 +819,11 @@ uint32_t YutrelMaterialBridge::resolve_custom_texture(const CustomTextureBinding
 const Vector<RID> &YutrelMaterialBridge::get_bindless_texture_arrays() {
 	_ensure_bindless_arrays_initialized();
 	return bindless_texture_arrays;
+}
+
+const Vector<RID> &YutrelMaterialBridge::get_bindless_textures_3d() {
+	_ensure_bindless_3d_initialized();
+	return bindless_textures_3d;
 }
 
 static int channel_index_from_mask(const float (&p_mask)[4]) {
@@ -809,7 +961,8 @@ void YutrelMaterialBridge::_pack_standard_material(const YutrelMaterialData &p_d
 
 void YutrelMaterialBridge::warn_if_missing_mipmaps(RID p_texture_rid, RID p_rd_texture, const String &p_slot_name) {
 	if (p_rd_texture.is_null() || p_rd_texture == white_texture || p_rd_texture == flat_normal_texture ||
-			p_rd_texture == white_texture_array || p_rd_texture == flat_normal_texture_array) {
+			p_rd_texture == white_texture_array || p_rd_texture == flat_normal_texture_array ||
+			p_rd_texture == white_texture_3d || p_rd_texture == flat_normal_texture_3d) {
 		return;
 	}
 	if (checked_mipmap_textures.has(p_rd_texture)) {

@@ -50,7 +50,7 @@ public:
 		uint32_t size = 0;
 		bool srgb = false;
 		bool is_normal = false;
-		bool is_array = false;
+		Reflection::TextureKind texture_kind = Reflection::TEX_2D;
 	};
 
 private:

@@ -97,11 +97,16 @@ public:
 			uint32_t offset;
 			uint32_t size;
 		};
+		enum TextureKind : uint8_t {
+			TEX_2D = 0,
+			TEX_2D_ARRAY = 1,
+			TEX_3D = 2,
+		};
 		struct ReflectedTexture {
 			String name;
 			uint32_t set;
 			uint32_t offset;
-			bool is_array = false;
+			TextureKind kind = TEX_2D;
 		};
 		using ReflectedSampler = ReflectedTexture;
 		bool has_ubo = false;

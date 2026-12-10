@@ -1,5 +1,6 @@
 __exported import common;
 __exported import fog_common;
+__exported import gbuffer;
 __exported import surface_geometry;
 __exported import yutrel_material;
 __exported import ibl_common;
@@ -39,6 +40,9 @@ public struct ForwardDrawData
 [[vk::binding(12, 0)]] public SamplerState yutrel_linear_repeat;
 [[vk::binding(13, 0)]] public SamplerState yutrel_point_clamp;
 [[vk::binding(14, 0)]] public Texture2D<float4> yutrel_scene_color_copy;
+[[vk::binding(15, 0)]] public Texture2D<float4> yutrel_gbuffer_a;
+[[vk::binding(16, 0)]] public Texture2D<float4> yutrel_gbuffer_b;
+[[vk::binding(17, 0)]] public Texture2D<float4> yutrel_gbuffer_c;
 [[vk::binding(27, 0)]] public ConstantBuffer<FogUniforms> yutrel_fog;
 [[vk::binding(28, 0)]] public Texture3D<float4> yutrel_fog_inscatter_3d;
 [[vk::binding(29, 0)]] public Texture3D<float4> yutrel_fog_transmittance_3d;
@@ -240,6 +244,54 @@ public float4 yutrel_load_prepass_aux(int2 pixel)
 public float4 yutrel_sample_prepass_aux(float2 uv)
 {
 	return yutrel_prepass_aux.SampleLevel(yutrel_linear_clamp, uv, 0.0);
+}
+
+public float4 yutrel_load_gbuffer_a(int2 pixel)
+{
+	uint w, h;
+	yutrel_gbuffer_a.GetDimensions(w, h);
+	int2 clamped = clamp(pixel, int2(0, 0), int2(int(w) - 1, int(h) - 1));
+	return yutrel_gbuffer_a.Load(int3(clamped, 0));
+}
+
+public float4 yutrel_load_gbuffer_b(int2 pixel)
+{
+	uint w, h;
+	yutrel_gbuffer_b.GetDimensions(w, h);
+	int2 clamped = clamp(pixel, int2(0, 0), int2(int(w) - 1, int(h) - 1));
+	return yutrel_gbuffer_b.Load(int3(clamped, 0));
+}
+
+public float4 yutrel_load_gbuffer_c(int2 pixel)
+{
+	uint w, h;
+	yutrel_gbuffer_c.GetDimensions(w, h);
+	int2 clamped = clamp(pixel, int2(0, 0), int2(int(w) - 1, int(h) - 1));
+	return yutrel_gbuffer_c.Load(int3(clamped, 0));
+}
+
+public SurfaceData yutrel_load_gbuffer_surface(int2 pixel)
+{
+	uint w, h;
+	yutrel_gbuffer_a.GetDimensions(w, h);
+	int2 clamped = clamp(pixel, int2(0, 0), int2(int(w) - 1, int(h) - 1));
+	int3 tc = int3(clamped, 0);
+	return decode_gbuffer(
+			yutrel_gbuffer_a.Load(tc),
+			yutrel_gbuffer_b.Load(tc),
+			yutrel_gbuffer_c.Load(tc),
+			yutrel_prepass_aux.Load(tc));
+}
+
+public float3 yutrel_sample_gbuffer_albedo(float2 uv)
+{
+	return yutrel_gbuffer_a.SampleLevel(yutrel_linear_clamp, uv, 0.0).rgb;
+}
+
+public float3 yutrel_sample_gbuffer_normal(float2 uv)
+{
+	float3 enc = yutrel_gbuffer_b.SampleLevel(yutrel_point_clamp, uv, 0.0).rgb;
+	return normalize_or(enc * 2.0 - 1.0, float3(0.0, 0.0, 1.0));
 }
 
 public float yutrel_load_shadow_mask(int2 pixel)

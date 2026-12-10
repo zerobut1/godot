@@ -534,6 +534,9 @@ bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const YutrelPipeli
 	const RID depth_copy = p_targets.scene_depth_copy.is_valid() ? p_targets.scene_depth_copy : p_bridge.get_white_texture();
 	const RID color_copy = p_targets.scene_color_copy.is_valid() ? p_targets.scene_color_copy : p_bridge.get_white_texture();
 	const RID prepass_aux = p_targets.gbuffer_d.is_valid() ? p_targets.gbuffer_d : p_bridge.get_white_texture();
+	const RID gbuffer_a = p_targets.gbuffer_a.is_valid() ? p_targets.gbuffer_a : p_bridge.get_white_texture();
+	const RID gbuffer_b = p_targets.gbuffer_b.is_valid() ? p_targets.gbuffer_b : p_bridge.get_flat_normal_texture();
+	const RID gbuffer_c = p_targets.gbuffer_c.is_valid() ? p_targets.gbuffer_c : p_bridge.get_white_texture();
 	const RID linear_clamp = p_bridge.get_linear_clamp_sampler();
 
 	using Uniform = RD::Uniform;
@@ -553,6 +556,9 @@ bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const YutrelPipeli
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, p_bridge.get_material_sampler()),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, p_bridge.get_point_clamp_sampler()),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, color_copy),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, gbuffer_a),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, gbuffer_b),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, gbuffer_c),
 	};
 	if (p_fog) {
 		p_fog->append_inline_uniforms(frame_uniforms);

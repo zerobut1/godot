@@ -125,6 +125,7 @@ struct YutrelCustomProgram {
 	mutable RID cached_param_buffer;
 	mutable uint64_t cached_texture_gen = 0;
 	mutable uint64_t cached_texture_array_gen = 0;
+	mutable uint64_t cached_texture_3d_gen = 0;
 	bool compile(const YutrelShaderSource &p_source, CustomPass p_pass, RID p_id);
 	RID get_compute_pipeline();
 	RID get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,

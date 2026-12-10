@@ -1435,14 +1435,17 @@ RID YutrelCustomProgram::material_set(RID p_param_buffer, YutrelMaterialBridge &
 	const bool uses_params = reflection.uses(1, 0);
 	const bool uses_textures = reflection.uses(1, 1);
 	const bool uses_texture_arrays = reflection.uses(1, 2);
-	if (!uses_params && !uses_textures && !uses_texture_arrays) {
+	const bool uses_textures_3d = reflection.uses(1, 3);
+	if (!uses_params && !uses_textures && !uses_texture_arrays && !uses_textures_3d) {
 		return RID();
 	}
 	RD *rd = RD::get_singleton();
 	const uint64_t tex_gen = uses_textures ? p_bridge.get_bindless_texture_generation() : 0;
 	const uint64_t tex_array_gen = uses_texture_arrays ? p_bridge.get_bindless_texture_array_generation() : 0;
+	const uint64_t tex_3d_gen = uses_textures_3d ? p_bridge.get_bindless_texture_3d_generation() : 0;
 	const RID effective_buf = uses_params ? p_param_buffer : RID();
-	if (cached_material_set.is_valid() && cached_param_buffer == effective_buf && cached_texture_gen == tex_gen && cached_texture_array_gen == tex_array_gen && rd->uniform_set_is_valid(cached_material_set)) {
+	if (cached_material_set.is_valid() && cached_param_buffer == effective_buf && cached_texture_gen == tex_gen &&
+			cached_texture_array_gen == tex_array_gen && cached_texture_3d_gen == tex_3d_gen && rd->uniform_set_is_valid(cached_material_set)) {
 		return cached_material_set;
 	}
 	if (cached_material_set.is_valid()) {
@@ -1474,10 +1477,20 @@ RID YutrelCustomProgram::material_set(RID p_param_buffer, YutrelMaterialBridge &
 		}
 		uniforms.push_back(std::move(arr_uniform));
 	}
+	if (uses_textures_3d) {
+		RD::Uniform t3d_uniform;
+		t3d_uniform.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		t3d_uniform.binding = 3;
+		for (const RID &tex : p_bridge.get_bindless_textures_3d()) {
+			t3d_uniform.append_id(tex);
+		}
+		uniforms.push_back(std::move(t3d_uniform));
+	}
 	cached_material_set = rd->uniform_set_create(uniforms, shader, 1);
 	cached_param_buffer = effective_buf;
 	cached_texture_gen = tex_gen;
 	cached_texture_array_gen = tex_array_gen;
+	cached_texture_3d_gen = tex_3d_gen;
 	return cached_material_set;
 }
 

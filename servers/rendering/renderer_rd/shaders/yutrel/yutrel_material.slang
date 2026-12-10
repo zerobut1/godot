@@ -3,8 +3,10 @@ __exported import shading_models;
 
 public static const uint YUTREL_MAX_MATERIAL_TEXTURES = 2048;
 public static const uint YUTREL_MAX_MATERIAL_TEXTURE_ARRAYS = 256;
+public static const uint YUTREL_MAX_MATERIAL_TEXTURES_3D = 256;
 [[vk::binding(1, 1)]] public Texture2D<float4> yutrel_material_textures[YUTREL_MAX_MATERIAL_TEXTURES];
 [[vk::binding(2, 1)]] public Texture2DArray<float4> yutrel_material_texture_arrays[YUTREL_MAX_MATERIAL_TEXTURE_ARRAYS];
+[[vk::binding(3, 1)]] public Texture3D<float4> yutrel_material_textures_3d[YUTREL_MAX_MATERIAL_TEXTURES_3D];
 
 public struct Tex2D
 {
@@ -93,6 +95,51 @@ public struct Tex2DArray
 	public void GetDimensions(out uint width, out uint height, out uint elements)
 	{
 		yutrel_material_texture_arrays[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].GetDimensions(width, height, elements);
+	}
+};
+
+public struct Tex3D
+{
+	public uint packed;
+
+	public bool is_bound()
+	{
+		return (packed & 0x80000000u) != 0u;
+	}
+
+	public uint slot()
+	{
+		return packed & 0x7FFFFFFFu;
+	}
+
+	public float4 Sample(SamplerState s, float3 uvw)
+	{
+		return yutrel_material_textures_3d[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].Sample(s, uvw);
+	}
+
+	public float4 SampleBias(SamplerState s, float3 uvw, float bias)
+	{
+		return yutrel_material_textures_3d[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].SampleBias(s, uvw, bias);
+	}
+
+	public float4 SampleLevel(SamplerState s, float3 uvw, float lod)
+	{
+		return yutrel_material_textures_3d[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].SampleLevel(s, uvw, lod);
+	}
+
+	public float4 SampleGrad(SamplerState s, float3 uvw, float3 ddx, float3 ddy)
+	{
+		return yutrel_material_textures_3d[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].SampleGrad(s, uvw, ddx, ddy);
+	}
+
+	public float4 Load(int4 texel)
+	{
+		return yutrel_material_textures_3d[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].Load(texel);
+	}
+
+	public void GetDimensions(out uint width, out uint height, out uint depth)
+	{
+		yutrel_material_textures_3d[NonUniformResourceIndex(packed & 0x7FFFFFFFu)].GetDimensions(width, height, depth);
 	}
 };
 

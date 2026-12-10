@@ -3,7 +3,7 @@ __exported import yutrel_volumetric_fog_types;
 
 // Input passed to user-defined `evaluate_volumetric_fog(VolumetricFogInput input, MaterialParams params)`.
 // Note: Volumetric fog shaders execute in a 3D froxel compute pass, so sample
-// Tex2D / Tex2DArray with SampleLevel(), SampleGrad(), or Load().
+// Tex2D / Tex2DArray / Tex3D with SampleLevel(), SampleGrad(), or Load().
 public struct VolumetricFogInput
 {
 	public float3 world_pos; // Froxel cell-center world-space position.

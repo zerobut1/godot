@@ -284,9 +284,11 @@ void YutrelMaterial::_shader_changed() {
 		const auto *field = _find(current->key);
 		bool type_ok = field && field->property.type == current->value.get_type();
 		if (type_ok && field->property.type == Variant::OBJECT) {
-			if (field->is_array) {
+			if (field->texture_kind == YutrelShader::Reflection::TEX_2D_ARRAY) {
 				const TextureLayered *layered = Object::cast_to<TextureLayered>(current->value);
 				type_ok = layered && layered->get_layered_type() == TextureLayered::LAYERED_TYPE_2D_ARRAY;
+			} else if (field->texture_kind == YutrelShader::Reflection::TEX_3D) {
+				type_ok = Object::cast_to<Texture3D>(current->value) != nullptr;
 			} else {
 				type_ok = Object::cast_to<Texture2D>(current->value) != nullptr;
 			}
@@ -319,9 +321,11 @@ void YutrelMaterial::set_shader_parameter(const StringName &p_name, const Varian
 		}
 		ERR_FAIL_COND(value.get_type() != field->property.type);
 		if (field->property.type == Variant::OBJECT) {
-			if (field->is_array) {
+			if (field->texture_kind == YutrelShader::Reflection::TEX_2D_ARRAY) {
 				const TextureLayered *layered = Object::cast_to<TextureLayered>(value);
 				ERR_FAIL_COND(!layered || layered->get_layered_type() != TextureLayered::LAYERED_TYPE_2D_ARRAY);
+			} else if (field->texture_kind == YutrelShader::Reflection::TEX_3D) {
+				ERR_FAIL_COND(!Object::cast_to<Texture3D>(value));
 			} else {
 				ERR_FAIL_COND(!Object::cast_to<Texture2D>(value));
 			}
@@ -592,17 +596,24 @@ void YutrelMaterial::_publish() {
 				}
 				continue;
 			}
-			if (field.is_array) {
+			if (field.texture_kind == YutrelShader::Reflection::TEX_2D_ARRAY) {
 				Ref<TextureLayered> texture = value;
 				const RID rid = (texture.is_valid() && texture->get_layered_type() == TextureLayered::LAYERED_TYPE_2D_ARRAY) ? texture->get_rid() : RID();
 				const bool normal = field.is_normal || param_name.containsn("normal");
-				settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, true });
+				settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, RendererSceneRenderImplementation::YutrelTextureKind::TEX_2D_ARRAY });
+				continue;
+			}
+			if (field.texture_kind == YutrelShader::Reflection::TEX_3D) {
+				Ref<Texture3D> texture = value;
+				const RID rid = texture.is_valid() ? texture->get_rid() : RID();
+				const bool normal = field.is_normal || param_name.containsn("normal");
+				settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, RendererSceneRenderImplementation::YutrelTextureKind::TEX_3D });
 				continue;
 			}
 			Ref<Texture2D> texture = value;
 			const RID rid = texture.is_valid() ? texture->get_rid() : RID();
 			const bool normal = field.is_normal || param_name.containsn("normal");
-			settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, false });
+			settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, RendererSceneRenderImplementation::YutrelTextureKind::TEX_2D });
 			if (rid.is_null()) {
 				continue;
 			}

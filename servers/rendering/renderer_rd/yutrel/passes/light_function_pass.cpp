@@ -115,9 +115,10 @@ bool LightFunctionPass::_prepare_material(RID p_material_rid, CustomPass p_pass,
 		}
 		const uint64_t cur_tex_gen = p_bridge.get_bindless_texture_generation();
 		const uint64_t cur_arr_gen = p_bridge.get_bindless_texture_array_generation();
+		const uint64_t cur_t3d_gen = p_bridge.get_bindless_texture_3d_generation();
 		if (entry->buffer.get_buffer().is_null() || entry->revision != material.revision ||
 				entry->shader_version != material.custom_shader_version ||
-				entry->tex_gen != cur_tex_gen || entry->arr_gen != cur_arr_gen) {
+				entry->tex_gen != cur_tex_gen || entry->arr_gen != cur_arr_gen || entry->t3d_gen != cur_t3d_gen) {
 			LocalVector<uint8_t> packed;
 			packed.resize_uninitialized(param_size);
 			memcpy(packed.ptr(), material.custom_ubo_bytes.ptr(), param_size);
@@ -135,6 +136,7 @@ bool LightFunctionPass::_prepare_material(RID p_material_rid, CustomPass p_pass,
 			entry->shader_version = material.custom_shader_version;
 			entry->tex_gen = p_bridge.get_bindless_texture_generation();
 			entry->arr_gen = p_bridge.get_bindless_texture_array_generation();
+			entry->t3d_gen = p_bridge.get_bindless_texture_3d_generation();
 		}
 		param_buffer = entry->buffer.get_buffer();
 	}

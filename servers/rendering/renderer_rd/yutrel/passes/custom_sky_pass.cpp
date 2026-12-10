@@ -128,9 +128,10 @@ bool CustomSkyPass::_pack_material_params(RID p_material_rid, const YutrelMateri
 	}
 	const uint64_t cur_tex_gen = p_bridge.get_bindless_texture_generation();
 	const uint64_t cur_arr_gen = p_bridge.get_bindless_texture_array_generation();
+	const uint64_t cur_t3d_gen = p_bridge.get_bindless_texture_3d_generation();
 	if (entry->buffer.get_buffer().is_null() || entry->revision != p_material.revision ||
 			entry->shader_version != p_material.custom_shader_version ||
-			entry->tex_gen != cur_tex_gen || entry->arr_gen != cur_arr_gen) {
+			entry->tex_gen != cur_tex_gen || entry->arr_gen != cur_arr_gen || entry->t3d_gen != cur_t3d_gen) {
 		LocalVector<uint8_t> packed;
 		packed.resize_uninitialized(param_size);
 		memcpy(packed.ptr(), p_material.custom_ubo_bytes.ptr(), param_size);
@@ -148,6 +149,7 @@ bool CustomSkyPass::_pack_material_params(RID p_material_rid, const YutrelMateri
 		entry->shader_version = p_material.custom_shader_version;
 		entry->tex_gen = p_bridge.get_bindless_texture_generation();
 		entry->arr_gen = p_bridge.get_bindless_texture_array_generation();
+		entry->t3d_gen = p_bridge.get_bindless_texture_3d_generation();
 	}
 	r_param_buffer = entry->buffer.get_buffer();
 	return true;
@@ -247,6 +249,7 @@ bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const Atmosp
 	hash = hash_djb2_one_64(material.custom_shader_version, hash);
 	hash = hash_djb2_one_64(p_bridge.get_bindless_texture_generation(), hash);
 	hash = hash_djb2_one_64(p_bridge.get_bindless_texture_array_generation(), hash);
+	hash = hash_djb2_one_64(p_bridge.get_bindless_texture_3d_generation(), hash);
 	hash = hash_djb2_one_64(gpu_params.has_sun, hash);
 	for (int i = 0; i < 4; ++i) {
 		hash = hash_float_bits(hash, gpu_params.sun_dir_cos_half[i]);

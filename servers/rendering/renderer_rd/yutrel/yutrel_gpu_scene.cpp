@@ -572,6 +572,7 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 	const uint64_t bridge_rev = p_bridge.get_change_revision();
 	const uint64_t tex_gen = p_bridge.get_bindless_texture_generation();
 	const uint64_t tex_array_gen = p_bridge.get_bindless_texture_array_generation();
+	const uint64_t tex_3d_gen = p_bridge.get_bindless_texture_3d_generation();
 	bool any_shader_changed = false;
 	for (ShaderEntry *se : shaders) {
 		if (YutrelShaderRegistry::get_version(se->shader_rid) != se->shader_version) {
@@ -579,11 +580,11 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 			break;
 		}
 	}
-	if (bridge_rev == last_bridge_revision && tex_gen == last_tex_gen && tex_array_gen == last_tex_array_gen && !any_shader_changed) {
+	if (bridge_rev == last_bridge_revision && tex_gen == last_tex_gen && tex_array_gen == last_tex_array_gen && tex_3d_gen == last_tex_3d_gen && !any_shader_changed) {
 		return;
 	}
 
-	const bool force_repack_textures = (tex_gen != last_tex_gen) || (tex_array_gen != last_tex_array_gen);
+	const bool force_repack_textures = (tex_gen != last_tex_gen) || (tex_array_gen != last_tex_array_gen) || (tex_3d_gen != last_tex_3d_gen);
 	bool structural_changed = false;
 	LocalVector<RID> dead_materials;
 
@@ -722,6 +723,7 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 	last_bridge_revision = bridge_rev;
 	last_tex_gen = p_bridge.get_bindless_texture_generation();
 	last_tex_array_gen = p_bridge.get_bindless_texture_array_generation();
+	last_tex_3d_gen = p_bridge.get_bindless_texture_3d_generation();
 }
 
 void YutrelGpuScene::begin_view(uint64_t p_frame, bool p_camera_mirrored, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, YutrelMaterialBridge &p_bridge) {
@@ -1637,6 +1639,7 @@ uint64_t YutrelGpuScene::get_render_hash(uint64_t p_hash) const {
 	p_hash = hash_djb2_one_64(last_bridge_revision, p_hash);
 	p_hash = hash_djb2_one_64(last_tex_gen, p_hash);
 	p_hash = hash_djb2_one_64(last_tex_array_gen, p_hash);
+	p_hash = hash_djb2_one_64(last_tex_3d_gen, p_hash);
 	for (const ShaderEntry *se : shaders) {
 		p_hash = hash_djb2_one_64(se->shader_version, p_hash);
 	}

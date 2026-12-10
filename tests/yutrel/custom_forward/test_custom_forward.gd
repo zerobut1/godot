@@ -14,6 +14,8 @@ var prepass_only_shader: YutrelShader
 var outline_shader: YutrelShader
 var depth_aux_shader: YutrelShader
 var trans_shader: YutrelShader
+var gbuffer_tex3d_shader: YutrelShader
+var def_tex3d_shader: YutrelShader
 
 
 func _initialize() -> void:
@@ -308,6 +310,125 @@ func test_transparent_queue_and_lumen() -> void:
 	await process_frame
 
 
+func make_test_volume_3d() -> ImageTexture3D:
+	var colors := [
+		Color(1.0, 0.0, 0.0, 1.0),
+		Color(0.0, 1.0, 0.0, 1.0),
+		Color(0.0, 0.0, 1.0, 1.0),
+		Color(1.0, 1.0, 0.0, 1.0),
+	]
+	var slices: Array[Image] = []
+	for col in colors:
+		var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		img.fill(col)
+		slices.append(img)
+	var tex := ImageTexture3D.new()
+	var err := tex.create(Image.FORMAT_RGBA8, 4, 4, 4, false, slices)
+	check(err == OK, "Create 4x4x4 ImageTexture3D")
+	return tex
+
+
+func test_gbuffer_read_and_tex3d() -> void:
+	sky.sky_intensity = 0.0
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	sun.show()
+	sun.light_energy = 1.0
+	sun.light_color = Color.WHITE
+	sun.shadow_enabled = true
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+	set_sun_dir(Vector3(0.0, 0.0, 1.0))
+
+	# Opaque deferred background quad with known linear albedo, normal (+Z), roughness, metallic, specular.
+	var bg_mat := YutrelMaterial.new()
+	bg_mat.set_shader_parameter("base_color", Color(0.25, 0.5, 0.75).linear_to_srgb())
+	bg_mat.set_shader_parameter("roughness", 0.35)
+	bg_mat.set_shader_parameter("metallic", 0.65)
+	bg_mat.set_shader_parameter("specular", 0.8)
+	var bg_mi := make_quad(1.0, 1.0, Vector3(0.0, 0.0, -0.5), bg_mat)
+
+	var fwd_mat := YutrelMaterial.new()
+	fwd_mat.shader = gbuffer_tex3d_shader
+	fwd_mat.set_shader_parameter("mode", 0)
+	var fwd_mi := make_quad(0.6, 0.6, Vector3(0.0, 0.0, 0.0), fwd_mat)
+
+	# 1. Read gbuffer_a (base_color) from @queue(pre_transparent).
+	var c_albedo := (await snapshot(4)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD gbuffer_albedo=%s" % [c_albedo])
+	check(absf(c_albedo.r - 0.25) < 0.02 and absf(c_albedo.g - 0.5) < 0.02 and absf(c_albedo.b - 0.75) < 0.02,
+			"Forward pass reads opaque gbuffer_a linear base_color accurately")
+
+	# 2. Read gbuffer_b (normal_ws = +Z -> encoded (0.5, 0.5, 1.0)).
+	fwd_mat.set_shader_parameter("mode", 1)
+	var c_norm := (await snapshot(3)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD gbuffer_normal=%s" % [c_norm])
+	check(absf(c_norm.r - 0.5) < 0.02 and absf(c_norm.g - 0.5) < 0.02 and c_norm.b > 0.98,
+			"Forward pass reads opaque gbuffer_b world normal accurately")
+
+	# 3. Read gbuffer_c (roughness, metallic, specular).
+	fwd_mat.set_shader_parameter("mode", 2)
+	var c_pbr := (await snapshot(3)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD gbuffer_pbr=%s" % [c_pbr])
+	check(absf(c_pbr.r - 0.35) < 0.02 and absf(c_pbr.g - 0.65) < 0.02 and absf(c_pbr.b - 0.8) < 0.02,
+			"Forward pass reads opaque gbuffer_c roughness/metallic/specular accurately")
+
+	# 4. Read shadow mask behind forward surface (lit vs shadowed).
+	fwd_mat.set_shader_parameter("mode", 3)
+	var c_sh_lit := (await snapshot(3)).get_pixelv(CENTER)
+	var occ_mat := YutrelMaterial.new()
+	occ_mat.set_shader_parameter("base_color", Color(0.5, 0.5, 0.5))
+	var occ_mi := make_quad(0.4, 0.4, Vector3(0.0, 0.0, 0.5), occ_mat)
+	# Move camera-side occluder above light path? Wait: sun is at +Z, occ at z=0.5 blocks bg at z=-0.5.
+	# Place fwd at z=0.8 so fwd is in front of occ? Better: move occ off-axis with angled sun so occ does NOT cover CENTER!
+	occ_mi.position = Vector3(0.5, 0.0, 0.0)
+	set_sun_dir(Vector3(0.707, 0.0, 0.707))
+	var c_sh_occ := (await snapshot(4)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD gbuffer_shadow lit=%s occ=%s" % [c_sh_lit, c_sh_occ])
+	check(c_sh_lit.r > 0.95 and c_sh_occ.r < 0.1, "Forward pass reads opaque primary_shadow_mask accurately")
+	occ_mi.queue_free()
+
+	# 5. Bindless Tex3D in Forward pass: unbound fallback -> white; bound ImageTexture3D -> distinct slices + GetDimensions.
+	sun.hide()
+	fwd_mat.set_shader_parameter("mode", 4)
+	var c_unbound := (await snapshot(3)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD tex3d_unbound=%s" % [c_unbound])
+	check(c_unbound.r > 0.98 and c_unbound.g > 0.98 and c_unbound.b > 0.98,
+			"Unbound Tex3D falls back to white 1x1x1 3D texture")
+
+	var vol_tex := make_test_volume_3d()
+	fwd_mat.set_shader_parameter("volume_tex", vol_tex)
+	fwd_mat.set_shader_parameter("slice_z", 0.125) # slice 0 = red
+	var c_s0 := (await snapshot(3)).get_pixelv(CENTER)
+	fwd_mat.set_shader_parameter("slice_z", 0.375) # slice 1 = green
+	var c_s1 := (await snapshot(3)).get_pixelv(CENTER)
+	fwd_mat.set_shader_parameter("slice_z", 0.625) # slice 2 = blue
+	var c_s2 := (await snapshot(3)).get_pixelv(CENTER)
+	fwd_mat.set_shader_parameter("mode", 5) # is_bound, depth/16, slice 3 red (1.0)
+	fwd_mat.set_shader_parameter("slice_z", 0.875) # slice 3 = yellow (r=1, g=1, b=0)
+	var c_meta := (await snapshot(3)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD tex3d_fwd s0=%s s1=%s s2=%s meta=%s" % [c_s0, c_s1, c_s2, c_meta])
+	check(c_s0.r > 0.95 and c_s0.g < 0.05 and c_s0.b < 0.05, "Forward Tex3D slice 0 samples red")
+	check(c_s1.g > 0.95 and c_s1.r < 0.05 and c_s1.b < 0.05, "Forward Tex3D slice 1 samples green")
+	check(c_s2.b > 0.95 and c_s2.r < 0.05 and c_s2.g < 0.05, "Forward Tex3D slice 2 samples blue")
+	check(c_meta.r > 0.95 and absf(c_meta.g - 0.25) < 0.02 and c_meta.b > 0.95,
+			"Forward Tex3D reports is_bound=true and GetDimensions depth=4")
+
+	# 6. Bindless Tex3D in Deferred custom shader (YutrelGpuScene + BasePass).
+	fwd_mi.hide()
+	var def_mat := YutrelMaterial.new()
+	def_mat.shader = def_tex3d_shader
+	def_mat.set_shader_parameter("volume_tex", vol_tex)
+	def_mat.set_shader_parameter("slice_z", 0.875) # slice 3 = yellow (1, 1, 0)
+	bg_mi.material_override = def_mat
+	var c_def := (await snapshot(4)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD tex3d_deferred s3=%s" % [c_def])
+	check(c_def.r > 0.95 and c_def.g > 0.95 and c_def.b < 0.05,
+			"Deferred custom shader samples bindless Tex3D slice 3 accurately")
+
+	fwd_mi.queue_free()
+	bg_mi.queue_free()
+	await process_frame
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	view = SubViewport.new()
@@ -353,18 +474,23 @@ func run_test() -> void:
 	outline_shader = load("res://fwd_outline.slang")
 	depth_aux_shader = load("res://fwd_depth_aux.slang")
 	trans_shader = load("res://fwd_transparent.slang")
+	gbuffer_tex3d_shader = load("res://fwd_gbuffer_tex3d.slang")
+	def_tex3d_shader = load("res://def_tex3d.slang")
 	check(lit_shader != null and lit_shader.get_last_error().is_empty(), "Compile fwd_lit.slang")
 	check(mul_shader != null and mul_shader.get_last_error().is_empty(), "Compile fwd_mul_overlay.slang")
 	check(prepass_only_shader != null and prepass_only_shader.get_last_error().is_empty(), "Compile fwd_prepass_only.slang")
 	check(outline_shader != null and outline_shader.get_last_error().is_empty(), "Compile fwd_outline.slang")
 	check(depth_aux_shader != null and depth_aux_shader.get_last_error().is_empty(), "Compile fwd_depth_aux.slang")
 	check(trans_shader != null and trans_shader.get_last_error().is_empty(), "Compile fwd_transparent.slang")
+	check(gbuffer_tex3d_shader != null and gbuffer_tex3d_shader.get_last_error().is_empty(), "Compile fwd_gbuffer_tex3d.slang")
+	check(def_tex3d_shader != null and def_tex3d_shader.get_last_error().is_empty(), "Compile def_tex3d.slang")
 
 	await test_opaque_shadows_and_ibl()
 	await test_stencil_overrides_and_multiply()
 	await test_vertex_extrusion_and_next_pass()
 	await test_depth_copy_and_prepass_aux()
 	await test_transparent_queue_and_lumen()
+	await test_gbuffer_read_and_tex3d()
 
 	print("CUSTOM_FORWARD RUNTIME PASS" if failures == 0 else "CUSTOM_FORWARD RUNTIME FAIL")
 	quit(failures)

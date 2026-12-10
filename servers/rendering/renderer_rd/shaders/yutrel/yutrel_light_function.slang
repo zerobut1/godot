@@ -1,7 +1,7 @@
 __exported import yutrel_material;
 
 // Input passed to user-defined `evaluate_light_function(LightFunctionInput input, MaterialParams params)`.
-// Note: Light functions execute in compute passes, so sample Tex2D / Tex2DArray with SampleGrad(), SampleLevel(), or Load().
+// Note: Light functions execute in compute passes, so sample Tex2D / Tex2DArray / Tex3D with SampleGrad(), SampleLevel(), or Load().
 public struct LightFunctionInput
 {
 	public float3 world_pos;

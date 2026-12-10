@@ -43,6 +43,7 @@ class LightFunctionPass {
 		uint64_t shader_version = 0;
 		uint64_t tex_gen = 0;
 		uint64_t arr_gen = 0;
+		uint64_t t3d_gen = 0;
 	};
 
 	YutrelCustomProgramCache programs;
