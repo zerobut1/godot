@@ -118,6 +118,11 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkCreateRenderPass2KHR CreateRenderPass2KHR = nullptr;
 		PFN_vkCmdEndRenderPass2KHR EndRenderPass2KHR = nullptr;
 
+		// Synchronization2 (Vulkan 1.3 core / VK_KHR_synchronization2).
+		PFN_vkCmdPipelineBarrier2 CmdPipelineBarrier2 = nullptr;
+		PFN_vkQueueSubmit2 QueueSubmit2 = nullptr;
+		PFN_vkCmdWriteTimestamp2 CmdWriteTimestamp2 = nullptr;
+
 		// Debug marker extensions.
 		PFN_vkCmdDebugMarkerBeginEXT CmdDebugMarkerBeginEXT = nullptr;
 		PFN_vkCmdDebugMarkerEndEXT CmdDebugMarkerEndEXT = nullptr;
