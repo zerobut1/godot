@@ -1704,6 +1704,14 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 
 	// Create.
 
+	const bool texture_mutable_by_default = format.usage_bits & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_STORAGE_BIT | TEXTURE_USAGE_STORAGE_ATOMIC_BIT);
+	const RDD::TextureLayout host_copy_dst_layout = RDD::TEXTURE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	bool use_host_image_copy = false;
+	if (data.size() && !texture_mutable_by_default && driver->texture_supports_host_copy_from_memory(format, tv, host_copy_dst_layout)) {
+		use_host_image_copy = true;
+		forced_usage_bits |= RDD::TEXTURE_USAGE_HOST_TRANSFER_BIT;
+	}
+
 	Texture texture;
 	format.usage_bits |= forced_usage_bits;
 	texture.driver_id = driver->texture_create(format, tv);
@@ -1744,7 +1752,6 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 	texture.bound = false;
 
 	// Textures are only assumed to be immutable if they have initial data and none of the other bits that indicate write usage are enabled.
-	bool texture_mutable_by_default = texture.usage_flags & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_STORAGE_BIT | TEXTURE_USAGE_STORAGE_ATOMIC_BIT);
 	if (data.is_empty() || texture_mutable_by_default) {
 		_texture_make_mutable(&texture, RID());
 	}
@@ -1757,14 +1764,21 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 #endif
 
 	if (data.size()) {
-		const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
-		const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
-		for (uint32_t i = 0; i < format.array_layers; i++) {
-			_texture_initialize(id, i, data[i], dst_layout, immediate_flush);
+		bool host_copied = false;
+		if (use_host_image_copy) {
+			host_copied = driver->texture_host_copy_from_memory(texture.driver_id, host_copy_dst_layout, data);
 		}
 
-		if (texture.draw_tracker != nullptr) {
-			texture.draw_tracker->usage = use_general_in_copy_queues ? RDG::RESOURCE_USAGE_GENERAL : RDG::RESOURCE_USAGE_COPY_TO;
+		if (!host_copied) {
+			const bool use_general_in_copy_queues = driver->api_trait_get(RDD::API_TRAIT_USE_GENERAL_IN_COPY_QUEUES);
+			const RDD::TextureLayout dst_layout = use_general_in_copy_queues ? RDD::TEXTURE_LAYOUT_GENERAL : RDD::TEXTURE_LAYOUT_COPY_DST_OPTIMAL;
+			for (uint32_t i = 0; i < format.array_layers; i++) {
+				_texture_initialize(id, i, data[i], dst_layout, immediate_flush);
+			}
+
+			if (texture.draw_tracker != nullptr) {
+				texture.draw_tracker->usage = use_general_in_copy_queues ? RDG::RESOURCE_USAGE_GENERAL : RDG::RESOURCE_USAGE_COPY_TO;
+			}
 		}
 	}
 
@@ -2697,6 +2711,26 @@ Vector<uint8_t> RenderingDevice::texture_get_data(RID p_texture, uint32_t p_laye
 	if (tex->usage_flags & TEXTURE_USAGE_CPU_READ_BIT) {
 		return driver->texture_get_data(tex->driver_id, p_layer);
 	} else {
+		if (!tex->owner.is_valid() && tex->slice_trackers == nullptr && !tex->read_aspect_flags.has_flag(RDD::TEXTURE_ASPECT_DEPTH_BIT)) {
+			if (tex->draw_tracker == nullptr) {
+				if (driver->texture_can_host_copy_to_memory(tex->driver_id, RDD::TEXTURE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)) {
+					Vector<uint8_t> buffer_data;
+					if (driver->texture_host_copy_to_memory(tex->driver_id, RDD::TEXTURE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, p_layer, buffer_data)) {
+						return buffer_data;
+					}
+				}
+			} else if (tex->draw_tracker->parent == nullptr && tex->draw_tracker->dirty_shared_list == nullptr) {
+				RDD::TextureLayout src_layout = RDG::usage_to_image_layout(tex->draw_tracker->usage);
+				if (driver->texture_can_host_copy_to_memory(tex->driver_id, src_layout)) {
+					_flush_and_stall_for_all_frames();
+					src_layout = RDG::usage_to_image_layout(tex->draw_tracker->usage);
+					Vector<uint8_t> buffer_data;
+					if (driver->texture_host_copy_to_memory(tex->driver_id, src_layout, p_layer, buffer_data)) {
+						return buffer_data;
+					}
+				}
+			}
+		}
 		RDD::TextureAspect aspect = tex->read_aspect_flags.has_flag(RDD::TEXTURE_ASPECT_DEPTH_BIT) ? RDD::TEXTURE_ASPECT_DEPTH : RDD::TEXTURE_ASPECT_COLOR;
 		uint32_t mip_alignment = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_TRANSFER_ALIGNMENT);
 		uint32_t buffer_size = 0;

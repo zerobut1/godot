@@ -1448,6 +1448,62 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 					dynamic_rendering_local_read_support ? "yes" : "no",
 					index_type_uint8_support ? "yes" : "no",
 					host_image_copy_support ? "yes" : "no"));
+
+			if (host_image_copy_support) {
+				host_image_copy_capabilities.identical_memory_type_requirements = vulkan_1_4_properties.identicalMemoryTypeRequirements;
+
+				if (vulkan_1_4_properties.copySrcLayoutCount > 0 || vulkan_1_4_properties.copyDstLayoutCount > 0) {
+					host_image_copy_capabilities.copy_src_layouts.resize(vulkan_1_4_properties.copySrcLayoutCount);
+					host_image_copy_capabilities.copy_dst_layouts.resize(vulkan_1_4_properties.copyDstLayoutCount);
+
+					VkPhysicalDeviceHostImageCopyProperties hic_properties = {};
+					hic_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_PROPERTIES;
+					hic_properties.copySrcLayoutCount = host_image_copy_capabilities.copy_src_layouts.size();
+					hic_properties.pCopySrcLayouts = host_image_copy_capabilities.copy_src_layouts.is_empty() ? nullptr : host_image_copy_capabilities.copy_src_layouts.ptr();
+					hic_properties.copyDstLayoutCount = host_image_copy_capabilities.copy_dst_layouts.size();
+					hic_properties.pCopyDstLayouts = host_image_copy_capabilities.copy_dst_layouts.is_empty() ? nullptr : host_image_copy_capabilities.copy_dst_layouts.ptr();
+
+					VkPhysicalDeviceProperties2 hic_props_2 = {};
+					hic_props_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+					hic_props_2.pNext = &hic_properties;
+					functions.GetPhysicalDeviceProperties2(physical_device, &hic_props_2);
+
+					host_image_copy_capabilities.copy_src_layouts.resize(hic_properties.copySrcLayoutCount);
+					host_image_copy_capabilities.copy_dst_layouts.resize(hic_properties.copyDstLayoutCount);
+				}
+
+				if (functions.GetPhysicalDeviceFormatProperties2 != nullptr) {
+					uint32_t format_count = 0;
+					for (uint32_t f = 0; f < DATA_FORMAT_MAX; f++) {
+						if (f >= DATA_FORMAT_D16_UNORM && f <= DATA_FORMAT_D32_SFLOAT_S8_UINT) {
+							continue;
+						}
+						if (f >= DATA_FORMAT_G8B8G8R8_422_UNORM && f <= DATA_FORMAT_G16_B16_R16_3PLANE_444_UNORM) {
+							continue;
+						}
+						if (f >= DATA_FORMAT_ASTC_4x4_SFLOAT_BLOCK && f <= DATA_FORMAT_ASTC_12x12_SFLOAT_BLOCK && !astc_hdr_support) {
+							continue;
+						}
+						VkFormat vk_format = RD_TO_VK_FORMAT[f];
+						if (vk_format == VK_FORMAT_UNDEFINED) {
+							continue;
+						}
+
+						VkFormatProperties3 format_props_3 = {};
+						format_props_3.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3;
+						VkFormatProperties2 format_props_2 = {};
+						format_props_2.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+						format_props_2.pNext = &format_props_3;
+						functions.GetPhysicalDeviceFormatProperties2(physical_device, vk_format, &format_props_2);
+
+						if ((format_props_3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT) != 0) {
+							host_image_copy_capabilities.format_host_transfer_optimal[f] = true;
+							format_count++;
+						}
+					}
+					host_image_copy_capabilities.supported_format_count = format_count;
+				}
+			}
 		}
 
 		if (fsr_capabilities.pipeline_supported || fsr_capabilities.primitive_supported || fsr_capabilities.attachment_supported) {
@@ -1938,6 +1994,86 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			}
 			print_verbose(vformat("- Vulkan Maintenance5 active (inline shader modules, vkCmdBindIndexBuffer2=%s)",
 					device_functions.CmdBindIndexBuffer2 != nullptr ? "yes" : "no"));
+		}
+
+		if (host_image_copy_support) {
+			if (device_api_version >= VK_API_VERSION_1_4) {
+				device_functions.CopyMemoryToImage = PFN_vkCopyMemoryToImage(functions.GetDeviceProcAddr(vk_device, "vkCopyMemoryToImage"));
+				device_functions.CopyImageToMemory = PFN_vkCopyImageToMemory(functions.GetDeviceProcAddr(vk_device, "vkCopyImageToMemory"));
+				device_functions.TransitionImageLayout = PFN_vkTransitionImageLayout(functions.GetDeviceProcAddr(vk_device, "vkTransitionImageLayout"));
+			} else if (enabled_device_extension_names.has(VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME)) {
+				device_functions.CopyMemoryToImage = PFN_vkCopyMemoryToImage(functions.GetDeviceProcAddr(vk_device, "vkCopyMemoryToImageEXT"));
+				device_functions.CopyImageToMemory = PFN_vkCopyImageToMemory(functions.GetDeviceProcAddr(vk_device, "vkCopyImageToMemoryEXT"));
+				device_functions.TransitionImageLayout = PFN_vkTransitionImageLayout(functions.GetDeviceProcAddr(vk_device, "vkTransitionImageLayoutEXT"));
+			}
+
+			VkPhysicalDeviceMemoryProperties mem_props = {};
+			vkGetPhysicalDeviceMemoryProperties(physical_device, &mem_props);
+			uint64_t total_device_local_heap = 0;
+			for (uint32_t h = 0; h < mem_props.memoryHeapCount; h++) {
+				if ((mem_props.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+					total_device_local_heap = MAX(total_device_local_heap, uint64_t(mem_props.memoryHeaps[h].size));
+				}
+			}
+
+			if (host_image_copy_capabilities.identical_memory_type_requirements) {
+				host_image_copy_capabilities.device_local_vram_eligible = true;
+				host_image_copy_capabilities.device_local_heap_size = total_device_local_heap;
+			} else if (host_image_copy_capabilities.format_host_transfer_optimal[DATA_FORMAT_R8G8B8A8_UNORM]) {
+				PFN_vkGetDeviceImageMemoryRequirements get_dev_img_mem_reqs = PFN_vkGetDeviceImageMemoryRequirements(functions.GetDeviceProcAddr(vk_device, "vkGetDeviceImageMemoryRequirements"));
+				if (get_dev_img_mem_reqs != nullptr) {
+					VkImageCreateInfo probe_info = {};
+					probe_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+					probe_info.imageType = VK_IMAGE_TYPE_2D;
+					probe_info.format = VK_FORMAT_R8G8B8A8_UNORM;
+					probe_info.extent = { 64, 64, 1 };
+					probe_info.mipLevels = 1;
+					probe_info.arrayLayers = 1;
+					probe_info.samples = VK_SAMPLE_COUNT_1_BIT;
+					probe_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+					probe_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT;
+					probe_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+					probe_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+					VkDeviceImageMemoryRequirements dev_img_req = {};
+					dev_img_req.sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS;
+					dev_img_req.pCreateInfo = &probe_info;
+
+					VkMemoryRequirements2 mem_reqs = {};
+					mem_reqs.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+					get_dev_img_mem_reqs(vk_device, &dev_img_req, &mem_reqs);
+					host_image_copy_capabilities.probe_memory_type_bits = mem_reqs.memoryRequirements.memoryTypeBits;
+
+					uint64_t hic_device_local_heap = 0;
+					for (uint32_t t = 0; t < mem_props.memoryTypeCount; t++) {
+						if ((mem_reqs.memoryRequirements.memoryTypeBits & (1u << t)) != 0 &&
+								(mem_props.memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
+							hic_device_local_heap = MAX(hic_device_local_heap, uint64_t(mem_props.memoryHeaps[mem_props.memoryTypes[t].heapIndex].size));
+						}
+					}
+					host_image_copy_capabilities.device_local_heap_size = hic_device_local_heap;
+					// Only enable Host Image Copy when HOST_TRANSFER optimal images remain in a full-size DEVICE_LOCAL VRAM heap
+					// (e.g. ReBAR GPU), avoiding small non-ReBAR 256 MiB BAR windows or system-RAM spill.
+					host_image_copy_capabilities.device_local_vram_eligible = (hic_device_local_heap > 0 && hic_device_local_heap * 2 >= total_device_local_heap);
+				}
+			}
+
+			host_image_copy_capabilities.supported =
+					device_functions.CopyMemoryToImage != nullptr &&
+					device_functions.CopyImageToMemory != nullptr &&
+					device_functions.TransitionImageLayout != nullptr &&
+					host_image_copy_capabilities.device_local_vram_eligible &&
+					host_image_copy_capabilities.supported_format_count > 0 &&
+					!host_image_copy_capabilities.copy_dst_layouts.is_empty();
+
+			print_verbose(vformat("- Vulkan Host Image Copy %s (identicalMemReq=%s, vramHeap=%d MiB, probeMemTypeBits=0x%x, srcLayouts=%d, dstLayouts=%d, formats=%d)",
+					host_image_copy_capabilities.supported ? "active" : "inactive",
+					host_image_copy_capabilities.identical_memory_type_requirements ? "yes" : "no",
+					uint64_t(host_image_copy_capabilities.device_local_heap_size / (1024ULL * 1024ULL)),
+					host_image_copy_capabilities.probe_memory_type_bits,
+					host_image_copy_capabilities.copy_src_layouts.size(),
+					host_image_copy_capabilities.copy_dst_layouts.size(),
+					host_image_copy_capabilities.supported_format_count));
 		}
 
 		// Debug marker extensions.
@@ -2768,6 +2904,15 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	if ((p_format.usage_bits & TEXTURE_USAGE_CAN_COPY_TO_BIT)) {
 		create_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 	}
+	if ((p_format.usage_bits & TEXTURE_USAGE_HOST_TRANSFER_BIT) &&
+			host_image_copy_capabilities.supported &&
+			create_info.tiling == VK_IMAGE_TILING_OPTIMAL &&
+			create_info.samples == VK_SAMPLE_COUNT_1_BIT &&
+			!(p_format.usage_bits & TEXTURE_USAGE_TRANSIENT_BIT) &&
+			!(create_info.flags & VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT) &&
+			host_image_copy_capabilities.format_host_transfer_optimal[p_format.format]) {
+		create_info.usage |= VK_IMAGE_USAGE_HOST_TRANSFER_BIT;
+	}
 
 	create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	create_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -2804,8 +2949,9 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 
 	if (image_size <= SMALL_ALLOCATION_MAX_SIZE) {
 		uint32_t mem_type_index = 0;
-		vmaFindMemoryTypeIndexForImageInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
-		alloc_create_info.pool = _find_or_create_small_allocs_pool(mem_type_index);
+		if (vmaFindMemoryTypeIndexForImageInfo(allocator, &create_info, &alloc_create_info, &mem_type_index) == VK_SUCCESS) {
+			alloc_create_info.pool = _find_or_create_small_allocs_pool(mem_type_index);
+		}
 	}
 
 	// Create.
@@ -2877,6 +3023,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	tex_info->rd_format = p_format.format;
 	tex_info->vk_create_info = create_info;
 	tex_info->vk_view_create_info = image_view_create_info;
+	tex_info->vk_view_create_info.pNext = nullptr;
 	tex_info->allocation.handle = allocation;
 	tex_info->is_subsampled = (create_info.flags & VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT) != 0;
 #ifdef DEBUG_ENABLED
@@ -2960,6 +3107,9 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create_shared(TextureID p_or
 				if ((usage_info->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && !(supported_flags & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) {
 					usage_info->usage &= ~uint32_t(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 				}
+				if ((usage_info->usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT) && !host_image_copy_capabilities.format_host_transfer_optimal[p_view.format]) {
+					usage_info->usage &= ~uint32_t(VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+				}
 			}
 
 			image_view_create_info.pNext = usage_info;
@@ -2976,6 +3126,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create_shared(TextureID p_or
 	*tex_info = *owner_tex_info;
 	tex_info->vk_view = new_vk_image_view;
 	tex_info->vk_view_create_info = image_view_create_info;
+	tex_info->vk_view_create_info.pNext = nullptr;
 	tex_info->allocation = {};
 
 #if PRINT_NATIVE_COMMANDS
@@ -3185,6 +3336,220 @@ BitField<RDD::TextureUsageBits> RenderingDeviceDriverVulkan::texture_get_usages_
 
 bool RenderingDeviceDriverVulkan::texture_can_make_shared_with_format(TextureID p_texture, DataFormat p_format, bool &r_raw_reinterpretation) {
 	r_raw_reinterpretation = false;
+	return true;
+}
+
+bool RenderingDeviceDriverVulkan::texture_supports_host_copy_from_memory(const TextureFormat &p_format, const TextureView &p_view, TextureLayout p_dst_layout) const {
+	if (!host_image_copy_capabilities.supported) {
+		return false;
+	}
+	if (p_format.samples != TEXTURE_SAMPLES_1 || p_format.is_subsampled) {
+		return false;
+	}
+	// Restrict Host Image Copy to non-attachment, non-storage, non-depth, non-CPU-read optimal sampled textures
+	// so render targets and UAVs retain full hardware framebuffer compression (DCC).
+	constexpr uint32_t disallowed_usage_bits =
+			TEXTURE_USAGE_CPU_READ_BIT |
+			TEXTURE_USAGE_TRANSIENT_BIT |
+			TEXTURE_USAGE_COLOR_ATTACHMENT_BIT |
+			TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+			TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT |
+			TEXTURE_USAGE_STORAGE_BIT |
+			TEXTURE_USAGE_STORAGE_ATOMIC_BIT |
+			TEXTURE_USAGE_INPUT_ATTACHMENT_BIT |
+			TEXTURE_USAGE_VRS_ATTACHMENT_BIT;
+	if ((p_format.usage_bits & disallowed_usage_bits) != 0) {
+		return false;
+	}
+	if (p_format.format >= DATA_FORMAT_MAX || !host_image_copy_capabilities.format_host_transfer_optimal[p_format.format]) {
+		return false;
+	}
+	if (p_view.format >= DATA_FORMAT_MAX || !host_image_copy_capabilities.format_host_transfer_optimal[p_view.format]) {
+		return false;
+	}
+	for (int i = 0; i < p_format.shareable_formats.size(); i++) {
+		DataFormat share_fmt = p_format.shareable_formats[i];
+		if (share_fmt >= DATA_FORMAT_MAX || !host_image_copy_capabilities.format_host_transfer_optimal[share_fmt]) {
+			return false;
+		}
+	}
+	if (p_dst_layout >= TEXTURE_LAYOUT_MAX || p_dst_layout == TEXTURE_LAYOUT_UNDEFINED) {
+		return false;
+	}
+	return host_image_copy_capabilities.supports_copy_dst_layout(RD_TO_VK_LAYOUT[p_dst_layout]);
+}
+
+bool RenderingDeviceDriverVulkan::texture_host_copy_from_memory(TextureID p_texture, TextureLayout p_dst_layout, const Vector<Vector<uint8_t>> &p_data) {
+	if (!host_image_copy_capabilities.supported) {
+		return false;
+	}
+	const TextureInfo *tex = (const TextureInfo *)p_texture.id;
+	if (tex == nullptr || tex->vk_image == VK_NULL_HANDLE || (tex->vk_create_info.usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT) == 0) {
+		return false;
+	}
+	if (p_dst_layout >= TEXTURE_LAYOUT_MAX || p_dst_layout == TEXTURE_LAYOUT_UNDEFINED) {
+		return false;
+	}
+	const VkImageLayout vk_dst_layout = RD_TO_VK_LAYOUT[p_dst_layout];
+	if (!host_image_copy_capabilities.supports_copy_dst_layout(vk_dst_layout)) {
+		return false;
+	}
+
+	const uint32_t mip_levels = tex->vk_create_info.mipLevels;
+	const uint32_t array_layers = tex->vk_create_info.arrayLayers;
+	if (mip_levels == 0 || array_layers == 0 || p_data.size() != (int)array_layers) {
+		return false;
+	}
+
+	const uint32_t tex_width = tex->vk_create_info.extent.width;
+	const uint32_t tex_height = tex->vk_create_info.extent.height;
+	const uint32_t tex_depth = tex->vk_create_info.extent.depth;
+	const uint32_t expected_layer_size = get_image_format_required_size(tex->rd_format, tex_width, tex_height, tex_depth, mip_levels);
+
+	LocalVector<VkMemoryToImageCopy> regions;
+	regions.reserve(array_layers * mip_levels);
+
+	uint64_t total_bytes = 0;
+	for (uint32_t layer = 0; layer < array_layers; layer++) {
+		if (uint32_t(p_data[layer].size()) != expected_layer_size || p_data[layer].is_empty()) {
+			return false;
+		}
+		const uint8_t *layer_ptr = p_data[layer].ptr();
+		uint32_t mipmap_offset = 0;
+		uint32_t logic_w = tex_width;
+		uint32_t logic_h = tex_height;
+		uint32_t logic_d = tex_depth;
+
+		for (uint32_t mm = 0; mm < mip_levels; mm++) {
+			const uint32_t image_total = get_image_format_required_size(tex->rd_format, tex_width, tex_height, tex_depth, mm + 1);
+			if (image_total > expected_layer_size) {
+				return false;
+			}
+
+			VkMemoryToImageCopy region = {};
+			region.sType = VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY;
+			region.pHostPointer = layer_ptr + mipmap_offset;
+			region.memoryRowLength = 0;
+			region.memoryImageHeight = 0;
+			region.imageSubresource.aspectMask = tex->vk_view_create_info.subresourceRange.aspectMask;
+			region.imageSubresource.mipLevel = mm;
+			region.imageSubresource.baseArrayLayer = layer;
+			region.imageSubresource.layerCount = 1;
+			region.imageOffset = { 0, 0, 0 };
+			region.imageExtent = { logic_w, logic_h, logic_d };
+			regions.push_back(region);
+
+			mipmap_offset = image_total;
+			logic_w = MAX(1u, logic_w >> 1);
+			logic_h = MAX(1u, logic_h >> 1);
+			logic_d = MAX(1u, logic_d >> 1);
+		}
+		total_bytes += expected_layer_size;
+	}
+
+	VkHostImageLayoutTransitionInfo transition = {};
+	transition.sType = VK_STRUCTURE_TYPE_HOST_IMAGE_LAYOUT_TRANSITION_INFO;
+	transition.image = tex->vk_image;
+	transition.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	transition.newLayout = vk_dst_layout;
+	transition.subresourceRange.aspectMask = tex->vk_view_create_info.subresourceRange.aspectMask;
+	transition.subresourceRange.baseMipLevel = 0;
+	transition.subresourceRange.levelCount = mip_levels;
+	transition.subresourceRange.baseArrayLayer = 0;
+	transition.subresourceRange.layerCount = array_layers;
+
+	VkResult err = device_functions.TransitionImageLayout(vk_device, 1, &transition);
+	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, vformat("Vulkan Host Image Copy vkTransitionImageLayout failed (VkResult error %d).", err));
+
+	VkCopyMemoryToImageInfo copy_info = {};
+	copy_info.sType = VK_STRUCTURE_TYPE_COPY_MEMORY_TO_IMAGE_INFO;
+	copy_info.flags = 0;
+	copy_info.dstImage = tex->vk_image;
+	copy_info.dstImageLayout = vk_dst_layout;
+	copy_info.regionCount = regions.size();
+	copy_info.pRegions = regions.ptr();
+
+	err = device_functions.CopyMemoryToImage(vk_device, &copy_info);
+	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, vformat("Vulkan Host Image Copy vkCopyMemoryToImage failed (VkResult error %d).", err));
+
+	host_image_copy_capabilities.upload_count.increment();
+	host_image_copy_capabilities.upload_bytes.add(total_bytes);
+	return true;
+}
+
+bool RenderingDeviceDriverVulkan::texture_can_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout) const {
+	if (!host_image_copy_capabilities.supported) {
+		return false;
+	}
+	const TextureInfo *tex = (const TextureInfo *)p_texture.id;
+	if (tex == nullptr || tex->vk_image == VK_NULL_HANDLE || (tex->vk_create_info.usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT) == 0) {
+		return false;
+	}
+	if (p_src_layout >= TEXTURE_LAYOUT_MAX || p_src_layout == TEXTURE_LAYOUT_UNDEFINED) {
+		return false;
+	}
+	return host_image_copy_capabilities.supports_copy_src_layout(RD_TO_VK_LAYOUT[p_src_layout]);
+}
+
+bool RenderingDeviceDriverVulkan::texture_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout, uint32_t p_layer, Vector<uint8_t> &r_data) {
+	if (!texture_can_host_copy_to_memory(p_texture, p_src_layout)) {
+		return false;
+	}
+	const TextureInfo *tex = (const TextureInfo *)p_texture.id;
+	const uint32_t mip_levels = tex->vk_create_info.mipLevels;
+	if (mip_levels == 0 || p_layer >= tex->vk_create_info.arrayLayers) {
+		return false;
+	}
+
+	const uint32_t tex_width = tex->vk_create_info.extent.width;
+	const uint32_t tex_height = tex->vk_create_info.extent.height;
+	const uint32_t tex_depth = tex->vk_create_info.extent.depth;
+	const uint32_t total_size = get_image_format_required_size(tex->rd_format, tex_width, tex_height, tex_depth, mip_levels);
+
+	r_data.resize(total_size);
+	uint8_t *dst_ptr = r_data.ptrw();
+
+	LocalVector<VkImageToMemoryCopy> regions;
+	regions.reserve(mip_levels);
+
+	uint32_t mipmap_offset = 0;
+	uint32_t logic_w = tex_width;
+	uint32_t logic_h = tex_height;
+	uint32_t logic_d = tex_depth;
+	for (uint32_t mm = 0; mm < mip_levels; mm++) {
+		const uint32_t image_total = get_image_format_required_size(tex->rd_format, tex_width, tex_height, tex_depth, mm + 1);
+
+		VkImageToMemoryCopy region = {};
+		region.sType = VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY;
+		region.pHostPointer = dst_ptr + mipmap_offset;
+		region.memoryRowLength = 0;
+		region.memoryImageHeight = 0;
+		region.imageSubresource.aspectMask = tex->vk_view_create_info.subresourceRange.aspectMask;
+		region.imageSubresource.mipLevel = mm;
+		region.imageSubresource.baseArrayLayer = p_layer;
+		region.imageSubresource.layerCount = 1;
+		region.imageOffset = { 0, 0, 0 };
+		region.imageExtent = { logic_w, logic_h, logic_d };
+		regions.push_back(region);
+
+		mipmap_offset = image_total;
+		logic_w = MAX(1u, logic_w >> 1);
+		logic_h = MAX(1u, logic_h >> 1);
+		logic_d = MAX(1u, logic_d >> 1);
+	}
+
+	VkCopyImageToMemoryInfo copy_info = {};
+	copy_info.sType = VK_STRUCTURE_TYPE_COPY_IMAGE_TO_MEMORY_INFO;
+	copy_info.flags = 0;
+	copy_info.srcImage = tex->vk_image;
+	copy_info.srcImageLayout = RD_TO_VK_LAYOUT[p_src_layout];
+	copy_info.regionCount = regions.size();
+	copy_info.pRegions = regions.ptr();
+
+	VkResult err = device_functions.CopyImageToMemory(vk_device, &copy_info);
+	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, vformat("Vulkan Host Image Copy vkCopyImageToMemory failed (VkResult error %d).", err));
+
+	host_image_copy_capabilities.readback_count.increment();
 	return true;
 }
 
@@ -8638,6 +9003,12 @@ RenderingDeviceDriverVulkan::RenderingDeviceDriverVulkan(RenderingContextDriverV
 }
 
 RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
+	if (host_image_copy_capabilities.supported) {
+		print_verbose(vformat("- Vulkan Host Image Copy stats: %d uploads (%d KiB), %d readbacks",
+				host_image_copy_capabilities.upload_count.get(),
+				host_image_copy_capabilities.upload_bytes.get() / 1024ULL,
+				host_image_copy_capabilities.readback_count.get()));
+	}
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 	if (breadcrumb_buffer != BufferID()) {
 		buffer_free(breadcrumb_buffer);

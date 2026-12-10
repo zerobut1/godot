@@ -243,6 +243,7 @@ public:
 	enum TextureUsageMethod {
 		TEXTURE_USAGE_VRS_FRAGMENT_SHADING_RATE_BIT = TEXTURE_USAGE_MAX_BIT << 1,
 		TEXTURE_USAGE_VRS_FRAGMENT_DENSITY_MAP_BIT = TEXTURE_USAGE_MAX_BIT << 2,
+		TEXTURE_USAGE_HOST_TRANSFER_BIT = TEXTURE_USAGE_MAX_BIT << 3,
 	};
 
 	enum TextureAspectBits {
@@ -291,6 +292,11 @@ public:
 	virtual Vector<uint8_t> texture_get_data(TextureID p_texture, uint32_t p_layer) = 0;
 	virtual BitField<TextureUsageBits> texture_get_usages_supported_by_format(DataFormat p_format, bool p_cpu_readable) = 0;
 	virtual bool texture_can_make_shared_with_format(TextureID p_texture, DataFormat p_format, bool &r_raw_reinterpretation) = 0;
+	// Optional Vulkan 1.4 Host Image Copy fast paths (bypass staging buffers and GPU transfer commands when supported).
+	virtual bool texture_supports_host_copy_from_memory(const TextureFormat &p_format, const TextureView &p_view, TextureLayout p_dst_layout) const { return false; }
+	virtual bool texture_host_copy_from_memory(TextureID p_texture, TextureLayout p_dst_layout, const Vector<Vector<uint8_t>> &p_data) { return false; }
+	virtual bool texture_can_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout) const { return false; }
+	virtual bool texture_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout, uint32_t p_layer, Vector<uint8_t> &r_data) { return false; }
 
 	/*****************/
 	/**** SAMPLER ****/

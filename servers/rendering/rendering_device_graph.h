@@ -1101,6 +1101,7 @@ public:
 	static void resource_tracker_free(ResourceTracker *p_tracker);
 	static FramebufferCache *framebuffer_cache_create();
 	static void framebuffer_cache_free(RDD *p_driver, FramebufferCache *p_cache);
+	static RDD::TextureLayout usage_to_image_layout(ResourceUsage p_usage) { return _usage_to_image_layout(p_usage); }
 };
 
 using RDG = RenderingDeviceGraph;

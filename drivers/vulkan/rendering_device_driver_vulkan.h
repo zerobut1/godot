@@ -33,6 +33,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rb_map.h"
+#include "core/templates/safe_refcount.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "servers/rendering/rendering_device_driver.h"
@@ -126,6 +127,11 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		// Maintenance5 (Vulkan 1.4 core / VK_KHR_maintenance5).
 		PFN_vkCmdBindIndexBuffer2 CmdBindIndexBuffer2 = nullptr;
 
+		// Host Image Copy (Vulkan 1.4 core / VK_EXT_host_image_copy).
+		PFN_vkCopyMemoryToImage CopyMemoryToImage = nullptr;
+		PFN_vkCopyImageToMemory CopyImageToMemory = nullptr;
+		PFN_vkTransitionImageLayout TransitionImageLayout = nullptr;
+
 		// Debug marker extensions.
 		PFN_vkCmdDebugMarkerBeginEXT CmdDebugMarkerBeginEXT = nullptr;
 		PFN_vkCmdDebugMarkerEndEXT CmdDebugMarkerEndEXT = nullptr;
@@ -194,6 +200,38 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool dynamic_rendering_local_read_support = false;
 	bool index_type_uint8_support = false;
 	bool host_image_copy_support = false;
+	struct HostImageCopyCapabilities {
+		bool supported = false;
+		bool identical_memory_type_requirements = false;
+		bool device_local_vram_eligible = false;
+		uint64_t device_local_heap_size = 0;
+		uint32_t probe_memory_type_bits = 0;
+		uint32_t supported_format_count = 0;
+		LocalVector<VkImageLayout> copy_src_layouts;
+		LocalVector<VkImageLayout> copy_dst_layouts;
+		bool format_host_transfer_optimal[DATA_FORMAT_MAX] = {};
+		mutable SafeNumeric<uint64_t> upload_count;
+		mutable SafeNumeric<uint64_t> upload_bytes;
+		mutable SafeNumeric<uint64_t> readback_count;
+
+		bool supports_copy_src_layout(VkImageLayout p_layout) const {
+			for (VkImageLayout layout : copy_src_layouts) {
+				if (layout == p_layout) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		bool supports_copy_dst_layout(VkImageLayout p_layout) const {
+			for (VkImageLayout layout : copy_dst_layouts) {
+				if (layout == p_layout) {
+					return true;
+				}
+			}
+			return false;
+		}
+	} host_image_copy_capabilities;
 	uint32_t max_push_descriptors = 0;
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
@@ -332,6 +370,10 @@ public:
 	virtual Vector<uint8_t> texture_get_data(TextureID p_texture, uint32_t p_layer) override final;
 	virtual BitField<TextureUsageBits> texture_get_usages_supported_by_format(DataFormat p_format, bool p_cpu_readable) override final;
 	virtual bool texture_can_make_shared_with_format(TextureID p_texture, DataFormat p_format, bool &r_raw_reinterpretation) override final;
+	virtual bool texture_supports_host_copy_from_memory(const TextureFormat &p_format, const TextureView &p_view, TextureLayout p_dst_layout) const override final;
+	virtual bool texture_host_copy_from_memory(TextureID p_texture, TextureLayout p_dst_layout, const Vector<Vector<uint8_t>> &p_data) override final;
+	virtual bool texture_can_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout) const override final;
+	virtual bool texture_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout, uint32_t p_layer, Vector<uint8_t> &r_data) override final;
 
 	/*****************/
 	/**** SAMPLER ****/
