@@ -36,6 +36,7 @@
 #include "core/templates/safe_refcount.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
+#include "drivers/vulkan/vulkan_pipeline_binary_cache.h"
 #include "servers/rendering/rendering_device_driver.h"
 
 #ifdef DEBUG_ENABLED
@@ -137,6 +138,13 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkCopyImageToMemory CopyImageToMemory = nullptr;
 		PFN_vkTransitionImageLayout TransitionImageLayout = nullptr;
 
+		// Pipeline Binary (VK_KHR_pipeline_binary).
+		PFN_vkCreatePipelineBinariesKHR CreatePipelineBinariesKHR = nullptr;
+		PFN_vkDestroyPipelineBinaryKHR DestroyPipelineBinaryKHR = nullptr;
+		PFN_vkGetPipelineKeyKHR GetPipelineKeyKHR = nullptr;
+		PFN_vkGetPipelineBinaryDataKHR GetPipelineBinaryDataKHR = nullptr;
+		PFN_vkReleaseCapturedPipelineDataKHR ReleaseCapturedPipelineDataKHR = nullptr;
+
 		// Debug marker extensions.
 		PFN_vkCmdDebugMarkerBeginEXT CmdDebugMarkerBeginEXT = nullptr;
 		PFN_vkCmdDebugMarkerEndEXT CmdDebugMarkerEndEXT = nullptr;
@@ -237,6 +245,16 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 			return false;
 		}
 	} host_image_copy_capabilities;
+	struct PipelineBinaryCapabilities {
+		bool feature_supported = false;
+		bool supported = false;
+		bool internal_cache = false;
+		bool internal_cache_control = false;
+		bool prefers_internal_cache = false;
+		bool compressed_data = false;
+		VkPipelineBinaryKeyKHR global_key = {};
+	} pipeline_binary_capabilities;
+	VulkanPipelineBinaryCache pipeline_binary_cache;
 	uint32_t max_push_descriptors = 0;
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
@@ -694,6 +712,7 @@ public:
 
 	// ----- CACHE -----
 
+	virtual bool pipeline_binary_cache_initialize(const String &p_cache_dir) override final;
 	virtual bool pipeline_cache_create(const Vector<uint8_t> &p_data) override final;
 	virtual void pipeline_cache_free() override final;
 	virtual size_t pipeline_cache_query_size() override final;
@@ -764,7 +783,11 @@ public:
 	virtual void command_render_set_primitive_restart_enable(CommandBufferID p_cmd_buffer, bool p_enable) override final;
 
 	// ----- PIPELINE -----
+private:
+	template <typename CreateInfoT, typename CreateFn>
+	VkResult _create_pipeline_with_binary_cache(CreateInfoT &r_create_info, CreateFn p_create_fn, VkPipeline &r_pipeline);
 
+public:
 	virtual PipelineID render_pipeline_create(
 			ShaderID p_shader,
 			VertexFormatID p_vertex_format,

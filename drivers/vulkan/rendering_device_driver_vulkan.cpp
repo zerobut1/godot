@@ -743,6 +743,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_NV_RAY_TRACING_VALIDATION_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME, false);
+	if (device_api_version >= VK_API_VERSION_1_4) {
+		_register_requested_device_extension(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME, false);
+	}
 
 	// We don't actually use this extension, but some runtime components on some platforms
 	// can and will fill the validation layers with useless info otherwise if not enabled.
@@ -1096,6 +1099,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		VkPhysicalDeviceRayTracingPipelineFeaturesKHR raytracing_pipeline_features = {};
 		VkPhysicalDeviceRayTracingValidationFeaturesNV raytracing_validation_features = {};
 		VkPhysicalDeviceRayQueryFeaturesKHR ray_query_features = {};
+		VkPhysicalDevicePipelineBinaryFeaturesKHR pipeline_binary_features = {};
 
 		if (use_1_2_features) {
 			supported_vulkan_1_1_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
@@ -1196,6 +1200,12 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			ray_query_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
 			ray_query_features.pNext = next_features;
 			next_features = &ray_query_features;
+		}
+
+		if (enabled_device_extension_names.has(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME)) {
+			pipeline_binary_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
+			pipeline_binary_features.pNext = next_features;
+			next_features = &pipeline_binary_features;
 		}
 
 		VkPhysicalDeviceFeatures2 device_features_2 = {};
@@ -1321,6 +1331,10 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		if (enabled_device_extension_names.has(VK_KHR_RAY_QUERY_EXTENSION_NAME)) {
 			ray_query_support = ray_query_features.rayQuery;
 		}
+
+		if (enabled_device_extension_names.has(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME)) {
+			pipeline_binary_capabilities.feature_supported = pipeline_binary_features.pipelineBinaries && maintenance5_support;
+		}
 	}
 
 	if (functions.GetPhysicalDeviceProperties2 != nullptr) {
@@ -1336,6 +1350,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		VkPhysicalDeviceSubgroupSizeControlProperties subgroup_size_control_properties = {};
 		VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration_structure_properties = {};
 		VkPhysicalDeviceRayTracingPipelinePropertiesKHR raytracing_properties = {};
+		VkPhysicalDevicePipelineBinaryPropertiesKHR pipeline_binary_properties = {};
 		VkPhysicalDeviceProperties2 physical_device_properties_2 = {};
 
 		const bool use_1_1_properties = device_api_version >= VK_API_VERSION_1_1;
@@ -1405,9 +1420,23 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			next_properties = &raytracing_properties;
 		}
 
+		if (pipeline_binary_capabilities.feature_supported) {
+			pipeline_binary_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_PROPERTIES_KHR;
+			pipeline_binary_properties.pNext = next_properties;
+			next_properties = &pipeline_binary_properties;
+		}
+
 		physical_device_properties_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
 		physical_device_properties_2.pNext = next_properties;
 		functions.GetPhysicalDeviceProperties2(physical_device, &physical_device_properties_2);
+
+		if (pipeline_binary_capabilities.feature_supported) {
+			pipeline_binary_capabilities.internal_cache = pipeline_binary_properties.pipelineBinaryInternalCache;
+			pipeline_binary_capabilities.internal_cache_control = pipeline_binary_properties.pipelineBinaryInternalCacheControl;
+			pipeline_binary_capabilities.prefers_internal_cache = pipeline_binary_properties.pipelineBinaryPrefersInternalCache;
+			pipeline_binary_capabilities.compressed_data = pipeline_binary_properties.pipelineBinaryCompressedData;
+			pipeline_binary_capabilities.supported = !pipeline_binary_capabilities.prefers_internal_cache;
+		}
 
 		if (use_1_2_features) {
 			subgroup_capabilities.size = vulkan_1_1_properties.subgroupSize;
@@ -1932,6 +1961,14 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &ray_query_features;
 	}
 
+	VkPhysicalDevicePipelineBinaryFeaturesKHR pipeline_binary_features = {};
+	if (pipeline_binary_capabilities.supported) {
+		pipeline_binary_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
+		pipeline_binary_features.pNext = create_info_next;
+		pipeline_binary_features.pipelineBinaries = VK_TRUE;
+		create_info_next = &pipeline_binary_features;
+	}
+
 	VkDeviceCreateInfo create_info = {};
 	create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	create_info.pNext = create_info_next;
@@ -2122,6 +2159,38 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			device_functions.CreateRaytracingPipelinesKHR = PFN_vkCreateRayTracingPipelinesKHR(functions.GetDeviceProcAddr(vk_device, "vkCreateRayTracingPipelinesKHR"));
 			device_functions.GetRayTracingShaderGroupHandlesKHR = PFN_vkGetRayTracingShaderGroupHandlesKHR(functions.GetDeviceProcAddr(vk_device, "vkGetRayTracingShaderGroupHandlesKHR"));
 			device_functions.CmdTraceRaysKHR = PFN_vkCmdTraceRaysKHR(functions.GetDeviceProcAddr(vk_device, "vkCmdTraceRaysKHR"));
+		}
+
+		if (pipeline_binary_capabilities.supported) {
+			device_functions.CreatePipelineBinariesKHR = PFN_vkCreatePipelineBinariesKHR(functions.GetDeviceProcAddr(vk_device, "vkCreatePipelineBinariesKHR"));
+			device_functions.DestroyPipelineBinaryKHR = PFN_vkDestroyPipelineBinaryKHR(functions.GetDeviceProcAddr(vk_device, "vkDestroyPipelineBinaryKHR"));
+			device_functions.GetPipelineKeyKHR = PFN_vkGetPipelineKeyKHR(functions.GetDeviceProcAddr(vk_device, "vkGetPipelineKeyKHR"));
+			device_functions.GetPipelineBinaryDataKHR = PFN_vkGetPipelineBinaryDataKHR(functions.GetDeviceProcAddr(vk_device, "vkGetPipelineBinaryDataKHR"));
+			device_functions.ReleaseCapturedPipelineDataKHR = PFN_vkReleaseCapturedPipelineDataKHR(functions.GetDeviceProcAddr(vk_device, "vkReleaseCapturedPipelineDataKHR"));
+
+			bool all_loaded = device_functions.CreatePipelineBinariesKHR != nullptr &&
+					device_functions.DestroyPipelineBinaryKHR != nullptr &&
+					device_functions.GetPipelineKeyKHR != nullptr &&
+					device_functions.GetPipelineBinaryDataKHR != nullptr &&
+					device_functions.ReleaseCapturedPipelineDataKHR != nullptr;
+
+			if (all_loaded) {
+				pipeline_binary_capabilities.global_key = {};
+				pipeline_binary_capabilities.global_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+				pipeline_binary_capabilities.global_key.keySize = VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR;
+				VkResult key_err = device_functions.GetPipelineKeyKHR(vk_device, nullptr, &pipeline_binary_capabilities.global_key);
+				if (key_err != VK_SUCCESS || pipeline_binary_capabilities.global_key.keySize == 0) {
+					pipeline_binary_capabilities.supported = false;
+				}
+			} else {
+				pipeline_binary_capabilities.supported = false;
+			}
+
+			print_verbose(vformat("- Vulkan Pipeline Binary %s (compressed=%s, internalCacheControl=%s, cacheControl=%s)",
+					pipeline_binary_capabilities.supported ? "active" : "inactive",
+					pipeline_binary_capabilities.compressed_data ? "yes" : "no",
+					pipeline_binary_capabilities.internal_cache_control ? "yes" : "no",
+					pipeline_cache_control_support ? "yes" : "no"));
 		}
 	}
 
@@ -6384,6 +6453,288 @@ void RenderingDeviceDriverVulkan::command_bind_push_constants(CommandBufferID p_
 
 int RenderingDeviceDriverVulkan::caching_instance_count = 0;
 
+bool RenderingDeviceDriverVulkan::pipeline_binary_cache_initialize(const String &p_cache_dir) {
+	if (!pipeline_binary_capabilities.supported) {
+		return false;
+	}
+	if (!pipeline_binary_cache.initialize(p_cache_dir, pipeline_binary_capabilities.global_key)) {
+		return false;
+	}
+	print_verbose(vformat("Startup Vulkan Pipeline Binary cache: %d pipelines / %d blobs (%.2f MiB) [%s]",
+			pipeline_binary_cache.get_pipeline_entry_count(),
+			pipeline_binary_cache.get_blob_entry_count(),
+			double(pipeline_binary_cache.get_disk_bytes()) / (1024.0 * 1024.0),
+			pipeline_binary_cache.get_global_key_hex().substr(0, 16)));
+	return true;
+}
+
+template <typename CreateInfoT, typename CreateFn>
+VkResult RenderingDeviceDriverVulkan::_create_pipeline_with_binary_cache(CreateInfoT &r_create_info, CreateFn p_create_fn, VkPipeline &r_pipeline) {
+	if (!pipeline_binary_cache.is_initialized()) {
+		return p_create_fn(pipelines_cache.vk_cache, &r_create_info, &r_pipeline);
+	}
+
+	VkPipelineCreateInfoKHR key_wrapper = {};
+	key_wrapper.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_INFO_KHR;
+	key_wrapper.pNext = &r_create_info;
+
+	VkPipelineBinaryKeyKHR pipeline_key = {};
+	pipeline_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+	pipeline_key.keySize = VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR;
+	VkResult key_err = device_functions.GetPipelineKeyKHR(vk_device, &key_wrapper, &pipeline_key);
+	if (key_err != VK_SUCCESS || pipeline_key.keySize == 0) {
+		return p_create_fn(pipelines_cache.vk_cache, &r_create_info, &r_pipeline);
+	}
+
+	const void *orig_pnext = r_create_info.pNext;
+	VulkanPipelineBinaryCache::Stats &stats = pipeline_binary_cache.get_stats();
+	const VkAllocationCallbacks *alloc_cb = VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE);
+
+	// Fast path: restore precompiled deduplicated pipeline binaries from cache.
+	LocalVector<VkPipelineBinaryKeyKHR> binary_keys;
+	if (pipeline_binary_cache.load_index(pipeline_key, binary_keys)) {
+		const uint32_t bin_count = binary_keys.size();
+		LocalVector<VkPipelineBinaryKHR> handles;
+		LocalVector<bool> owned_handle;
+		handles.resize(bin_count);
+		owned_handle.resize(bin_count);
+		for (uint32_t i = 0; i < bin_count; i++) {
+			handles[i] = VK_NULL_HANDLE;
+			owned_handle[i] = false;
+		}
+
+		LocalVector<uint32_t> uncached_indices;
+		LocalVector<VkPipelineBinaryKeyKHR> uncached_keys;
+		LocalVector<Vector<uint8_t>> uncached_blobs;
+		uint64_t loaded_bytes = 0;
+		bool all_blobs_loaded = true;
+
+		for (uint32_t i = 0; i < bin_count; i++) {
+			VkPipelineBinaryKHR shared = pipeline_binary_cache.get_shared_handle(binary_keys[i]);
+			if (shared != VK_NULL_HANDLE) {
+				handles[i] = shared;
+				continue;
+			}
+			Vector<uint8_t> blob_data;
+			if (!pipeline_binary_cache.load_blob(binary_keys[i], blob_data)) {
+				all_blobs_loaded = false;
+				break;
+			}
+			loaded_bytes += uint64_t(blob_data.size());
+			uncached_indices.push_back(i);
+			uncached_keys.push_back(binary_keys[i]);
+			uncached_blobs.push_back(std::move(blob_data));
+		}
+
+		bool handles_ok = all_blobs_loaded;
+		if (handles_ok && !uncached_indices.is_empty()) {
+			const uint32_t uncached_count = uncached_indices.size();
+			LocalVector<VkPipelineBinaryDataKHR> bin_datas;
+			bin_datas.resize(uncached_count);
+			for (uint32_t u = 0; u < uncached_count; u++) {
+				bin_datas[u].dataSize = uncached_blobs[u].size();
+				bin_datas[u].pData = uncached_blobs[u].ptrw();
+			}
+
+			VkPipelineBinaryKeysAndDataKHR keys_and_data = {};
+			keys_and_data.binaryCount = uncached_count;
+			keys_and_data.pPipelineBinaryKeys = uncached_keys.ptr();
+			keys_and_data.pPipelineBinaryData = bin_datas.ptr();
+
+			VkPipelineBinaryCreateInfoKHR bin_ci = {};
+			bin_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR;
+			bin_ci.pKeysAndDataInfo = &keys_and_data;
+
+			LocalVector<VkPipelineBinaryKHR> created_handles;
+			created_handles.resize(uncached_count);
+			for (uint32_t u = 0; u < uncached_count; u++) {
+				created_handles[u] = VK_NULL_HANDLE;
+			}
+
+			VkPipelineBinaryHandlesInfoKHR handles_info = {};
+			handles_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR;
+			handles_info.pipelineBinaryCount = uncached_count;
+			handles_info.pPipelineBinaries = created_handles.ptr();
+
+			VkResult bin_err = device_functions.CreatePipelineBinariesKHR(vk_device, &bin_ci, alloc_cb, &handles_info);
+			handles_ok = (bin_err == VK_SUCCESS && handles_info.pipelineBinaryCount == uncached_count);
+			for (uint32_t u = 0; u < uncached_count; u++) {
+				if (created_handles[u] == VK_NULL_HANDLE) {
+					handles_ok = false;
+				}
+			}
+
+			if (handles_ok) {
+				for (uint32_t u = 0; u < uncached_count; u++) {
+					const uint32_t idx = uncached_indices[u];
+					handles[idx] = created_handles[u];
+					if (VulkanPipelineBinaryCache::should_cache_shared_handle(uncached_blobs[u].size()) &&
+							pipeline_binary_cache.try_cache_shared_handle(uncached_keys[u], created_handles[u])) {
+						owned_handle[idx] = false;
+					} else {
+						owned_handle[idx] = true;
+					}
+				}
+			} else {
+				for (uint32_t u = 0; u < uncached_count; u++) {
+					if (created_handles[u] != VK_NULL_HANDLE) {
+						device_functions.DestroyPipelineBinaryKHR(vk_device, created_handles[u], alloc_cb);
+					}
+				}
+			}
+		}
+
+		if (handles_ok) {
+			// Per VUID-vkCreate*Pipelines-binaryCount-09622, FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT
+			// must not be set when VkPipelineBinaryInfoKHR::binaryCount > 0 (driver guarantees no compilation).
+			VkPipelineBinaryInfoKHR binary_info = {};
+			binary_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_INFO_KHR;
+			binary_info.pNext = orig_pnext;
+			binary_info.binaryCount = bin_count;
+			binary_info.pPipelineBinaries = handles.ptr();
+			r_create_info.pNext = &binary_info;
+
+			const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+			VkResult err = p_create_fn(VK_NULL_HANDLE, &r_create_info, &r_pipeline);
+			const uint64_t elapsed_us = OS::get_singleton()->get_ticks_usec() - t0;
+			r_create_info.pNext = orig_pnext;
+
+			for (uint32_t i = 0; i < bin_count; i++) {
+				if (owned_handle[i] && handles[i] != VK_NULL_HANDLE) {
+					device_functions.DestroyPipelineBinaryKHR(vk_device, handles[i], alloc_cb);
+				}
+			}
+
+			if (err == VK_SUCCESS) {
+				stats.hit_count.increment();
+				stats.hit_time_usec.add(elapsed_us);
+				stats.bytes_loaded.add(loaded_bytes);
+				return VK_SUCCESS;
+			}
+
+			r_pipeline = VK_NULL_HANDLE;
+			stats.fallback_count.increment();
+			pipeline_binary_cache.evict_index(pipeline_key);
+		} else {
+			for (uint32_t i = 0; i < bin_count; i++) {
+				if (owned_handle[i] && handles[i] != VK_NULL_HANDLE) {
+					device_functions.DestroyPipelineBinaryKHR(vk_device, handles[i], alloc_cb);
+				}
+			}
+			stats.fallback_count.increment();
+			pipeline_binary_cache.evict_index(pipeline_key);
+		}
+	}
+
+	// Cache miss path: compile pipeline with CAPTURE_DATA_BIT_KHR, extract deduplicated binaries, store, release captured data.
+	VkPipelineCreateFlags2CreateInfo capture_flags = {};
+	capture_flags.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO;
+	capture_flags.pNext = orig_pnext;
+	capture_flags.flags = VkPipelineCreateFlags2(r_create_info.flags) | VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR;
+	r_create_info.pNext = &capture_flags;
+
+	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+	VkResult err = p_create_fn(VK_NULL_HANDLE, &r_create_info, &r_pipeline);
+	const uint64_t elapsed_us = OS::get_singleton()->get_ticks_usec() - t0;
+	r_create_info.pNext = orig_pnext;
+
+	if (err != VK_SUCCESS) {
+		return err;
+	}
+
+	stats.miss_count.increment();
+	stats.miss_time_usec.add(elapsed_us);
+
+	VkPipelineBinaryCreateInfoKHR extract_ci = {};
+	extract_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR;
+	extract_ci.pipeline = r_pipeline;
+
+	VkPipelineBinaryHandlesInfoKHR handles_info = {};
+	handles_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR;
+	VkResult count_err = device_functions.CreatePipelineBinariesKHR(vk_device, &extract_ci, alloc_cb, &handles_info);
+	if ((count_err == VK_SUCCESS || count_err == VK_INCOMPLETE) && handles_info.pipelineBinaryCount > 0) {
+		const uint32_t bin_count = handles_info.pipelineBinaryCount;
+		LocalVector<VkPipelineBinaryKHR> handles;
+		handles.resize(bin_count);
+		for (uint32_t i = 0; i < bin_count; i++) {
+			handles[i] = VK_NULL_HANDLE;
+		}
+		handles_info.pPipelineBinaries = handles.ptr();
+
+		VkResult grab_err = device_functions.CreatePipelineBinariesKHR(vk_device, &extract_ci, alloc_cb, &handles_info);
+		if (grab_err == VK_SUCCESS && handles_info.pipelineBinaryCount == bin_count) {
+			LocalVector<VkPipelineBinaryKeyKHR> extracted_keys;
+			extracted_keys.reserve(bin_count);
+			bool all_stored = true;
+
+			for (uint32_t i = 0; i < bin_count; i++) {
+				bool keep_handle = false;
+				if (all_stored && handles[i] != VK_NULL_HANDLE) {
+					VkPipelineBinaryDataInfoKHR data_info = {};
+					data_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_DATA_INFO_KHR;
+					data_info.pipelineBinary = handles[i];
+
+					VkPipelineBinaryKeyKHR bin_key = {};
+					bin_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+					bin_key.keySize = VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR;
+					size_t data_size = 0;
+					VkResult sz_err = device_functions.GetPipelineBinaryDataKHR(vk_device, &data_info, &bin_key, &data_size, nullptr);
+					if (sz_err != VK_SUCCESS || data_size == 0 || bin_key.keySize == 0) {
+						all_stored = false;
+					} else {
+						extracted_keys.push_back(bin_key);
+						if (pipeline_binary_cache.has_blob(bin_key)) {
+							stats.blob_dedup_skips.increment();
+						} else {
+							Vector<uint8_t> bin_bytes;
+							bin_bytes.resize(data_size);
+							VkResult rd_err = device_functions.GetPipelineBinaryDataKHR(vk_device, &data_info, &bin_key, &data_size, bin_bytes.ptrw());
+							if (rd_err != VK_SUCCESS || data_size == 0) {
+								all_stored = false;
+							} else {
+								if (data_size != size_t(bin_bytes.size())) {
+									bin_bytes.resize(data_size);
+								}
+								if (!pipeline_binary_cache.store_blob(bin_key, bin_bytes)) {
+									all_stored = false;
+								}
+							}
+						}
+
+						if (all_stored && VulkanPipelineBinaryCache::should_cache_shared_handle(data_size) &&
+								pipeline_binary_cache.try_cache_shared_handle(bin_key, handles[i])) {
+							keep_handle = true;
+						}
+					}
+				} else {
+					all_stored = false;
+				}
+
+				if (!keep_handle && handles[i] != VK_NULL_HANDLE) {
+					device_functions.DestroyPipelineBinaryKHR(vk_device, handles[i], alloc_cb);
+				}
+			}
+
+			if (all_stored && extracted_keys.size() == bin_count) {
+				pipeline_binary_cache.store_index(pipeline_key, extracted_keys);
+			}
+		} else {
+			for (uint32_t i = 0; i < bin_count; i++) {
+				if (handles[i] != VK_NULL_HANDLE) {
+					device_functions.DestroyPipelineBinaryKHR(vk_device, handles[i], alloc_cb);
+				}
+			}
+		}
+	}
+
+	VkReleaseCapturedPipelineDataInfoKHR release_info = {};
+	release_info.sType = VK_STRUCTURE_TYPE_RELEASE_CAPTURED_PIPELINE_DATA_INFO_KHR;
+	release_info.pipeline = r_pipeline;
+	device_functions.ReleaseCapturedPipelineDataKHR(vk_device, &release_info, alloc_cb);
+
+	return VK_SUCCESS;
+}
+
 bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p_data) {
 	if (caching_instance_count) {
 		WARN_PRINT("There's already a RenderingDeviceDriverVulkan instance doing PSO caching. Only one can at the same time. This one won't.");
@@ -7723,7 +8074,12 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 #endif
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
-	VkResult err = vkCreateGraphicsPipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
+	VkResult err = _create_pipeline_with_binary_cache(
+			pipeline_create_info,
+			[this](VkPipelineCache p_cache, const VkGraphicsPipelineCreateInfo *p_ci, VkPipeline *r_pipe) {
+				return vkCreateGraphicsPipelines(vk_device, p_cache, 1, p_ci, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), r_pipe);
+			},
+			vk_pipeline);
 
 	// Don't print error for VK_ERROR_UNKNOWN on Adreno 660.
 	if (unlikely(err == VK_ERROR_UNKNOWN && driver_workarounds.dont_print_on_render_pipeline_creation_failure)) {
@@ -8164,7 +8520,12 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_creat
 	pipeline_create_info.maxPipelineRayRecursionDepth = p_max_trace_recursion_depth;
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
-	VkResult err = device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, pipelines_cache.vk_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline);
+	VkResult err = _create_pipeline_with_binary_cache(
+			pipeline_create_info,
+			[this](VkPipelineCache p_cache, const VkRayTracingPipelineCreateInfoKHR *p_ci, VkPipeline *r_pipe) {
+				return device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, p_cache, 1, p_ci, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), r_pipe);
+			},
+			vk_pipeline);
 	ERR_FAIL_COND_V_MSG(err, RaytracingPipelineID(), vformat("Couldn't create Vulkan raytracing pipelines (VkResult error %d).", err));
 
 	return RaytracingPipelineID(vk_pipeline);
@@ -8175,7 +8536,7 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_creat
 
 void RenderingDeviceDriverVulkan::raytracing_pipeline_free(RaytracingPipelineID p_pipeline) {
 #if VULKAN_RAYTRACING_ENABLED
-	vkDestroyPipeline(vk_device, (VkPipeline)p_pipeline.id, nullptr);
+	vkDestroyPipeline(vk_device, (VkPipeline)p_pipeline.id, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE));
 #endif
 }
 
@@ -8313,7 +8674,12 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	}
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
-	VkResult err = vkCreateComputePipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
+	VkResult err = _create_pipeline_with_binary_cache(
+			pipeline_create_info,
+			[this](VkPipelineCache p_cache, const VkComputePipelineCreateInfo *p_ci, VkPipeline *r_pipe) {
+				return vkCreateComputePipelines(vk_device, p_cache, 1, p_ci, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), r_pipe);
+			},
+			vk_pipeline);
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));
 
 	return PipelineID(vk_pipeline);
@@ -9088,6 +9454,7 @@ RenderingDeviceDriverVulkan::RenderingDeviceDriverVulkan(RenderingContextDriverV
 }
 
 RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
+	pipeline_binary_cache.shutdown(vk_device, device_functions.DestroyPipelineBinaryKHR, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE));
 	if (host_image_copy_capabilities.supported) {
 		print_verbose(vformat("- Vulkan Host Image Copy stats: %d uploads (%d KiB), %d readbacks",
 				host_image_copy_capabilities.upload_count.get(),

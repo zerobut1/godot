@@ -617,6 +617,7 @@ public:
 
 	// ----- CACHE -----
 
+	virtual bool pipeline_binary_cache_initialize(const String &p_cache_dir) { return false; }
 	virtual bool pipeline_cache_create(const Vector<uint8_t> &p_data) = 0;
 	virtual void pipeline_cache_free() = 0;
 	virtual size_t pipeline_cache_query_size() = 0;
