@@ -143,6 +143,46 @@ LocalVector<DirectionalLightItem> DirectionalLightPass::collect(const RenderData
 	return items;
 }
 
+AtmosphereSunLight DirectionalLightPass::collect_atmosphere_sun(const RenderDataRD &p_data) {
+	AtmosphereSunLight sun;
+	auto *lights = RendererRD::LightStorage::get_singleton();
+	if (!p_data.lights) {
+		return sun;
+	}
+	for (uint32_t i = 0; i < p_data.lights->size(); i++) {
+		const RID instance = (*p_data.lights)[i];
+		const RID light = lights->light_instance_get_base_light(instance);
+		if (lights->light_get_type(light) != RSE::LIGHT_DIRECTIONAL ||
+				lights->light_directional_get_sky_mode(light) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_ONLY) {
+			continue;
+		}
+		const uint32_t cull_mask = lights->light_get_cull_mask(light);
+		if (!(cull_mask & p_data.scene_data->camera_visible_layers)) {
+			continue;
+		}
+		float energy = lights->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * (lights->light_is_negative(light) ? -1.0f : 1.0f);
+		if (energy <= 0.0f) {
+			continue;
+		}
+		if (RendererSceneRenderRD::get_singleton()->is_using_physical_light_units()) {
+			energy *= lights->light_get_param(light, RSE::LIGHT_PARAM_INTENSITY);
+		} else {
+			energy *= float(Math::PI);
+		}
+		const Color radiance = lights->light_get_color(light).srgb_to_linear() * energy;
+		if (radiance.r <= 0.0f && radiance.g <= 0.0f && radiance.b <= 0.0f) {
+			continue;
+		}
+		sun.direction = lights->light_instance_get_base_transform(instance).basis.get_column(2).normalized();
+		sun.illuminance = radiance;
+		const float angular_diameter = lights->light_get_param(light, RSE::LIGHT_PARAM_SIZE);
+		sun.angular_radius_rad = angular_diameter > 0.0f ? Math::deg_to_rad(CLAMP(angular_diameter, 0.05f, 90.0f) * 0.5f) : Math::deg_to_rad(0.545f * 0.5f);
+		sun.from_scene_light = true;
+		break;
+	}
+	return sun;
+}
+
 bool DirectionalLightPass::upload_lights(const LocalVector<DirectionalLightItem> &p_lights, uint64_t &r_hash) {
 	LocalVector<DirectionalLightParams> records;
 	records.reserve(MAX(1u, p_lights.size()));

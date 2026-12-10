@@ -37,6 +37,13 @@ class RenderDataRD;
 
 namespace RendererSceneRenderImplementation {
 
+struct AtmosphereSunLight {
+	Vector3 direction = Vector3(0.32f, 0.72f, -0.61f).normalized();
+	Color illuminance = Color(float(Math::PI), float(Math::PI), float(Math::PI));
+	float angular_radius_rad = Math::deg_to_rad(0.545f * 0.5f);
+	bool from_scene_light = false;
+};
+
 class DirectionalLightPass {
 	YutrelStorageBuffer directional_light_buffer;
 	YutrelLightingPipeline lighting[2];
@@ -55,6 +62,7 @@ public:
 	RID get_dfg_lut() const { return dfg_lut; }
 
 	static LocalVector<DirectionalLightItem> collect(const RenderDataRD &p_data);
+	static AtmosphereSunLight collect_atmosphere_sun(const RenderDataRD &p_data);
 	bool upload_lights(const LocalVector<DirectionalLightItem> &p_lights, uint64_t &r_hash);
 	RID get_buffer() const { return directional_light_buffer.get_buffer(); }
 	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightParams &p_light, RID p_mask, bool p_clear);

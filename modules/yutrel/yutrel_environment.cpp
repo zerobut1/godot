@@ -49,6 +49,7 @@ static_assert(int(YutrelEnvironment::TONE_MAPPING_NONE) == int(ToneMappingMode::
 static_assert(int(YutrelEnvironment::TONE_MAPPING_ACES_NARKOWICZ) == int(ToneMappingMode::ACES_NARKOWICZ));
 static_assert(int(YutrelEnvironment::SKY_MODE_CONSTANT_COLOR) == int(RendererSceneRenderImplementation::SkyMode::CONSTANT_COLOR));
 static_assert(int(YutrelEnvironment::SKY_MODE_HDRI) == int(RendererSceneRenderImplementation::SkyMode::HDRI));
+static_assert(int(YutrelEnvironment::SKY_MODE_ATMOSPHERE) == int(RendererSceneRenderImplementation::SkyMode::ATMOSPHERE));
 
 static_assert(int(YutrelEnvironment::GI_MODE_OFF) == int(RendererSceneRenderImplementation::GIMode::OFF));
 static_assert(int(YutrelEnvironment::GI_MODE_DDGI) == int(RendererSceneRenderImplementation::GIMode::DDGI));
@@ -108,6 +109,7 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(TONE_MAPPING_ACES_NARKOWICZ);
 	BIND_ENUM_CONSTANT(SKY_MODE_CONSTANT_COLOR);
 	BIND_ENUM_CONSTANT(SKY_MODE_HDRI);
+	BIND_ENUM_CONSTANT(SKY_MODE_ATMOSPHERE);
 	BIND_ENUM_CONSTANT(GI_MODE_OFF);
 	BIND_ENUM_CONSTANT(GI_MODE_DDGI);
 	BIND_ENUM_CONSTANT(GI_MODE_LUMEN);
@@ -143,11 +145,89 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rt_reflection_samples"), &YutrelEnvironment::get_rt_reflection_samples);
 
 	ADD_GROUP("Sky", "sky_");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "sky_mode", PROPERTY_HINT_ENUM, "Constant Color,HDRI Texture"), "set_sky_mode", "get_sky_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "sky_mode", PROPERTY_HINT_ENUM, "Constant Color,HDRI Texture,Physical Atmosphere"), "set_sky_mode", "get_sky_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "sky_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_sky_color", "get_sky_color");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "sky_texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"), "set_sky_texture", "get_sky_texture");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_intensity", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_sky_intensity", "get_sky_intensity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_rotation", PROPERTY_HINT_RANGE, "-180.0,180.0,0.5,suffix:\u00b0"), "set_sky_rotation", "get_sky_rotation");
+
+	ClassDB::bind_method(D_METHOD("set_atmosphere_planet_radius_km", "value"), &YutrelEnvironment::set_atmosphere_planet_radius_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_planet_radius_km"), &YutrelEnvironment::get_atmosphere_planet_radius_km);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_height_km", "value"), &YutrelEnvironment::set_atmosphere_height_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_height_km"), &YutrelEnvironment::get_atmosphere_height_km);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_altitude_offset_km", "value"), &YutrelEnvironment::set_atmosphere_altitude_offset_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_altitude_offset_km"), &YutrelEnvironment::get_atmosphere_altitude_offset_km);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ground_albedo", "value"), &YutrelEnvironment::set_atmosphere_ground_albedo);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ground_albedo"), &YutrelEnvironment::get_atmosphere_ground_albedo);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_rayleigh_scattering", "value"), &YutrelEnvironment::set_atmosphere_rayleigh_scattering);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_rayleigh_scattering"), &YutrelEnvironment::get_atmosphere_rayleigh_scattering);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_rayleigh_scattering_scale", "value"), &YutrelEnvironment::set_atmosphere_rayleigh_scattering_scale);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_rayleigh_scattering_scale"), &YutrelEnvironment::get_atmosphere_rayleigh_scattering_scale);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_rayleigh_scale_height_km", "value"), &YutrelEnvironment::set_atmosphere_rayleigh_scale_height_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_rayleigh_scale_height_km"), &YutrelEnvironment::get_atmosphere_rayleigh_scale_height_km);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_scattering", "value"), &YutrelEnvironment::set_atmosphere_mie_scattering);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_scattering"), &YutrelEnvironment::get_atmosphere_mie_scattering);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_scattering_scale", "value"), &YutrelEnvironment::set_atmosphere_mie_scattering_scale);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_scattering_scale"), &YutrelEnvironment::get_atmosphere_mie_scattering_scale);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_absorption", "value"), &YutrelEnvironment::set_atmosphere_mie_absorption);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_absorption"), &YutrelEnvironment::get_atmosphere_mie_absorption);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_absorption_scale", "value"), &YutrelEnvironment::set_atmosphere_mie_absorption_scale);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_absorption_scale"), &YutrelEnvironment::get_atmosphere_mie_absorption_scale);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_anisotropy", "value"), &YutrelEnvironment::set_atmosphere_mie_anisotropy);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_anisotropy"), &YutrelEnvironment::get_atmosphere_mie_anisotropy);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_scale_height_km", "value"), &YutrelEnvironment::set_atmosphere_mie_scale_height_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_scale_height_km"), &YutrelEnvironment::get_atmosphere_mie_scale_height_km);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ozone_absorption", "value"), &YutrelEnvironment::set_atmosphere_ozone_absorption);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ozone_absorption"), &YutrelEnvironment::get_atmosphere_ozone_absorption);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ozone_absorption_scale", "value"), &YutrelEnvironment::set_atmosphere_ozone_absorption_scale);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ozone_absorption_scale"), &YutrelEnvironment::get_atmosphere_ozone_absorption_scale);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ozone_tent_center_km", "value"), &YutrelEnvironment::set_atmosphere_ozone_tent_center_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ozone_tent_center_km"), &YutrelEnvironment::get_atmosphere_ozone_tent_center_km);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ozone_tent_width_km", "value"), &YutrelEnvironment::set_atmosphere_ozone_tent_width_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ozone_tent_width_km"), &YutrelEnvironment::get_atmosphere_ozone_tent_width_km);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_multi_scattering_factor", "value"), &YutrelEnvironment::set_atmosphere_multi_scattering_factor);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_multi_scattering_factor"), &YutrelEnvironment::get_atmosphere_multi_scattering_factor);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sky_luminance_factor", "value"), &YutrelEnvironment::set_atmosphere_sky_luminance_factor);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sky_luminance_factor"), &YutrelEnvironment::get_atmosphere_sky_luminance_factor);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_disc_enabled", "value"), &YutrelEnvironment::set_atmosphere_sun_disc_enabled);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_disc_enabled"), &YutrelEnvironment::get_atmosphere_sun_disc_enabled);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_disc_scale", "value"), &YutrelEnvironment::set_atmosphere_sun_disc_scale);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_disc_scale"), &YutrelEnvironment::get_atmosphere_sun_disc_scale);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_disc_intensity", "value"), &YutrelEnvironment::set_atmosphere_sun_disc_intensity);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_disc_intensity"), &YutrelEnvironment::get_atmosphere_sun_disc_intensity);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_perspective_view_distance_scale", "value"), &YutrelEnvironment::set_atmosphere_aerial_perspective_view_distance_scale);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_perspective_view_distance_scale"), &YutrelEnvironment::get_atmosphere_aerial_perspective_view_distance_scale);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_perspective_start_depth_km", "value"), &YutrelEnvironment::set_atmosphere_aerial_perspective_start_depth_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_perspective_start_depth_km"), &YutrelEnvironment::get_atmosphere_aerial_perspective_start_depth_km);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_perspective_max_distance_km", "value"), &YutrelEnvironment::set_atmosphere_aerial_perspective_max_distance_km);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_perspective_max_distance_km"), &YutrelEnvironment::get_atmosphere_aerial_perspective_max_distance_km);
+
+	ADD_SUBGROUP("Atmosphere", "atmosphere_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_planet_radius_km", PROPERTY_HINT_RANGE, "100.0,100000.0,1.0,or_greater,suffix:km"), "set_atmosphere_planet_radius_km", "get_atmosphere_planet_radius_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_height_km", PROPERTY_HINT_RANGE, "1.0,500.0,0.5,or_greater,suffix:km"), "set_atmosphere_height_km", "get_atmosphere_height_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_altitude_offset_km", PROPERTY_HINT_RANGE, "-10.0,100.0,0.01,or_greater,suffix:km"), "set_atmosphere_altitude_offset_km", "get_atmosphere_altitude_offset_km");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_ground_albedo", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_ground_albedo", "get_atmosphere_ground_albedo");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_rayleigh_scattering", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_rayleigh_scattering", "get_atmosphere_rayleigh_scattering");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_rayleigh_scattering_scale", PROPERTY_HINT_RANGE, "0.0,2.0,0.0001,or_greater"), "set_atmosphere_rayleigh_scattering_scale", "get_atmosphere_rayleigh_scattering_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_rayleigh_scale_height_km", PROPERTY_HINT_RANGE, "0.1,50.0,0.1,or_greater,suffix:km"), "set_atmosphere_rayleigh_scale_height_km", "get_atmosphere_rayleigh_scale_height_km");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_mie_scattering", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_mie_scattering", "get_atmosphere_mie_scattering");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_mie_scattering_scale", PROPERTY_HINT_RANGE, "0.0,0.5,0.0001,or_greater"), "set_atmosphere_mie_scattering_scale", "get_atmosphere_mie_scattering_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_mie_absorption", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_mie_absorption", "get_atmosphere_mie_absorption");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_mie_absorption_scale", PROPERTY_HINT_RANGE, "0.0,0.5,0.0001,or_greater"), "set_atmosphere_mie_absorption_scale", "get_atmosphere_mie_absorption_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_mie_anisotropy", PROPERTY_HINT_RANGE, "0.0,0.999,0.005"), "set_atmosphere_mie_anisotropy", "get_atmosphere_mie_anisotropy");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_mie_scale_height_km", PROPERTY_HINT_RANGE, "0.05,20.0,0.05,or_greater,suffix:km"), "set_atmosphere_mie_scale_height_km", "get_atmosphere_mie_scale_height_km");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_ozone_absorption", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_ozone_absorption", "get_atmosphere_ozone_absorption");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_ozone_absorption_scale", PROPERTY_HINT_RANGE, "0.0,0.2,0.0001,or_greater"), "set_atmosphere_ozone_absorption_scale", "get_atmosphere_ozone_absorption_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_ozone_tent_center_km", PROPERTY_HINT_RANGE, "0.0,100.0,0.5,or_greater,suffix:km"), "set_atmosphere_ozone_tent_center_km", "get_atmosphere_ozone_tent_center_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_ozone_tent_width_km", PROPERTY_HINT_RANGE, "0.1,100.0,0.5,or_greater,suffix:km"), "set_atmosphere_ozone_tent_width_km", "get_atmosphere_ozone_tent_width_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_multi_scattering_factor", PROPERTY_HINT_RANGE, "0.0,4.0,0.05,or_greater"), "set_atmosphere_multi_scattering_factor", "get_atmosphere_multi_scattering_factor");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_sky_luminance_factor", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_sky_luminance_factor", "get_atmosphere_sky_luminance_factor");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "atmosphere_sun_disc_enabled"), "set_atmosphere_sun_disc_enabled", "get_atmosphere_sun_disc_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_disc_scale", PROPERTY_HINT_RANGE, "0.1,10.0,0.05,or_greater"), "set_atmosphere_sun_disc_scale", "get_atmosphere_sun_disc_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_disc_intensity", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_atmosphere_sun_disc_intensity", "get_atmosphere_sun_disc_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective_view_distance_scale", PROPERTY_HINT_RANGE, "0.0,10.0,0.05,or_greater"), "set_atmosphere_aerial_perspective_view_distance_scale", "get_atmosphere_aerial_perspective_view_distance_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective_start_depth_km", PROPERTY_HINT_RANGE, "0.0,10.0,0.005,or_greater,suffix:km"), "set_atmosphere_aerial_perspective_start_depth_km", "get_atmosphere_aerial_perspective_start_depth_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective_max_distance_km", PROPERTY_HINT_RANGE, "1.0,256.0,1.0,or_greater,suffix:km"), "set_atmosphere_aerial_perspective_max_distance_km", "get_atmosphere_aerial_perspective_max_distance_km");
 
 	ADD_GROUP("Shadows", "shadow_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_mode", PROPERTY_HINT_ENUM, "CSM,Ray Traced"), "set_shadow_mode", "get_shadow_mode");
@@ -366,7 +446,19 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 		if (name == SNAME("sky_texture") || name == SNAME("sky_rotation")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		}
-	} else if (sky_texture.is_valid() && name == SNAME("sky_color")) {
+	} else if (sky_mode == SKY_MODE_HDRI) {
+		if (sky_texture.is_valid() && name == SNAME("sky_color")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	} else if (sky_mode == SKY_MODE_ATMOSPHERE) {
+		if (name == SNAME("sky_color") || name == SNAME("sky_texture") || name == SNAME("sky_rotation")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+		if (!atmosphere_sun_disc_enabled && (name == SNAME("atmosphere_sun_disc_scale") || name == SNAME("atmosphere_sun_disc_intensity"))) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	}
+	if (sky_mode != SKY_MODE_ATMOSPHERE && name.operator String().begins_with("atmosphere_")) {
 		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 	}
 
@@ -494,7 +586,7 @@ void YutrelEnvironment::set_shadow_resolution(int p_resolution) {
 }
 
 void YutrelEnvironment::set_sky_mode(SkyMode p_mode) {
-	ERR_FAIL_COND(p_mode != SKY_MODE_CONSTANT_COLOR && p_mode != SKY_MODE_HDRI);
+	ERR_FAIL_COND(p_mode < SKY_MODE_CONSTANT_COLOR || p_mode > SKY_MODE_ATMOSPHERE);
 	if (sky_mode == p_mode) {
 		return;
 	}
@@ -527,6 +619,159 @@ void YutrelEnvironment::set_sky_intensity(float p_intensity) {
 void YutrelEnvironment::set_sky_rotation(float p_degrees) {
 	ERR_FAIL_COND(!Math::is_finite(p_degrees));
 	sky_rotation = p_degrees;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_planet_radius_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_planet_radius_km = MAX(p_value, 100.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_height_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_height_km = MAX(p_value, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_altitude_offset_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_altitude_offset_km = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_ground_albedo(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b));
+	atmosphere_ground_albedo = Color(CLAMP(p_value.r, 0.0f, 1.0f), CLAMP(p_value.g, 0.0f, 1.0f), CLAMP(p_value.b, 0.0f, 1.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_rayleigh_scattering(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b));
+	atmosphere_rayleigh_scattering = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_rayleigh_scattering_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_rayleigh_scattering_scale = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_rayleigh_scale_height_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_rayleigh_scale_height_km = MAX(p_value, 0.05f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_mie_scattering(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b));
+	atmosphere_mie_scattering = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_mie_scattering_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_mie_scattering_scale = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_mie_absorption(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b));
+	atmosphere_mie_absorption = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_mie_absorption_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_mie_absorption_scale = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_mie_anisotropy(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_mie_anisotropy = CLAMP(p_value, 0.0f, 0.999f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_mie_scale_height_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_mie_scale_height_km = MAX(p_value, 0.05f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_ozone_absorption(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b));
+	atmosphere_ozone_absorption = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_ozone_absorption_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_ozone_absorption_scale = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_ozone_tent_center_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_ozone_tent_center_km = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_ozone_tent_width_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_ozone_tent_width_km = MAX(p_value, 0.1f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_multi_scattering_factor(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_multi_scattering_factor = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_sky_luminance_factor(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b));
+	atmosphere_sky_luminance_factor = Color(MAX(p_value.r, 0.0f), MAX(p_value.g, 0.0f), MAX(p_value.b, 0.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_sun_disc_enabled(bool p_value) {
+	if (atmosphere_sun_disc_enabled == p_value) {
+		return;
+	}
+	atmosphere_sun_disc_enabled = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_sun_disc_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_sun_disc_scale = CLAMP(p_value, 0.05f, 20.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_sun_disc_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_sun_disc_intensity = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_aerial_perspective_view_distance_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_aerial_perspective_view_distance_scale = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_aerial_perspective_start_depth_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_aerial_perspective_start_depth_km = MAX(p_value, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_atmosphere_aerial_perspective_max_distance_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	atmosphere_aerial_perspective_max_distance_km = MAX(p_value, 1.0f);
 	_publish_settings();
 }
 
@@ -935,6 +1180,31 @@ void YutrelEnvironment::_publish_settings() {
 		settings.sky_texture_rid = sky_texture.is_valid() ? sky_texture->get_rid() : RID();
 		settings.sky_intensity = sky_intensity;
 		settings.sky_rotation_radians = Math::deg_to_rad(sky_rotation);
+		settings.atmosphere.planet_radius_km = atmosphere_planet_radius_km;
+		settings.atmosphere.atmosphere_height_km = atmosphere_height_km;
+		settings.atmosphere.altitude_offset_km = atmosphere_altitude_offset_km;
+		settings.atmosphere.linear_ground_albedo = atmosphere_ground_albedo.srgb_to_linear();
+		settings.atmosphere.linear_rayleigh_scattering = atmosphere_rayleigh_scattering.srgb_to_linear();
+		settings.atmosphere.rayleigh_scattering_scale = atmosphere_rayleigh_scattering_scale;
+		settings.atmosphere.rayleigh_scale_height_km = atmosphere_rayleigh_scale_height_km;
+		settings.atmosphere.linear_mie_scattering = atmosphere_mie_scattering.srgb_to_linear();
+		settings.atmosphere.mie_scattering_scale = atmosphere_mie_scattering_scale;
+		settings.atmosphere.linear_mie_absorption = atmosphere_mie_absorption.srgb_to_linear();
+		settings.atmosphere.mie_absorption_scale = atmosphere_mie_absorption_scale;
+		settings.atmosphere.mie_anisotropy = atmosphere_mie_anisotropy;
+		settings.atmosphere.mie_scale_height_km = atmosphere_mie_scale_height_km;
+		settings.atmosphere.linear_ozone_absorption = atmosphere_ozone_absorption.srgb_to_linear();
+		settings.atmosphere.ozone_absorption_scale = atmosphere_ozone_absorption_scale;
+		settings.atmosphere.ozone_tent_center_km = atmosphere_ozone_tent_center_km;
+		settings.atmosphere.ozone_tent_width_km = atmosphere_ozone_tent_width_km;
+		settings.atmosphere.multi_scattering_factor = atmosphere_multi_scattering_factor;
+		settings.atmosphere.linear_sky_luminance_factor = atmosphere_sky_luminance_factor.srgb_to_linear();
+		settings.atmosphere.sun_disc_enabled = atmosphere_sun_disc_enabled;
+		settings.atmosphere.sun_disc_scale = atmosphere_sun_disc_scale;
+		settings.atmosphere.sun_disc_intensity = atmosphere_sun_disc_intensity;
+		settings.atmosphere.aerial_perspective_view_distance_scale = atmosphere_aerial_perspective_view_distance_scale;
+		settings.atmosphere.aerial_perspective_start_depth_km = atmosphere_aerial_perspective_start_depth_km;
+		settings.atmosphere.aerial_perspective_max_distance_km = atmosphere_aerial_perspective_max_distance_km;
 		settings.shadow_mode = RendererSceneRenderImplementation::ShadowMode(shadow_mode);
 		settings.shadow_resolution = shadow_resolution;
 		settings.shadow_rt_half_resolution = shadow_rt_half_resolution;

@@ -54,6 +54,7 @@ enum class ShadowMode : uint32_t {
 enum class SkyMode : uint32_t {
 	CONSTANT_COLOR,
 	HDRI,
+	ATMOSPHERE,
 };
 
 enum class GIMode : uint32_t {
@@ -84,6 +85,43 @@ struct YutrelSkyParams {
 
 static_assert(sizeof(YutrelSkyParams) == 12);
 
+struct YutrelSkyAtmosphereSettings {
+	// Planet and atmosphere geometry (kilometers, Y-up, planet top at world Y = 0).
+	float planet_radius_km = 6360.0f;
+	float atmosphere_height_km = 60.0f;
+	float altitude_offset_km = 0.0f;
+	Color linear_ground_albedo = Color(0.4f, 0.4f, 0.4f);
+
+	// Rayleigh scattering (UE 5.8.4 Earth default: (0.005802, 0.013558, 0.033100) / km).
+	Color linear_rayleigh_scattering = Color(0.175287f, 0.409607f, 1.0f);
+	float rayleigh_scattering_scale = 0.0331f;
+	float rayleigh_scale_height_km = 8.0f;
+
+	// Mie scattering and absorption (UE 5.8.4 Earth default: 0.003996 / km, 0.000444 / km, g = 0.8).
+	Color linear_mie_scattering = Color(1.0f, 1.0f, 1.0f);
+	float mie_scattering_scale = 0.003996f;
+	Color linear_mie_absorption = Color(1.0f, 1.0f, 1.0f);
+	float mie_absorption_scale = 0.000444f;
+	float mie_anisotropy = 0.8f;
+	float mie_scale_height_km = 1.2f;
+
+	// Ozone absorption tent profile (UE 5.8.4 Earth default: (0.000650, 0.001881, 0.000085) / km).
+	Color linear_ozone_absorption = Color(0.345561f, 1.0f, 0.045189f);
+	float ozone_absorption_scale = 0.001881f;
+	float ozone_tent_center_km = 25.0f;
+	float ozone_tent_width_km = 15.0f;
+
+	// Art direction, sun disc, and aerial perspective.
+	float multi_scattering_factor = 1.0f;
+	Color linear_sky_luminance_factor = Color(1.0f, 1.0f, 1.0f);
+	bool sun_disc_enabled = true;
+	float sun_disc_scale = 1.0f;
+	float sun_disc_intensity = 1.0f;
+	float aerial_perspective_view_distance_scale = 1.0f;
+	float aerial_perspective_start_depth_km = 0.01f;
+	float aerial_perspective_max_distance_km = 64.0f;
+};
+
 struct YutrelLumenSettings {
 	int surface_cache_atlas_size = 4096;
 	bool surface_cache_compress = true;
@@ -113,6 +151,7 @@ struct YutrelEnvironmentSettings {
 	RID sky_texture_rid;
 	float sky_intensity = 1.0f;
 	float sky_rotation_radians = 0.0f;
+	YutrelSkyAtmosphereSettings atmosphere;
 	ShadowMode shadow_mode = ShadowMode::RAY_TRACED;
 	int shadow_resolution = 2048;
 	bool shadow_rt_half_resolution = true;

@@ -512,6 +512,8 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 		if (has_prev_global_lighting) {
 			const float sky_ratio = MAX(prev_sky_brightness, 1e-5f) / MAX(sky_brightness, 1e-5f);
 			const float dir_ratio = MAX(prev_dir_brightness, 1e-5f) / MAX(dir_brightness, 1e-5f);
+			// Mode switches and HDRI texture changes force an immediate cut; smooth ATMOSPHERE
+			// sun movement relies on the >4x / <0.25x brightness cut above so Time-of-Day stays stable.
 			const bool sky_content_changed = p_inputs.environment.sky_mode != prev_sky_mode ||
 					(p_inputs.environment.sky_mode == SkyMode::HDRI && sky_bake_hash != prev_sky_bake_hash);
 			if (sky_ratio > 4.0f || sky_ratio < 0.25f || dir_ratio > 4.0f || dir_ratio < 0.25f || sky_content_changed) {

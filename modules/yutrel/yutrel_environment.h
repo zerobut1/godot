@@ -74,6 +74,7 @@ public:
 	enum SkyMode {
 		SKY_MODE_CONSTANT_COLOR,
 		SKY_MODE_HDRI,
+		SKY_MODE_ATMOSPHERE,
 	};
 
 	enum GIMode {
@@ -116,6 +117,57 @@ public:
 
 	void set_sky_rotation(float p_degrees);
 	float get_sky_rotation() const { return sky_rotation; }
+
+	void set_atmosphere_planet_radius_km(float p_value);
+	float get_atmosphere_planet_radius_km() const { return atmosphere_planet_radius_km; }
+	void set_atmosphere_height_km(float p_value);
+	float get_atmosphere_height_km() const { return atmosphere_height_km; }
+	void set_atmosphere_altitude_offset_km(float p_value);
+	float get_atmosphere_altitude_offset_km() const { return atmosphere_altitude_offset_km; }
+	void set_atmosphere_ground_albedo(const Color &p_value);
+	Color get_atmosphere_ground_albedo() const { return atmosphere_ground_albedo; }
+	void set_atmosphere_rayleigh_scattering(const Color &p_value);
+	Color get_atmosphere_rayleigh_scattering() const { return atmosphere_rayleigh_scattering; }
+	void set_atmosphere_rayleigh_scattering_scale(float p_value);
+	float get_atmosphere_rayleigh_scattering_scale() const { return atmosphere_rayleigh_scattering_scale; }
+	void set_atmosphere_rayleigh_scale_height_km(float p_value);
+	float get_atmosphere_rayleigh_scale_height_km() const { return atmosphere_rayleigh_scale_height_km; }
+	void set_atmosphere_mie_scattering(const Color &p_value);
+	Color get_atmosphere_mie_scattering() const { return atmosphere_mie_scattering; }
+	void set_atmosphere_mie_scattering_scale(float p_value);
+	float get_atmosphere_mie_scattering_scale() const { return atmosphere_mie_scattering_scale; }
+	void set_atmosphere_mie_absorption(const Color &p_value);
+	Color get_atmosphere_mie_absorption() const { return atmosphere_mie_absorption; }
+	void set_atmosphere_mie_absorption_scale(float p_value);
+	float get_atmosphere_mie_absorption_scale() const { return atmosphere_mie_absorption_scale; }
+	void set_atmosphere_mie_anisotropy(float p_value);
+	float get_atmosphere_mie_anisotropy() const { return atmosphere_mie_anisotropy; }
+	void set_atmosphere_mie_scale_height_km(float p_value);
+	float get_atmosphere_mie_scale_height_km() const { return atmosphere_mie_scale_height_km; }
+	void set_atmosphere_ozone_absorption(const Color &p_value);
+	Color get_atmosphere_ozone_absorption() const { return atmosphere_ozone_absorption; }
+	void set_atmosphere_ozone_absorption_scale(float p_value);
+	float get_atmosphere_ozone_absorption_scale() const { return atmosphere_ozone_absorption_scale; }
+	void set_atmosphere_ozone_tent_center_km(float p_value);
+	float get_atmosphere_ozone_tent_center_km() const { return atmosphere_ozone_tent_center_km; }
+	void set_atmosphere_ozone_tent_width_km(float p_value);
+	float get_atmosphere_ozone_tent_width_km() const { return atmosphere_ozone_tent_width_km; }
+	void set_atmosphere_multi_scattering_factor(float p_value);
+	float get_atmosphere_multi_scattering_factor() const { return atmosphere_multi_scattering_factor; }
+	void set_atmosphere_sky_luminance_factor(const Color &p_value);
+	Color get_atmosphere_sky_luminance_factor() const { return atmosphere_sky_luminance_factor; }
+	void set_atmosphere_sun_disc_enabled(bool p_value);
+	bool get_atmosphere_sun_disc_enabled() const { return atmosphere_sun_disc_enabled; }
+	void set_atmosphere_sun_disc_scale(float p_value);
+	float get_atmosphere_sun_disc_scale() const { return atmosphere_sun_disc_scale; }
+	void set_atmosphere_sun_disc_intensity(float p_value);
+	float get_atmosphere_sun_disc_intensity() const { return atmosphere_sun_disc_intensity; }
+	void set_atmosphere_aerial_perspective_view_distance_scale(float p_value);
+	float get_atmosphere_aerial_perspective_view_distance_scale() const { return atmosphere_aerial_perspective_view_distance_scale; }
+	void set_atmosphere_aerial_perspective_start_depth_km(float p_value);
+	float get_atmosphere_aerial_perspective_start_depth_km() const { return atmosphere_aerial_perspective_start_depth_km; }
+	void set_atmosphere_aerial_perspective_max_distance_km(float p_value);
+	float get_atmosphere_aerial_perspective_max_distance_km() const { return atmosphere_aerial_perspective_max_distance_km; }
 
 	void set_tone_mapping(ToneMapping p_tone_mapping);
 	ToneMapping get_tone_mapping() const { return tone_mapping; }
@@ -300,6 +352,31 @@ private:
 	Ref<Texture2D> sky_texture;
 	float sky_intensity = 1.0f;
 	float sky_rotation = 0.0f;
+	float atmosphere_planet_radius_km = 6360.0f;
+	float atmosphere_height_km = 60.0f;
+	float atmosphere_altitude_offset_km = 0.0f;
+	Color atmosphere_ground_albedo = Color(0.66518f, 0.66518f, 0.66518f);
+	Color atmosphere_rayleigh_scattering = Color(0.45568f, 0.67234f, 1.0f);
+	float atmosphere_rayleigh_scattering_scale = 0.0331f;
+	float atmosphere_rayleigh_scale_height_km = 8.0f;
+	Color atmosphere_mie_scattering = Color(1.0f, 1.0f, 1.0f);
+	float atmosphere_mie_scattering_scale = 0.003996f;
+	Color atmosphere_mie_absorption = Color(1.0f, 1.0f, 1.0f);
+	float atmosphere_mie_absorption_scale = 0.000444f;
+	float atmosphere_mie_anisotropy = 0.8f;
+	float atmosphere_mie_scale_height_km = 1.2f;
+	Color atmosphere_ozone_absorption = Color(0.62260f, 1.0f, 0.23530f);
+	float atmosphere_ozone_absorption_scale = 0.001881f;
+	float atmosphere_ozone_tent_center_km = 25.0f;
+	float atmosphere_ozone_tent_width_km = 15.0f;
+	float atmosphere_multi_scattering_factor = 1.0f;
+	Color atmosphere_sky_luminance_factor = Color(1.0f, 1.0f, 1.0f);
+	bool atmosphere_sun_disc_enabled = true;
+	float atmosphere_sun_disc_scale = 1.0f;
+	float atmosphere_sun_disc_intensity = 1.0f;
+	float atmosphere_aerial_perspective_view_distance_scale = 1.0f;
+	float atmosphere_aerial_perspective_start_depth_km = 0.01f;
+	float atmosphere_aerial_perspective_max_distance_km = 64.0f;
 	ToneMapping tone_mapping = TONE_MAPPING_AGX_PUNCHY;
 	float exposure = 1.0f;
 	GIMode gi_mode = GI_MODE_DDGI;

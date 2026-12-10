@@ -76,6 +76,25 @@ SUITES = {
         "ibl_reload": True,
         "reload_deps": {name: deps for name, deps, _ in IBL_RELOAD_ORDER},
     },
+    "sky_atmosphere": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "SKY_ATMOSPHERE PASS",
+        "image_pattern": r"^IMAGE .+$",
+        "expected_images": 3,
+        "reload_deps": {
+            "sky_atmosphere_common.slang": [
+                "sky_atmosphere_transmittance.slang",
+                "sky_atmosphere_multiscatter.slang",
+                "sky_atmosphere_skyview.slang",
+                "sky_atmosphere_to_cube.slang",
+                "sky_atmosphere_aerial_volume.slang",
+                "sky_atmosphere_sky.slang",
+                "sky_atmosphere_aerial_apply.slang",
+            ],
+            "sky_atmosphere_sky.slang": ["sky_atmosphere_sky.slang"],
+            "sky_atmosphere_aerial_apply.slang": ["sky_atmosphere_aerial_apply.slang"],
+        },
+    },
     "transparent": {
         "has_editor": True, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {

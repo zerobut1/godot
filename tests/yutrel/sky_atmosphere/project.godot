@@ -1,0 +1,11 @@
+config_version=5
+
+[application]
+config/name="Yutrel Sky Atmosphere verification"
+
+[display]
+window/size/viewport_width=480
+window/size/viewport_height=270
+
+[rendering]
+renderer/rendering_method="yutrel"

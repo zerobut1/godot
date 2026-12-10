@@ -669,10 +669,12 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		light_snapshot.combined_hash = hash_djb2_one_64(light_snapshot.directional_hash, light_snapshot.local_hash);
 		return true;
 	};
+	const bool atmosphere_mode = environment.sky_mode == SkyMode::ATMOSPHERE;
+	const AtmosphereSunLight atmosphere_sun = atmosphere_mode ? DirectionalLightPass::collect_atmosphere_sun(*p_render_data) : AtmosphereSunLight();
 	const YutrelSkyParams sky_params = {
 		environment.sky_intensity,
-		Math::sin(environment.sky_rotation_radians),
-		Math::cos(environment.sky_rotation_radians),
+		atmosphere_mode ? 0.0f : Math::sin(environment.sky_rotation_radians),
+		atmosphere_mode ? 1.0f : Math::cos(environment.sky_rotation_radians),
 	};
 	material_bridge.begin_frame();
 	light_function_pass.begin_frame();
@@ -698,7 +700,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->rt_geometry_history.invalidate();
 		custom->rt_geometry_history.finish_frame(frame);
 		custom->rt_shadow_history.invalidate();
-		ERR_FAIL_COND(!output_pass.prepare() || !ibl_pass.prepare_environment(environment));
+		const bool pt_atmo_ready = !atmosphere_mode || sky_atmosphere_pass.prepare(environment, atmosphere_sun, frame_buffer, frame, false);
+		ERR_FAIL_COND(!output_pass.prepare() || !pt_atmo_ready || !ibl_pass.prepare_environment(environment, atmosphere_mode ? &sky_atmosphere_pass : nullptr));
 #ifdef TOOLS_ENABLED
 		if (Engine::get_singleton()->is_editor_hint()) {
 			ERR_FAIL_COND(!prepare_opaque_framebuffers(targets));
@@ -845,7 +848,14 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	} else {
 		custom->hzb_history.clear();
 	}
-	const bool ibl_ready = (indirect_requirements.needs_sky() || draw_lighting || draw_sky || draw_transparent || draw_forward_opaque || draw_forward_pre_transparent || draw_forward_transparent) && ibl_pass.prepare_environment(environment);
+	const bool need_sky_ibl = indirect_requirements.needs_sky() || draw_lighting || draw_sky || draw_transparent || draw_forward_opaque || draw_forward_pre_transparent || draw_forward_transparent;
+	const bool want_aerial_perspective = atmosphere_mode && final && !rt_surface_debug && environment.atmosphere.aerial_perspective_view_distance_scale > 0.0f;
+	bool atmosphere_ready = false;
+	if (atmosphere_mode && (need_sky_ibl || want_aerial_perspective)) {
+		RENDER_TIMESTAMP("Yutrel Sky Atmosphere LUTs");
+		atmosphere_ready = sky_atmosphere_pass.prepare(environment, atmosphere_sun, frame_buffer, frame, want_aerial_perspective);
+	}
+	const bool ibl_ready = need_sky_ibl && ibl_pass.prepare_environment(environment, atmosphere_ready ? &sky_atmosphere_pass : nullptr);
 	indirect_inputs.ibl_ready = ibl_ready;
 	bool rt_ready = false;
 	const bool needs_rt_shadow = want_rt_shadow && has_shadow_light && (draw_lighting || draw_transparent || debug_mask);
@@ -993,8 +1003,13 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		ERR_FAIL_COND(!forward_pass.render_opaque(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, p_render_data->render_info));
 	}
 	if (!rt_surface_debug) {
-		RENDER_TIMESTAMP("Yutrel Skybox");
-		skybox_pass.render(targets, frame_buffer, draw_sky && ibl_ready ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), sky_params);
+		if (atmosphere_ready) {
+			RENDER_TIMESTAMP("Yutrel Sky Atmosphere");
+			sky_atmosphere_pass.render_sky(targets, frame_buffer, draw_sky);
+		} else {
+			RENDER_TIMESTAMP("Yutrel Skybox");
+			skybox_pass.render(targets, frame_buffer, draw_sky && ibl_ready ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), sky_params);
+		}
 		if (needs_frame_history) {
 			// Opaque indirect lighting has finished all previous-frame reads. Overwrite the
 			// single capture before transparency and upscaling, which only consume current targets.
@@ -1013,6 +1028,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Pre-Transparent");
 		ERR_FAIL_COND(!forward_pass.render_pre_transparent(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, true, p_render_data->render_info));
+	}
+
+	if (atmosphere_ready && want_aerial_perspective && (indirect_inputs.has_opaque_draws || draw_forward_pre_transparent)) {
+		RENDER_TIMESTAMP("Yutrel Aerial Perspective");
+		sky_atmosphere_pass.render_aerial_perspective(targets, frame_buffer);
 	}
 
 	if (draw_transparent) {
