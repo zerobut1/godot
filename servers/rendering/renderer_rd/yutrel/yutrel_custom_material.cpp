@@ -405,6 +405,137 @@ bool is_light_function_pass(CustomPass p_pass) {
 	return p_pass == CustomPass::LIGHT_FUNCTION_SCREEN || p_pass == CustomPass::LIGHT_FUNCTION_LUMEN;
 }
 
+bool is_sky_pass(CustomPass p_pass) {
+	return p_pass == CustomPass::SKY_SCREEN || p_pass == CustomPass::SKY_IBL_CUBE;
+}
+
+String sky_pass_source(CustomPass p_pass) {
+	switch (p_pass) {
+		case CustomPass::SKY_SCREEN:
+			return R"(
+struct CustomSkyUniforms
+{
+	float4 sun_dir_cos_half;
+	float4 sun_color_intensity;
+	float4 camera_pos_time;
+	uint frame_index;
+	uint has_sun;
+	uint _pad0;
+	uint _pad1;
+};
+
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> sky_frame;
+[[vk::binding(1, 0)]] ConstantBuffer<CustomSkyUniforms> sky_uniforms;
+[[vk::binding(2, 0)]] SamplerState sky_linear_repeat;
+[[vk::binding(3, 0)]] SamplerState sky_linear_clamp;
+
+[shader("vertex")]
+float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
+{
+	return fullscreen_position(vertex_id);
+}
+
+struct SkyTargets
+{
+	float4 color : SV_Target0;
+	float4 velocity : SV_Target1;
+};
+
+[shader("fragment")]
+[earlydepthstencil]
+SkyTargets fragment_main(float4 position : SV_Position)
+{
+	SkyTargets result;
+	result.velocity = float4(0.0);
+
+	float3 ray = -sky_frame.camera_forward.xyz;
+	if (sky_frame.camera_forward.w == 0.0)
+	{
+		float3 world = reconstruct_world_position(position.xy, 0.5, sky_frame);
+		ray = normalize_or(world - sky_frame.camera_position.xyz, ray);
+		result.velocity = float4(motion_vector(mul_4x4(sky_frame.unjittered_view_projection, float4(ray, 0.0)),
+				mul_4x4(sky_frame.prev_unjittered_view_projection, float4(ray, 0.0))), 0.0, 0.0);
+	}
+
+	SkyInput sky_in;
+	sky_in.view_dir = ray;
+	sky_in.camera_pos = sky_frame.camera_position.xyz;
+	sky_in.sun_dir = sky_uniforms.sun_dir_cos_half.xyz;
+	sky_in.sun_color = sky_uniforms.sun_color_intensity.xyz;
+	sky_in.sun_cos_half_angle = sky_uniforms.sun_dir_cos_half.w;
+	sky_in.time = sky_frame.time;
+	sky_in.frame_index = sky_frame.frame_index;
+	sky_in.screen_uv = (position.xy - sky_frame.viewport_origin) * sky_frame.inv_viewport_size;
+	sky_in.has_sun = sky_uniforms.has_sun != 0u;
+	sky_in.is_ibl_capture = false;
+	sky_in.sampler = sky_linear_repeat;
+	sky_in.linear_clamp = sky_linear_clamp;
+
+	float3 color = sky_to_rgb(evaluate_sky(sky_in, g_material_params[0])) * sky_uniforms.sun_color_intensity.w;
+	result.color = float4(clamp(sanitize_finite(color), 0.0, 65504.0), 1.0);
+	return result;
+}
+)";
+		case CustomPass::SKY_IBL_CUBE:
+			return R"(
+import ibl_common;
+
+struct CustomSkyUniforms
+{
+	float4 sun_dir_cos_half;
+	float4 sun_color_intensity;
+	float4 camera_pos_time;
+	uint frame_index;
+	uint has_sun;
+	uint _pad0;
+	uint _pad1;
+};
+
+[[vk::binding(0, 0)]] ConstantBuffer<CustomSkyUniforms> sky_uniforms;
+[[vk::binding(1, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> sky_cube_face;
+[[vk::binding(2, 0)]] SamplerState sky_linear_repeat;
+[[vk::binding(3, 0)]] SamplerState sky_linear_clamp;
+
+struct CustomSkyCubeParams
+{
+	uint face;
+	uint size;
+};
+[[vk::push_constant]] ConstantBuffer<CustomSkyCubeParams> sky_cube_params;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void compute_main(uint3 tid : SV_DispatchThreadID)
+{
+	if (tid.x >= sky_cube_params.size || tid.y >= sky_cube_params.size)
+		return;
+
+	float2 face_uv = (float2(tid.xy) + 0.5) * (2.0 / float(sky_cube_params.size)) - 1.0;
+	float3 dir = normalize(cube_direction(sky_cube_params.face, face_uv));
+
+	SkyInput sky_in;
+	sky_in.view_dir = dir;
+	sky_in.camera_pos = sky_uniforms.camera_pos_time.xyz;
+	sky_in.sun_dir = sky_uniforms.sun_dir_cos_half.xyz;
+	sky_in.sun_color = sky_uniforms.sun_color_intensity.xyz;
+	sky_in.sun_cos_half_angle = sky_uniforms.sun_dir_cos_half.w;
+	sky_in.time = sky_uniforms.camera_pos_time.w;
+	sky_in.frame_index = sky_uniforms.frame_index;
+	sky_in.screen_uv = float2(0.5, 0.5);
+	sky_in.has_sun = sky_uniforms.has_sun != 0u;
+	sky_in.is_ibl_capture = true;
+	sky_in.sampler = sky_linear_repeat;
+	sky_in.linear_clamp = sky_linear_clamp;
+
+	float3 color = sky_to_rgb(evaluate_sky(sky_in, g_material_params[0]));
+	sky_cube_face[tid.xy] = float4(clamp(sanitize_finite(color), 0.0, 65504.0), 1.0);
+}
+)";
+		default:
+			ERR_FAIL_V_MSG(String(), "Unknown custom sky pass.");
+	}
+}
+
 String light_function_pass_source(CustomPass p_pass) {
 	switch (p_pass) {
 		case CustomPass::LIGHT_FUNCTION_SCREEN:
@@ -770,15 +901,17 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	HashMap<String, String> files;
 	const bool forward = is_forward_pass(p_pass);
 	const bool light_function = is_light_function_pass(p_pass);
+	const bool sky = is_sky_pass(p_pass);
 	const bool is_fwd_domain = p_source.render_config.domain == YutrelShaderDomain::FORWARD;
 	const bool is_lf_domain = p_source.render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION;
-	if (light_function != is_lf_domain || forward != is_fwd_domain) {
+	const bool is_sky_domain = p_source.render_config.domain == YutrelShaderDomain::SKY;
+	if (light_function != is_lf_domain || forward != is_fwd_domain || sky != is_sky_domain) {
 		r_result.diagnostics = "Shader domain does not match requested custom pass.";
 		return ERR_INVALID_PARAMETER;
 	}
 	request.module_path = "yutrel_pass_wrapper.slang";
 	request.reflect_parameter_block = "g_material_params";
-	request.reflect_function = (forward || light_function) ? "" : "evaluate_material";
+	request.reflect_function = (forward || light_function || sky) ? "" : "evaluate_material";
 	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	request.virtual_files = &files;
 	request.virtual_files_overlay = true;
@@ -814,7 +947,14 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 		request.search_paths.push_back("materials");
 	}
 
-	if (light_function) {
+	if (sky) {
+		const String wrapper = R"(import common;
+import yutrel_sky;
+import yutrel_user_material;
+[[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
+)";
+		files.insert(request.module_path, wrapper + sky_pass_source(p_pass));
+	} else if (light_function) {
 		const String wrapper = R"(import common;
 import yutrel_light_function;
 import yutrel_user_material;

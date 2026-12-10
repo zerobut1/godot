@@ -111,6 +111,7 @@ enum class YutrelShaderDomain : uint8_t {
 	DEFERRED = 0,
 	FORWARD = 1,
 	LIGHT_FUNCTION = 2,
+	SKY = 3,
 };
 
 enum class YutrelForwardQueue : uint8_t {
@@ -326,6 +327,7 @@ public:
 
 		bool is_forward() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::FORWARD; }
 		bool is_light_function() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION; }
+		bool is_sky() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::SKY; }
 	};
 
 #ifdef TOOLS_ENABLED

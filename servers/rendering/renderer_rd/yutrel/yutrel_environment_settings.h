@@ -55,6 +55,12 @@ enum class SkyMode : uint32_t {
 	CONSTANT_COLOR,
 	HDRI,
 	ATMOSPHERE,
+	CUSTOM_SHADER,
+};
+
+enum class SkyCustomIBLUpdateMode : uint32_t {
+	ON_CHANGE,
+	EVERY_FRAME,
 };
 
 enum class GIMode : uint32_t {
@@ -149,6 +155,8 @@ struct YutrelEnvironmentSettings {
 	SkyMode sky_mode = SkyMode::CONSTANT_COLOR;
 	Color linear_sky_color = Color(0.08f, 0.08f, 0.08f);
 	RID sky_texture_rid;
+	RID sky_material_rid;
+	SkyCustomIBLUpdateMode sky_custom_ibl_update = SkyCustomIBLUpdateMode::ON_CHANGE;
 	float sky_intensity = 1.0f;
 	float sky_rotation_radians = 0.0f;
 	YutrelSkyAtmosphereSettings atmosphere;

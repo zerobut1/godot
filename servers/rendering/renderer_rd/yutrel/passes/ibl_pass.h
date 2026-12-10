@@ -41,7 +41,9 @@
 namespace RendererSceneRenderImplementation {
 
 struct YutrelPipelineTargets;
+class CustomSkyPass;
 class SkyAtmospherePass;
+class YutrelMaterialBridge;
 
 class IBLPass {
 	static constexpr uint32_t SOURCE_SIZE = 512;
@@ -55,11 +57,13 @@ class IBLPass {
 		Color color;
 		RID panorama;
 		uint64_t atmosphere_hash = 0;
+		uint64_t custom_sky_hash = 0;
 		std::array<uint64_t, 4> shader_versions = {};
 
 		bool operator==(const BakeKey &p_other) const {
 			return mode == p_other.mode && color == p_other.color && panorama == p_other.panorama &&
-					atmosphere_hash == p_other.atmosphere_hash && shader_versions == p_other.shader_versions;
+					atmosphere_hash == p_other.atmosphere_hash && custom_sky_hash == p_other.custom_sky_hash &&
+					shader_versions == p_other.shader_versions;
 		}
 	};
 
@@ -89,12 +93,13 @@ class IBLPass {
 	uint64_t bake_version = 0;
 
 	bool _initialize_resources();
-	bool _bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere);
+	bool _bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, YutrelMaterialBridge *p_bridge);
 
 public:
 	~IBLPass();
 
-	bool prepare_environment(const YutrelEnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere = nullptr);
+	bool prepare_environment(const YutrelEnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere = nullptr,
+			const CustomSkyPass *p_custom_sky = nullptr, YutrelMaterialBridge *p_bridge = nullptr);
 	RID get_source_cubemap() const { return baked ? source.texture : RID(); }
 	uint64_t get_bake_version() const { return bake_version; }
 	// The shared cubemap can be rebaked when switching between editor worlds.
@@ -103,6 +108,7 @@ public:
 		uint64_t hash = hash_murmur3_buffer(&baked_key.color, sizeof(Color), uint32_t(baked_key.mode));
 		hash = hash_djb2_one_64(baked_key.panorama.get_id(), hash);
 		hash = hash_djb2_one_64(baked_key.atmosphere_hash, hash);
+		hash = hash_djb2_one_64(baked_key.custom_sky_hash, hash);
 		for (uint64_t version : baked_key.shader_versions) {
 			hash = hash_djb2_one_64(version, hash);
 		}

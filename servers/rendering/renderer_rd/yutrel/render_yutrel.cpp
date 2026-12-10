@@ -670,14 +670,16 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		return true;
 	};
 	const bool atmosphere_mode = environment.sky_mode == SkyMode::ATMOSPHERE;
-	const AtmosphereSunLight atmosphere_sun = atmosphere_mode ? DirectionalLightPass::collect_atmosphere_sun(*p_render_data) : AtmosphereSunLight();
+	const bool custom_sky_mode = environment.sky_mode == SkyMode::CUSTOM_SHADER;
+	const AtmosphereSunLight atmosphere_sun = (atmosphere_mode || custom_sky_mode) ? DirectionalLightPass::collect_atmosphere_sun(*p_render_data) : AtmosphereSunLight();
 	const YutrelSkyParams sky_params = {
 		environment.sky_intensity,
-		atmosphere_mode ? 0.0f : Math::sin(environment.sky_rotation_radians),
-		atmosphere_mode ? 1.0f : Math::cos(environment.sky_rotation_radians),
+		(atmosphere_mode || custom_sky_mode) ? 0.0f : Math::sin(environment.sky_rotation_radians),
+		(atmosphere_mode || custom_sky_mode) ? 1.0f : Math::cos(environment.sky_rotation_radians),
 	};
 	material_bridge.begin_frame();
 	light_function_pass.begin_frame();
+	custom_sky_pass.begin_frame();
 	IndirectLightingInputs indirect_inputs = {
 		*p_render_data, targets, frame_buffer, frame, environment, settings.debug_view,
 		light_snapshot, ibl_pass, sky_params, rt_scene, reset, &material_bridge, &light_function_pass,
@@ -701,7 +703,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		custom->rt_geometry_history.finish_frame(frame);
 		custom->rt_shadow_history.invalidate();
 		const bool pt_atmo_ready = !atmosphere_mode || sky_atmosphere_pass.prepare(environment, atmosphere_sun, frame_buffer, frame, false);
-		ERR_FAIL_COND(!output_pass.prepare() || !pt_atmo_ready || !ibl_pass.prepare_environment(environment, atmosphere_mode ? &sky_atmosphere_pass : nullptr));
+		const bool pt_custom_sky_ready = custom_sky_mode && custom_sky_pass.prepare(environment, atmosphere_sun, frame, material_bridge, false);
+		ERR_FAIL_COND(!output_pass.prepare() || !pt_atmo_ready ||
+				!ibl_pass.prepare_environment(environment, atmosphere_mode ? &sky_atmosphere_pass : nullptr, pt_custom_sky_ready ? &custom_sky_pass : nullptr, &material_bridge));
 #ifdef TOOLS_ENABLED
 		if (Engine::get_singleton()->is_editor_hint()) {
 			ERR_FAIL_COND(!prepare_opaque_framebuffers(targets));
@@ -855,7 +859,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		RENDER_TIMESTAMP("Yutrel Sky Atmosphere LUTs");
 		atmosphere_ready = sky_atmosphere_pass.prepare(environment, atmosphere_sun, frame_buffer, frame, want_aerial_perspective);
 	}
-	const bool ibl_ready = need_sky_ibl && ibl_pass.prepare_environment(environment, atmosphere_ready ? &sky_atmosphere_pass : nullptr);
+	bool custom_sky_ready = false;
+	if (custom_sky_mode && need_sky_ibl) {
+		custom_sky_ready = custom_sky_pass.prepare(environment, atmosphere_sun, frame, material_bridge, true);
+	}
+	const bool ibl_ready = need_sky_ibl && ibl_pass.prepare_environment(environment, atmosphere_ready ? &sky_atmosphere_pass : nullptr, custom_sky_ready ? &custom_sky_pass : nullptr, &material_bridge);
 	indirect_inputs.ibl_ready = ibl_ready;
 	bool rt_ready = false;
 	const bool needs_rt_shadow = want_rt_shadow && has_shadow_light && (draw_lighting || draw_transparent || debug_mask);
@@ -1006,6 +1014,9 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		if (atmosphere_ready) {
 			RENDER_TIMESTAMP("Yutrel Sky Atmosphere");
 			sky_atmosphere_pass.render_sky(targets, frame_buffer, draw_sky);
+		} else if (custom_sky_ready) {
+			RENDER_TIMESTAMP("Yutrel Custom Sky");
+			custom_sky_pass.render_sky(targets, frame_buffer, draw_sky, material_bridge);
 		} else {
 			RENDER_TIMESTAMP("Yutrel Skybox");
 			skybox_pass.render(targets, frame_buffer, draw_sky && ibl_ready ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), sky_params);

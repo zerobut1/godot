@@ -48,6 +48,7 @@
 #include "passes/rt_geometry_pass.h"
 #include "passes/rt_shadow_pass.h"
 #include "passes/shadow_mask_pass.h"
+#include "passes/custom_sky_pass.h"
 #include "passes/sky_atmosphere_pass.h"
 #include "passes/skybox_pass.h"
 #include "passes/standard_indirect_provider.h"
@@ -120,6 +121,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	LocalLightPass local_light_pass;
 	IBLPass ibl_pass;
 	SubsurfacePass subsurface_pass;
+	CustomSkyPass custom_sky_pass;
 	SkyAtmospherePass sky_atmosphere_pass;
 	SkyboxPass skybox_pass;
 	TransparentPass transparent_pass;

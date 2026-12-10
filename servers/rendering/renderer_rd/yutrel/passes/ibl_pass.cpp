@@ -32,6 +32,7 @@
 
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/custom_sky_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/sky_atmosphere_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
@@ -171,7 +172,8 @@ bool IBLPass::_initialize_resources() {
 	return true;
 }
 
-bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere) {
+bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere,
+		const CustomSkyPass *p_custom_sky, YutrelMaterialBridge *p_bridge) {
 	// Poll all bake shaders independently, including imported Slang modules.
 	const bool equirect_ready = equirect.prepare("ibl_equirect_to_cube.slang", nullptr, 0);
 	const bool downsample_ready = downsample.prepare("ibl_downsample_cube.slang", nullptr, 0);
@@ -185,9 +187,11 @@ bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment
 		return false;
 	}
 
+	SkyMode effective_mode = p_environment.sky_mode;
 	RID panorama;
 	uint64_t atmosphere_hash = 0;
-	if (p_environment.sky_mode == SkyMode::HDRI) {
+	uint64_t custom_sky_hash = 0;
+	if (effective_mode == SkyMode::HDRI) {
 		// SDR color textures have a hardware sRGB view. Floating point HDR textures
 		// use the original format and are already linear.
 		panorama = RendererRD::TextureStorage::get_singleton()->texture_get_rd_texture(p_environment.sky_texture_rid, true);
@@ -195,18 +199,26 @@ bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment
 		if (panorama.is_valid() && (!rd->texture_is_valid(panorama) || rd->texture_get_format(panorama).texture_type != RD::TEXTURE_TYPE_2D)) {
 			panorama = RID();
 		}
-	} else if (p_environment.sky_mode == SkyMode::ATMOSPHERE) {
+	} else if (effective_mode == SkyMode::ATMOSPHERE) {
 		if (!p_atmosphere || !p_atmosphere->is_ready()) {
 			return false;
 		}
 		atmosphere_hash = p_atmosphere->get_ibl_bake_hash();
+	} else if (effective_mode == SkyMode::CUSTOM_SHADER) {
+		if (p_custom_sky && p_custom_sky->is_ready() && p_bridge) {
+			custom_sky_hash = p_custom_sky->get_ibl_bake_hash();
+		} else {
+			// Fall back cleanly to constant sky_color when no valid @domain(sky) material is bound.
+			effective_mode = SkyMode::CONSTANT_COLOR;
+		}
 	}
 
 	const BakeKey key = {
-		p_environment.sky_mode,
+		effective_mode,
 		p_environment.linear_sky_color,
 		panorama,
 		atmosphere_hash,
+		custom_sky_hash,
 		{ equirect.shader.get_version(), downsample.shader.get_version(), prefilter.shader.get_version(), convolve_sh.shader.get_version() },
 	};
 	if (baked && key == baked_key) {
@@ -218,7 +230,7 @@ bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("Yutrel IBL Bake", Color(0.35, 0.6, 0.85));
-	baked = _bake(key, p_atmosphere);
+	baked = _bake(key, p_atmosphere, p_custom_sky, p_bridge);
 	rd->draw_command_end_label();
 	if (baked) {
 		baked_key = key;
@@ -228,10 +240,14 @@ bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment
 	return baked;
 }
 
-bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere) {
+bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, YutrelMaterialBridge *p_bridge) {
 	const Color label_color(0.35, 0.6, 0.85);
 	if (p_key.mode == SkyMode::ATMOSPHERE) {
 		if (!p_atmosphere || !p_atmosphere->bake_to_cubemap(source.faces, SOURCE_SIZE)) {
+			return false;
+		}
+	} else if (p_key.mode == SkyMode::CUSTOM_SHADER) {
+		if (!p_custom_sky || !p_bridge || !p_custom_sky->bake_to_cubemap(source.faces, SOURCE_SIZE, *p_bridge)) {
 			return false;
 		}
 	} else {

@@ -35,6 +35,7 @@
 #include "scene/resources/environment.h"
 #include "scene/resources/texture.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
+#include "yutrel_material.h"
 
 class YutrelEnvironment : public Node {
 	GDCLASS(YutrelEnvironment, Node);
@@ -75,6 +76,12 @@ public:
 		SKY_MODE_CONSTANT_COLOR,
 		SKY_MODE_HDRI,
 		SKY_MODE_ATMOSPHERE,
+		SKY_MODE_CUSTOM_SHADER,
+	};
+
+	enum SkyCustomIBLUpdate {
+		SKY_CUSTOM_IBL_UPDATE_ON_CHANGE,
+		SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME,
 	};
 
 	enum GIMode {
@@ -111,6 +118,12 @@ public:
 
 	void set_sky_texture(const Ref<Texture2D> &p_texture);
 	Ref<Texture2D> get_sky_texture() const { return sky_texture; }
+
+	void set_sky_material(const Ref<YutrelMaterial> &p_material);
+	Ref<YutrelMaterial> get_sky_material() const { return sky_material; }
+
+	void set_sky_custom_ibl_update(SkyCustomIBLUpdate p_mode);
+	SkyCustomIBLUpdate get_sky_custom_ibl_update() const { return sky_custom_ibl_update; }
 
 	void set_sky_intensity(float p_intensity);
 	float get_sky_intensity() const { return sky_intensity; }
@@ -332,6 +345,7 @@ public:
 	float get_grading_lut_intensity() const { return grading_lut_intensity; }
 
 	PackedStringArray get_configuration_warnings() const override;
+	~YutrelEnvironment();
 
 protected:
 	static void _bind_methods();
@@ -350,6 +364,9 @@ private:
 	SkyMode sky_mode = SKY_MODE_CONSTANT_COLOR;
 	Color sky_color = Color(0.22f, 0.25f, 0.30f);
 	Ref<Texture2D> sky_texture;
+	Ref<YutrelMaterial> sky_material;
+	SkyCustomIBLUpdate sky_custom_ibl_update = SKY_CUSTOM_IBL_UPDATE_ON_CHANGE;
+	void _sky_material_changed();
 	float sky_intensity = 1.0f;
 	float sky_rotation = 0.0f;
 	float atmosphere_planet_radius_km = 6360.0f;
@@ -430,4 +447,5 @@ VARIANT_ENUM_CAST(YutrelEnvironment::UpscalerQuality);
 VARIANT_ENUM_CAST(YutrelEnvironment::ShadowMode);
 VARIANT_ENUM_CAST(YutrelEnvironment::ToneMapping);
 VARIANT_ENUM_CAST(YutrelEnvironment::SkyMode);
+VARIANT_ENUM_CAST(YutrelEnvironment::SkyCustomIBLUpdate);
 VARIANT_ENUM_CAST(YutrelEnvironment::GIMode);

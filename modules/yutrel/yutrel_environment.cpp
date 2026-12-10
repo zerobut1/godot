@@ -50,6 +50,9 @@ static_assert(int(YutrelEnvironment::TONE_MAPPING_ACES_NARKOWICZ) == int(ToneMap
 static_assert(int(YutrelEnvironment::SKY_MODE_CONSTANT_COLOR) == int(RendererSceneRenderImplementation::SkyMode::CONSTANT_COLOR));
 static_assert(int(YutrelEnvironment::SKY_MODE_HDRI) == int(RendererSceneRenderImplementation::SkyMode::HDRI));
 static_assert(int(YutrelEnvironment::SKY_MODE_ATMOSPHERE) == int(RendererSceneRenderImplementation::SkyMode::ATMOSPHERE));
+static_assert(int(YutrelEnvironment::SKY_MODE_CUSTOM_SHADER) == int(RendererSceneRenderImplementation::SkyMode::CUSTOM_SHADER));
+static_assert(int(YutrelEnvironment::SKY_CUSTOM_IBL_UPDATE_ON_CHANGE) == int(RendererSceneRenderImplementation::SkyCustomIBLUpdateMode::ON_CHANGE));
+static_assert(int(YutrelEnvironment::SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME) == int(RendererSceneRenderImplementation::SkyCustomIBLUpdateMode::EVERY_FRAME));
 
 static_assert(int(YutrelEnvironment::GI_MODE_OFF) == int(RendererSceneRenderImplementation::GIMode::OFF));
 static_assert(int(YutrelEnvironment::GI_MODE_DDGI) == int(RendererSceneRenderImplementation::GIMode::DDGI));
@@ -91,6 +94,10 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_sky_color"), &YutrelEnvironment::get_sky_color);
 	ClassDB::bind_method(D_METHOD("set_sky_texture", "sky_texture"), &YutrelEnvironment::set_sky_texture);
 	ClassDB::bind_method(D_METHOD("get_sky_texture"), &YutrelEnvironment::get_sky_texture);
+	ClassDB::bind_method(D_METHOD("set_sky_material", "sky_material"), &YutrelEnvironment::set_sky_material);
+	ClassDB::bind_method(D_METHOD("get_sky_material"), &YutrelEnvironment::get_sky_material);
+	ClassDB::bind_method(D_METHOD("set_sky_custom_ibl_update", "mode"), &YutrelEnvironment::set_sky_custom_ibl_update);
+	ClassDB::bind_method(D_METHOD("get_sky_custom_ibl_update"), &YutrelEnvironment::get_sky_custom_ibl_update);
 	ClassDB::bind_method(D_METHOD("set_sky_intensity", "sky_intensity"), &YutrelEnvironment::set_sky_intensity);
 	ClassDB::bind_method(D_METHOD("get_sky_intensity"), &YutrelEnvironment::get_sky_intensity);
 	ClassDB::bind_method(D_METHOD("set_sky_rotation", "sky_rotation"), &YutrelEnvironment::set_sky_rotation);
@@ -110,6 +117,9 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(SKY_MODE_CONSTANT_COLOR);
 	BIND_ENUM_CONSTANT(SKY_MODE_HDRI);
 	BIND_ENUM_CONSTANT(SKY_MODE_ATMOSPHERE);
+	BIND_ENUM_CONSTANT(SKY_MODE_CUSTOM_SHADER);
+	BIND_ENUM_CONSTANT(SKY_CUSTOM_IBL_UPDATE_ON_CHANGE);
+	BIND_ENUM_CONSTANT(SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME);
 	BIND_ENUM_CONSTANT(GI_MODE_OFF);
 	BIND_ENUM_CONSTANT(GI_MODE_DDGI);
 	BIND_ENUM_CONSTANT(GI_MODE_LUMEN);
@@ -145,9 +155,11 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rt_reflection_samples"), &YutrelEnvironment::get_rt_reflection_samples);
 
 	ADD_GROUP("Sky", "sky_");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "sky_mode", PROPERTY_HINT_ENUM, "Constant Color,HDRI Texture,Physical Atmosphere"), "set_sky_mode", "get_sky_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "sky_mode", PROPERTY_HINT_ENUM, "Constant Color,HDRI Texture,Physical Atmosphere,Custom Shader"), "set_sky_mode", "get_sky_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "sky_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_sky_color", "get_sky_color");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "sky_texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"), "set_sky_texture", "get_sky_texture");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "sky_material", PROPERTY_HINT_RESOURCE_TYPE, "YutrelMaterial"), "set_sky_material", "get_sky_material");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "sky_custom_ibl_update", PROPERTY_HINT_ENUM, "On Change,Every Frame"), "set_sky_custom_ibl_update", "get_sky_custom_ibl_update");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_intensity", PROPERTY_HINT_RANGE, "0.0,16.0,0.05,or_greater"), "set_sky_intensity", "get_sky_intensity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sky_rotation", PROPERTY_HINT_RANGE, "-180.0,180.0,0.5,suffix:\u00b0"), "set_sky_rotation", "get_sky_rotation");
 
@@ -457,6 +469,16 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 		if (!atmosphere_sun_disc_enabled && (name == SNAME("atmosphere_sun_disc_scale") || name == SNAME("atmosphere_sun_disc_intensity"))) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		}
+	} else if (sky_mode == SKY_MODE_CUSTOM_SHADER) {
+		if (name == SNAME("sky_texture") || name == SNAME("sky_rotation")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+		if (sky_material.is_valid() && sky_material->is_sky() && name == SNAME("sky_color")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	}
+	if (sky_mode != SKY_MODE_CUSTOM_SHADER && (name == SNAME("sky_material") || name == SNAME("sky_custom_ibl_update"))) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 	}
 	if (sky_mode != SKY_MODE_ATMOSPHERE && name.operator String().begins_with("atmosphere_")) {
 		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
@@ -586,12 +608,13 @@ void YutrelEnvironment::set_shadow_resolution(int p_resolution) {
 }
 
 void YutrelEnvironment::set_sky_mode(SkyMode p_mode) {
-	ERR_FAIL_COND(p_mode < SKY_MODE_CONSTANT_COLOR || p_mode > SKY_MODE_ATMOSPHERE);
+	ERR_FAIL_COND(p_mode < SKY_MODE_CONSTANT_COLOR || p_mode > SKY_MODE_CUSTOM_SHADER);
 	if (sky_mode == p_mode) {
 		return;
 	}
 	sky_mode = p_mode;
 	notify_property_list_changed();
+	update_configuration_warnings();
 	_publish_settings();
 }
 
@@ -607,6 +630,37 @@ void YutrelEnvironment::set_sky_texture(const Ref<Texture2D> &p_texture) {
 	if (had_texture != sky_texture.is_valid()) {
 		notify_property_list_changed();
 	}
+	_publish_settings();
+}
+
+void YutrelEnvironment::_sky_material_changed() {
+	notify_property_list_changed();
+	update_configuration_warnings();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_sky_material(const Ref<YutrelMaterial> &p_material) {
+	if (sky_material == p_material) {
+		return;
+	}
+	if (sky_material.is_valid()) {
+		sky_material->disconnect_changed(callable_mp(this, &YutrelEnvironment::_sky_material_changed));
+	}
+	sky_material = p_material;
+	if (sky_material.is_valid()) {
+		sky_material->connect_changed(callable_mp(this, &YutrelEnvironment::_sky_material_changed));
+	}
+	notify_property_list_changed();
+	update_configuration_warnings();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_sky_custom_ibl_update(SkyCustomIBLUpdate p_mode) {
+	ERR_FAIL_COND(p_mode != SKY_CUSTOM_IBL_UPDATE_ON_CHANGE && p_mode != SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME);
+	if (sky_custom_ibl_update == p_mode) {
+		return;
+	}
+	sky_custom_ibl_update = p_mode;
 	_publish_settings();
 }
 
@@ -1178,6 +1232,8 @@ void YutrelEnvironment::_publish_settings() {
 		settings.sky_mode = RendererSceneRenderImplementation::SkyMode(sky_mode);
 		settings.linear_sky_color = sky_color.srgb_to_linear();
 		settings.sky_texture_rid = sky_texture.is_valid() ? sky_texture->get_rid() : RID();
+		settings.sky_material_rid = sky_material.is_valid() ? sky_material->get_rid() : RID();
+		settings.sky_custom_ibl_update = RendererSceneRenderImplementation::SkyCustomIBLUpdateMode(sky_custom_ibl_update);
 		settings.sky_intensity = sky_intensity;
 		settings.sky_rotation_radians = Math::deg_to_rad(sky_rotation);
 		settings.atmosphere.planet_radius_km = atmosphere_planet_radius_km;
@@ -1269,5 +1325,21 @@ PackedStringArray YutrelEnvironment::get_configuration_warnings() const {
 	if (world.is_valid() && world->get_environment() != internal_environment) {
 		warnings.push_back(RTR("Another environment is active in this World3D. Only one environment can be active in each world."));
 	}
+	if (sky_mode == SKY_MODE_CUSTOM_SHADER) {
+		if (sky_material.is_null()) {
+			warnings.push_back(RTR("Sky Mode is set to Custom Shader, but no sky_material is assigned (falling back to sky_color)."));
+		} else if (!sky_material->is_sky()) {
+			warnings.push_back(RTR("Assigned sky_material does not use a @domain(sky) shader (falling back to sky_color)."));
+		}
+	}
 	return warnings;
+}
+
+YutrelEnvironment::~YutrelEnvironment() {
+	if (sky_material.is_valid()) {
+		sky_material->disconnect_changed(callable_mp(this, &YutrelEnvironment::_sky_material_changed));
+	}
+	if (grading_lut.is_valid()) {
+		grading_lut->disconnect_changed(callable_mp(this, &YutrelEnvironment::_grading_lut_changed));
+	}
 }

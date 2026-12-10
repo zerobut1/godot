@@ -95,6 +95,13 @@ SUITES = {
             "sky_atmosphere_aerial_apply.slang": ["sky_atmosphere_aerial_apply.slang"],
         },
     },
+    "custom_sky": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "CUSTOM_SKY PASS",
+        "image_pattern": r"^IMAGE .+$",
+        "expected_images": 3,
+        "reload_deps": {},
+    },
     "transparent": {
         "has_editor": True, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {
