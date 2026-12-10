@@ -284,10 +284,10 @@ layout (set = 0, binding = 1) uniform sampler s_LinearClamp;
 #endif
 
 #if defined FSR2_BIND_UAV_AUTOREACTIVE
-	layout(set = 1, binding = FSR2_BIND_UAV_AUTOREACTIVE, r32f)                       uniform image2D   	    rw_output_autoreactive;
+	layout(set = 1, binding = FSR2_BIND_UAV_AUTOREACTIVE, r8)                         uniform image2D   	    rw_output_autoreactive;
 #endif
 #if defined FSR2_BIND_UAV_AUTOCOMPOSITION
-	layout(set = 1, binding = FSR2_BIND_UAV_AUTOCOMPOSITION, r32f)                    uniform image2D   	    rw_output_autocomposition;
+	layout(set = 1, binding = FSR2_BIND_UAV_AUTOCOMPOSITION, r8)                      uniform image2D   	    rw_output_autocomposition;
 #endif
 #if defined FSR2_BIND_UAV_PREV_PRE_ALPHA_COLOR
 	layout(set = 1, binding = FSR2_BIND_UAV_PREV_PRE_ALPHA_COLOR, r11f_g11f_b10f)     uniform image2D   	    rw_output_prev_color_pre_alpha;

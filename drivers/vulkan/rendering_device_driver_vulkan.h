@@ -33,8 +33,10 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rb_map.h"
+#include "core/templates/safe_refcount.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
+#include "drivers/vulkan/vulkan_pipeline_binary_cache.h"
 #include "servers/rendering/rendering_device_driver.h"
 
 #ifdef DEBUG_ENABLED
@@ -118,6 +120,31 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkCreateRenderPass2KHR CreateRenderPass2KHR = nullptr;
 		PFN_vkCmdEndRenderPass2KHR EndRenderPass2KHR = nullptr;
 
+		// Synchronization2 (Vulkan 1.3 core / VK_KHR_synchronization2).
+		PFN_vkCmdPipelineBarrier2 CmdPipelineBarrier2 = nullptr;
+		PFN_vkQueueSubmit2 QueueSubmit2 = nullptr;
+		PFN_vkCmdWriteTimestamp2 CmdWriteTimestamp2 = nullptr;
+
+		// Maintenance5 (Vulkan 1.4 core / VK_KHR_maintenance5).
+		PFN_vkCmdBindIndexBuffer2 CmdBindIndexBuffer2 = nullptr;
+
+		// Maintenance6 (Vulkan 1.4 core / VK_KHR_maintenance6).
+		PFN_vkCmdBindDescriptorSets2 CmdBindDescriptorSets2 = nullptr;
+		PFN_vkCmdPushConstants2 CmdPushConstants2 = nullptr;
+		PFN_vkCmdPushDescriptorSet2 CmdPushDescriptorSet2 = nullptr;
+
+		// Host Image Copy (Vulkan 1.4 core / VK_EXT_host_image_copy).
+		PFN_vkCopyMemoryToImage CopyMemoryToImage = nullptr;
+		PFN_vkCopyImageToMemory CopyImageToMemory = nullptr;
+		PFN_vkTransitionImageLayout TransitionImageLayout = nullptr;
+
+		// Pipeline Binary (VK_KHR_pipeline_binary).
+		PFN_vkCreatePipelineBinariesKHR CreatePipelineBinariesKHR = nullptr;
+		PFN_vkDestroyPipelineBinaryKHR DestroyPipelineBinaryKHR = nullptr;
+		PFN_vkGetPipelineKeyKHR GetPipelineKeyKHR = nullptr;
+		PFN_vkGetPipelineBinaryDataKHR GetPipelineBinaryDataKHR = nullptr;
+		PFN_vkReleaseCapturedPipelineDataKHR ReleaseCapturedPipelineDataKHR = nullptr;
+
 		// Debug marker extensions.
 		PFN_vkCmdDebugMarkerBeginEXT CmdDebugMarkerBeginEXT = nullptr;
 		PFN_vkCmdDebugMarkerEndEXT CmdDebugMarkerEndEXT = nullptr;
@@ -131,6 +158,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkCreateAccelerationStructureKHR CreateAccelerationStructureKHR = nullptr;
 		PFN_vkDestroyAccelerationStructureKHR DestroyAccelerationStructureKHR = nullptr;
 		PFN_vkGetAccelerationStructureBuildSizesKHR GetAccelerationStructureBuildSizesKHR = nullptr;
+		PFN_vkGetAccelerationStructureDeviceAddressKHR GetAccelerationStructureDeviceAddressKHR = nullptr;
 		PFN_vkCmdBuildAccelerationStructuresKHR CmdBuildAccelerationStructuresKHR = nullptr;
 		PFN_vkCreateRayTracingPipelinesKHR CreateRaytracingPipelinesKHR = nullptr;
 		PFN_vkGetRayTracingShaderGroupHandlesKHR GetRayTracingShaderGroupHandlesKHR = nullptr;
@@ -144,9 +172,14 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	RenderingContextDriver::Device context_device = {};
 	uint32_t frame_count = 1;
 	VkPhysicalDevice physical_device = VK_NULL_HANDLE;
+	uint32_t device_api_version = VK_API_VERSION_1_0;
 	VkPhysicalDeviceProperties physical_device_properties = {};
 	VkPhysicalDeviceFeatures physical_device_features = {};
 	VkPhysicalDeviceFeatures requested_device_features = {};
+	VkPhysicalDeviceVulkan11Features supported_vulkan_1_1_features = {};
+	VkPhysicalDeviceVulkan12Features supported_vulkan_1_2_features = {};
+	VkPhysicalDeviceVulkan13Features supported_vulkan_1_3_features = {};
+	VkPhysicalDeviceVulkan14Features supported_vulkan_1_4_features = {};
 	HashMap<CharString, bool> requested_device_extensions;
 	HashSet<CharString> enabled_device_extension_names;
 	TightLocalVector<TightLocalVector<Queue>> queue_families;
@@ -164,8 +197,65 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool vulkan_memory_model_device_scope_support = false;
 	AccelerationStructureCapabilities acceleration_structure_capabilities;
 	bool ray_query_support = false;
+	bool sampled_image_array_non_uniform_indexing = false;
 	RaytracingCapabilities raytracing_capabilities;
 	bool pipeline_cache_control_support = false;
+	bool astc_hdr_support = false;
+	bool scalar_block_layout_support = false;
+	bool timeline_semaphore_support = false;
+	bool synchronization2_support = false;
+	bool dynamic_rendering_support = false;
+	bool maintenance4_support = false;
+	bool maintenance5_support = false;
+	bool maintenance6_support = false;
+	bool push_descriptor_support = false;
+	bool draw_indirect_count_support = false;
+	bool dynamic_rendering_local_read_support = false;
+	bool index_type_uint8_support = false;
+	bool host_image_copy_support = false;
+	struct HostImageCopyCapabilities {
+		bool supported = false;
+		bool identical_memory_type_requirements = false;
+		bool device_local_vram_eligible = false;
+		uint64_t device_local_heap_size = 0;
+		uint32_t probe_memory_type_bits = 0;
+		uint32_t supported_format_count = 0;
+		LocalVector<VkImageLayout> copy_src_layouts;
+		LocalVector<VkImageLayout> copy_dst_layouts;
+		bool format_host_transfer_optimal[DATA_FORMAT_MAX] = {};
+		mutable SafeNumeric<uint64_t> upload_count;
+		mutable SafeNumeric<uint64_t> upload_bytes;
+		mutable SafeNumeric<uint64_t> readback_count;
+
+		bool supports_copy_src_layout(VkImageLayout p_layout) const {
+			for (VkImageLayout layout : copy_src_layouts) {
+				if (layout == p_layout) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		bool supports_copy_dst_layout(VkImageLayout p_layout) const {
+			for (VkImageLayout layout : copy_dst_layouts) {
+				if (layout == p_layout) {
+					return true;
+				}
+			}
+			return false;
+		}
+	} host_image_copy_capabilities;
+	struct PipelineBinaryCapabilities {
+		bool feature_supported = false;
+		bool supported = false;
+		bool internal_cache = false;
+		bool internal_cache_control = false;
+		bool prefers_internal_cache = false;
+		bool compressed_data = false;
+		VkPipelineBinaryKeyKHR global_key = {};
+	} pipeline_binary_capabilities;
+	VulkanPipelineBinaryCache pipeline_binary_cache;
+	uint32_t max_push_descriptors = 0;
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
 #if defined(VK_TRACK_DEVICE_MEMORY)
@@ -306,6 +396,10 @@ public:
 	virtual Vector<uint8_t> texture_get_data(TextureID p_texture, uint32_t p_layer) override final;
 	virtual BitField<TextureUsageBits> texture_get_usages_supported_by_format(DataFormat p_format, bool p_cpu_readable) override final;
 	virtual bool texture_can_make_shared_with_format(TextureID p_texture, DataFormat p_format, bool &r_raw_reinterpretation) override final;
+	virtual bool texture_supports_host_copy_from_memory(const TextureFormat &p_format, const TextureView &p_view, TextureLayout p_dst_layout) const override final;
+	virtual bool texture_host_copy_from_memory(TextureID p_texture, TextureLayout p_dst_layout, const Vector<Vector<uint8_t>> &p_data) override final;
+	virtual bool texture_can_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout) const override final;
+	virtual bool texture_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout, uint32_t p_layer, Vector<uint8_t> &r_data) override final;
 
 	/*****************/
 	/**** SAMPLER ****/
@@ -419,6 +513,9 @@ public:
 	virtual bool command_buffer_begin_secondary(CommandBufferID p_cmd_buffer, RenderPassID p_render_pass, uint32_t p_subpass, FramebufferID p_framebuffer) override final;
 	virtual void command_buffer_end(CommandBufferID p_cmd_buffer) override final;
 	virtual void command_buffer_execute_secondary(CommandBufferID p_cmd_buffer, VectorView<CommandBufferID> p_secondary_cmd_buffers) override final;
+	VkCommandBuffer get_vk_command_buffer(CommandBufferID p_cmd_buffer) const {
+		return p_cmd_buffer.id ? reinterpret_cast<const CommandBufferInfo *>(p_cmd_buffer.id)->vk_command_buffer : VK_NULL_HANDLE;
+	}
 
 	/********************/
 	/**** SWAP CHAIN ****/
@@ -494,10 +591,12 @@ private:
 		TightLocalVector<Vector<uint8_t>> spirv_stage_bytes;
 		TightLocalVector<uint64_t> original_stage_size;
 		VkPipelineLayout vk_pipeline_layout = VK_NULL_HANDLE;
+		int32_t push_descriptor_set = -1;
 	};
 
 public:
 	virtual ShaderID shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) override final;
+	virtual ShaderID shader_create_from_container_with_push_descriptors(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers, int32_t p_push_descriptor_set) override final;
 	virtual void shader_free(ShaderID p_shader) override final;
 
 	virtual void shader_destroy_modules(ShaderID p_shader) override final;
@@ -616,6 +715,7 @@ public:
 
 	// ----- CACHE -----
 
+	virtual bool pipeline_binary_cache_initialize(const String &p_cache_dir) override final;
 	virtual bool pipeline_cache_create(const Vector<uint8_t> &p_data) override final;
 	virtual void pipeline_cache_free() override final;
 	virtual size_t pipeline_cache_query_size() override final;
@@ -648,7 +748,11 @@ public:
 
 	// Binding.
 	virtual void command_bind_render_pipeline(CommandBufferID p_cmd_buffer, PipelineID p_pipeline) override final;
+	void _command_push_descriptors(CommandBufferID p_cmd_buffer, VkPipelineBindPoint p_bind_point, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids);
+
+public:
 	virtual void command_bind_render_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) override final;
+	virtual void command_push_render_descriptors(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) override final;
 
 	// Drawing.
 	virtual void command_render_draw(CommandBufferID p_cmd_buffer, uint32_t p_vertex_count, uint32_t p_instance_count, uint32_t p_base_vertex, uint32_t p_first_instance) override final;
@@ -665,9 +769,28 @@ public:
 	// Dynamic state.
 	virtual void command_render_set_blend_constants(CommandBufferID p_cmd_buffer, const Color &p_constants) override final;
 	virtual void command_render_set_line_width(CommandBufferID p_cmd_buffer, float p_width) override final;
+	virtual void command_render_set_depth_bias(CommandBufferID p_cmd_buffer, float p_constant_factor, float p_clamp, float p_slope_factor) override final;
+	virtual void command_render_set_stencil_compare_mask(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_compare_mask) override final;
+	virtual void command_render_set_stencil_write_mask(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_write_mask) override final;
+	virtual void command_render_set_stencil_reference(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_reference) override final;
+	virtual void command_render_set_cull_mode(CommandBufferID p_cmd_buffer, PolygonCullMode p_cull_mode) override final;
+	virtual void command_render_set_front_face(CommandBufferID p_cmd_buffer, PolygonFrontFace p_front_face) override final;
+	virtual void command_render_set_primitive_topology(CommandBufferID p_cmd_buffer, RenderPrimitive p_primitive) override final;
+	virtual void command_render_set_depth_test_enable(CommandBufferID p_cmd_buffer, bool p_enable) override final;
+	virtual void command_render_set_depth_write_enable(CommandBufferID p_cmd_buffer, bool p_enable) override final;
+	virtual void command_render_set_depth_compare_op(CommandBufferID p_cmd_buffer, CompareOperator p_compare_op) override final;
+	virtual void command_render_set_stencil_test_enable(CommandBufferID p_cmd_buffer, bool p_enable) override final;
+	virtual void command_render_set_stencil_op(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, StencilOperation p_fail_op, StencilOperation p_pass_op, StencilOperation p_depth_fail_op, CompareOperator p_compare_op) override final;
+	virtual void command_render_set_depth_bias_enable(CommandBufferID p_cmd_buffer, bool p_enable) override final;
+	virtual void command_render_set_rasterizer_discard_enable(CommandBufferID p_cmd_buffer, bool p_enable) override final;
+	virtual void command_render_set_primitive_restart_enable(CommandBufferID p_cmd_buffer, bool p_enable) override final;
 
 	// ----- PIPELINE -----
+private:
+	template <typename CreateInfoT, typename CreateFn>
+	VkResult _create_pipeline_with_binary_cache(CreateInfoT &r_create_info, CreateFn p_create_fn, VkPipeline &r_pipeline);
 
+public:
 	virtual PipelineID render_pipeline_create(
 			ShaderID p_shader,
 			VertexFormatID p_vertex_format,
@@ -691,6 +814,7 @@ public:
 	// Binding.
 	virtual void command_bind_compute_pipeline(CommandBufferID p_cmd_buffer, PipelineID p_pipeline) override final;
 	virtual void command_bind_compute_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) override final;
+	virtual void command_push_compute_descriptors(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) override final;
 
 	// Dispatching.
 	virtual void command_compute_dispatch(CommandBufferID p_cmd_buffer, uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups) override final;
@@ -708,6 +832,7 @@ public:
 
 	struct AccelerationStructureInfo {
 		VkAccelerationStructureKHR vk_acceleration_structure = VK_NULL_HANDLE;
+		VkDeviceAddress device_address = 0;
 		// Buffer used for the structure
 		RDD::BufferID buffer;
 
@@ -729,7 +854,7 @@ public:
 	virtual uint32_t acceleration_structure_get_scratch_size_bytes(AccelerationStructureID p_acceleration_structure) override final;
 
 private:
-	void _acceleration_structure_create(VkAccelerationStructureTypeKHR p_type, VkAccelerationStructureBuildSizesInfoKHR p_size_info, AccelerationStructureInfo *r_accel_info);
+	bool _acceleration_structure_create(VkAccelerationStructureTypeKHR p_type, VkAccelerationStructureBuildSizesInfoKHR p_size_info, AccelerationStructureInfo *r_accel_info);
 
 private:
 	VkStridedDeviceAddressRegionKHR _sbt_to_vk_strided_device_address_region(const ShaderBindingTable &p_sbt);

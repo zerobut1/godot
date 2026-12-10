@@ -66,6 +66,7 @@ public:
 			TYPE_NONE,
 			TYPE_BIND_PIPELINE,
 			TYPE_BIND_UNIFORM_SETS,
+			TYPE_PUSH_DESCRIPTORS,
 			TYPE_DISPATCH,
 			TYPE_DISPATCH_INDIRECT,
 			TYPE_SET_PUSH_CONSTANT,
@@ -81,16 +82,34 @@ public:
 			TYPE_BIND_INDEX_BUFFER,
 			TYPE_BIND_PIPELINE,
 			TYPE_BIND_UNIFORM_SETS,
+			TYPE_PUSH_DESCRIPTORS,
 			TYPE_BIND_VERTEX_BUFFERS,
 			TYPE_CLEAR_ATTACHMENTS,
 			TYPE_DRAW,
 			TYPE_DRAW_INDEXED,
 			TYPE_DRAW_INDIRECT,
 			TYPE_DRAW_INDEXED_INDIRECT,
+			TYPE_DRAW_INDIRECT_COUNT,
+			TYPE_DRAW_INDEXED_INDIRECT_COUNT,
 			TYPE_EXECUTE_COMMANDS,
 			TYPE_NEXT_SUBPASS,
 			TYPE_SET_BLEND_CONSTANTS,
 			TYPE_SET_LINE_WIDTH,
+			TYPE_SET_DEPTH_BIAS,
+			TYPE_SET_STENCIL_COMPARE_MASK,
+			TYPE_SET_STENCIL_WRITE_MASK,
+			TYPE_SET_STENCIL_REFERENCE,
+			TYPE_SET_CULL_MODE,
+			TYPE_SET_FRONT_FACE,
+			TYPE_SET_PRIMITIVE_TOPOLOGY,
+			TYPE_SET_DEPTH_TEST_ENABLE,
+			TYPE_SET_DEPTH_WRITE_ENABLE,
+			TYPE_SET_DEPTH_COMPARE_OP,
+			TYPE_SET_STENCIL_TEST_ENABLE,
+			TYPE_SET_STENCIL_OP,
+			TYPE_SET_DEPTH_BIAS_ENABLE,
+			TYPE_SET_RASTERIZER_DISCARD_ENABLE,
+			TYPE_SET_PRIMITIVE_RESTART_ENABLE,
 			TYPE_SET_PUSH_CONSTANT,
 			TYPE_SET_SCISSOR,
 			TYPE_SET_VIEWPORT,
@@ -187,6 +206,8 @@ public:
 		uint32_t usage_index = UINT32_MAX;
 		BitField<RDD::PipelineStageBits> previous_frame_stages = {};
 		BitField<RDD::PipelineStageBits> current_frame_stages = {};
+		BitField<RDD::PipelineStageBits> previous_frame_write_stages = {};
+		BitField<RDD::PipelineStageBits> current_frame_write_stages = {};
 		int32_t read_full_command_list_index = -1;
 		int32_t read_slice_command_list_index = -1;
 		int32_t write_command_or_list_index = -1;
@@ -198,6 +219,7 @@ public:
 		ResourceUsage raytracing_list_usage = RESOURCE_USAGE_NONE;
 		ResourceUsage usage = RESOURCE_USAGE_NONE;
 		BitField<RDD::BarrierAccessBits> usage_access = {};
+		BitField<RDD::BarrierAccessBits> write_usage_access = {};
 		RDD::BufferID buffer_driver_id;
 		RDD::TextureID texture_driver_id;
 		RDD::AccelerationStructureID acceleration_structure_driver_id;
@@ -220,6 +242,8 @@ public:
 				usage_index = UINT32_MAX;
 				previous_frame_stages = current_frame_stages;
 				current_frame_stages.clear();
+				previous_frame_write_stages = current_frame_write_stages;
+				current_frame_write_stages.clear();
 				read_full_command_list_index = -1;
 				read_slice_command_list_index = -1;
 				write_command_or_list_index = -1;
@@ -571,6 +595,29 @@ private:
 		}
 	};
 
+	struct DrawListPushDescriptorsInstruction : DrawListInstruction {
+		uint32_t set_index = 0;
+		RDD::ShaderID shader;
+		uint32_t entry_count = 0;
+		uint32_t id_count = 0;
+
+		_FORCE_INLINE_ RDD::PushDescriptorEntry *entries() {
+			return reinterpret_cast<RDD::PushDescriptorEntry *>(&this[1]);
+		}
+
+		_FORCE_INLINE_ const RDD::PushDescriptorEntry *entries() const {
+			return reinterpret_cast<const RDD::PushDescriptorEntry *>(&this[1]);
+		}
+
+		_FORCE_INLINE_ RDD::ID *ids() {
+			return reinterpret_cast<RDD::ID *>(&entries()[entry_count]);
+		}
+
+		_FORCE_INLINE_ const RDD::ID *ids() const {
+			return reinterpret_cast<const RDD::ID *>(&entries()[entry_count]);
+		}
+	};
+
 	struct DrawListBindVertexBuffersInstruction : DrawListInstruction {
 		uint32_t vertex_buffers_count = 0;
 		uint64_t dynamic_offsets_mask = 0;
@@ -638,6 +685,24 @@ private:
 		uint32_t stride = 0;
 	};
 
+	struct DrawListDrawIndirectCountInstruction : DrawListInstruction {
+		RDD::BufferID buffer;
+		uint32_t offset = 0;
+		RDD::BufferID count_buffer;
+		uint32_t count_offset = 0;
+		uint32_t max_draw_count = 0;
+		uint32_t stride = 0;
+	};
+
+	struct DrawListDrawIndexedIndirectCountInstruction : DrawListInstruction {
+		RDD::BufferID buffer;
+		uint32_t offset = 0;
+		RDD::BufferID count_buffer;
+		uint32_t count_offset = 0;
+		uint32_t max_draw_count = 0;
+		uint32_t stride = 0;
+	};
+
 	struct DrawListEndRenderPassInstruction : DrawListInstruction {
 		// No contents.
 	};
@@ -669,6 +734,45 @@ private:
 
 	struct DrawListSetLineWidthInstruction : DrawListInstruction {
 		float width;
+	};
+
+	struct DrawListSetDepthBiasInstruction : DrawListInstruction {
+		float constant_factor = 0.0f;
+		float clamp = 0.0f;
+		float slope_factor = 0.0f;
+	};
+
+	struct DrawListSetStencilValueInstruction : DrawListInstruction {
+		BitField<RDD::StencilFaceFlags> face_mask = RDD::STENCIL_FACE_FRONT_AND_BACK;
+		uint32_t value = 0;
+	};
+
+	struct DrawListSetCullModeInstruction : DrawListInstruction {
+		RDD::PolygonCullMode cull_mode = RDD::POLYGON_CULL_DISABLED;
+	};
+
+	struct DrawListSetFrontFaceInstruction : DrawListInstruction {
+		RDD::PolygonFrontFace front_face = RDD::POLYGON_FRONT_FACE_CLOCKWISE;
+	};
+
+	struct DrawListSetPrimitiveTopologyInstruction : DrawListInstruction {
+		RDD::RenderPrimitive primitive = RDD::RENDER_PRIMITIVE_TRIANGLES;
+	};
+
+	struct DrawListSetBoolInstruction : DrawListInstruction {
+		bool enable = false;
+	};
+
+	struct DrawListSetCompareOpInstruction : DrawListInstruction {
+		RDD::CompareOperator compare_op = RDD::COMPARE_OP_ALWAYS;
+	};
+
+	struct DrawListSetStencilOpInstruction : DrawListInstruction {
+		BitField<RDD::StencilFaceFlags> face_mask = RDD::STENCIL_FACE_FRONT_AND_BACK;
+		RDD::StencilOperation fail_op = RDD::STENCIL_OP_KEEP;
+		RDD::StencilOperation pass_op = RDD::STENCIL_OP_KEEP;
+		RDD::StencilOperation depth_fail_op = RDD::STENCIL_OP_KEEP;
+		RDD::CompareOperator compare_op = RDD::COMPARE_OP_ALWAYS;
 	};
 
 	struct DrawListSetScissorInstruction : DrawListInstruction {
@@ -744,6 +848,29 @@ private:
 
 		_FORCE_INLINE_ const RDD::UniformSetID *uniform_set_ids() const {
 			return reinterpret_cast<const RDD::UniformSetID *>(&this[1]);
+		}
+	};
+
+	struct ComputeListPushDescriptorsInstruction : ComputeListInstruction {
+		uint32_t set_index = 0;
+		RDD::ShaderID shader;
+		uint32_t entry_count = 0;
+		uint32_t id_count = 0;
+
+		_FORCE_INLINE_ RDD::PushDescriptorEntry *entries() {
+			return reinterpret_cast<RDD::PushDescriptorEntry *>(&this[1]);
+		}
+
+		_FORCE_INLINE_ const RDD::PushDescriptorEntry *entries() const {
+			return reinterpret_cast<const RDD::PushDescriptorEntry *>(&this[1]);
+		}
+
+		_FORCE_INLINE_ RDD::ID *ids() {
+			return reinterpret_cast<RDD::ID *>(&entries()[entry_count]);
+		}
+
+		_FORCE_INLINE_ const RDD::ID *ids() const {
+			return reinterpret_cast<const RDD::ID *>(&entries()[entry_count]);
 		}
 	};
 
@@ -918,6 +1045,7 @@ public:
 	void add_compute_list_bind_pipeline(RDD::PipelineID p_pipeline);
 	void add_compute_list_bind_uniform_set(RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t set_index);
 	void add_compute_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_set, uint32_t p_first_set_index, uint32_t p_set_count);
+	void add_compute_list_push_descriptors(RDD::ShaderID p_shader, uint32_t p_set_index, VectorView<RDD::PushDescriptorEntry> p_entries, VectorView<RDD::ID> p_ids);
 	void add_compute_list_dispatch(uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups);
 	void add_compute_list_dispatch_indirect(RDD::BufferID p_buffer, uint32_t p_offset);
 	void add_compute_list_set_push_constant(RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size);
@@ -931,16 +1059,34 @@ public:
 	void add_draw_list_bind_pipeline(RDD::PipelineID p_pipeline, BitField<RDD::PipelineStageBits> p_pipeline_stage_bits);
 	void add_draw_list_bind_uniform_set(RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t set_index);
 	void add_draw_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_set, uint32_t p_first_index, uint32_t p_set_count);
+	void add_draw_list_push_descriptors(RDD::ShaderID p_shader, uint32_t p_set_index, VectorView<RDD::PushDescriptorEntry> p_entries, VectorView<RDD::ID> p_ids);
 	void add_draw_list_bind_vertex_buffers(Span<RDD::BufferID> p_vertex_buffers, Span<uint64_t> p_vertex_buffer_offsets);
 	void add_draw_list_clear_attachments(VectorView<RDD::AttachmentClear> p_attachments_clear, VectorView<Rect2i> p_attachments_clear_rect);
 	void add_draw_list_draw(uint32_t p_vertex_count, uint32_t p_instance_count);
 	void add_draw_list_draw_indexed(uint32_t p_index_count, uint32_t p_instance_count, uint32_t p_first_index);
 	void add_draw_list_draw_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
 	void add_draw_list_draw_indexed_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride);
+	void add_draw_list_draw_indirect_count(RDD::BufferID p_buffer, uint32_t p_offset, RDD::BufferID p_count_buffer, uint32_t p_count_offset, uint32_t p_max_draw_count, uint32_t p_stride);
+	void add_draw_list_draw_indexed_indirect_count(RDD::BufferID p_buffer, uint32_t p_offset, RDD::BufferID p_count_buffer, uint32_t p_count_offset, uint32_t p_max_draw_count, uint32_t p_stride);
 	void add_draw_list_execute_commands(RDD::CommandBufferID p_command_buffer);
 	void add_draw_list_next_subpass(RDD::CommandBufferType p_command_buffer_type);
 	void add_draw_list_set_blend_constants(const Color &p_color);
 	void add_draw_list_set_line_width(float p_width);
+	void add_draw_list_set_depth_bias(float p_constant_factor, float p_clamp, float p_slope_factor);
+	void add_draw_list_set_stencil_compare_mask(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_compare_mask);
+	void add_draw_list_set_stencil_write_mask(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_write_mask);
+	void add_draw_list_set_stencil_reference(BitField<RDD::StencilFaceFlags> p_face_mask, uint32_t p_reference);
+	void add_draw_list_set_cull_mode(RDD::PolygonCullMode p_cull_mode);
+	void add_draw_list_set_front_face(RDD::PolygonFrontFace p_front_face);
+	void add_draw_list_set_primitive_topology(RDD::RenderPrimitive p_primitive);
+	void add_draw_list_set_depth_test_enable(bool p_enable);
+	void add_draw_list_set_depth_write_enable(bool p_enable);
+	void add_draw_list_set_depth_compare_op(RDD::CompareOperator p_compare_op);
+	void add_draw_list_set_stencil_test_enable(bool p_enable);
+	void add_draw_list_set_stencil_op(BitField<RDD::StencilFaceFlags> p_face_mask, RDD::StencilOperation p_fail_op, RDD::StencilOperation p_pass_op, RDD::StencilOperation p_depth_fail_op, RDD::CompareOperator p_compare_op);
+	void add_draw_list_set_depth_bias_enable(bool p_enable);
+	void add_draw_list_set_rasterizer_discard_enable(bool p_enable);
+	void add_draw_list_set_primitive_restart_enable(bool p_enable);
 	void add_draw_list_set_push_constant(RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size);
 	void add_draw_list_set_scissor(Rect2i p_rect);
 	void add_draw_list_set_viewport(Rect2i p_rect);
@@ -963,6 +1109,7 @@ public:
 	static void resource_tracker_free(ResourceTracker *p_tracker);
 	static FramebufferCache *framebuffer_cache_create();
 	static void framebuffer_cache_free(RDD *p_driver, FramebufferCache *p_cache);
+	static RDD::TextureLayout usage_to_image_layout(ResourceUsage p_usage) { return _usage_to_image_layout(p_usage); }
 };
 
 using RDG = RenderingDeviceGraph;

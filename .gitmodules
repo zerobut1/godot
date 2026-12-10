@@ -1,0 +1,7 @@
+[submodule "thirdparty/slang"]
+	path = thirdparty/slang
+	url = https://github.com/shader-slang/slang.git
+[submodule "thirdparty/dlss"]
+	path = thirdparty/dlss
+	url = https://github.com/NVIDIA/DLSS.git
+	shallow = true

@@ -244,6 +244,7 @@ public:
 	enum TextureUsageMethod {
 		TEXTURE_USAGE_VRS_FRAGMENT_SHADING_RATE_BIT = TEXTURE_USAGE_MAX_BIT << 1,
 		TEXTURE_USAGE_VRS_FRAGMENT_DENSITY_MAP_BIT = TEXTURE_USAGE_MAX_BIT << 2,
+		TEXTURE_USAGE_HOST_TRANSFER_BIT = TEXTURE_USAGE_MAX_BIT << 3,
 	};
 
 	enum TextureAspectBits {
@@ -293,6 +294,11 @@ public:
 	virtual Vector<uint8_t> texture_get_data(TextureID p_texture, uint32_t p_layer) = 0;
 	virtual BitField<TextureUsageBits> texture_get_usages_supported_by_format(DataFormat p_format, bool p_cpu_readable) = 0;
 	virtual bool texture_can_make_shared_with_format(TextureID p_texture, DataFormat p_format, bool &r_raw_reinterpretation) = 0;
+	// Optional Vulkan 1.4 Host Image Copy fast paths (bypass staging buffers and GPU transfer commands when supported).
+	virtual bool texture_supports_host_copy_from_memory(const TextureFormat &p_format, const TextureView &p_view, TextureLayout p_dst_layout) const { return false; }
+	virtual bool texture_host_copy_from_memory(TextureID p_texture, TextureLayout p_dst_layout, const Vector<Vector<uint8_t>> &p_data) { return false; }
+	virtual bool texture_can_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout) const { return false; }
+	virtual bool texture_host_copy_to_memory(TextureID p_texture, TextureLayout p_src_layout, uint32_t p_layer, Vector<uint8_t> &r_data) { return false; }
 
 	/*****************/
 	/**** SAMPLER ****/
@@ -517,6 +523,10 @@ public:
 	// Immutable samplers can be embedded when creating the pipeline layout on the condition they remain valid and unchanged, so they don't need to be
 	// specified when creating uniform sets PSO resource for binding.
 	virtual ShaderID shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) = 0;
+	virtual ShaderID shader_create_from_container_with_push_descriptors(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers, int32_t p_push_descriptor_set) {
+		ERR_FAIL_COND_V(p_push_descriptor_set >= 0, ShaderID());
+		return shader_create_from_container(p_shader_container, p_immutable_samplers);
+	}
 	// Only meaningful if API_TRAIT_SHADER_CHANGE_INVALIDATION is SHADER_CHANGE_INVALIDATION_ALL_OR_NONE_ACCORDING_TO_LAYOUT_HASH.
 	virtual uint32_t shader_get_layout_hash(ShaderID p_shader) { return 0; }
 	virtual void shader_free(ShaderID p_shader) = 0;
@@ -526,6 +536,16 @@ public:
 	/*********************/
 	/**** UNIFORM SET ****/
 	/*********************/
+
+	struct PushDescriptorEntry {
+		UniformType type = UNIFORM_TYPE_MAX;
+		uint32_t binding = 0;
+		uint32_t id_offset = 0;
+		uint32_t id_count = 0;
+		uint32_t immutable_sampler = 0;
+		uint32_t _pad = 0;
+	};
+	static_assert(sizeof(PushDescriptorEntry) == 24);
 
 	struct BoundUniform {
 		UniformType type = UNIFORM_TYPE_MAX;
@@ -599,6 +619,7 @@ public:
 
 	// ----- CACHE -----
 
+	virtual bool pipeline_binary_cache_initialize(const String &p_cache_dir) { return false; }
 	virtual bool pipeline_cache_create(const Vector<uint8_t> &p_data) = 0;
 	virtual void pipeline_cache_free() = 0;
 	virtual size_t pipeline_cache_query_size() = 0;
@@ -690,6 +711,7 @@ public:
 	// Binding.
 	virtual void command_bind_render_pipeline(CommandBufferID p_cmd_buffer, PipelineID p_pipeline) = 0;
 	virtual void command_bind_render_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) = 0;
+	virtual void command_push_render_descriptors(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) {}
 
 	// Drawing.
 	virtual void command_render_draw(CommandBufferID p_cmd_buffer, uint32_t p_vertex_count, uint32_t p_instance_count, uint32_t p_base_vertex, uint32_t p_first_instance) = 0;
@@ -706,6 +728,21 @@ public:
 	// Dynamic state.
 	virtual void command_render_set_blend_constants(CommandBufferID p_cmd_buffer, const Color &p_constants) = 0;
 	virtual void command_render_set_line_width(CommandBufferID p_cmd_buffer, float p_width) = 0;
+	virtual void command_render_set_depth_bias(CommandBufferID p_cmd_buffer, float p_constant_factor, float p_clamp, float p_slope_factor) {}
+	virtual void command_render_set_stencil_compare_mask(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_compare_mask) {}
+	virtual void command_render_set_stencil_write_mask(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_write_mask) {}
+	virtual void command_render_set_stencil_reference(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, uint32_t p_reference) {}
+	virtual void command_render_set_cull_mode(CommandBufferID p_cmd_buffer, PolygonCullMode p_cull_mode) {}
+	virtual void command_render_set_front_face(CommandBufferID p_cmd_buffer, PolygonFrontFace p_front_face) {}
+	virtual void command_render_set_primitive_topology(CommandBufferID p_cmd_buffer, RenderPrimitive p_primitive) {}
+	virtual void command_render_set_depth_test_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_depth_write_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_depth_compare_op(CommandBufferID p_cmd_buffer, CompareOperator p_compare_op) {}
+	virtual void command_render_set_stencil_test_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_stencil_op(CommandBufferID p_cmd_buffer, BitField<StencilFaceFlags> p_face_mask, StencilOperation p_fail_op, StencilOperation p_pass_op, StencilOperation p_depth_fail_op, CompareOperator p_compare_op) {}
+	virtual void command_render_set_depth_bias_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_rasterizer_discard_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
+	virtual void command_render_set_primitive_restart_enable(CommandBufferID p_cmd_buffer, bool p_enable) {}
 
 	// ----- PIPELINE -----
 
@@ -735,6 +772,7 @@ public:
 	// Binding.
 	virtual void command_bind_compute_pipeline(CommandBufferID p_cmd_buffer, PipelineID p_pipeline) = 0;
 	virtual void command_bind_compute_uniform_sets(CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count, uint32_t p_dynamic_offsets) = 0;
+	virtual void command_push_compute_descriptors(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_set_index, VectorView<PushDescriptorEntry> p_entries, VectorView<ID> p_ids) {}
 
 	// Dispatching.
 	virtual void command_compute_dispatch(CommandBufferID p_cmd_buffer, uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups) = 0;

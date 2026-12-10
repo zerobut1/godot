@@ -32,6 +32,8 @@
 
 #include "rendering_context_driver_vulkan.h"
 
+#include "yutrel_dlss_vulkan.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/version.h"
@@ -437,8 +439,10 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 		_register_requested_instance_extension(VK_EXT_DEBUG_REPORT_EXTENSION_NAME, false);
 	}
 
-	// This extension allows us to use the properties2 features to query additional device capabilities.
-	_register_requested_instance_extension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, false);
+	// This extension allows us to use the properties2 features to query additional device capabilities on Vulkan 1.0.
+	if (instance_api_version < VK_API_VERSION_1_1) {
+		_register_requested_instance_extension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, false);
+	}
 
 	// This extension allows us to use colorspaces other than SRGB.
 	_register_requested_instance_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME, false);
@@ -458,6 +462,16 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 #endif
 	if (want_debug_utils) {
 		_register_requested_instance_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, false);
+	}
+
+	{
+		LocalVector<CharString> dlss_extensions;
+		YutrelDLSS::get_required_instance_extensions(dlss_extensions);
+		for (const CharString &ext : dlss_extensions) {
+			if (!requested_instance_extensions.has(ext)) {
+				_register_requested_instance_extension(ext, false);
+			}
+		}
 	}
 
 	// Load instance extensions that are available.
@@ -583,6 +597,17 @@ VKAPI_ATTR VkBool32 VKAPI_CALL RenderingContextDriverVulkan::_debug_messenger_ca
 		return VK_FALSE;
 	}
 
+	// Known internal barrier omission in NVIDIA nvngx_dlssd.dll (v310.9.x):
+	// nv.ngx.dlssd.Evaluate transitions its own internal nv.ngx.dlssd.resource image
+	// without CLEAR_BIT/TRANSFER_WRITE_BIT before calling vkCmdClearColorImage on it.
+	if (p_callback_data->pMessageIdName && strcmp(p_callback_data->pMessageIdName, "SYNC-HAZARD-WRITE-AFTER-WRITE") == 0 &&
+			p_callback_data->pMessage &&
+			strstr(p_callback_data->pMessage, "[nv.ngx.dlssd.resource]") != nullptr &&
+			strstr(p_callback_data->pMessage, "::nv.ngx.dlssd.Evaluate]") != nullptr &&
+			strstr(p_callback_data->pMessage, "vkCmdClearColorImage()") != nullptr) {
+		return VK_FALSE;
+	}
+
 	String type_string;
 	switch (p_message_type) {
 		case (VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT):
@@ -695,10 +720,21 @@ Error RenderingContextDriverVulkan::_initialize_instance() {
 		enabled_extension_names.push_back(extension_name.ptr());
 	}
 
-	// We'll set application version to the Vulkan version we're developing against, even if our instance is based on an older Vulkan
-	// version, devices can still support newer versions of Vulkan. The exception is when we're on Vulkan 1.0, we should not set this
-	// to anything but 1.0. Note that this value is only used by validation layers to warn us about version issues.
-	uint32_t application_api_version = instance_api_version == VK_API_VERSION_1_0 ? VK_API_VERSION_1_0 : VK_API_VERSION_1_2;
+	// Request the highest Vulkan core API version supported by both the engine (up to 1.4) and the loader/instance.
+	if (instance_api_version >= VK_API_VERSION_1_4) {
+		application_api_version = VK_API_VERSION_1_4;
+	} else if (instance_api_version >= VK_API_VERSION_1_3) {
+		application_api_version = VK_API_VERSION_1_3;
+	} else if (instance_api_version >= VK_API_VERSION_1_2) {
+		application_api_version = VK_API_VERSION_1_2;
+	} else if (instance_api_version >= VK_API_VERSION_1_1) {
+		application_api_version = VK_API_VERSION_1_1;
+	} else {
+		application_api_version = VK_API_VERSION_1_0;
+	}
+	print_verbose(vformat("Vulkan: Instance API %d.%d.%d, requesting application API %d.%d.",
+			VK_API_VERSION_MAJOR(instance_api_version), VK_API_VERSION_MINOR(instance_api_version), VK_API_VERSION_PATCH(instance_api_version),
+			VK_API_VERSION_MAJOR(application_api_version), VK_API_VERSION_MINOR(application_api_version)));
 
 	CharString cs = GLOBAL_GET("application/config/name").operator String().utf8();
 	VkApplicationInfo app_info = {};
@@ -757,9 +793,10 @@ Error RenderingContextDriverVulkan::_initialize_instance() {
 #endif
 
 	// Physical device.
-	if (enabled_instance_extension_names.has(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {
+	if (application_api_version >= VK_API_VERSION_1_1 || enabled_instance_extension_names.has(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {
 		functions.GetPhysicalDeviceFeatures2 = PFN_vkGetPhysicalDeviceFeatures2(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2"));
 		functions.GetPhysicalDeviceProperties2 = PFN_vkGetPhysicalDeviceProperties2(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
+		functions.GetPhysicalDeviceFormatProperties2 = PFN_vkGetPhysicalDeviceFormatProperties2(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFormatProperties2"));
 
 		// In Vulkan 1.0, the functions might be accessible under their original extension names.
 		if (functions.GetPhysicalDeviceFeatures2 == nullptr) {
@@ -768,6 +805,10 @@ Error RenderingContextDriverVulkan::_initialize_instance() {
 
 		if (functions.GetPhysicalDeviceProperties2 == nullptr) {
 			functions.GetPhysicalDeviceProperties2 = PFN_vkGetPhysicalDeviceProperties2(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2KHR"));
+		}
+
+		if (functions.GetPhysicalDeviceFormatProperties2 == nullptr) {
+			functions.GetPhysicalDeviceFormatProperties2 = PFN_vkGetPhysicalDeviceFormatProperties2(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFormatProperties2KHR"));
 		}
 	}
 

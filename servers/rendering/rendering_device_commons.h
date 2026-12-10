@@ -61,6 +61,9 @@ public:
 			_ptr(p_lv.ptr()), _size(p_lv.size()) {}
 	VectorView(const LocalVector<T> &p_lv) :
 			_ptr(p_lv.ptr()), _size(p_lv.size()) {}
+	template <size_t N>
+	VectorView(const T (&p_array)[N]) :
+			_ptr(p_array), _size(uint32_t(N)) {}
 };
 
 class RenderingDeviceCommons : public Object {
@@ -896,6 +899,12 @@ public:
 		Color blend_constant;
 	};
 
+	enum StencilFaceFlags {
+		STENCIL_FACE_FRONT = (1 << 0),
+		STENCIL_FACE_BACK = (1 << 1),
+		STENCIL_FACE_FRONT_AND_BACK = STENCIL_FACE_FRONT | STENCIL_FACE_BACK,
+	};
+
 	enum PipelineDynamicStateFlags {
 		DYNAMIC_STATE_LINE_WIDTH = (1 << 0),
 		DYNAMIC_STATE_DEPTH_BIAS = (1 << 1),
@@ -904,6 +913,19 @@ public:
 		DYNAMIC_STATE_STENCIL_COMPARE_MASK = (1 << 4),
 		DYNAMIC_STATE_STENCIL_WRITE_MASK = (1 << 5),
 		DYNAMIC_STATE_STENCIL_REFERENCE = (1 << 6),
+		// Extended Dynamic State 1 (Vulkan 1.3 Core).
+		DYNAMIC_STATE_CULL_MODE = (1 << 7),
+		DYNAMIC_STATE_FRONT_FACE = (1 << 8),
+		DYNAMIC_STATE_PRIMITIVE_TOPOLOGY = (1 << 9),
+		DYNAMIC_STATE_DEPTH_TEST_ENABLE = (1 << 10),
+		DYNAMIC_STATE_DEPTH_WRITE_ENABLE = (1 << 11),
+		DYNAMIC_STATE_DEPTH_COMPARE_OP = (1 << 12),
+		DYNAMIC_STATE_STENCIL_TEST_ENABLE = (1 << 13),
+		DYNAMIC_STATE_STENCIL_OP = (1 << 14),
+		// Extended Dynamic State 2 (Vulkan 1.3 Core).
+		DYNAMIC_STATE_DEPTH_BIAS_ENABLE = (1 << 15),
+		DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE = (1 << 16),
+		DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE = (1 << 17),
 	};
 
 	/********************/
@@ -1018,6 +1040,8 @@ public:
 		LIMIT_METALFX_TEMPORAL_SCALER_MIN_SCALE = 46,
 		LIMIT_METALFX_TEMPORAL_SCALER_MAX_SCALE,
 		LIMIT_MAX_SHADER_VARYINGS,
+		LIMIT_MAX_STORAGE_BUFFER_SIZE,
+		LIMIT_MAX_PUSH_DESCRIPTORS,
 	};
 
 	enum Features {
@@ -1038,6 +1062,11 @@ public:
 		SUPPORTS_HDR_OUTPUT,
 		SUPPORTS_RASTERIZATION_RATE_MAP,
 		SUPPORTS_GPU_MAPPABLE_BUFFER,
+		SUPPORTS_SAMPLED_IMAGE_ARRAY_NON_UNIFORM_INDEXING,
+		SUPPORTS_STORAGE_IMAGE_READ_WRITE_WITHOUT_FORMAT,
+		SUPPORTS_EXTENDED_DYNAMIC_STATE,
+		SUPPORTS_PUSH_DESCRIPTOR,
+		SUPPORTS_DRAW_INDIRECT_COUNT,
 	};
 
 	enum SubgroupOperations {

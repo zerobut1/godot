@@ -68,9 +68,14 @@ env.drivers_sources += thirdparty_obj
 
 # Godot source files
 
+env_driver = env.Clone()
+if env.get("yutrel_dlss_enabled", False):
+    env_driver.Prepend(CPPPATH=[env["yutrel_dlss_include_dir"]])
+    env_driver.Append(CPPDEFINES=["YUTREL_DLSS_ENABLED"])
+
 driver_obj = []
 
-env.add_source_files(driver_obj, "*.cpp")
+env_driver.add_source_files(driver_obj, "*.cpp")
 env.drivers_sources += driver_obj
 
 # Needed to force rebuilding the driver files when the thirdparty code is updated.
