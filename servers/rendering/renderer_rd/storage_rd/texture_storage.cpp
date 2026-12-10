@@ -2211,6 +2211,36 @@ void TextureStorage::texture_set_detect_roughness_callback(RID p_texture, Render
 	tex->detect_roughness_callback = p_callback;
 }
 
+#ifdef TOOLS_ENABLED
+void TextureStorage::texture_trigger_detect_3d(RID p_texture) {
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	if (tex && tex->detect_3d_callback) {
+		tex->detect_3d_callback(tex->detect_3d_callback_ud);
+		tex->detect_3d_callback = nullptr;
+	}
+}
+
+void TextureStorage::texture_trigger_detect_normal(RID p_texture) {
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	if (tex && tex->detect_normal_callback) {
+		tex->detect_normal_callback(tex->detect_normal_callback_ud);
+		tex->detect_normal_callback = nullptr;
+	}
+}
+
+void TextureStorage::texture_trigger_detect_roughness(RID p_texture, RID p_normal_texture, RSE::TextureDetectRoughnessChannel p_channel) {
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	if (!tex || !tex->detect_roughness_callback) {
+		return;
+	}
+	Texture *normal_tex = texture_owner.get_or_null(p_normal_texture);
+	if (normal_tex && !normal_tex->path.is_empty()) {
+		tex->detect_roughness_callback(tex->detect_roughness_callback_ud, normal_tex->path, p_channel);
+		tex->detect_roughness_callback = nullptr;
+	}
+}
+#endif
+
 void TextureStorage::texture_debug_usage(List<RenderingServerTypes::TextureInfo> *r_info) {
 	for (const RID &rid : texture_owner.get_owned_list()) {
 		Texture *t = texture_owner.get_or_null(rid);

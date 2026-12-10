@@ -1,0 +1,28 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+from pathlib import Path
+from shutil import which
+
+Import("env")
+
+shader_dir = Path(env.Dir(".").abspath)
+slang_files = [
+    env.File(str(path))
+    for path in sorted(shader_dir.rglob("*.slang"))
+    if path.is_file() and (env.editor_build or path.name != "editor_gizmo.slang")
+]
+embedded_header = env.SLANG_EMBEDDED_HEADER("yutrel_embedded_shaders.gen.h", slang_files)
+env.Depends(embedded_header, "#slang_builders.py")
+
+# The embedder stores source. Compile the opaque depth prepass stages in dev builds with the Vulkan SDK.
+if env.dev_build and (slangc := which("slangc")):
+    for stage in ("vertex", "fragment"):
+        spirv = env.Command(
+            f"#bin/obj/servers/rendering/renderer_rd/shaders/yutrel/depth_prepass.{stage}.spv",
+            "depth_prepass.slang",
+            f'"{slangc}" "$SOURCE" -I "{shader_dir}" -entry {stage}_main -stage {stage} '
+            '-target spirv -profile spirv_1_6 -emit-spirv-directly -o "$TARGET"',
+        )
+        env.Depends(spirv, ["common.slang"])
+        env.Requires(embedded_header, spirv)

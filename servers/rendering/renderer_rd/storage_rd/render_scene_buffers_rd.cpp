@@ -335,11 +335,16 @@ RID RenderSceneBuffersRD::create_texture_from_format(const StringName &p_context
 		return named_textures[key].texture;
 	}
 
+	RID texture = RD::get_singleton()->texture_create(p_texture_format, p_view);
+	if (texture.is_null()) {
+		return RID();
+	}
+
 	// Add a new entry..
 	NamedTexture &named_texture = named_textures[key];
 	named_texture.format = p_texture_format;
 	named_texture.is_unique = p_unique;
-	named_texture.texture = RD::get_singleton()->texture_create(p_texture_format, p_view);
+	named_texture.texture = texture;
 
 	Array arr = { p_context, p_texture_name };
 	RD::get_singleton()->set_resource_name(named_texture.texture, String("RenderBuffer {0}/{1}").format(arr));
@@ -373,12 +378,16 @@ RID RenderSceneBuffersRD::create_texture_view(const StringName &p_context, const
 	ERR_FAIL_COND_V(!named_textures.has(key), RID());
 
 	NamedTexture &named_texture = named_textures[key];
+	RID shared = RD::get_singleton()->texture_create_shared(p_view, named_texture.texture);
+	if (shared.is_null()) {
+		return RID();
+	}
+
 	NamedTexture &view_texture = named_textures[view_key];
 
 	view_texture.format = named_texture.format;
 	view_texture.is_unique = named_texture.is_unique;
-
-	view_texture.texture = RD::get_singleton()->texture_create_shared(p_view, named_texture.texture);
+	view_texture.texture = shared;
 
 	Array arr = { p_context, p_view_name };
 	RD::get_singleton()->set_resource_name(view_texture.texture, String("RenderBuffer View {0}/{1}").format(arr));

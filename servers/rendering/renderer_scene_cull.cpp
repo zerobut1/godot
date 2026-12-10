@@ -2964,7 +2964,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 					}
 
 				} else if (base_type == RSE::INSTANCE_REFLECTION_PROBE) {
-					if (cull_data.render_reflection_probe != idata.instance) {
+					if (scene_render->is_reflection_probe_supported() && cull_data.render_reflection_probe != idata.instance) {
 						//avoid entering The Matrix
 
 						if ((idata.flags & InstanceData::FLAG_REFLECTION_PROBE_DIRTY) || RSG::light_storage->reflection_probe_instance_needs_redraw(RID::from_uint64(idata.instance_data_rid))) {
@@ -3387,6 +3387,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 		Vector<Instance *> lights_with_shadow;
 
+		const bool cull_directional_shadows = p_using_shadows && p_shadow_atlas.is_valid() && scene_render->is_directional_shadow_culling_needed(p_environment, p_render_buffers);
+
 		for (Instance *E : scenario->directional_lights) {
 			if (!E->visible || !(E->layer_mask & p_visible_layers)) {
 				continue;
@@ -3401,7 +3403,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			//check shadow..
 
 			if (light) {
-				if (p_using_shadows && p_shadow_atlas.is_valid() && RSG::light_storage->light_has_shadow(E->base) && !(RSG::light_storage->light_get_type(E->base) == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(E->base) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY)) {
+				if (cull_directional_shadows && RSG::light_storage->light_has_shadow(E->base) && !(RSG::light_storage->light_get_type(E->base) == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(E->base) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY)) {
 					lights_with_shadow.push_back(E);
 				}
 				//add to list
@@ -3521,12 +3523,13 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 
 		// Positional Shadows
-		for (uint32_t i = 0; i < (uint32_t)scene_cull_result.lights.size(); i++) {
-			Instance *ins = scene_cull_result.lights[i];
+		if (scene_render->is_positional_shadow_culling_needed()) {
+			for (uint32_t i = 0; i < (uint32_t)scene_cull_result.lights.size(); i++) {
+				Instance *ins = scene_cull_result.lights[i];
 
-			if (!p_shadow_atlas.is_valid()) {
-				continue;
-			}
+				if (!p_shadow_atlas.is_valid()) {
+					continue;
+				}
 
 			InstanceLightData *light = static_cast<InstanceLightData *>(ins->base_data);
 
@@ -3668,6 +3671,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				if (redraw) {
 					light->make_shadow_dirty();
 				}
+			}
 			}
 		}
 	}
@@ -3880,6 +3884,12 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 
 void RendererSceneCull::render_probes() {
 	/* REFLECTION PROBES */
+
+	if (!scene_render->is_reflection_probe_supported()) {
+		while (SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first()) {
+			reflection_probe_render_list.remove(ref_probe);
+		}
+	}
 
 	SelfList<InstanceReflectionProbeData> *ref_probe = reflection_probe_render_list.first();
 	Vector<SelfList<InstanceReflectionProbeData> *> done_list;

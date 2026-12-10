@@ -173,6 +173,9 @@ private:
 		RID shadow_mesh;
 		HashSet<Mesh *> shadow_owners;
 
+		uint64_t geometry_version = 1;
+		uint64_t material_version = 1;
+
 		String path;
 
 		Dependency dependency;
@@ -247,6 +250,8 @@ private:
 		uint32_t custom_data_offset_cache = 0;
 
 		Vector<float> data_cache; //used if individual setting is used
+		Vector<float> cpu_buffer; //CoW copy kept by _multimesh_set_buffer for stall-free CPU reads (Yutrel)
+		uint64_t data_version = 1;
 		bool *data_cache_dirty_regions = nullptr;
 		uint32_t data_cache_dirty_region_count = 0;
 		bool *previous_data_cache_dirty_regions = nullptr;
@@ -441,6 +446,22 @@ public:
 		return mesh->surfaces[p_surface_index];
 	}
 
+	_FORCE_INLINE_ bool mesh_get_surfaces_if_rigid(RID p_mesh, void *const *&r_surfaces, uint32_t &r_surface_count) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		if (!mesh || mesh->blend_shape_count != 0 || mesh->surface_count == 0) {
+			r_surfaces = nullptr;
+			r_surface_count = 0;
+			return false;
+		}
+		r_surfaces = reinterpret_cast<void *const *>(mesh->surfaces);
+		r_surface_count = mesh->surface_count;
+		return true;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_material(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->material;
+	}
+
 	_FORCE_INLINE_ RID mesh_get_shadow_mesh(RID p_mesh) {
 		Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 		ERR_FAIL_NULL_V(mesh, RID());
@@ -456,6 +477,32 @@ public:
 	_FORCE_INLINE_ uint32_t mesh_surface_get_vertex_count(void *p_surface) {
 		Mesh::Surface *surface = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return surface->vertex_count;
+	}
+
+	_FORCE_INLINE_ uint32_t mesh_surface_get_index_count(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->index_count;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_vertex_buffer(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->vertex_buffer;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_attribute_buffer(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->attribute_buffer;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_index_buffer(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->index_buffer;
+	}
+
+	_FORCE_INLINE_ uint64_t mesh_get_geometry_version(RID p_mesh) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		return mesh ? mesh->geometry_version : 0;
+	}
+
+	_FORCE_INLINE_ uint64_t mesh_get_material_version(RID p_mesh) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		return mesh ? mesh->material_version : 0;
 	}
 
 	_FORCE_INLINE_ bool mesh_surface_has_lod(void *p_surface) const {
@@ -731,6 +778,88 @@ public:
 			return multimesh->visible_instances;
 		}
 		return multimesh->instances;
+	}
+
+	_FORCE_INLINE_ uint64_t multimesh_get_data_version(RID p_multimesh) const {
+		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		return multimesh ? multimesh->data_version : 0;
+	}
+
+	struct MultiMeshCPUView {
+		RID mesh;
+		const float *data = nullptr;
+		uint32_t count = 0;
+		uint32_t stride = 0;
+		uint32_t color_offset = 0;
+		uint32_t custom_data_offset = 0;
+		bool uses_colors = false;
+		bool uses_custom_data = false;
+
+		_FORCE_INLINE_ Transform3D get_transform(uint32_t p_index) const {
+			const float *p = data + p_index * stride;
+			Transform3D t;
+			t.basis.rows[0][0] = p[0];
+			t.basis.rows[0][1] = p[1];
+			t.basis.rows[0][2] = p[2];
+			t.origin.x = p[3];
+			t.basis.rows[1][0] = p[4];
+			t.basis.rows[1][1] = p[5];
+			t.basis.rows[1][2] = p[6];
+			t.origin.y = p[7];
+			t.basis.rows[2][0] = p[8];
+			t.basis.rows[2][1] = p[9];
+			t.basis.rows[2][2] = p[10];
+			t.origin.z = p[11];
+			return t;
+		}
+
+		_FORCE_INLINE_ Color get_color(uint32_t p_index) const {
+			if (!uses_colors) {
+				return Color(1, 1, 1, 1);
+			}
+			const float *p = data + p_index * stride + color_offset;
+			return Color(p[0], p[1], p[2], p[3]);
+		}
+
+		_FORCE_INLINE_ Color get_custom_data(uint32_t p_index) const {
+			if (!uses_custom_data) {
+				return Color(0, 0, 0, 0);
+			}
+			const float *p = data + p_index * stride + custom_data_offset;
+			return Color(p[0], p[1], p[2], p[3]);
+		}
+	};
+
+	bool multimesh_get_cpu_view(RID p_multimesh, MultiMeshCPUView &r_view) const {
+		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		if (!multimesh || multimesh->mesh.is_null() || multimesh->xform_format != RSE::MULTIMESH_TRANSFORM_3D) {
+			return false;
+		}
+		const uint32_t draw_count = multimesh->visible_instances >= 0 ? uint32_t(multimesh->visible_instances) : uint32_t(multimesh->instances);
+		if (draw_count == 0 || multimesh->stride_cache < 12) {
+			return false;
+		}
+		r_view.mesh = multimesh->mesh;
+		r_view.count = draw_count;
+		r_view.stride = multimesh->stride_cache;
+		r_view.uses_colors = multimesh->uses_colors;
+		r_view.color_offset = multimesh->color_offset_cache;
+		r_view.uses_custom_data = multimesh->uses_custom_data;
+		r_view.custom_data_offset = multimesh->custom_data_offset_cache;
+		if (!multimesh->data_cache.is_empty()) {
+			r_view.data = multimesh->data_cache.ptr() + multimesh->motion_vectors_current_offset * multimesh->stride_cache;
+			return true;
+		}
+		if (!multimesh->cpu_buffer.is_empty() && uint32_t(multimesh->cpu_buffer.size()) >= draw_count * multimesh->stride_cache) {
+			r_view.data = multimesh->cpu_buffer.ptr();
+			return true;
+		}
+		_multimesh_make_local(multimesh);
+		if (multimesh->data_cache.is_empty()) {
+			return false;
+		}
+		r_view.data = multimesh->data_cache.ptr() + multimesh->motion_vectors_current_offset * multimesh->stride_cache;
+		return true;
 	}
 
 	_FORCE_INLINE_ RID multimesh_get_3d_uniform_set(RID p_multimesh, RID p_shader, uint32_t p_set) const {
