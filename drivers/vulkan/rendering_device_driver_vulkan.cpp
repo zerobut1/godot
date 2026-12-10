@@ -1996,6 +1996,26 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 					device_functions.CmdBindIndexBuffer2 != nullptr ? "yes" : "no"));
 		}
 
+		if (maintenance6_support) {
+			if (device_api_version >= VK_API_VERSION_1_4) {
+				device_functions.CmdBindDescriptorSets2 = PFN_vkCmdBindDescriptorSets2(functions.GetDeviceProcAddr(vk_device, "vkCmdBindDescriptorSets2"));
+				device_functions.CmdPushConstants2 = PFN_vkCmdPushConstants2(functions.GetDeviceProcAddr(vk_device, "vkCmdPushConstants2"));
+				if (push_descriptor_support) {
+					device_functions.CmdPushDescriptorSet2 = PFN_vkCmdPushDescriptorSet2(functions.GetDeviceProcAddr(vk_device, "vkCmdPushDescriptorSet2"));
+				}
+			} else if (enabled_device_extension_names.has(VK_KHR_MAINTENANCE_6_EXTENSION_NAME)) {
+				device_functions.CmdBindDescriptorSets2 = PFN_vkCmdBindDescriptorSets2(functions.GetDeviceProcAddr(vk_device, "vkCmdBindDescriptorSets2KHR"));
+				device_functions.CmdPushConstants2 = PFN_vkCmdPushConstants2(functions.GetDeviceProcAddr(vk_device, "vkCmdPushConstants2KHR"));
+				if (push_descriptor_support) {
+					device_functions.CmdPushDescriptorSet2 = PFN_vkCmdPushDescriptorSet2(functions.GetDeviceProcAddr(vk_device, "vkCmdPushDescriptorSet2KHR"));
+				}
+			}
+			print_verbose(vformat("- Vulkan Maintenance6 active (vkCmdBindDescriptorSets2=%s, vkCmdPushConstants2=%s, vkCmdPushDescriptorSet2=%s)",
+					device_functions.CmdBindDescriptorSets2 != nullptr ? "yes" : "no",
+					device_functions.CmdPushConstants2 != nullptr ? "yes" : "no",
+					device_functions.CmdPushDescriptorSet2 != nullptr ? "yes" : "no"));
+		}
+
 		if (host_image_copy_support) {
 			if (device_api_version >= VK_API_VERSION_1_4) {
 				device_functions.CopyMemoryToImage = PFN_vkCopyMemoryToImage(functions.GetDeviceProcAddr(vk_device, "vkCopyMemoryToImage"));
@@ -6346,7 +6366,18 @@ void RenderingDeviceDriverVulkan::pipeline_free(PipelineID p_pipeline) {
 void RenderingDeviceDriverVulkan::command_bind_push_constants(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_dst_first_index, VectorView<uint32_t> p_data) {
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
 	const ShaderInfo *shader_info = (const ShaderInfo *)p_shader.id;
-	vkCmdPushConstants(command_buffer->vk_command_buffer, shader_info->vk_pipeline_layout, shader_info->vk_push_constant_stages, p_dst_first_index * sizeof(uint32_t), p_data.size() * sizeof(uint32_t), p_data.ptr());
+	if (likely(device_functions.CmdPushConstants2 != nullptr)) {
+		VkPushConstantsInfo push_info = {};
+		push_info.sType = VK_STRUCTURE_TYPE_PUSH_CONSTANTS_INFO;
+		push_info.layout = shader_info->vk_pipeline_layout;
+		push_info.stageFlags = shader_info->vk_push_constant_stages;
+		push_info.offset = p_dst_first_index * sizeof(uint32_t);
+		push_info.size = p_data.size() * sizeof(uint32_t);
+		push_info.pValues = p_data.ptr();
+		device_functions.CmdPushConstants2(command_buffer->vk_command_buffer, &push_info);
+	} else {
+		vkCmdPushConstants(command_buffer->vk_command_buffer, shader_info->vk_pipeline_layout, shader_info->vk_push_constant_stages, p_dst_first_index * sizeof(uint32_t), p_data.size() * sizeof(uint32_t), p_data.ptr());
+	}
 }
 
 // ----- CACHE -----
@@ -6962,7 +6993,24 @@ void RenderingDeviceDriverVulkan::_command_push_descriptors(CommandBufferID p_cm
 	}
 
 	if (writes_amount > 0) {
-		vkCmdPushDescriptorSet(command_buffer->vk_command_buffer, p_bind_point, shader_info->vk_pipeline_layout, p_set_index, writes_amount, vk_writes);
+		if (likely(device_functions.CmdPushDescriptorSet2 != nullptr)) {
+			VkPushDescriptorSetInfo push_info = {};
+			push_info.sType = VK_STRUCTURE_TYPE_PUSH_DESCRIPTOR_SET_INFO;
+			if (p_bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+				push_info.stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+			} else if (p_bind_point == VK_PIPELINE_BIND_POINT_COMPUTE) {
+				push_info.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+			} else {
+				push_info.stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_ANY_HIT_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR | VK_SHADER_STAGE_INTERSECTION_BIT_KHR | VK_SHADER_STAGE_CALLABLE_BIT_KHR;
+			}
+			push_info.layout = shader_info->vk_pipeline_layout;
+			push_info.set = p_set_index;
+			push_info.descriptorWriteCount = writes_amount;
+			push_info.pDescriptorWrites = vk_writes;
+			device_functions.CmdPushDescriptorSet2(command_buffer->vk_command_buffer, &push_info);
+		} else {
+			vkCmdPushDescriptorSet(command_buffer->vk_command_buffer, p_bind_point, shader_info->vk_pipeline_layout, p_set_index, writes_amount, vk_writes);
+		}
 	}
 }
 
@@ -7001,7 +7049,20 @@ void RenderingDeviceDriverVulkan::command_bind_render_uniform_sets(CommandBuffer
 
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
 	const ShaderInfo *shader_info = (const ShaderInfo *)p_shader.id;
-	vkCmdBindDescriptorSets(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shader_info->vk_pipeline_layout, p_first_set_index, p_set_count, &sets[0], curr_dynamic_offset, dynamic_offsets);
+	if (likely(device_functions.CmdBindDescriptorSets2 != nullptr)) {
+		VkBindDescriptorSetsInfo bind_info = {};
+		bind_info.sType = VK_STRUCTURE_TYPE_BIND_DESCRIPTOR_SETS_INFO;
+		bind_info.stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+		bind_info.layout = shader_info->vk_pipeline_layout;
+		bind_info.firstSet = p_first_set_index;
+		bind_info.descriptorSetCount = p_set_count;
+		bind_info.pDescriptorSets = &sets[0];
+		bind_info.dynamicOffsetCount = curr_dynamic_offset;
+		bind_info.pDynamicOffsets = curr_dynamic_offset > 0 ? dynamic_offsets : nullptr;
+		device_functions.CmdBindDescriptorSets2(command_buffer->vk_command_buffer, &bind_info);
+	} else {
+		vkCmdBindDescriptorSets(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shader_info->vk_pipeline_layout, p_first_set_index, p_set_count, &sets[0], curr_dynamic_offset, dynamic_offsets);
+	}
 }
 
 void RenderingDeviceDriverVulkan::command_render_draw(CommandBufferID p_cmd_buffer, uint32_t p_vertex_count, uint32_t p_instance_count, uint32_t p_base_vertex, uint32_t p_first_instance) {
@@ -7975,7 +8036,18 @@ void RenderingDeviceDriverVulkan::command_bind_raytracing_uniform_set(CommandBuf
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
 	const ShaderInfo *shader_info = (const ShaderInfo *)p_shader.id;
 	const UniformSetInfo *usi = (const UniformSetInfo *)p_uniform_set.id;
-	vkCmdBindDescriptorSets(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, shader_info->vk_pipeline_layout, p_set_index, 1, &usi->vk_descriptor_set, 0, nullptr);
+	if (likely(device_functions.CmdBindDescriptorSets2 != nullptr)) {
+		VkBindDescriptorSetsInfo bind_info = {};
+		bind_info.sType = VK_STRUCTURE_TYPE_BIND_DESCRIPTOR_SETS_INFO;
+		bind_info.stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_ANY_HIT_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR | VK_SHADER_STAGE_INTERSECTION_BIT_KHR | VK_SHADER_STAGE_CALLABLE_BIT_KHR;
+		bind_info.layout = shader_info->vk_pipeline_layout;
+		bind_info.firstSet = p_set_index;
+		bind_info.descriptorSetCount = 1;
+		bind_info.pDescriptorSets = &usi->vk_descriptor_set;
+		device_functions.CmdBindDescriptorSets2(command_buffer->vk_command_buffer, &bind_info);
+	} else {
+		vkCmdBindDescriptorSets(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, shader_info->vk_pipeline_layout, p_set_index, 1, &usi->vk_descriptor_set, 0, nullptr);
+	}
 }
 
 void RenderingDeviceDriverVulkan::command_trace_rays(CommandBufferID p_cmd_buffer, const ShaderBindingTable &p_raygen_sbt, const ShaderBindingTable &p_miss_sbt, const ShaderBindingTable &p_hit_sbt, uint32_t p_width, uint32_t p_height, uint32_t p_depth) {
@@ -8171,7 +8243,20 @@ void RenderingDeviceDriverVulkan::command_bind_compute_uniform_sets(CommandBuffe
 
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
 	const ShaderInfo *shader_info = (const ShaderInfo *)p_shader.id;
-	vkCmdBindDescriptorSets(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, shader_info->vk_pipeline_layout, p_first_set_index, p_set_count, &sets[0], curr_dynamic_offset, dynamic_offsets);
+	if (likely(device_functions.CmdBindDescriptorSets2 != nullptr)) {
+		VkBindDescriptorSetsInfo bind_info = {};
+		bind_info.sType = VK_STRUCTURE_TYPE_BIND_DESCRIPTOR_SETS_INFO;
+		bind_info.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+		bind_info.layout = shader_info->vk_pipeline_layout;
+		bind_info.firstSet = p_first_set_index;
+		bind_info.descriptorSetCount = p_set_count;
+		bind_info.pDescriptorSets = &sets[0];
+		bind_info.dynamicOffsetCount = curr_dynamic_offset;
+		bind_info.pDynamicOffsets = curr_dynamic_offset > 0 ? dynamic_offsets : nullptr;
+		device_functions.CmdBindDescriptorSets2(command_buffer->vk_command_buffer, &bind_info);
+	} else {
+		vkCmdBindDescriptorSets(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, shader_info->vk_pipeline_layout, p_first_set_index, p_set_count, &sets[0], curr_dynamic_offset, dynamic_offsets);
+	}
 }
 
 void RenderingDeviceDriverVulkan::command_compute_dispatch(CommandBufferID p_cmd_buffer, uint32_t p_x_groups, uint32_t p_y_groups, uint32_t p_z_groups) {

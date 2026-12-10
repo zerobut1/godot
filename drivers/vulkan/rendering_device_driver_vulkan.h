@@ -127,6 +127,11 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		// Maintenance5 (Vulkan 1.4 core / VK_KHR_maintenance5).
 		PFN_vkCmdBindIndexBuffer2 CmdBindIndexBuffer2 = nullptr;
 
+		// Maintenance6 (Vulkan 1.4 core / VK_KHR_maintenance6).
+		PFN_vkCmdBindDescriptorSets2 CmdBindDescriptorSets2 = nullptr;
+		PFN_vkCmdPushConstants2 CmdPushConstants2 = nullptr;
+		PFN_vkCmdPushDescriptorSet2 CmdPushDescriptorSet2 = nullptr;
+
 		// Host Image Copy (Vulkan 1.4 core / VK_EXT_host_image_copy).
 		PFN_vkCopyMemoryToImage CopyMemoryToImage = nullptr;
 		PFN_vkCopyImageToMemory CopyImageToMemory = nullptr;
