@@ -30,6 +30,7 @@
 
 #include "editor_log.h"
 
+#include "core/config/engine.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/message_queue.h"
@@ -62,7 +63,9 @@ void EditorLog::_error_handler(void *p_self, const char *p_func, const char *p_f
 
 	MessageType message_type = p_type == ERR_HANDLER_WARNING ? MSG_TYPE_WARNING : MSG_TYPE_ERROR;
 
-	if (!Thread::is_main_thread()) {
+	// Adding a log icon can upload a texture. Leave the GPU validation callback
+	// before updating the editor UI, even when it runs on the main thread.
+	if (!Thread::is_main_thread() || Engine::get_singleton()->is_validation_layers_enabled()) {
 		MessageQueue::get_main_singleton()->push_callable(callable_mp(self, &EditorLog::add_message), err_str, message_type);
 	} else {
 		self->add_message(err_str, message_type);

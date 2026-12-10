@@ -3185,6 +3185,15 @@ void Node3DEditor::_update_preview_environment() {
 	sun_angle_altitude->set_value_no_signal(-Math::rad_to_deg(sun_rotation.x));
 	sun_angle_azimuth->set_value_no_signal(180.0 - Math::rad_to_deg(sun_rotation.y));
 
+	if (OS::get_singleton()->get_current_rendering_method() == "yutrel") {
+		preview_env_dangling = true;
+		environ_button->set_disabled(true);
+		environ_vb->hide();
+		environ_state->set_text(TTRC("Scene tone mapping uses YutrelEnvironment."));
+		environ_state->show();
+		return;
+	}
+
 	bool disable_env = world_env_count > 0 || !environ_button->is_pressed();
 
 	environ_button->set_disabled(world_env_count > 0);

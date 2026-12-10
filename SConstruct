@@ -46,6 +46,7 @@ def _helper_module(name, path):
 
 _helper_module("gles3_builders", "gles3_builders.py")
 _helper_module("glsl_builders", "glsl_builders.py")
+_helper_module("slang_builders", "slang_builders.py")
 _helper_module("methods", "methods.py")
 _helper_module("platform_methods", "platform_methods.py")
 _helper_module("version", "version.py")
@@ -58,6 +59,7 @@ import gles3_builders
 import glsl_builders
 import methods
 import scu_builders
+import slang_builders
 from misc.utility.color import is_stderr_color, print_error, print_info, print_warning
 from platform_methods import architecture_aliases, architectures, compatibility_platform_aliases
 
@@ -208,6 +210,9 @@ opts.Add(BoolVariable("opengl3", "Enable the OpenGL/GLES3 rendering driver", Tru
 opts.Add(BoolVariable("d3d12", "Enable the Direct3D 12 rendering driver on supported platforms", False))
 opts.Add(BoolVariable("metal", "Enable the Metal rendering driver on supported platforms (Apple arm64 only)", False))
 opts.Add(BoolVariable("use_volk", "Use the volk library to load the Vulkan loader dynamically", True))
+opts.Add(EnumVariable("dlss", "Enable NVIDIA DLSS Super Resolution via NGX SDK", "auto", ("auto", "yes", "no")))
+opts.Add(("dlss_sdk_dir", "Path to the NVIDIA DLSS SDK directory", "thirdparty/dlss"))
+opts.Add(BoolVariable("dlss_dev_dll", "Stage the development nvngx_dlss.dll instead of release", False))
 opts.Add(BoolVariable("accesskit", "Enable the AccessKit driver for screen reader support", True))
 opts.Add(BoolVariable("angle", "Enable the ANGLE rendering driver for OpenGL ES 3.0 on supported platforms", True))
 opts.Add(BoolVariable("sdl", "Enable the SDL3 input driver", True))
@@ -1212,6 +1217,8 @@ GLSL_BUILDERS = {
 }
 env.Append(BUILDERS=GLSL_BUILDERS)
 
+env.Append(BUILDERS={"SLANG_EMBEDDED_HEADER": env.Builder(action=env.Run(slang_builders.build_slang_header))})
+
 if env["compiledb"]:
     env.Tool("compilation_db")
     env.NoCache(env.CompilationDatabase())
@@ -1242,6 +1249,43 @@ if "c_compiler_launcher" in env:
 
 if "cpp_compiler_launcher" in env:
     env["CXX"] = " ".join([env["cpp_compiler_launcher"], env["CXX"]])
+
+# NVIDIA DLSS Super Resolution & Ray Reconstruction (NGX SDK, Vulkan on Windows x86_64)
+env["yutrel_dlss_enabled"] = False
+env["yutrel_dlss_include_dir"] = ""
+env["yutrel_dlss_dll"] = ""
+env["yutrel_dlssd_dll"] = ""
+if env["dlss"] != "no" and env["platform"] == "windows" and env["arch"] == "x86_64" and env["vulkan"] and env.msvc:
+    dlss_dir = env["dlss_sdk_dir"]
+    if not os.path.isabs(dlss_dir):
+        dlss_dir = os.path.join(env.Dir("#").abspath, dlss_dir)
+    dlss_dir = os.path.normpath(dlss_dir)
+    dlss_include = os.path.join(dlss_dir, "include")
+    if env["debug_crt"]:
+        dlss_lib_name = "nvsdk_ngx_s_dbg.lib" if env["use_static_cpp"] else "nvsdk_ngx_d_dbg.lib"
+    else:
+        dlss_lib_name = "nvsdk_ngx_s.lib" if env["use_static_cpp"] else "nvsdk_ngx_d.lib"
+    dlss_lib = os.path.join(dlss_dir, "lib", "Windows_x86_64", "x64", dlss_lib_name)
+    dlss_dll_variant = "dev" if env["dlss_dev_dll"] else "rel"
+    dlss_dll = os.path.join(dlss_dir, "lib", "Windows_x86_64", dlss_dll_variant, "nvngx_dlss.dll")
+    if not os.path.isfile(dlss_dll) and env["dlss_dev_dll"]:
+        dlss_dll = os.path.join(dlss_dir, "lib", "Windows_x86_64", "rel", "nvngx_dlss.dll")
+    dlssd_dll = os.path.join(dlss_dir, "lib", "Windows_x86_64", dlss_dll_variant, "nvngx_dlssd.dll")
+    if not os.path.isfile(dlssd_dll) and env["dlss_dev_dll"]:
+        dlssd_dll = os.path.join(dlss_dir, "lib", "Windows_x86_64", "rel", "nvngx_dlssd.dll")
+    if os.path.isfile(os.path.join(dlss_include, "nvsdk_ngx_vk.h")) and os.path.isfile(dlss_lib):
+        env["yutrel_dlss_enabled"] = True
+        env["yutrel_dlss_include_dir"] = dlss_include
+        if os.path.isfile(dlss_dll):
+            env["yutrel_dlss_dll"] = dlss_dll
+        if os.path.isfile(dlssd_dll):
+            env["yutrel_dlssd_dll"] = dlssd_dll
+        env.Append(LIBS=[env.File(dlss_lib)])
+    elif env["dlss"] == "yes":
+        print_error(
+            f'DLSS SDK files not found under "{dlss_dir}" (expected include/nvsdk_ngx_vk.h and lib/Windows_x86_64/x64/{dlss_lib_name}).'
+        )
+        Exit(255)
 
 # Build subdirs, the build order is dependent on link order.
 Export("env")
