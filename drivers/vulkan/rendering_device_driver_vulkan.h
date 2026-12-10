@@ -123,6 +123,9 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkQueueSubmit2 QueueSubmit2 = nullptr;
 		PFN_vkCmdWriteTimestamp2 CmdWriteTimestamp2 = nullptr;
 
+		// Maintenance5 (Vulkan 1.4 core / VK_KHR_maintenance5).
+		PFN_vkCmdBindIndexBuffer2 CmdBindIndexBuffer2 = nullptr;
+
 		// Debug marker extensions.
 		PFN_vkCmdDebugMarkerBeginEXT CmdDebugMarkerBeginEXT = nullptr;
 		PFN_vkCmdDebugMarkerEndEXT CmdDebugMarkerEndEXT = nullptr;

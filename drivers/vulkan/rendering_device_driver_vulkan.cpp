@@ -1930,6 +1930,16 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			}
 		}
 
+		if (maintenance5_support) {
+			if (device_api_version >= VK_API_VERSION_1_4) {
+				device_functions.CmdBindIndexBuffer2 = PFN_vkCmdBindIndexBuffer2(functions.GetDeviceProcAddr(vk_device, "vkCmdBindIndexBuffer2"));
+			} else if (enabled_device_extension_names.has(VK_KHR_MAINTENANCE_5_EXTENSION_NAME)) {
+				device_functions.CmdBindIndexBuffer2 = PFN_vkCmdBindIndexBuffer2(functions.GetDeviceProcAddr(vk_device, "vkCmdBindIndexBuffer2KHR"));
+			}
+			print_verbose(vformat("- Vulkan Maintenance5 active (inline shader modules, vkCmdBindIndexBuffer2=%s)",
+					device_functions.CmdBindIndexBuffer2 != nullptr ? "yes" : "no"));
+		}
+
 		// Debug marker extensions.
 		if (enabled_device_extension_names.has(VK_EXT_DEBUG_MARKER_EXTENSION_NAME)) {
 			device_functions.CmdDebugMarkerBeginEXT = (PFN_vkCmdDebugMarkerBeginEXT)functions.GetDeviceProcAddr(vk_device, "vkCmdDebugMarkerBeginEXT");
@@ -5023,23 +5033,28 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container_with_pus
 	VkResult res;
 	String error_text;
 	Vector<uint8_t> decompressed_code;
-	VkShaderModule vk_module;
-	PackedByteArray decoded_spirv;
+	const bool use_inline_shader_modules = maintenance5_support;
+#if RECORD_PIPELINE_STATISTICS
+	const bool retain_spirv_stage_bytes = true;
+#else
+	const bool retain_spirv_stage_bytes = use_inline_shader_modules;
+#endif
 	const bool use_respv = (RESPV_ENABLED == 1) && !shader_container_format.get_debug_info_enabled();
 	const bool store_respv = use_respv && !shader_refl.specialization_constants.is_empty();
 	const int64_t stage_count = shader_refl.stages_vector.size();
 	shader_info.vk_stages_create_info.reserve(stage_count);
 	shader_info.original_stage_size.reserve(stage_count);
 
-#if RECORD_PIPELINE_STATISTICS
-	shader_info.spirv_stage_bytes.reserve(stage_count);
-#endif
+	if (retain_spirv_stage_bytes) {
+		shader_info.spirv_stage_bytes.reserve(stage_count);
+	}
 
 	if (store_respv) {
 		shader_info.respv_stage_shaders.reserve(stage_count);
 	}
 
 	for (int i = 0; i < stage_count; i++) {
+		PackedByteArray decoded_spirv;
 		const RenderingShaderContainer::Shader &shader = p_shader_container->shaders[i];
 		bool requires_decompression = (shader.code_decompressed_size > 0);
 		if (requires_decompression) {
@@ -5099,19 +5114,27 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container_with_pus
 			}
 		}
 
-#if RECORD_PIPELINE_STATISTICS
-		shader_info.spirv_stage_bytes.push_back(decoded_spirv);
-#endif
-
-		VkShaderModuleCreateInfo shader_module_create_info = {};
-		shader_module_create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-		shader_module_create_info.codeSize = decoded_spirv.size();
-		shader_module_create_info.pCode = (const uint32_t *)(decoded_spirv.ptr());
-
-		res = vkCreateShaderModule(vk_device, &shader_module_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE), &vk_module);
-		if (res != VK_SUCCESS) {
-			error_text = vformat("Error (%d) creating module for shader stage %s.", res, String(SHADER_STAGE_NAMES[shader_refl.stages_vector[i]]));
+		if (decoded_spirv.is_empty() || (decoded_spirv.size() % sizeof(uint32_t)) != 0) {
+			error_text = vformat("Invalid SPIR-V bytecode size (%d) for shader stage %s.", decoded_spirv.size(), String(SHADER_STAGE_NAMES[shader_refl.stages_vector[i]]));
 			break;
+		}
+
+		VkShaderModule vk_module = VK_NULL_HANDLE;
+		if (!use_inline_shader_modules) {
+			VkShaderModuleCreateInfo shader_module_create_info = {};
+			shader_module_create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+			shader_module_create_info.codeSize = decoded_spirv.size();
+			shader_module_create_info.pCode = (const uint32_t *)(decoded_spirv.ptr());
+
+			res = vkCreateShaderModule(vk_device, &shader_module_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE), &vk_module);
+			if (res != VK_SUCCESS) {
+				error_text = vformat("Error (%d) creating module for shader stage %s.", res, String(SHADER_STAGE_NAMES[shader_refl.stages_vector[i]]));
+				break;
+			}
+		}
+
+		if (retain_spirv_stage_bytes) {
+			shader_info.spirv_stage_bytes.push_back(std::move(decoded_spirv));
 		}
 
 		VkPipelineShaderStageCreateInfo create_info = {};
@@ -5183,7 +5206,9 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container_with_pus
 	if (!error_text.is_empty()) {
 		// Clean up if failed.
 		for (uint32_t i = 0; i < shader_info.vk_stages_create_info.size(); i++) {
-			vkDestroyShaderModule(vk_device, shader_info.vk_stages_create_info[i].module, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE));
+			if (shader_info.vk_stages_create_info[i].module != VK_NULL_HANDLE) {
+				vkDestroyShaderModule(vk_device, shader_info.vk_stages_create_info[i].module, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE));
+			}
 		}
 		for (uint32_t i = 0; i < shader_info.vk_descriptor_set_layouts.size(); i++) {
 			vkDestroyDescriptorSetLayout(vk_device, shader_info.vk_descriptor_set_layouts[i], VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT));
@@ -5223,6 +5248,7 @@ void RenderingDeviceDriverVulkan::shader_destroy_modules(ShaderID p_shader) {
 		}
 	}
 	si->vk_stages_create_info.clear();
+	si->spirv_stage_bytes.clear();
 }
 
 /*********************/
@@ -6670,7 +6696,12 @@ void RenderingDeviceDriverVulkan::command_render_bind_vertex_buffers(CommandBuff
 void RenderingDeviceDriverVulkan::command_render_bind_index_buffer(CommandBufferID p_cmd_buffer, BufferID p_buffer, IndexBufferFormat p_format, uint64_t p_offset) {
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
 	const BufferInfo *buf_info = (const BufferInfo *)p_buffer.id;
-	vkCmdBindIndexBuffer(command_buffer->vk_command_buffer, buf_info->vk_buffer, p_offset, p_format == INDEX_BUFFER_FORMAT_UINT16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+	const VkIndexType index_type = p_format == INDEX_BUFFER_FORMAT_UINT16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+	if (likely(device_functions.CmdBindIndexBuffer2 != nullptr)) {
+		device_functions.CmdBindIndexBuffer2(command_buffer->vk_command_buffer, buf_info->vk_buffer, p_offset, VK_WHOLE_SIZE, index_type);
+	} else {
+		vkCmdBindIndexBuffer(command_buffer->vk_command_buffer, buf_info->vk_buffer, p_offset, index_type);
+	}
 }
 
 static const VkPrimitiveTopology RD_TO_VK_PRIMITIVE[RDD::RENDER_PRIMITIVE_MAX] = {
@@ -7107,13 +7138,15 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 	pipeline_create_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
 	pipeline_create_info.pNext = graphics_pipeline_nextptr;
-	pipeline_create_info.stageCount = shader_info->vk_stages_create_info.size();
+	const uint32_t stage_count = shader_info->vk_stages_create_info.size();
+	pipeline_create_info.stageCount = stage_count;
 
-	ERR_FAIL_COND_V_MSG(pipeline_create_info.stageCount == 0, PipelineID(),
+	ERR_FAIL_COND_V_MSG(stage_count == 0, PipelineID(),
 			"Can't create Vulkan pipeline without shader module. Make sure shader modules are destroyed only after all associated pipelines are created.");
-	VkPipelineShaderStageCreateInfo *vk_pipeline_stages = ALLOCA_ARRAY(VkPipelineShaderStageCreateInfo, shader_info->vk_stages_create_info.size());
+	VkPipelineShaderStageCreateInfo *vk_pipeline_stages = ALLOCA_ARRAY(VkPipelineShaderStageCreateInfo, stage_count);
+	VkShaderModuleCreateInfo *vk_inline_modules = ALLOCA_ARRAY(VkShaderModuleCreateInfo, stage_count);
 
-	thread_local std::vector<uint8_t> respv_optimized_data;
+	thread_local LocalVector<std::vector<uint8_t>> respv_optimized_data;
 	thread_local LocalVector<respv::SpecConstant> respv_spec_constants;
 	thread_local LocalVector<VkShaderModule> respv_shader_modules;
 	thread_local LocalVector<VkSpecializationMapEntry> specialization_entries;
@@ -7121,7 +7154,6 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 #if RECORD_PIPELINE_STATISTICS
 	thread_local LocalVector<uint64_t> respv_run_time;
 	thread_local LocalVector<uint64_t> respv_size;
-	uint32_t stage_count = shader_info->vk_stages_create_info.size();
 	respv_run_time.clear();
 	respv_size.clear();
 	respv_run_time.resize_initialized(stage_count);
@@ -7130,9 +7162,13 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 	respv_shader_modules.clear();
 	specialization_entries.clear();
+	if (p_specialization_constants.size() && respv_optimized_data.size() < stage_count) {
+		respv_optimized_data.resize(stage_count);
+	}
 
-	for (uint32_t i = 0; i < shader_info->vk_stages_create_info.size(); i++) {
+	for (uint32_t i = 0; i < stage_count; i++) {
 		vk_pipeline_stages[i] = shader_info->vk_stages_create_info[i];
+		bool stage_has_inline_module = false;
 
 		if (p_specialization_constants.size()) {
 			bool use_pipeline_spec_constants = true;
@@ -7152,7 +7188,9 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 #if RESPV_DONT_REMOVE_DEAD_CODE
 				respv_options.removeDeadCode = false;
 #endif
-				if (respv::Optimizer::run(shader_info->respv_stage_shaders[i], respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options)) {
+				std::vector<uint8_t> &respv_stage_data = respv_optimized_data[i];
+				respv_stage_data.clear();
+				if (respv::Optimizer::run(shader_info->respv_stage_shaders[i], respv_spec_constants.ptr(), respv_spec_constants.size(), respv_stage_data, respv_options)) {
 #if RESPV_VERBOSE
 					String spec_constants;
 					for (uint32_t j = 0; j < p_specialization_constants.size(); j++) {
@@ -7162,26 +7200,40 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 						}
 					}
 
-					print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", shader_info->respv_stage_shaders[i].inlinedSpirvWords.size() * sizeof(uint32_t), respv_optimized_data.size(), spec_constants, p_shader.id));
+					print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", shader_info->respv_stage_shaders[i].inlinedSpirvWords.size() * sizeof(uint32_t), respv_stage_data.size(), spec_constants, p_shader.id));
 #endif
 
-					// Create the shader module with the optimized output.
-					VkShaderModule shader_module = VK_NULL_HANDLE;
-					VkShaderModuleCreateInfo shader_module_create_info = {};
-					shader_module_create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-					shader_module_create_info.pCode = (const uint32_t *)(respv_optimized_data.data());
-					shader_module_create_info.codeSize = respv_optimized_data.size();
-					VkResult err = vkCreateShaderModule(vk_device, &shader_module_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE), &shader_module);
-					if (err == VK_SUCCESS) {
-						// Replace the module used in the creation info.
-						vk_pipeline_stages[i].module = shader_module;
-						respv_shader_modules.push_back(shader_module);
-						use_pipeline_spec_constants = false;
+					if (maintenance5_support) {
+						if (respv_stage_data.size() >= sizeof(uint32_t) && (respv_stage_data.size() % sizeof(uint32_t)) == 0) {
+							vk_inline_modules[i] = {};
+							vk_inline_modules[i].sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+							vk_inline_modules[i].pNext = vk_pipeline_stages[i].pNext;
+							vk_inline_modules[i].codeSize = respv_stage_data.size();
+							vk_inline_modules[i].pCode = (const uint32_t *)(respv_stage_data.data());
+							vk_pipeline_stages[i].module = VK_NULL_HANDLE;
+							vk_pipeline_stages[i].pNext = &vk_inline_modules[i];
+							stage_has_inline_module = true;
+							use_pipeline_spec_constants = false;
+						}
+					} else {
+						// Create the shader module with the optimized output.
+						VkShaderModule shader_module = VK_NULL_HANDLE;
+						VkShaderModuleCreateInfo shader_module_create_info = {};
+						shader_module_create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+						shader_module_create_info.pCode = (const uint32_t *)(respv_stage_data.data());
+						shader_module_create_info.codeSize = respv_stage_data.size();
+						VkResult err = vkCreateShaderModule(vk_device, &shader_module_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE), &shader_module);
+						if (err == VK_SUCCESS) {
+							// Replace the module used in the creation info.
+							vk_pipeline_stages[i].module = shader_module;
+							respv_shader_modules.push_back(shader_module);
+							use_pipeline_spec_constants = false;
+						}
 					}
 
 #if RECORD_PIPELINE_STATISTICS
 					respv_run_time[i] = OS::get_singleton()->get_ticks_usec() - respv_start_time;
-					respv_size[i] = respv_optimized_data.size();
+					respv_size[i] = respv_stage_data.size();
 #endif
 				} else {
 #if RESPV_VERBOSE
@@ -7211,6 +7263,17 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 				vk_pipeline_stages[i].pSpecializationInfo = specialization_info;
 			}
+		}
+
+		if (!stage_has_inline_module && vk_pipeline_stages[i].module == VK_NULL_HANDLE) {
+			ERR_FAIL_COND_V_MSG(i >= shader_info->spirv_stage_bytes.size() || shader_info->spirv_stage_bytes[i].is_empty(), PipelineID(),
+					vformat("Missing inline SPIR-V bytecode for graphics shader \"%s\" stage %d.", shader_info->name, i));
+			vk_inline_modules[i] = {};
+			vk_inline_modules[i].sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+			vk_inline_modules[i].pNext = vk_pipeline_stages[i].pNext;
+			vk_inline_modules[i].codeSize = shader_info->spirv_stage_bytes[i].size();
+			vk_inline_modules[i].pCode = (const uint32_t *)(shader_info->spirv_stage_bytes[i].ptr());
+			vk_pipeline_stages[i].pNext = &vk_inline_modules[i];
 		}
 	}
 
@@ -7566,6 +7629,7 @@ void RenderingDeviceDriverVulkan::command_trace_rays(CommandBufferID p_cmd_buffe
 RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_create(VectorView<PipelineShader> p_shaders, VectorView<uint32_t> p_raygen_shader_indices, VectorView<uint32_t> p_miss_shader_indices, VectorView<HitGroup> p_hit_groups, uint32_t p_max_trace_recursion_depth, ShaderID p_layout_defining_shader) {
 #if VULKAN_RAYTRACING_ENABLED
 	VkPipelineShaderStageCreateInfo *stages = ALLOCA_ARRAY(VkPipelineShaderStageCreateInfo, p_shaders.size());
+	VkShaderModuleCreateInfo *vk_inline_modules = ALLOCA_ARRAY(VkShaderModuleCreateInfo, p_shaders.size());
 
 	for (uint32_t i = 0; i < p_shaders.size(); i++) {
 		const PipelineShader &shader = p_shaders[i];
@@ -7576,6 +7640,16 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_creat
 			const VkPipelineShaderStageCreateInfo &create_info = shader_info->vk_stages_create_info[j];
 			if (create_info.stage & RD_STAGE_TO_VK_SHADER_STAGE_BITS[shader.shader_stage]) {
 				stages[i] = create_info;
+				if (stages[i].module == VK_NULL_HANDLE) {
+					ERR_FAIL_COND_V_MSG(j >= shader_info->spirv_stage_bytes.size() || shader_info->spirv_stage_bytes[j].is_empty(), RaytracingPipelineID(),
+							vformat("Missing inline SPIR-V bytecode for raytracing shader \"%s\" stage %d.", shader_info->name, j));
+					vk_inline_modules[i] = {};
+					vk_inline_modules[i].sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+					vk_inline_modules[i].pNext = stages[i].pNext;
+					vk_inline_modules[i].codeSize = shader_info->spirv_stage_bytes[j].size();
+					vk_inline_modules[i].pCode = (const uint32_t *)(shader_info->spirv_stage_bytes[j].ptr());
+					stages[i].pNext = &vk_inline_modules[i];
+				}
 
 				if (shader.specialization_constants.size()) {
 					VkSpecializationMapEntry *specialization_map_entries = ALLOCA_ARRAY(VkSpecializationMapEntry, shader.specialization_constants.size());
@@ -7750,11 +7824,24 @@ void RenderingDeviceDriverVulkan::command_compute_dispatch_indirect(CommandBuffe
 
 RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_shader, VectorView<PipelineSpecializationConstant> p_specialization_constants) {
 	const ShaderInfo *shader_info = (const ShaderInfo *)p_shader.id;
+	ERR_FAIL_COND_V_MSG(shader_info->vk_stages_create_info.is_empty(), PipelineID(),
+			"Can't create Vulkan compute pipeline without shader module. Make sure shader modules are destroyed only after all associated pipelines are created.");
 
 	VkComputePipelineCreateInfo pipeline_create_info = {};
 	pipeline_create_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
 	pipeline_create_info.stage = shader_info->vk_stages_create_info[0];
 	pipeline_create_info.layout = shader_info->vk_pipeline_layout;
+
+	VkShaderModuleCreateInfo vk_inline_module = {};
+	if (pipeline_create_info.stage.module == VK_NULL_HANDLE) {
+		ERR_FAIL_COND_V_MSG(shader_info->spirv_stage_bytes.is_empty() || shader_info->spirv_stage_bytes[0].is_empty(), PipelineID(),
+				vformat("Missing inline SPIR-V bytecode for compute shader \"%s\".", shader_info->name));
+		vk_inline_module.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+		vk_inline_module.pNext = pipeline_create_info.stage.pNext;
+		vk_inline_module.codeSize = shader_info->spirv_stage_bytes[0].size();
+		vk_inline_module.pCode = (const uint32_t *)(shader_info->spirv_stage_bytes[0].ptr());
+		pipeline_create_info.stage.pNext = &vk_inline_module;
+	}
 
 	if (p_specialization_constants.size()) {
 		VkSpecializationMapEntry *specialization_map_entries = ALLOCA_ARRAY(VkSpecializationMapEntry, p_specialization_constants.size());
