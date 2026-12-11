@@ -59,7 +59,10 @@ bool TransparentPass::prepare() {
 		for (uint32_t b = 0; b < BLEND_BUCKET_COUNT; ++b) {
 			RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_disabled(2);
 			auto attachment = ShaderData::blend_mode_to_blend_attachment(modes[b]);
-			attachment.write_a = false;
+			// Bucket 0 (MIX + ADD via premultiplied alpha ONE / ONE_MINUS_SRC_ALPHA) accumulates
+			// Porter-Duff Over coverage for MIX (a_src = surface.alpha) and preserves dst alpha for
+			// ADD (a_src = 0). Keep SUB/MUL alpha writes disabled so they cannot punch alpha holes.
+			attachment.write_a = (b == 0);
 			blend.attachments.write[0] = attachment;
 			auto &reactive = blend.attachments.write[1];
 			reactive.enable_blend = true;

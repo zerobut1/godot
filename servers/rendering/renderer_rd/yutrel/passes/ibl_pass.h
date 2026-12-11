@@ -56,12 +56,14 @@ class IBLPass {
 		SkyMode mode = SkyMode::CONSTANT_COLOR;
 		Color color;
 		RID panorama;
+		uint64_t panorama_revision = 0;
 		uint64_t atmosphere_hash = 0;
 		uint64_t custom_sky_hash = 0;
 		std::array<uint64_t, 4> shader_versions = {};
 
 		bool operator==(const BakeKey &p_other) const {
 			return mode == p_other.mode && color == p_other.color && panorama == p_other.panorama &&
+					panorama_revision == p_other.panorama_revision &&
 					atmosphere_hash == p_other.atmosphere_hash && custom_sky_hash == p_other.custom_sky_hash &&
 					shader_versions == p_other.shader_versions;
 		}
@@ -107,6 +109,7 @@ public:
 	uint64_t get_bake_input_hash() const {
 		uint64_t hash = hash_murmur3_buffer(&baked_key.color, sizeof(Color), uint32_t(baked_key.mode));
 		hash = hash_djb2_one_64(baked_key.panorama.get_id(), hash);
+		hash = hash_djb2_one_64(baked_key.panorama_revision, hash);
 		hash = hash_djb2_one_64(baked_key.atmosphere_hash, hash);
 		hash = hash_djb2_one_64(baked_key.custom_sky_hash, hash);
 		for (uint64_t version : baked_key.shader_versions) {

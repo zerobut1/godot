@@ -54,9 +54,11 @@ struct OutputUniforms {
 	uint32_t output_linear, use_auto_exposure, use_lut_3d, debanding;
 	float exposure, bloom_intensity, vignette_intensity, vignette_smoothness;
 	float origin[2], inv_size[2];
+	uint32_t use_alpha_source, _alpha_pad;
+	float alpha_uv_offset[2];
 };
 static_assert(sizeof(GradingData) == 80 && offsetof(GradingData, tone_mapping) == 64);
-static_assert(sizeof(OutputUniforms) == 128 && offsetof(OutputUniforms, origin) == 112);
+static_assert(sizeof(OutputUniforms) == 144 && offsetof(OutputUniforms, origin) == 112 && offsetof(OutputUniforms, use_alpha_source) == 128);
 
 } // namespace
 
@@ -93,7 +95,7 @@ bool OutputPass::prepare() {
 }
 
 void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &env, RID p_hdr,
-		LutCache *p_full_post, RID p_exposure, RID p_bloom) {
+		LutCache *p_full_post, RID p_exposure, RID p_bloom, RID p_alpha_source, Vector2 p_alpha_uv_offset) {
 	using Textures = RendererRD::TextureStorage;
 	using Uniform = RD::Uniform;
 	RD *rd = RD::get_singleton();
@@ -113,12 +115,14 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 	const bool grade = p_full_post && (env.grading_temperature != 0 || env.grading_tint != 0 || env.grading_contrast != 1 || env.grading_saturation != 1 || env.grading_shadows != white || env.grading_midtones != white || env.grading_highlights != white);
 	const bool use_lut = p_full_post && env.tone_mapping != ToneMappingMode::NONE;
 	const Rect2i region = p_targets.output_region;
+	const bool use_alpha_source = p_alpha_source.is_valid();
 	const OutputUniforms params = {
 		{ env.grading_temperature, env.grading_tint, env.grading_contrast, env.grading_saturation,
 				env.grading_shadows, env.grading_midtones, env.grading_highlights, uint32_t(env.tone_mapping), float(strip_size), env.grading_lut_intensity, grade },
 		p_targets.output_linear, p_exposure.is_valid(), use_lut, env.debanding_enabled,
 		env.exposure, p_bloom.is_valid() ? env.bloom_intensity : 0.0f, p_full_post ? env.vignette_intensity : 0.0f, env.vignette_smoothness,
-		{ float(region.position.x), float(region.position.y) }, { 1.0f / region.size.x, 1.0f / region.size.y }
+		{ float(region.position.x), float(region.position.y) }, { 1.0f / region.size.x, 1.0f / region.size.y },
+		uint32_t(use_alpha_source), 0u, { float(p_alpha_uv_offset.x), float(p_alpha_uv_offset.y) }
 	};
 	const YutrelScopedLabel pass_label("Yutrel OutputPass", Color(0.7, 0.9, 0.2));
 	uniform_buffer.prepare_for_upload();
@@ -167,6 +171,7 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_hdr),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_bloom.is_valid() ? p_bloom : black_fallback),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_exposure.is_valid() ? p_exposure : black_fallback),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, use_alpha_source ? p_alpha_source : black_fallback),
 	};
 	draw_fullscreen_push({}, Color(0.7, 0.9, 0.2), region, p_targets.output_framebuffer, output_pipeline, output_uniforms);
 }

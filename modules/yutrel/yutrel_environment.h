@@ -448,6 +448,8 @@ private:
 	SkyMode sky_mode = SKY_MODE_CONSTANT_COLOR;
 	Color sky_color = Color(0.22f, 0.25f, 0.30f);
 	Ref<Texture2D> sky_texture;
+	uint64_t sky_texture_revision = 0;
+	void _sky_texture_changed();
 	Ref<YutrelMaterial> sky_material;
 	SkyCustomIBLUpdate sky_custom_ibl_update = SKY_CUSTOM_IBL_UPDATE_ON_CHANGE;
 	void _sky_material_changed();

@@ -166,9 +166,13 @@ func lighting() -> void:
 	view.transparent_bg = true
 	var no_sky := await center()
 	close_rgb(no_sky, indirect, "Forward IBL with opaque lighting and skybox both disabled")
+	mat.albedo_color.a = 0.5
+	var half_alpha := await center()
+	check(absf(half_alpha.a - 0.5) < 0.01, "Transparent pass accumulates Porter-Duff alpha in transparent SubViewport: got %s" % half_alpha)
+	mat.albedo_color.a = 1.0
 	receiver.hide()
 	var clear := await center()
-	check(absf(no_sky.a - clear.a) < 0.001, "Transparent pass preserves the cleared SceneColor alpha")
+	check(no_sky.a > 0.99 and clear.a < 0.01, "Transparent pass writes coverage alpha over cleared transparent background: opaque=%s clear=%s" % [no_sky, clear])
 	view.transparent_bg = false
 	close_rgb(await center(), Color.WHITE * 0.4, "Sky in transparent-only scene")
 	receiver.show()

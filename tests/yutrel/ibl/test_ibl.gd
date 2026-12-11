@@ -213,6 +213,23 @@ func hdri() -> void:
 		max_error, dark_sky.r, bright_sky.r, lit_specular.r, rotated_specular.r, lit_diffuse.r, rotated_diffuse.r])
 	save_and_reload_environment()
 
+	# In-place ImageTexture.update() must trigger IBL re-bake without reassigning sky_texture.
+	var prev_tex := sky.sky_texture
+	var prev_rot := sky.sky_rotation
+	var dyn_img := Image.create_empty(16, 8, false, Image.FORMAT_RGBAH)
+	dyn_img.fill(Color.RED)
+	var dyn_tex := ImageTexture.create_from_image(dyn_img)
+	sky.sky_rotation = 0.0
+	sky.sky_texture = dyn_tex
+	var dyn_red := (await snapshot()).get_pixel(80, 48)
+	dyn_img.fill(Color.GREEN)
+	dyn_tex.update(dyn_img)
+	var dyn_green := (await snapshot()).get_pixel(80, 48)
+	check(dyn_red.r > 0.8 and dyn_red.g < 0.02 and dyn_green.g > 0.8 and dyn_green.r < 0.02,
+			"In-place HDRI ImageTexture.update refreshes sky and IBL: before=%s after=%s" % [dyn_red, dyn_green])
+	sky.sky_texture = prev_tex
+	sky.sky_rotation = prev_rot
+
 
 func run() -> void:
 	root.disable_3d = true

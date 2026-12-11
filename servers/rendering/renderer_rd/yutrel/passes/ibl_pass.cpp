@@ -217,6 +217,7 @@ bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment
 		effective_mode,
 		p_environment.linear_sky_color,
 		panorama,
+		effective_mode == SkyMode::HDRI ? p_environment.sky_texture_revision : 0,
 		atmosphere_hash,
 		custom_sky_hash,
 		{ equirect.shader.get_version(), downsample.shader.get_version(), prefilter.shader.get_version(), convolve_sh.shader.get_version() },

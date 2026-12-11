@@ -1212,7 +1212,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			bloom = bloom_pass.render(custom->bloom_history, hdr, exposure, targets.output_region, environment);
 			ERR_FAIL_COND(bloom.is_null());
 		}
-		output_pass.render(targets, environment, hdr, final ? &custom->grading_lut : nullptr, exposure, bloom);
+		const RID alpha_source = (active && p_render_data->transparent_bg) ? targets.scene_color : RID();
+		output_pass.render(targets, environment, hdr, final ? &custom->grading_lut : nullptr, exposure, bloom, alpha_source, jitter_uv);
 		active_provider->draw_debug_overlay(*custom->indirect_history, indirect_inputs, indirect_outputs);
 		if (auto_exposure_debug) {
 			auto_exposure_pass.draw_debug_overlay(custom->auto_exposure_history, targets, environment);

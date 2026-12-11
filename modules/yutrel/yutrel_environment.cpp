@@ -774,13 +774,27 @@ void YutrelEnvironment::set_sky_color(const Color &p_color) {
 	_publish_settings();
 }
 
+void YutrelEnvironment::_sky_texture_changed() {
+	++sky_texture_revision;
+	_publish_settings();
+}
+
 void YutrelEnvironment::set_sky_texture(const Ref<Texture2D> &p_texture) {
+	if (sky_texture == p_texture) {
+		return;
+	}
 	const bool had_texture = sky_texture.is_valid();
+	if (sky_texture.is_valid()) {
+		sky_texture->disconnect_changed(callable_mp(this, &YutrelEnvironment::_sky_texture_changed));
+	}
 	sky_texture = p_texture;
+	if (sky_texture.is_valid()) {
+		sky_texture->connect_changed(callable_mp(this, &YutrelEnvironment::_sky_texture_changed));
+	}
 	if (had_texture != sky_texture.is_valid()) {
 		notify_property_list_changed();
 	}
-	_publish_settings();
+	_sky_texture_changed();
 }
 
 void YutrelEnvironment::_sky_material_changed() {
@@ -1646,6 +1660,7 @@ void YutrelEnvironment::_publish_settings() {
 		settings.sky_mode = RendererSceneRenderImplementation::SkyMode(sky_mode);
 		settings.linear_sky_color = sky_color.srgb_to_linear();
 		settings.sky_texture_rid = sky_texture.is_valid() ? sky_texture->get_rid() : RID();
+		settings.sky_texture_revision = sky_texture_revision;
 		settings.sky_material_rid = sky_material.is_valid() ? sky_material->get_rid() : RID();
 		settings.sky_custom_ibl_update = RendererSceneRenderImplementation::SkyCustomIBLUpdateMode(sky_custom_ibl_update);
 		settings.sky_intensity = sky_intensity;
@@ -1822,6 +1837,9 @@ int YutrelEnvironment::get_viewport_debug_view(RID p_viewport) {
 }
 
 YutrelEnvironment::~YutrelEnvironment() {
+	if (sky_texture.is_valid()) {
+		sky_texture->disconnect_changed(callable_mp(this, &YutrelEnvironment::_sky_texture_changed));
+	}
 	if (sky_material.is_valid()) {
 		sky_material->disconnect_changed(callable_mp(this, &YutrelEnvironment::_sky_material_changed));
 	}

@@ -212,6 +212,7 @@ struct YutrelEnvironmentSettings {
 	SkyMode sky_mode = SkyMode::CONSTANT_COLOR;
 	Color linear_sky_color = Color(0.08f, 0.08f, 0.08f);
 	RID sky_texture_rid;
+	uint64_t sky_texture_revision = 0;
 	RID sky_material_rid;
 	SkyCustomIBLUpdateMode sky_custom_ibl_update = SkyCustomIBLUpdateMode::ON_CHANGE;
 	float sky_intensity = 1.0f;

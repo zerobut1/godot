@@ -54,7 +54,8 @@ public:
 	~OutputPass();
 	bool prepare();
 	void render(const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &p_environment, RID p_hdr,
-			LutCache *p_full_post = nullptr, RID p_exposure = RID(), RID p_bloom = RID());
+			LutCache *p_full_post = nullptr, RID p_exposure = RID(), RID p_bloom = RID(),
+			RID p_alpha_source = RID(), Vector2 p_alpha_uv_offset = Vector2());
 };
 
 } // namespace RendererSceneRenderImplementation

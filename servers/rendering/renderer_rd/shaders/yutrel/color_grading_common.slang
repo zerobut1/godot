@@ -20,6 +20,8 @@ public struct OutputUniforms
 	public uint output_linear, use_auto_exposure, use_lut_3d, debanding;
 	public float exposure, bloom_intensity, vignette_intensity, vignette_smoothness;
 	public float2 origin, inv_size;
+	public uint use_alpha_source, _alpha_pad;
+	public float2 alpha_uv_offset;
 };
 
 public float3 linear_to_lut_uvw(float3 c)

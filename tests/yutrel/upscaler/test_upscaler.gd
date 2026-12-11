@@ -156,6 +156,13 @@ func run() -> void:
 	glass.hide()
 	check((await profile()).has("Yutrel Temporal Upscale"), "Resized perspective view resumes FSR with no transparent draws")
 	print("UPSCALER IMAGE ", digest.finish().hex_encode())
+	view.transparent_bg = true
+	sky.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_BALANCED
+	var fsr_alpha_img := await snapshot(8)
+	var fsr_bg := fsr_alpha_img.get_pixel(4, 4)
+	var fsr_fg := fsr_alpha_img.get_pixelv(Vector2i(camera.unproject_position(mesh.global_position)))
+	check(fsr_bg.a < 0.05 and fsr_fg.a > 0.95, "FSR 2 preserves transparent_bg alpha: bg=%s fg=%s" % [fsr_bg, fsr_fg])
+	view.transparent_bg = false
 	if YutrelEnvironment.is_dlss_available():
 		glass.show()
 		view.size = Vector2i(257, 159)
@@ -193,6 +200,13 @@ func run() -> void:
 				var rr_stages := await profile()
 				check(rr_stages.has("Yutrel Temporal Upscale"), "DLSS-RR ran at quality %d" % quality)
 				check(not rr_stages.has("Yutrel RT Reflection Temporal"), "DLSS-RR bypasses native RT reflection denoiser at quality %d" % quality)
+			view.transparent_bg = true
+			sky.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_BALANCED
+			var rr_alpha_img := await snapshot(8)
+			var rr_bg := rr_alpha_img.get_pixel(4, 4)
+			var rr_fg := rr_alpha_img.get_pixelv(Vector2i(camera.unproject_position(mesh.global_position)))
+			check(rr_bg.a < 0.05 and rr_fg.a > 0.95, "DLSS-RR preserves transparent_bg alpha: bg=%s fg=%s" % [rr_bg, rr_fg])
+			view.transparent_bg = false
 			sky.upscaler_dlss_ray_reconstruction = false
 			check((await profile()).has("Yutrel Temporal Upscale"), "Live toggle from DLSS-RR back to DLSS-SR succeeds")
 			print("UPSCALER DLSS-RR PASS")

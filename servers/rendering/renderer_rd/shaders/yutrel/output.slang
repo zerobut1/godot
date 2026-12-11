@@ -8,6 +8,7 @@ import color_grading_common;
 [[vk::binding(4, 0)]] Texture2D<float4> scene_color;
 [[vk::binding(5, 0)]] Texture2D<float4> bloom;
 [[vk::binding(6, 0)]] Texture2D<float2> exposure_tex;
+[[vk::binding(7, 0)]] Texture2D<float4> alpha_source;
 
 [shader("vertex")]
 float4 vertex_main(uint vertex_id : SV_VulkanVertexID) : SV_Position
@@ -51,5 +52,8 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 		if (params.debanding != 0 && params.grade.tone_mapping != 3)
 			c = saturate(c + (ign(position.xy) + ign(position.xy + float2(5.588238, 13.719231)) - 1.0) / 255.0);
 	}
-	return float4(min(c, 65504.0), isfinite(sampled.a) ? sampled.a : 0.0);
+	float alpha = params.use_alpha_source != 0
+			? alpha_source.SampleLevel(linear_clamp, saturate(uv + params.alpha_uv_offset), 0).a
+			: sampled.a;
+	return float4(min(c, 65504.0), isfinite(alpha) ? alpha : 0.0);
 }
