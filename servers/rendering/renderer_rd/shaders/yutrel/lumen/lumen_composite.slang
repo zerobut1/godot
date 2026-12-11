@@ -181,7 +181,7 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 	float depth = scene_depth.Load(pixel);
 	float4 c = gbuffer_c.Load(pixel);
 	uint shading_model_id = decode_shading_model_id(c.a);
-	if (depth <= 0.0 || shading_model_id == SHADING_UNLIT)
+	if (depth <= 0.0 || !is_deferred_lit_shading_model(shading_model_id))
 		discard;
 
 	float3 world = reconstruct_world_position(position.xy, depth, frame);

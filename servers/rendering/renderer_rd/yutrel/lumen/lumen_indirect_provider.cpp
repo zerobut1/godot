@@ -411,6 +411,26 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 		outputs.specular_hit_distance = history.resources->reflections.get_specular_hit_distance();
 		outputs.specular_hit_in_alpha = false;
 	}
+	LumenScreenProbeGather &gather = history.resources->screen_probe_gather;
+	const bool use_spg = gather.has_indirect_lighting();
+	const bool use_refl = use_spg && history.resources->reflections.is_ready();
+	const bool use_srao = use_spg && gather.should_apply_short_range_ao_in_composite();
+	if (use_spg) {
+		outputs.forward_indirect.diffuse_indirect = gather.get_diffuse_indirect();
+		outputs.forward_indirect.rough_specular_indirect = gather.get_rough_specular_indirect();
+		outputs.forward_indirect.use_lumen_diffuse = true;
+		outputs.forward_indirect.indirect_intensity = p_inputs.environment.lumen.indirect_intensity;
+		outputs.forward_indirect.reflection_max_roughness = p_inputs.environment.lumen.reflection_max_roughness;
+		outputs.forward_indirect.reflection_fade_length = p_inputs.environment.lumen.reflection_fade_length;
+	}
+	if (use_refl) {
+		outputs.forward_indirect.specular_indirect = history.resources->reflections.get_specular_indirect();
+		outputs.forward_indirect.use_lumen_specular = true;
+	}
+	if (use_srao) {
+		outputs.forward_indirect.short_range_ao = gather.get_short_range_ao();
+		outputs.forward_indirect.use_lumen_srao = true;
+	}
 	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && !outputs.transparent_indirect.is_valid()) {
 		outputs.world_gi = history.resources->shared->get_inactive_bindings();
 	}

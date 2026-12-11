@@ -143,6 +143,14 @@ void StandardIndirectProvider::_prepare_screen_space(History &r_history, const I
 		r_history.rt_reflection_history.has_history = false;
 	}
 	r_outputs.rt_reflection_texture = reflection_ready ? r_history.rt_reflection_history.get_output() : rt_reflection_pass.get_fallback_reflection();
+	r_outputs.forward_indirect.ao_texture = r_outputs.ao_texture;
+	r_outputs.forward_indirect.use_rtao = rtao_ready;
+	if (reflection_ready) {
+		r_outputs.forward_indirect.specular_indirect = r_outputs.rt_reflection_texture;
+		r_outputs.forward_indirect.use_rt_reflection = true;
+		r_outputs.forward_indirect.rt_reflection_max_roughness = p_inputs.environment.rt_reflection_max_roughness;
+		r_outputs.forward_indirect.rt_reflection_fade_start = 0.75f * p_inputs.environment.rt_reflection_max_roughness;
+	}
 	if (reflection_ready && p_inputs.bypass_reflection_denoiser) {
 		r_outputs.specular_hit_distance = r_history.rt_reflection_history.raw_reflection;
 		r_outputs.specular_hit_in_alpha = true;

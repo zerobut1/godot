@@ -94,7 +94,9 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 		{
 			// Display the low three ID bits as RGB so adjacent models are distinct.
 			uint id = surface.shading_model_id;
-			color = 0.2 + 0.8 * float3(id & 1u, (id >> 1) & 1u, (id >> 2) & 1u);
+			color = id == SHADING_FORWARD_LIT
+					? float3(0.95, 0.55, 0.15)
+					: 0.2 + 0.8 * float3(id & 1u, (id >> 1) & 1u, (id >> 2) & 1u);
 			display_encoded = true;
 			break;
 		}

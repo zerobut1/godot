@@ -143,6 +143,7 @@ public static const uint SHADING_HAIR = 4;
 public static const uint SHADING_CLOTH = 5;
 public static const uint SHADING_CLEAR_COAT = 6;
 public static const uint SHADING_TWO_SIDED_FOLIAGE = 7;
+public static const uint SHADING_FORWARD_LIT = 8;
 
 public uint decode_shading_model_id(float encoded)
 {
@@ -152,6 +153,11 @@ public uint decode_shading_model_id(float encoded)
 public bool is_lit_shading_model(uint id)
 {
 	return id != SHADING_UNLIT;
+}
+
+public bool is_deferred_lit_shading_model(uint id)
+{
+	return id != SHADING_UNLIT && id != SHADING_FORWARD_LIT;
 }
 
 public struct SurfaceData

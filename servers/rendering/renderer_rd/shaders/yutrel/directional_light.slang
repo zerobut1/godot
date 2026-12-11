@@ -33,7 +33,7 @@ Output::Targets evaluate_directional_light<Output : IOpaqueLightingOutput>(float
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
 	float4 c = gbuffer_c.Load(pixel);
-	if (depth <= 0.0 || c.a == 0.0)
+	if (depth <= 0.0 || !is_deferred_lit_shading_model(decode_shading_model_id(c.a)))
 	{
 		discard;
 	}

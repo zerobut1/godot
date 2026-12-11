@@ -25,7 +25,8 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint
 	if (all(local_px < uint2(params.size)))
 	{
 		int3 coord = int3(params.origin + int2(local_px), 0);
-		if (decode_shading_model_id(gbuffer_c.Load(coord).a) > SHADING_STANDARD)
+		uint shading_model_id = decode_shading_model_id(gbuffer_c.Load(coord).a);
+		if (shading_model_id > SHADING_STANDARD && shading_model_id != SHADING_FORWARD_LIT)
 			InterlockedOr(has_complex, 1u);
 	}
 	GroupMemoryBarrierWithGroupSync();

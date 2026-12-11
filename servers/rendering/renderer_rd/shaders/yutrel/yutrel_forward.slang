@@ -1,9 +1,28 @@
 __exported import common;
 __exported import fog_common;
 __exported import gbuffer;
+__exported import local_lights;
 __exported import surface_geometry;
 __exported import yutrel_material;
 __exported import ibl_common;
+
+public static const uint FORWARD_INDIRECT_LUMEN_DIFFUSE = 1u << 0;
+public static const uint FORWARD_INDIRECT_LUMEN_SPECULAR = 1u << 1;
+public static const uint FORWARD_INDIRECT_LUMEN_SRAO = 1u << 2;
+public static const uint FORWARD_INDIRECT_RT_REFLECTION = 1u << 3;
+public static const uint FORWARD_INDIRECT_RTAO = 1u << 4;
+
+public struct ForwardIndirectParams
+{
+	public uint flags;
+	public float indirect_intensity;
+	public float reflection_max_roughness;
+	public float reflection_fade_length;
+	public float rt_reflection_fade_start;
+	public float rt_reflection_max_roughness;
+	public float _pad0;
+	public float _pad1;
+};
 
 public struct ForwardDirectionalLight
 {
@@ -46,10 +65,17 @@ public struct ForwardDrawData
 [[vk::binding(18, 0)]] public StructuredBuffer<GpuVertexPosition> yutrel_mega_positions;
 [[vk::binding(19, 0)]] public StructuredBuffer<GpuVertexAttributes> yutrel_mega_attributes;
 [[vk::binding(20, 0)]] public StructuredBuffer<int> yutrel_prev_vertex_deltas;
+[[vk::binding(21, 0)]] public ConstantBuffer<ForwardIndirectParams> yutrel_indirect_params;
+[[vk::binding(22, 0)]] public Texture2D<float4> yutrel_indirect_diffuse;
+[[vk::binding(23, 0)]] public Texture2D<float4> yutrel_indirect_rough_specular;
+[[vk::binding(24, 0)]] public Texture2D<float4> yutrel_indirect_specular;
+[[vk::binding(25, 0)]] public Texture2D<uint> yutrel_indirect_bent_normal;
+[[vk::binding(26, 0)]] public Texture2D<float> yutrel_indirect_ao;
 [[vk::binding(27, 0)]] public ConstantBuffer<FogUniforms> yutrel_fog;
 [[vk::binding(28, 0)]] public Texture3D<float4> yutrel_fog_inscatter_3d;
 [[vk::binding(29, 0)]] public Texture3D<float4> yutrel_fog_transmittance_3d;
 [[vk::binding(30, 0)]] public Texture3D<float4> yutrel_fog_ap_volume;
+[[vk::binding(0, 3)]] public ParameterBlock<ClusteredLocalLights> yutrel_clustered_lights;
 
 public struct VertexTransformInput
 {
@@ -186,6 +212,12 @@ public struct ForwardPrepassOutput
 	public float4 aux;
 	public float alpha;
 	public bool discard_pixel;
+	public float3 base_color;
+	public float roughness;
+	public float metallic;
+	public float specular;
+	public float material_ao;
+	public bool receive_indirect;
 };
 
 public ForwardPrepassOutput default_forward_prepass(SurfaceInput input)
@@ -195,6 +227,12 @@ public ForwardPrepassOutput default_forward_prepass(SurfaceInput input)
 	o.aux = float4(0.0);
 	o.alpha = 1.0;
 	o.discard_pixel = false;
+	o.base_color = float3(0.0);
+	o.roughness = 0.5;
+	o.metallic = 0.0;
+	o.specular = 0.5;
+	o.material_ao = 1.0;
+	o.receive_indirect = true;
 	return o;
 }
 
@@ -349,6 +387,183 @@ public float3 yutrel_sample_ibl_prefilter(float3 dir_ws, float mip, float sky_si
 public float3 yutrel_evaluate_ambient_sh(float3 normal_ws, float sky_sin_rot, float sky_cos_rot, float sky_intensity)
 {
 	return evaluate_sh3(yutrel_sh, inverse_sky_rotation(normal_ws, sky_sin_rot, sky_cos_rot)) * sky_intensity;
+}
+
+public struct ForwardLocalLightRange
+{
+	public uint offset;
+	public uint count;
+	public bool has_shadowed;
+};
+
+public uint yutrel_local_light_count()
+{
+	return yutrel_clustered_lights.params.light_count;
+}
+
+public ForwardLocalLightRange yutrel_local_light_range(float3 world_pos, float2 frag_coord_xy)
+{
+	uint2 list = yutrel_clustered_lights.cluster_list(frag_coord_xy, world_pos);
+	ForwardLocalLightRange r;
+	r.offset = list.x;
+	r.count = cluster_light_count(list);
+	r.has_shadowed = cluster_has_shadowed_light(list);
+	return r;
+}
+
+public LocalLightData yutrel_local_light(ForwardLocalLightRange range, uint index)
+{
+	uint light_idx = yutrel_clustered_lights.indices[range.offset + index];
+	return yutrel_clustered_lights.lights[light_idx];
+}
+
+int3 forward_clamped_local_px(float2 frag_coord_xy, uint width, uint height)
+{
+	int2 local_px = int2(frag_coord_xy) - int2(yutrel_frame.viewport_origin);
+	return int3(clamp(local_px, int2(0, 0), int2(max(int(width) - 1, 0), max(int(height) - 1, 0))), 0);
+}
+
+bool forward_gbuffer_is_lit(float2 frag_coord_xy)
+{
+	uint w, h;
+	yutrel_gbuffer_c.GetDimensions(w, h);
+	int2 px = clamp(int2(frag_coord_xy), int2(0, 0), int2(max(int(w) - 1, 0), max(int(h) - 1, 0)));
+	return is_lit_shading_model(decode_shading_model_id(yutrel_gbuffer_c.Load(int3(px, 0)).a));
+}
+
+float3 forward_unpack_bent_normal(uint packed)
+{
+	float3 e = float3(float(packed >> 21) / 2047.0, float((packed >> 10) & 2047u) / 2047.0, float(packed & 1023u) / 1023.0);
+	return e * 2.0 - 1.0;
+}
+
+public bool yutrel_has_indirect_diffuse()
+{
+	return (yutrel_indirect_params.flags & FORWARD_INDIRECT_LUMEN_DIFFUSE) != 0u;
+}
+
+public bool yutrel_has_indirect_specular()
+{
+	return (yutrel_indirect_params.flags & (FORWARD_INDIRECT_LUMEN_DIFFUSE | FORWARD_INDIRECT_LUMEN_SPECULAR | FORWARD_INDIRECT_RT_REFLECTION)) != 0u;
+}
+
+public bool yutrel_has_ambient_occlusion()
+{
+	return (yutrel_indirect_params.flags & (FORWARD_INDIRECT_LUMEN_SRAO | FORWARD_INDIRECT_RTAO)) != 0u;
+}
+
+public float3 yutrel_ao_multi_bounce(float3 albedo, float ao)
+{
+	float3 clamped = min(max(albedo, 0.0), 0.9);
+	float3 a = 2.0404 * clamped - 0.3324;
+	float3 b = -4.7951 * clamped + 0.6417;
+	float3 c = 2.7552 * clamped + 0.6903;
+	return max(ao, ((ao * a + b) * ao + c) * ao);
+}
+
+public float yutrel_specular_occlusion(float3 normal_ws, float3 view_dir_ws, float perceptual_roughness, float ao, float3 bent_normal_ws)
+{
+	float reflection_angle = max(perceptual_roughness, 0.1) * 3.14159265359;
+	float unoccluded_angle = saturate(ao) * 3.14159265359;
+	float3 bn_dir = normalize_or(bent_normal_ws, normal_ws);
+	float angle_between = acos(clamp(dot(bn_dir, reflect(-view_dir_ws, normal_ws)), -1.0, 1.0));
+	float diff = abs(reflection_angle - unoccluded_angle);
+	float intersect = smoothstep(0.0, 1.0, 1.0 - saturate((angle_between - diff) / max(reflection_angle + unoccluded_angle - diff, 1e-5)));
+	return intersect * saturate((unoccluded_angle - 0.1) / 0.2);
+}
+
+public float yutrel_load_ambient_occlusion(float2 frag_coord_xy, float3 fallback_normal_ws, out float3 out_bent_normal_ws)
+{
+	out_bent_normal_ws = fallback_normal_ws;
+	if ((yutrel_indirect_params.flags & FORWARD_INDIRECT_LUMEN_SRAO) != 0u && forward_gbuffer_is_lit(frag_coord_xy))
+	{
+		uint w, h;
+		yutrel_indirect_bent_normal.GetDimensions(w, h);
+		float3 bent = forward_unpack_bent_normal(yutrel_indirect_bent_normal.Load(forward_clamped_local_px(frag_coord_xy, w, h)));
+		float ao = saturate(length(bent));
+		out_bent_normal_ws = ao > 1e-4 ? bent / ao : fallback_normal_ws;
+		return ao;
+	}
+	if ((yutrel_indirect_params.flags & FORWARD_INDIRECT_RTAO) != 0u)
+	{
+		uint w, h;
+		yutrel_indirect_ao.GetDimensions(w, h);
+		return saturate(yutrel_indirect_ao.Load(forward_clamped_local_px(frag_coord_xy, w, h)));
+	}
+	return 1.0;
+}
+
+public float yutrel_load_ambient_occlusion(float2 frag_coord_xy)
+{
+	float3 unused_bent;
+	return yutrel_load_ambient_occlusion(frag_coord_xy, float3(0.0, 1.0, 0.0), unused_bent);
+}
+
+public float3 yutrel_sample_indirect_diffuse(ForwardInput input, float3 normal_ws)
+{
+	if ((yutrel_indirect_params.flags & FORWARD_INDIRECT_LUMEN_DIFFUSE) != 0u && forward_gbuffer_is_lit(input.frag_coord.xy))
+	{
+		uint w, h;
+		yutrel_indirect_diffuse.GetDimensions(w, h);
+		float3 pre_exposed = yutrel_indirect_diffuse.Load(forward_clamped_local_px(input.frag_coord.xy, w, h)).rgb;
+		float scale = yutrel_indirect_params.indirect_intensity * rcp(max(yutrel_frame.exposure, 1e-4));
+		return max(sanitize_finite(pre_exposed * scale), 0.0);
+	}
+	if (input.has_ibl && input.sky_intensity > 0.0)
+	{
+		return yutrel_evaluate_ambient_sh(normal_ws, input.sky_sin_rot, input.sky_cos_rot, input.sky_intensity);
+	}
+	return float3(0.0);
+}
+
+public float3 yutrel_sample_indirect_specular(ForwardInput input, float3 normal_ws, float perceptual_roughness)
+{
+	float pr = saturate(perceptual_roughness);
+	if ((yutrel_indirect_params.flags & FORWARD_INDIRECT_LUMEN_DIFFUSE) != 0u && forward_gbuffer_is_lit(input.frag_coord.xy))
+	{
+		uint gw, gh;
+		yutrel_gbuffer_c.GetDimensions(gw, gh);
+		int2 gpx = clamp(int2(input.frag_coord.xy), int2(0, 0), int2(max(int(gw) - 1, 0), max(int(gh) - 1, 0)));
+		float prepass_roughness = yutrel_gbuffer_c.Load(int3(gpx, 0)).r;
+		float fade_denom = max(yutrel_indirect_params.reflection_fade_length, 1e-4);
+		float prepass_alpha = saturate((yutrel_indirect_params.reflection_max_roughness - prepass_roughness) / fade_denom);
+		float fade_alpha = ((yutrel_indirect_params.flags & FORWARD_INDIRECT_LUMEN_SPECULAR) != 0u && prepass_alpha > 0.0)
+				? saturate((yutrel_indirect_params.reflection_max_roughness - pr) / fade_denom)
+				: 0.0;
+		float3 spec_pre_exposed = float3(0.0);
+		if (fade_alpha < 1.0)
+		{
+			uint rw, rh;
+			yutrel_indirect_rough_specular.GetDimensions(rw, rh);
+			spec_pre_exposed = yutrel_indirect_rough_specular.Load(forward_clamped_local_px(input.frag_coord.xy, rw, rh)).rgb * (1.0 - fade_alpha);
+		}
+		if (fade_alpha > 0.0)
+		{
+			uint sw, sh;
+			yutrel_indirect_specular.GetDimensions(sw, sh);
+			spec_pre_exposed += yutrel_indirect_specular.Load(forward_clamped_local_px(input.frag_coord.xy, sw, sh)).rgb * fade_alpha;
+		}
+		float scale = yutrel_indirect_params.indirect_intensity * rcp(max(yutrel_frame.exposure, 1e-4));
+		return max(sanitize_finite(spec_pre_exposed * scale), 0.0);
+	}
+	float3 fallback = float3(0.0);
+	if (input.has_ibl && input.sky_intensity > 0.0)
+	{
+		fallback = sample_prefiltered_specular(yutrel_prefilter_cubemap, yutrel_cube_sampler,
+				normal_ws, input.view_dir_ws, pr,
+				input.sky_sin_rot, input.sky_cos_rot, input.prefilter_max_mip) * input.sky_intensity;
+	}
+	if ((yutrel_indirect_params.flags & FORWARD_INDIRECT_RT_REFLECTION) != 0u && forward_gbuffer_is_lit(input.frag_coord.xy))
+	{
+		uint sw, sh;
+		yutrel_indirect_specular.GetDimensions(sw, sh);
+		float4 rt_sample = yutrel_indirect_specular.Load(forward_clamped_local_px(input.frag_coord.xy, sw, sh));
+		float rt_valid = rt_sample.a > 0.0 ? 1.0 : 0.0;
+		float rt_blend = rt_valid * (1.0 - smoothstep(yutrel_indirect_params.rt_reflection_fade_start,
+				yutrel_indirect_params.rt_reflection_max_roughness, pr));
+		return max(sanitize_finite(lerp(fallback, rt_sample.rgb, rt_blend)), 0.0);
+	}
+	return max(sanitize_finite(fallback), 0.0);
 }
 
 public FogResult yutrel_evaluate_fog(float3 world_pos, float2 frag_coord_xy)

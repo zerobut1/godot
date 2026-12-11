@@ -134,8 +134,27 @@ struct TransparentIndirectExtension {
 	bool is_valid() const { return !uniforms.is_empty(); }
 };
 
+struct ForwardIndirectOutputs {
+	RID diffuse_indirect;
+	RID rough_specular_indirect;
+	RID specular_indirect;
+	RID short_range_ao;
+	RID ao_texture;
+	bool use_lumen_diffuse = false;
+	bool use_lumen_specular = false;
+	bool use_lumen_srao = false;
+	bool use_rt_reflection = false;
+	bool use_rtao = false;
+	float indirect_intensity = 1.0f;
+	float reflection_max_roughness = 0.4f;
+	float reflection_fade_length = 0.1f;
+	float rt_reflection_fade_start = 0.0f;
+	float rt_reflection_max_roughness = 0.0f;
+};
+
 struct IndirectLightingOutputs {
 	TransparentIndirectExtension transparent_indirect;
+	ForwardIndirectOutputs forward_indirect;
 	WorldGIBindings world_gi;
 	RID ao_texture;
 	RID rt_reflection_texture;

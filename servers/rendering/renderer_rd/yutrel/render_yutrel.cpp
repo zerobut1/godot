@@ -1010,7 +1010,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	} else {
 		custom->rt_shadow_history.invalidate();
 	}
-	const bool build_local_clusters = draw_local || draw_transparent || (sss_transmission_rt && rt_ready) || (fog_volumetric_active && light_snapshot.get_local_count() > 0);
+	const bool build_local_clusters = draw_local || draw_transparent || draw_forward_opaque || draw_forward_pre_transparent || draw_forward_transparent ||
+			(sss_transmission_rt && rt_ready) || (fog_volumetric_active && light_snapshot.get_local_count() > 0);
 	if (build_local_clusters) {
 		ERR_FAIL_COND(!local_light_pass.build_clusters(*p_render_data, targets.region, projection));
 	}
@@ -1031,7 +1032,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Opaque");
-		ERR_FAIL_COND(!forward_pass.render_opaque(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, &fog_pass, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_opaque(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, &local_light_pass, &indirect_outputs.forward_indirect, &fog_pass, p_render_data->render_info));
 	}
 	if (!rt_surface_debug) {
 		if (atmosphere_ready) {
@@ -1061,7 +1062,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Pre-Transparent");
-		ERR_FAIL_COND(!forward_pass.render_pre_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, true, &fog_pass, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_pre_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, &local_light_pass, true, &fog_pass, p_render_data->render_info));
 	}
 
 	if (fog_active) {
@@ -1130,7 +1131,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Transparent");
-		ERR_FAIL_COND(!forward_pass.render_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, !draw_transparent && !draw_forward_pre_transparent, &fog_pass, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, &local_light_pass, !draw_transparent && !draw_forward_pre_transparent, &fog_pass, p_render_data->render_info));
 	}
 
 	if (active) {

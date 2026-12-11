@@ -88,7 +88,8 @@ public Output::Targets evaluate_local_light_complex<Output : IOpaqueLightingOutp
 	int3 pixel = int3(int2(position.xy), 0);
 	float depth = scene_depth.Load(pixel);
 	float4 c = gbuffer_c.Load(pixel);
-	if (depth <= 0.0 || decode_shading_model_id(c.a) <= SHADING_STANDARD)
+	uint shading_model_id = decode_shading_model_id(c.a);
+	if (depth <= 0.0 || shading_model_id <= SHADING_STANDARD || shading_model_id == SHADING_FORWARD_LIT)
 	{
 		discard;
 	}
