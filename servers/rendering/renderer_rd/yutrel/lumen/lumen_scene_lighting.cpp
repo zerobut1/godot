@@ -315,22 +315,24 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	// The feedback stream is optional and may still have last frame's smaller capacity.
 	const RID last_used = feedback.get_last_used(true).is_valid() ? feedback.get_last_used(true) : card_count.rid;
 
-	if (priority_uniform_buffer.is_null()) {
-		priority_uniform_buffer = rd->uniform_buffer_create(sizeof(PriorityUniformsGPU));
-		ERR_FAIL_COND_V(priority_uniform_buffer.is_null(), false);
+	if (priority_uniform_buffer.get_size(0) == 0) {
+		priority_uniform_buffer.set_uniform_size(0, sizeof(PriorityUniformsGPU));
 	}
 	const PriorityUniformsGPU priority = make_priority_params(p_scene, p_inputs.frame, feedback.get_page_capacity(),
 			direct.max_update_tiles, p_radiosity_enabled ? indirect.max_update_tiles : 0, p_indirect_history_valid);
-	ERR_FAIL_COND_V(rd->buffer_update(priority_uniform_buffer, 0, sizeof(priority), &priority) != OK, false);
+	priority_uniform_buffer.prepare_for_upload();
+	priority_uniform_buffer.upload(0, &priority, sizeof(priority));
+	const RID active_priority_ubo = priority_uniform_buffer._get(0);
+	ERR_FAIL_COND_V(active_priority_ubo.is_null(), false);
 
 	bind(CLEAR_CONTEXT, { buffer(0, direct.page_count.rid), buffer(1, indirect.page_count.rid), buffer(2, histogram.rid),
 			buffer(3, max_bucket.rid), buffer(4, tile_allocators.rid) });
 	bind(BUILD_HISTOGRAM, { buffer(0, page_buffer), buffer(1, cards), buffer(2, state), buffer(3, last_used), buffer(4, histogram.rid),
-			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, priority_uniform_buffer) });
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, active_priority_ubo) });
 	bind(SELECT_BUCKET, { buffer(0, histogram.rid), buffer(1, max_bucket.rid) });
 	bind(BUILD_PAGE_LIST, { buffer(0, page_buffer), buffer(1, cards), buffer(2, state), buffer(3, last_used),
 			buffer(4, max_bucket.rid), buffer(5, tile_allocators.rid), buffer(6, direct.page_count.rid), buffer(7, indirect.page_count.rid),
-			buffer(8, direct.page_indices.rid), buffer(9, indirect.page_indices.rid), RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 10, priority_uniform_buffer) });
+			buffer(8, direct.page_indices.rid), buffer(9, indirect.page_indices.rid), RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 10, active_priority_ubo) });
 	bind(PAGE_ARGS, { buffer(0, direct.page_count.rid), buffer(1, indirect.page_count.rid),
 			buffer(2, direct.dispatch_args.rid), buffer(3, indirect.dispatch_args.rid) });
 	bind(SPLICE_TILES, { buffer(0, direct.page_count.rid), buffer(1, direct.page_indices.rid), buffer(2, page_buffer),
@@ -458,9 +460,7 @@ bool LumenSceneLighting::combine_lighting(RID p_card_count, RID p_card_tiles, RI
 }
 
 LumenSceneLighting::~LumenSceneLighting() {
-	if (priority_uniform_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(priority_uniform_buffer);
-	}
+	priority_uniform_buffer.uninit();
 	if (black_indirect.is_valid()) {
 		RD::get_singleton()->free_rid(black_indirect);
 	}

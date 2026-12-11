@@ -69,12 +69,13 @@ RTReflectionPass::~RTReflectionPass() {
 
 void RTReflectionPass::History::clear() {
 	for (RID *rid : { &quad_offset, &raw_reflection, &reprojected, &variance, &average, &filtered, &history[0], &history[1], &guide[0], &guide[1], &stats[0], &stats[1],
-				 &full_reflection[0], &full_reflection[1], &mirror_guide[0], &mirror_guide[1], &prev_frame_buffer, &ray_list, &indirect_buffer, &mirror_flags }) {
+				 &full_reflection[0], &full_reflection[1], &mirror_guide[0], &mirror_guide[1], &ray_list, &indirect_buffer, &mirror_flags }) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
 			*rid = RID();
 		}
 	}
+	prev_frame_buffer.uninit();
 	full_size = Size2i();
 	work_size = Size2i();
 	has_history = false;
@@ -105,17 +106,14 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 	filtered = create_image(p_work_size, rgba, "Yutrel RT Reflection Prefiltered");
 	average = create_image((p_work_size + Size2i(7, 7)) / 8, rgba, "Yutrel RT Reflection Tile Average");
 	variance = create_image(p_work_size, RD::DATA_FORMAT_R16_SFLOAT, "Yutrel RT Reflection Variance");
-	prev_frame_buffer = rd->uniform_buffer_create(sizeof(prev_frame));
+	prev_frame_buffer.set_uniform_size(0, sizeof(prev_frame));
 	if (ray_list.is_valid()) {
 		rd->set_resource_name(ray_list, "Yutrel RT Reflection Ray List");
 	}
 	if (indirect_buffer.is_valid()) {
 		rd->set_resource_name(indirect_buffer, "Yutrel RT Reflection Indirect");
 	}
-	if (prev_frame_buffer.is_valid()) {
-		rd->set_resource_name(prev_frame_buffer, "Yutrel RT Reflection PrevFrame UBO");
-	}
-	bool valid = quad_offset.is_valid() && raw_reflection.is_valid() && reprojected.is_valid() && filtered.is_valid() && average.is_valid() && variance.is_valid() && prev_frame_buffer.is_valid() && ray_list.is_valid() && indirect_buffer.is_valid() && mirror_flags.is_valid();
+	bool valid = quad_offset.is_valid() && raw_reflection.is_valid() && reprojected.is_valid() && filtered.is_valid() && average.is_valid() && variance.is_valid() && ray_list.is_valid() && indirect_buffer.is_valid() && mirror_flags.is_valid();
 	for (int i = 0; i < 2; i++) {
 		history[i] = create_image(p_work_size, rgba, "Yutrel RT Reflection History");
 		guide[i] = create_image(p_work_size, rgba, "Yutrel RT Reflection Surface");
@@ -176,7 +174,10 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	const uint32_t frame_index = (reuse || (p_bypass_denoiser && h.last_bypass_denoiser)) ? h.frame_index : 0;
 
 	RD *rd = RD::get_singleton();
-	ERR_FAIL_COND_V(rd->buffer_update(h.prev_frame_buffer, 0, sizeof(p_frame), reuse ? &h.prev_frame : &p_frame) != OK, false);
+	h.prev_frame_buffer.prepare_for_upload();
+	h.prev_frame_buffer.upload(0, reuse ? &h.prev_frame : &p_frame, sizeof(p_frame));
+	const RID prev_frame_ubo = h.prev_frame_buffer._get(0);
+	ERR_FAIL_COND_V(prev_frame_ubo.is_null(), false);
 	const Uniform frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer);
 	const Uniform normal(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b);
 	const Uniform depth(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth);
@@ -203,7 +204,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_lights.local_uniform(16), Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
 	};
 	p_world_gi.append_uniforms(trace_uniforms, 11);
-	const Uniform prev_frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, h.prev_frame_buffer);
+	const Uniform prev_frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, prev_frame_ubo);
 	const Uniform reproject_uniforms[] = {
 		frame, prev_frame,
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
@@ -308,7 +309,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, h.raw_reflection),
 				Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.full_reflection[curr]),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.gbuffer_c),
-				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, h.prev_frame_buffer),
+				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, prev_frame_ubo),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, h.full_reflection[prev]),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, h.mirror_guide[prev]),
 				Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.mirror_guide[curr]),

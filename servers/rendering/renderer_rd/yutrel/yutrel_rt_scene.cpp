@@ -583,6 +583,28 @@ void YutrelRayTracingScene::notify_geometry_freed(const RenderGeometryInstanceBa
 	}
 }
 
+void YutrelRayTracingScene::notify_rd_texture_replaced(RID p_old_texture, RID p_new_texture) {
+	if (p_old_texture.is_null() || p_old_texture == p_new_texture) {
+		return;
+	}
+	for (const KeyValue<WorldKey, ScenarioState *> &entry : scenarios) {
+		ScenarioState &state = *entry.value;
+		bool matched = false;
+		RID *tex_ptr = state.textures.ptrw();
+		const int count = state.textures.size();
+		for (int i = 0; i < count; ++i) {
+			if (tex_ptr[i] == p_old_texture) {
+				tex_ptr[i] = p_new_texture.is_valid() ? p_new_texture : (count > 0 ? tex_ptr[0] : RID());
+				matched = true;
+			}
+		}
+		if (matched) {
+			state.fast_check_valid = false;
+			state.scene_invalidated = true;
+		}
+	}
+}
+
 void YutrelRayTracingScene::_free_mesh(RID p_mesh) {
 	// Free any dynamic BLASes sharing this mesh's index_buffer before freeing the mesh.
 	RD *rd = RD::get_singleton();

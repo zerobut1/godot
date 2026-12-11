@@ -39,12 +39,14 @@ namespace RendererSceneRenderImplementation {
 using namespace ScreenSpaceCompute;
 
 void RTGeometryPass::Tier::clear() {
-	for (RID *rid : { &surface[0], &surface[1], &velocity, &prev_frame_buffer }) {
+	for (RID *rid : { &surface[0], &surface[1], &velocity }) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
 			*rid = RID();
 		}
 	}
+	prev_frame_buffer.uninit();
+	active_prev_frame_buffer = RID();
 	full_size = Size2i();
 	work_size = Size2i();
 	slot = 0;
@@ -64,11 +66,8 @@ bool RTGeometryPass::Tier::ensure_size(Size2i p_full_size, bool p_half_res) {
 	if (p_half_res) {
 		velocity = create_image(work_size, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel Half-Res Velocity");
 	}
-	prev_frame_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(YutrelFrameData));
-	if (prev_frame_buffer.is_valid()) {
-		RD::get_singleton()->set_resource_name(prev_frame_buffer, "Yutrel RT Geometry PrevFrame UBO");
-	}
-	if (surface[0].is_null() || surface[1].is_null() || (p_half_res && velocity.is_null()) || prev_frame_buffer.is_null()) {
+	prev_frame_buffer.set_uniform_size(0, sizeof(YutrelFrameData));
+	if (surface[0].is_null() || surface[1].is_null() || (p_half_res && velocity.is_null())) {
 		clear();
 		return false;
 	}
@@ -138,7 +137,10 @@ RTGeometryPass::View RTGeometryPass::prepare(History &r_history, bool p_half_res
 		};
 		const uint64_t version = shader.shader.get_version();
 		const bool prev_history_valid = tier.has_history && tier.shader_version == version;
-		ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(tier.prev_frame_buffer, 0, sizeof(p_frame), prev_history_valid ? &tier.prev_frame : &p_frame) != OK, View());
+		tier.prev_frame_buffer.prepare_for_upload();
+		tier.prev_frame_buffer.upload(0, prev_history_valid ? &tier.prev_frame : &p_frame, sizeof(p_frame));
+		tier.active_prev_frame_buffer = tier.prev_frame_buffer._get(0);
+		ERR_FAIL_COND_V(tier.active_prev_frame_buffer.is_null(), View());
 		struct PrepareParams {
 			Size2i full_size;
 			uint32_t pixel_scale, write_velocity;
@@ -149,7 +151,7 @@ RTGeometryPass::View RTGeometryPass::prepare(History &r_history, bool p_half_res
 		tier.shader_version = version;
 		tier.prepared = true;
 	}
-	return { tier.surface[tier.slot], tier.surface[1 - tier.slot], p_half_res ? tier.velocity : p_targets.velocity, tier.prev_frame_buffer,
+	return { tier.surface[tier.slot], tier.surface[1 - tier.slot], p_half_res ? tier.velocity : p_targets.velocity, tier.active_prev_frame_buffer,
 		tier.has_history ? &tier.prev_frame : &p_frame, tier.work_size, pixel_scale, tier.shader_version, tier.has_history };
 }
 

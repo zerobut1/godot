@@ -382,6 +382,7 @@ public:
 	RID get_flat_normal_texture_3d();
 	RID get_empty_sh_buffer();
 	void begin_frame();
+	void notify_rd_texture_replaced(RID p_old_texture, RID p_new_texture);
 	uint32_t resolve_bindless_texture(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name = nullptr);
 	uint32_t resolve_bindless_rd_texture(RID p_rd_texture, bool p_is_normal_hint);
 	uint32_t resolve_bindless_texture_array(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name = nullptr);

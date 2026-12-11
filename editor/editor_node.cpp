@@ -1066,6 +1066,10 @@ void EditorNode::_notification(int p_what) {
 			editor_data.save_editor_external_data();
 			EditorSettings::get_singleton()->save_project_metadata();
 			FileAccess::set_file_close_fail_notify_callback(nullptr);
+			if (print_handler.printfunc) {
+				remove_print_handler(&print_handler);
+				print_handler.printfunc = nullptr;
+			}
 			log->deinit(); // Do not get messages anymore.
 			editor_data.clear_edited_scenes();
 			get_viewport()->disconnect("size_changed", callable_mp(this, &EditorNode::_viewport_resized));
@@ -9928,7 +9932,10 @@ EditorNode::~EditorNode() {
 	ResourceImporterScene::clean_up_importer_plugins();
 	EditorContextMenuPluginManager::cleanup();
 
-	remove_print_handler(&print_handler);
+	if (print_handler.printfunc) {
+		remove_print_handler(&print_handler);
+		print_handler.printfunc = nullptr;
+	}
 	EditorHelp::cleanup_doc();
 #if defined(MODULE_GDSCRIPT_ENABLED) || defined(MODULE_MONO_ENABLED)
 	EditorHelpHighlighter::free_singleton();

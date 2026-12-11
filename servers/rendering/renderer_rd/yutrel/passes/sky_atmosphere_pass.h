@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/local_vector.h"
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
@@ -83,7 +84,8 @@ class SkyAtmospherePass {
 	YutrelShaderProgram ap_apply_shader;
 	PipelineCacheRD ap_apply_pipeline;
 
-	RID params_buffer;
+	MultiUmaBuffer<1, 8> params_buffer{ "Yutrel SkyAtmosphere Params UBO" };
+	RID active_params_buffer;
 	RID transmittance_lut;
 	RID multiscatter_lut;
 	RID skyview_lut;
@@ -121,7 +123,7 @@ public:
 	void render_aerial_perspective(const YutrelPipelineTargets &p_targets, RID p_frame_buffer);
 
 	// Exposed for future HeightFog / VolumetricFog passes (Phase 2B-2).
-	RID get_params_buffer() const { return params_buffer; }
+	RID get_params_buffer() const { return active_params_buffer; }
 	RID get_transmittance_lut() const { return transmittance_lut; }
 	RID get_multiscatter_lut() const { return multiscatter_lut; }
 	RID get_skyview_lut() const { return skyview_lut; }

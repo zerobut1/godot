@@ -1272,6 +1272,15 @@ void RenderYutrel::geometry_instance_free(RenderGeometryInstance *p_geometry_ins
 	memdelete(instance);
 }
 
+void RenderYutrel::_on_rd_texture_replaced(RID p_old_texture, RID p_new_texture, void *p_userdata) {
+	if (!p_userdata) {
+		return;
+	}
+	RenderYutrel *self = static_cast<RenderYutrel *>(p_userdata);
+	self->material_bridge.notify_rd_texture_replaced(p_old_texture, p_new_texture);
+	self->rt_scene.notify_rd_texture_replaced(p_old_texture, p_new_texture);
+}
+
 RenderYutrel::RenderYutrel() {
 	const bool enabled = GLOBAL_DEF("rendering/yutrel/path_tracer/enabled", false);
 	runtime_path_tracing = enabled && !Engine::get_singleton()->is_editor_hint();
@@ -1283,10 +1292,16 @@ RenderYutrel::RenderYutrel() {
 	gpu_scene.set_skinning_pass(&skinning_pass);
 	rt_scene.set_skinning_pass(&skinning_pass, &gpu_scene.get_geometry_pool());
 	skinning_pass.set_rt_pool_reallocate_callback(&YutrelRayTracingScene::on_dynamic_rt_pool_will_reallocate_cb, &rt_scene);
+	if (RD *rd = RD::get_singleton()) {
+		rd->add_texture_replaced_callback(&RenderYutrel::_on_rd_texture_replaced, this);
+	}
 	print_verbose("Yutrel: Slang deferred renderer created.");
 }
 
 RenderYutrel::~RenderYutrel() {
+	if (RD *rd = RD::get_singleton()) {
+		rd->remove_texture_replaced_callback(&RenderYutrel::_on_rd_texture_replaced, this);
+	}
 	if (RendererRD::MeshStorage::get_singleton()) {
 		RendererRD::MeshStorage::get_singleton()->set_skip_3d_mesh_instance_compute(false);
 	}

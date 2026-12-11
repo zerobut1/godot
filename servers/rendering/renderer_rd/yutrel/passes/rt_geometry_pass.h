@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
@@ -40,7 +41,8 @@ class RTGeometryPass {
 
 public:
 	struct Tier {
-		RID surface[2], velocity, prev_frame_buffer;
+		RID surface[2], velocity, active_prev_frame_buffer;
+		MultiUmaBuffer<1, 4> prev_frame_buffer{ "Yutrel RT Geometry PrevFrame UBO" };
 		YutrelFrameData prev_frame;
 		Size2i full_size, work_size;
 		uint32_t slot = 0;
@@ -51,6 +53,7 @@ public:
 		bool ensure_size(Size2i p_full_size, bool p_half_res);
 		void finish_frame(const YutrelFrameData &p_frame);
 		void clear();
+		~Tier() { clear(); }
 	};
 
 	struct History {

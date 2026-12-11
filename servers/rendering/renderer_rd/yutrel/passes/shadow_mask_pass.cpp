@@ -47,25 +47,25 @@ bool ShadowMaskPass::prepare() {
 		state.compare_op = RD::COMPARE_OP_GREATER_OR_EQUAL;
 		comparison_sampler = rd->sampler_create(state);
 	}
-	if (shadow_buffer.is_null()) {
-		shadow_buffer = rd->uniform_buffer_create(sizeof(CSMShadowData));
-		if (shadow_buffer.is_valid()) {
-			rd->set_resource_name(shadow_buffer, "Yutrel CSM Shadow UBO");
-		}
+	if (shadow_buffer.get_size(0) == 0) {
+		shadow_buffer.set_uniform_size(0, sizeof(CSMShadowData));
 	}
-	return shader.get_shader().is_valid() && comparison_sampler.is_valid() && shadow_buffer.is_valid();
+	return shader.get_shader().is_valid() && comparison_sampler.is_valid();
 }
 
 void ShadowMaskPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_depth_array, const CSMShadowData &p_shadow, bool p_show_cascades) {
 	const YutrelScopedLabel pass_label("Yutrel ShadowMaskPass", Color(0.4, 0.5, 0.8));
-	ERR_FAIL_COND(RD::get_singleton()->buffer_update(shadow_buffer, 0, sizeof(p_shadow), &p_shadow) != OK);
+	shadow_buffer.prepare_for_upload();
+	shadow_buffer.upload(0, &p_shadow, sizeof(p_shadow));
+	const RID active_shadow_buffer = shadow_buffer._get(0);
+	ERR_FAIL_COND(active_shadow_buffer.is_null());
 	const RD::Uniform uniforms[] = {
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_b),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.gbuffer_c),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.scene_depth),
-		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, shadow_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, active_shadow_buffer),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_depth_array),
 		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, comparison_sampler),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.gbuffer_d),
@@ -76,10 +76,8 @@ void ShadowMaskPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 }
 
 ShadowMaskPass::~ShadowMaskPass() {
+	shadow_buffer.uninit();
 	RD *rd = RD::get_singleton();
-	if (shadow_buffer.is_valid()) {
-		rd->free_rid(shadow_buffer);
-	}
 	if (comparison_sampler.is_valid()) {
 		rd->free_rid(comparison_sampler);
 	}

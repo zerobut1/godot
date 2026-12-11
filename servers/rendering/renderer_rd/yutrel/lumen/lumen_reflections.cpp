@@ -5,6 +5,7 @@
 #include "lumen_scene.h"
 #include "lumen_surface_cache.h"
 
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
@@ -98,7 +99,8 @@ struct LumenReflections::Pool {
 	LocalVector<RID> owned;
 	Size2i size, tile_grid_size;
 	bool packed = false, r8_frames = false, allocation_failed = false;
-	RID uniform_buffer, tile_indirect_args, active_tiles, clear_tiles, compact_count, compact_data;
+	MultiUmaBuffer<1, 4> uniform_buffer{ "Lumen Reflection Uniforms" };
+	RID tile_indirect_args, active_tiles, clear_tiles, compact_count, compact_data;
 	RID ray_depth, ray_buffer, ray_trace_distance, trace_radiance, trace_hit;
 	RID resolved_radiance, resolved_hit_distance, final_specular;
 	RID specular_and_second_moment[2], num_frames_history[2];
@@ -137,7 +139,7 @@ struct LumenReflections::Pool {
 		const RD::DataFormat lighting = packed ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 		const RD::DataFormat scalar = r8_frames ? RD::DATA_FORMAT_R8_UNORM : RD::DATA_FORMAT_R16_SFLOAT;
 		RD *rd = RD::get_singleton();
-		uniform_buffer = own(rd->uniform_buffer_create(sizeof(ReflectionUniformsGPU)), "Lumen Reflection Uniforms");
+		uniform_buffer.set_uniform_size(0, sizeof(ReflectionUniformsGPU));
 		tile_indirect_args = own(rd->storage_buffer_create(3 * sizeof(LumenDispatchIndirectArgs), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT), "Lumen Reflection Dispatch Args");
 		active_tiles = own(rd->storage_buffer_create(tile_grid_size.x * tile_grid_size.y * 4), "Lumen Active Reflection Tiles");
 		clear_tiles = own(rd->storage_buffer_create(tile_grid_size.x * tile_grid_size.y * 4), "Lumen Unused Reflection Tiles");
@@ -202,6 +204,7 @@ struct LumenReflections::Pool {
 	}
 
 	~Pool() {
+		uniform_buffer.uninit();
 		for (RID rid : owned) {
 			RD::get_singleton()->free_rid(rid);
 		}
@@ -289,12 +292,15 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	params.sky_light_leaking = MAX(settings.sky_light_leaking, 0.0f);
 	params.has_sky_sh = p_inputs.ibl_ready ? 1u : 0u;
 	params.bypass_denoiser = p_bypass_denoiser ? 1u : 0u;
-	ERR_FAIL_COND_V(rd->buffer_update(pool->uniform_buffer, 0, sizeof(params), &params) != OK, false);
+	pool->uniform_buffer.prepare_for_upload();
+	pool->uniform_buffer.upload(0, &params, sizeof(params));
+	const RID active_ubo = pool->uniform_buffer._get(0);
+	ERR_FAIL_COND_V(active_ubo.is_null(), false);
 	ERR_FAIL_COND_V(rd->buffer_clear(pool->tile_indirect_args, 0, 3 * sizeof(LumenDispatchIndirectArgs)) != OK ||
 					rd->buffer_clear(pool->compact_count, 0, 8) != OK,
 			false);
 
-	const RD::Uniform rf = ubo(0, pool->uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
+	const RD::Uniform rf = ubo(0, active_ubo), frame = ubo(1, p_inputs.frame_buffer);
 	const RD::Uniform z = texture(2, targets.scene_depth), d = texture(3, targets.gbuffer_d), b = texture(4, targets.gbuffer_b), c = texture(7, targets.gbuffer_c);
 	const RD::Uniform tiles = buffer(5, pool->active_tiles), counts = buffer(6, pool->compact_count), args = buffer(8, pool->tile_indirect_args);
 	const RID rc_ubo = p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : p_radiance_cache.get_inactive_uniform_buffer();

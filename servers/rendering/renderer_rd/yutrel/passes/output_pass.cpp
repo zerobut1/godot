@@ -72,20 +72,15 @@ OutputPass::~OutputPass() {
 	if (black_fallback.is_valid()) {
 		RD::get_singleton()->free_rid(black_fallback);
 	}
-	if (uniform_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(uniform_buffer);
-	}
+	uniform_buffer.uninit();
 }
 
 bool OutputPass::prepare() {
 	if (refresh_shader(output_shader, "output.slang", false, {}, 0)) {
 		output_pipeline.setup(output_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
-	if (uniform_buffer.is_null()) {
-		uniform_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(OutputUniforms));
-		if (uniform_buffer.is_valid()) {
-			RD::get_singleton()->set_resource_name(uniform_buffer, "Yutrel Output UBO");
-		}
+	if (uniform_buffer.get_size(0) == 0) {
+		uniform_buffer.set_uniform_size(0, sizeof(OutputUniforms));
 	}
 	if (black_fallback.is_null()) {
 		RD::TextureFormat format;
@@ -94,7 +89,7 @@ bool OutputPass::prepare() {
 		Vector<uint8_t> black = { 0, 0, 0, 255 };
 		black_fallback = RD::get_singleton()->texture_create(format, {}, { black });
 	}
-	return output_shader.get_shader().is_valid() && uniform_buffer.is_valid() && black_fallback.is_valid();
+	return output_shader.get_shader().is_valid() && black_fallback.is_valid();
 }
 
 void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &env, RID p_hdr,
@@ -126,8 +121,11 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 		{ float(region.position.x), float(region.position.y) }, { 1.0f / region.size.x, 1.0f / region.size.y }
 	};
 	const YutrelScopedLabel pass_label("Yutrel OutputPass", Color(0.7, 0.9, 0.2));
-	ERR_FAIL_COND(rd->buffer_update(uniform_buffer, 0, sizeof(params), &params) != OK);
-	const Uniform ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, uniform_buffer);
+	uniform_buffer.prepare_for_upload();
+	uniform_buffer.upload(0, &params, sizeof(params));
+	const RID active_ubo = uniform_buffer._get(0);
+	ERR_FAIL_COND(active_ubo.is_null());
+	const Uniform ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, active_ubo);
 	const Uniform external(RD::UNIFORM_TYPE_TEXTURE, 1, strip_size ? strip : black_fallback);
 	const Uniform sampler(RD::UNIFORM_TYPE_SAMPLER, 2, RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED));
 	RID lut = textures->texture_rd_get_default(Textures::DEFAULT_RD_TEXTURE_3D_BLACK);

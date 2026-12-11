@@ -233,6 +233,7 @@ public:
 	bool update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge);
 	void prune_destroyed(const WorldKey *p_keep = nullptr);
 	void notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry);
+	void notify_rd_texture_replaced(RID p_old_texture, RID p_new_texture);
 	RID get_uniform_set(RID p_shader, uint32_t p_set_index = 1);
 	const YutrelSceneSnapshot &get_snapshot() const;
 	uint64_t get_scene_hash() const { return active_scenario ? active_scenario->snapshot.scene_hash : 0; }

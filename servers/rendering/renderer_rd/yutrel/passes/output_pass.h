@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
@@ -39,7 +40,8 @@ class OutputPass {
 	YutrelShaderProgram output_shader;
 	PipelineCacheRD output_pipeline;
 	YutrelComputeShader bake;
-	RID uniform_buffer, black_fallback;
+	MultiUmaBuffer<1, 8> uniform_buffer{ "Yutrel Output UBO" };
+	RID black_fallback;
 
 public:
 	struct LutCache {

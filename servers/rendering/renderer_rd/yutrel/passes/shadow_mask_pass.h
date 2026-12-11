@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/yutrel/csm_shadow_data.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
@@ -39,7 +40,7 @@ class ShadowMaskPass {
 	YutrelShaderProgram shader;
 	PipelineCacheRD pipeline;
 	RID comparison_sampler;
-	RID shadow_buffer;
+	MultiUmaBuffer<1, 16> shadow_buffer{ "Yutrel CSM Shadow UBO" };
 
 public:
 	RID get_comparison_sampler() const { return comparison_sampler; }

@@ -609,6 +609,41 @@ void YutrelMaterialBridge::_prune_dead_bindless_textures_3d() {
 	++bindless_texture_3d_generation;
 }
 
+void YutrelMaterialBridge::notify_rd_texture_replaced(RID p_old_texture, RID p_new_texture) {
+	if (p_old_texture.is_null() || p_old_texture == p_new_texture) {
+		return;
+	}
+	checked_mipmap_textures.erase(p_old_texture);
+
+	auto replace_table = [&](Vector<RID> &r_table, HashMap<RID, uint32_t> &r_slots, uint32_t p_used_count, RID p_fallback, uint64_t &r_generation) {
+		if (r_table.is_empty() || p_used_count <= 2) {
+			return;
+		}
+		const RID replacement = p_new_texture.is_valid() ? p_new_texture : p_fallback;
+		uint32_t first_slot = UINT32_MAX;
+		RID *dst = r_table.ptrw();
+		for (uint32_t i = 2; i < p_used_count; ++i) {
+			if (dst[i] == p_old_texture) {
+				dst[i] = replacement;
+				if (first_slot == UINT32_MAX) {
+					first_slot = i;
+				}
+			}
+		}
+		if (first_slot != UINT32_MAX) {
+			r_slots.erase(p_old_texture);
+			if (p_new_texture.is_valid() && p_new_texture != p_fallback && !r_slots.has(p_new_texture)) {
+				r_slots.insert(p_new_texture, first_slot);
+			}
+			++r_generation;
+		}
+	};
+
+	replace_table(bindless_textures, bindless_texture_slots, bindless_used_count, white_texture, bindless_texture_generation);
+	replace_table(bindless_texture_arrays, bindless_texture_array_slots, bindless_array_used_count, white_texture_array, bindless_texture_array_generation);
+	replace_table(bindless_textures_3d, bindless_texture_3d_slots, bindless_3d_used_count, white_texture_3d, bindless_texture_3d_generation);
+}
+
 void YutrelMaterialBridge::begin_frame() {
 	_ensure_bindless_initialized();
 	RD *rd = RD::get_singleton();

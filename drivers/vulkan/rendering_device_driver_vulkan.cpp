@@ -2863,6 +2863,11 @@ uint64_t RenderingDeviceDriverVulkan::buffer_get_dynamic_offsets(Span<BufferID> 
 	return mask;
 }
 
+uint32_t RenderingDeviceDriverVulkan::buffer_get_dynamic_frame_index(BufferID p_buffer) const {
+	const BufferInfo *buf_info = (const BufferInfo *)p_buffer.id;
+	return (buf_info && buf_info->is_dynamic()) ? buf_info->frame_idx : 0u;
+}
+
 void RenderingDeviceDriverVulkan::buffer_flush(BufferID p_buffer) {
 	BufferDynamicInfo *buf_info = (BufferDynamicInfo *)p_buffer.id;
 
@@ -7352,6 +7357,7 @@ void RenderingDeviceDriverVulkan::_command_push_descriptors(CommandBufferID p_cm
 				VkDescriptorBufferInfo *vk_buf_info = ALLOCA_SINGLE(VkDescriptorBufferInfo);
 				*vk_buf_info = {};
 				vk_buf_info->buffer = buf_info->vk_buffer;
+				vk_buf_info->offset = buf_info->is_dynamic() ? uint64_t(entry.dynamic_frame_idx) * buf_info->size : 0u;
 				vk_buf_info->range = buf_info->size;
 				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 				vk_writes[writes_amount].pBufferInfo = vk_buf_info;
@@ -7361,6 +7367,7 @@ void RenderingDeviceDriverVulkan::_command_push_descriptors(CommandBufferID p_cm
 				VkDescriptorBufferInfo *vk_buf_info = ALLOCA_SINGLE(VkDescriptorBufferInfo);
 				*vk_buf_info = {};
 				vk_buf_info->buffer = buf_info->vk_buffer;
+				vk_buf_info->offset = buf_info->is_dynamic() ? uint64_t(entry.dynamic_frame_idx) * buf_info->size : 0u;
 				vk_buf_info->range = buf_info->size;
 				vk_writes[writes_amount].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 				vk_writes[writes_amount].pBufferInfo = vk_buf_info;
@@ -9269,11 +9276,33 @@ uint64_t RenderingDeviceDriverVulkan::get_resource_native_handle(DriverResource 
 			return (uint64_t)tex_info->vk_view_create_info.format;
 		}
 		case DRIVER_RESOURCE_SAMPLER:
-		case DRIVER_RESOURCE_UNIFORM_SET:
-		case DRIVER_RESOURCE_BUFFER:
 		case DRIVER_RESOURCE_COMPUTE_PIPELINE:
 		case DRIVER_RESOURCE_RENDER_PIPELINE: {
 			return p_driver_id.id;
+		}
+		case DRIVER_RESOURCE_UNIFORM_SET: {
+			const UniformSetInfo *usi = (const UniformSetInfo *)p_driver_id.id;
+			if (!usi) {
+				return 0;
+			}
+			const uint64_t handle = (uint64_t)usi->vk_descriptor_set;
+#ifdef DEV_ENABLED
+			DEV_ASSERT(handle != 0 && handle != p_driver_id.id);
+#endif
+			return handle;
+		}
+		case DRIVER_RESOURCE_BUFFER: {
+			const BufferInfo *buf_info = (const BufferInfo *)p_driver_id.id;
+			if (!buf_info) {
+				return 0;
+			}
+			const uint64_t handle = (uint64_t)buf_info->vk_buffer;
+#ifdef DEV_ENABLED
+			VkMemoryRequirements mem_reqs = {};
+			vkGetBufferMemoryRequirements(vk_device, buf_info->vk_buffer, &mem_reqs);
+			DEV_ASSERT(handle != 0 && handle != p_driver_id.id && mem_reqs.size >= buf_info->size);
+#endif
+			return handle;
 		}
 		default: {
 			return 0;

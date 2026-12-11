@@ -1964,6 +1964,16 @@ public:
 #endif
 
 public:
+	typedef void (*TextureReplacedCallback)(RID p_old_texture, RID p_new_texture, void *p_userdata);
+
+private:
+	struct TextureReplacedObserver {
+		TextureReplacedCallback callback = nullptr;
+		void *userdata = nullptr;
+	};
+	LocalVector<TextureReplacedObserver> texture_replaced_observers;
+
+public:
 	Error initialize(RenderingContextDriver *p_context, DisplayServerEnums::WindowID p_main_window = DisplayServerEnums::INVALID_WINDOW_ID);
 	void finalize();
 
@@ -1971,6 +1981,8 @@ public:
 
 	void free_rid(RID p_rid);
 	void texture_replace_rid(RID p_old_texture, RID p_new_texture);
+	void add_texture_replaced_callback(TextureReplacedCallback p_callback, void *p_userdata);
+	void remove_texture_replaced_callback(TextureReplacedCallback p_callback, void *p_userdata);
 #ifndef DISABLE_DEPRECATED
 	[[deprecated("Use `free_rid()` instead.")]] void free(RID p_rid) {
 		free_rid(p_rid);

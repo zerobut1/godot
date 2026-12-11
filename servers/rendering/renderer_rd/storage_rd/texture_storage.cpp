@@ -2143,12 +2143,18 @@ void TextureStorage::texture_replace_compatible(RID p_texture, RID p_by_texture)
 	if (old_rd_texture_srgb.is_valid() && old_rd_texture_srgb != new_rd_texture_srgb) {
 		if (new_rd_texture_srgb.is_valid()) {
 			RD::get_singleton()->texture_replace_rid(old_rd_texture_srgb, new_rd_texture_srgb);
+		} else if (new_rd_texture.is_valid() && old_rd_texture_srgb != new_rd_texture) {
+			RD::get_singleton()->texture_replace_rid(old_rd_texture_srgb, new_rd_texture);
 		} else {
 			RD::get_singleton()->free_rid(old_rd_texture_srgb);
 		}
 	}
-	if (old_rd_texture != new_rd_texture) {
-		RD::get_singleton()->texture_replace_rid(old_rd_texture, new_rd_texture);
+	if (old_rd_texture.is_valid() && old_rd_texture != new_rd_texture) {
+		if (new_rd_texture.is_valid()) {
+			RD::get_singleton()->texture_replace_rid(old_rd_texture, new_rd_texture);
+		} else {
+			RD::get_singleton()->free_rid(old_rd_texture);
+		}
 	}
 
 	//delete last, so proxies can be updated

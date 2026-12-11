@@ -226,6 +226,11 @@ SUITES = {
         "expected_images": 1,
         "reload_deps": {},
     },
+    "core_48_interop": {
+        "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "CORE_48_INTEROP PASS",
+        "reload_deps": {},
+    },
 }
 
 RUNTIME_SHIM = """extends Node

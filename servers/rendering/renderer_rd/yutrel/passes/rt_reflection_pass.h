@@ -33,6 +33,7 @@
 #include "ibl_pass.h"
 #include "rt_geometry_pass.h"
 
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -57,7 +58,7 @@ public:
 		RID quad_offset, raw_reflection, reprojected, variance, average, filtered;
 		RID history[2], guide[2], stats[2];
 		RID full_reflection[2], mirror_guide[2];
-		RID prev_frame_buffer;
+		MultiUmaBuffer<1, 4> prev_frame_buffer{ "Yutrel RT Reflection PrevFrame UBO" };
 		RID ray_list, indirect_buffer, mirror_flags;
 		YutrelFrameData prev_frame;
 		bool has_history = false;

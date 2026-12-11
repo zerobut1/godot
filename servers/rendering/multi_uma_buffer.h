@@ -59,6 +59,11 @@ protected:
 
 public:
 	void uninit() {
+		if (buffers.is_empty()) {
+			curr_idx = UINT32_MAX;
+			last_frame_mapped = UINT64_MAX;
+			return;
+		}
 		if (is_print_verbose_enabled()) {
 			print_line("MultiUmaBuffer '"
 #ifdef DEBUG_ENABLED
@@ -72,13 +77,17 @@ public:
 
 		RenderingDevice *rd = RD::RenderingDevice::get_singleton();
 
-		for (RID buffer : buffers) {
-			if (buffer.is_valid()) {
-				rd->free_rid(buffer);
+		if (rd) {
+			for (RID buffer : buffers) {
+				if (buffer.is_valid()) {
+					rd->free_rid(buffer);
+				}
 			}
 		}
 
 		buffers.clear();
+		curr_idx = UINT32_MAX;
+		last_frame_mapped = UINT64_MAX;
 	}
 
 	void shrink_to_max_extra_buffers() {
@@ -308,6 +317,11 @@ class MultiUmaBuffer : public MultiUmaBufferBase {
 					buffer = rd->uniform_buffer_create(info.size_bytes, Vector<uint8_t>(), RD::BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT);
 					break;
 			}
+#ifdef DEBUG_ENABLED
+			if (buffer.is_valid() && debug_name) {
+				rd->set_resource_name(buffer, debug_name);
+			}
+#endif
 			buffers.push_back(buffer);
 		}
 	}

@@ -61,13 +61,12 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 		format.height = target_raw_size.y;
 		format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 		raw_bent_normal = rd->texture_create(format, {});
-		uniform_buffer = rd->uniform_buffer_create(sizeof(SraoUniformsGPU));
-		if (raw_bent_normal.is_null() || uniform_buffer.is_null()) {
+		uniform_buffer.set_uniform_size(0, sizeof(SraoUniformsGPU));
+		if (raw_bent_normal.is_null()) {
 			disable();
 			return false;
 		}
 		rd->set_resource_name(raw_bent_normal, "Lumen Short Range AO Raw");
-		rd->set_resource_name(uniform_buffer, "Lumen Short Range AO Uniforms");
 		viewport_size = size;
 		raw_size = target_raw_size;
 	}
@@ -142,11 +141,14 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 	params.use_hzb = p_inputs.hzb.is_valid() ? 1u : 0u;
 	params.hzb_uv_factor[0] = p_inputs.hzb.uv_factor.x;
 	params.hzb_uv_factor[1] = p_inputs.hzb.uv_factor.y;
-	ERR_FAIL_COND_V(rd->buffer_update(uniform_buffer, 0, sizeof(params), &params) != OK, false);
+	uniform_buffer.prepare_for_upload();
+	uniform_buffer.upload(0, &params, sizeof(params));
+	const RID active_ubo = uniform_buffer._get(0);
+	ERR_FAIL_COND_V(active_ubo.is_null(), false);
 
 	const RID point_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RD::Uniform uniforms[] = {
-		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, uniform_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, active_ubo),
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.frame_buffer),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_c),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_b),
@@ -186,10 +188,7 @@ void LumenShortRangeAO::disable() {
 		RD::get_singleton()->free_rid(raw_bent_normal);
 		raw_bent_normal = RID();
 	}
-	if (uniform_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(uniform_buffer);
-		uniform_buffer = RID();
-	}
+	uniform_buffer.uninit();
 	ready = false;
 	viewport_size = Size2i();
 	raw_size = Size2i();

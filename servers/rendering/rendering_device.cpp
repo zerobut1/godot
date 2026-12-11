@@ -1193,6 +1193,7 @@ Error RenderingDevice::_buffer_update(Buffer *p_buffer, RID p_buffer_id, uint32_
 
 	if (p_buffer->usage.has_flag(RDD::BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT)) {
 		uint8_t *dst_data = driver->buffer_persistent_map_advance(p_buffer->driver_id, frames_drawn);
+		ERR_FAIL_NULL_V(dst_data, ERR_CANT_ACQUIRE_RESOURCE);
 
 		memcpy(dst_data + p_offset, p_data, p_size);
 		direct_copy_count++;
@@ -4784,6 +4785,10 @@ bool RenderingDevice::_resolve_push_descriptors(Shader *p_shader, uint32_t p_sha
 					r_usages.push_back(RDG::RESOURCE_USAGE_UNIFORM_BUFFER_READ);
 				}
 
+				if (buffer->usage.has_flag(RDD::BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT)) {
+					entry.dynamic_frame_idx = driver->buffer_get_dynamic_frame_index(buffer->driver_id);
+				}
+
 				r_ids.push_back(buffer->driver_id);
 				_check_transfer_worker_buffer(buffer);
 			} break;
@@ -4807,6 +4812,12 @@ bool RenderingDevice::_resolve_push_descriptors(Shader *p_shader, uint32_t p_sha
 				ERR_FAIL_NULL_V_MSG(buffer, false, "Push descriptor StorageBuffer (binding: " + itos(uniform.binding) + ") is invalid.");
 				ERR_FAIL_COND_V_MSG(set_uniform.length > 0 && buffer->size != (uint32_t)set_uniform.length, false,
 						"Push descriptor StorageBuffer (binding: " + itos(uniform.binding) + ") size (" + itos(buffer->size) + ") does not match shader uniform (" + itos(set_uniform.length) + ").");
+
+				if (buffer->usage.has_flag(RDD::BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT)) {
+					ERR_FAIL_COND_V_MSG(set_uniform.writable, false,
+							"Push descriptor StorageBuffer (binding: " + itos(uniform.binding) + ") with BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT cannot be writable.");
+					entry.dynamic_frame_idx = driver->buffer_get_dynamic_frame_index(buffer->driver_id);
+				}
 
 				if (set_uniform.writable && _buffer_make_mutable(buffer, buffer_id)) {
 					draw_graph.add_synchronization();
@@ -8766,9 +8777,39 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 		uniform_set_owner.free(new_us_rid);
 	}
 
+	if (!texture_replaced_observers.is_empty()) {
+		const LocalVector<TextureReplacedObserver> observers(texture_replaced_observers);
+		for (const TextureReplacedObserver &observer : observers) {
+			if (observer.callback) {
+				observer.callback(p_old_texture, p_new_texture, observer.userdata);
+			}
+		}
+	}
+
 	free_rid(p_old_texture);
 
 	frames_pending_resources_for_processing = uint32_t(frames.size());
+}
+
+void RenderingDevice::add_texture_replaced_callback(TextureReplacedCallback p_callback, void *p_userdata) {
+	_THREAD_SAFE_METHOD_
+	ERR_FAIL_NULL(p_callback);
+	for (const TextureReplacedObserver &observer : texture_replaced_observers) {
+		if (observer.callback == p_callback && observer.userdata == p_userdata) {
+			return;
+		}
+	}
+	texture_replaced_observers.push_back({ p_callback, p_userdata });
+}
+
+void RenderingDevice::remove_texture_replaced_callback(TextureReplacedCallback p_callback, void *p_userdata) {
+	_THREAD_SAFE_METHOD_
+	for (uint32_t i = texture_replaced_observers.size(); i > 0; --i) {
+		const TextureReplacedObserver &observer = texture_replaced_observers[i - 1];
+		if (observer.callback == p_callback && observer.userdata == p_userdata) {
+			texture_replaced_observers.remove_at(i - 1);
+		}
+	}
 }
 
 // The full list of resources that can be named is in the VkObjectType enum.
@@ -9907,6 +9948,8 @@ void RenderingDevice::finalize() {
 	// Wait for transfer workers to finish.
 	_submit_transfer_workers();
 	_wait_for_transfer_workers();
+
+	texture_replaced_observers.clear();
 
 	// Delete everything the graph has created.
 	draw_graph.finalize();

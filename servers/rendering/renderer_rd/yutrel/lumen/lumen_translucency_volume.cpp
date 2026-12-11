@@ -5,6 +5,7 @@
 #include "lumen_scene.h"
 #include "lumen_surface_cache.h"
 
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
@@ -125,7 +126,8 @@ bool dispatch_indirect(const YutrelComputeShader &p_shader, const LocalVector<RD
 struct LumenTranslucencyVolume::Pool {
 	Vector3i grid_size, prev_grid_size, froxel_groups, trace_groups;
 	bool packed = false;
-	RID uniform_buffer, sample_uniform_buffer, trace_radiance[2], sh_history0[2], sh_history1[2];
+	MultiUmaBuffer<1, 4> uniform_buffer{ "Lumen Translucency Volume Uniforms" };
+	RID active_uniform_buffer, sample_uniform_buffer, trace_radiance[2], sh_history0[2], sh_history1[2];
 	RID visible_count, visible_froxels, trace_indirect_args;
 	RID hzb_sampler;
 	YutrelComputeShader mark, build_visible, indirect_args, hwrt, filter, integrate;
@@ -152,7 +154,7 @@ struct LumenTranslucencyVolume::Pool {
 		froxel_groups = (grid_size + Vector3i(3, 3, 3)) / 4;
 		trace_groups = Vector3i(Math::division_round_up(trace_size.x, 8), Math::division_round_up(trace_size.y, 8), trace_size.z);
 		RD *rd = RD::get_singleton();
-		uniform_buffer = own(rd->uniform_buffer_create(sizeof(LumenTranslucencyVolumeUniformsGPU)), "Lumen Translucency Volume Uniforms");
+		uniform_buffer.set_uniform_size(0, sizeof(LumenTranslucencyVolumeUniformsGPU));
 		sample_uniform_buffer = own(rd->uniform_buffer_create(sizeof(LumenTranslucencySampleUniformsGPU)), "Lumen Translucency Sampling Uniforms");
 		const RD::DataFormat lighting = packed ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 		RD::TextureFormat format;
@@ -181,6 +183,7 @@ struct LumenTranslucencyVolume::Pool {
 	}
 
 	~Pool() {
+		uniform_buffer.uninit();
 		for (RID rid : owned) {
 			RD::get_singleton()->free_rid(rid);
 		}
@@ -257,12 +260,15 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 	data.quantization_error[2] = pool->packed ? 1.0f / 32 : 1.0f / 1024;
 	data.direction_frame = frame.frame_index % TV_TEMPORAL_MAX_RAY_DIRECTIONS;
 	data.frame_index_mod8 = frame.frame_index & 7;
-	return RD::get_singleton()->buffer_update(pool->uniform_buffer, 0, sizeof(data), &data) == OK;
+	pool->uniform_buffer.prepare_for_upload();
+	pool->uniform_buffer.upload(0, &data, sizeof(data));
+	pool->active_uniform_buffer = pool->uniform_buffer._get(0);
+	return pool->active_uniform_buffer.is_valid();
 }
 
 bool LumenTranslucencyVolume::mark_radiance_probes(const IndirectLightingInputs &p_inputs, LumenRadianceCache &r_radiance_cache) {
 	const YutrelScopedLabel label("Lumen Translucency Mark Radiance Probes");
-	return dispatch(pool->mark, { ubo(0, pool->uniform_buffer), texture(2, furthest_hzb(p_inputs)), sampler(3, pool->hzb_sampler), ubo(30, r_radiance_cache.get_uniform_buffer()), image(31, r_radiance_cache.get_current_indirection()) }, pool->froxel_groups);
+	return dispatch(pool->mark, { ubo(0, pool->active_uniform_buffer), texture(2, furthest_hzb(p_inputs)), sampler(3, pool->hzb_sampler), ubo(30, r_radiance_cache.get_uniform_buffer()), image(31, r_radiance_cache.get_current_indirection()) }, pool->froxel_groups);
 }
 
 TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, const LumenScene &p_scene) const {
@@ -297,7 +303,7 @@ bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, con
 	auto *textures = TextureStorage::get_singleton();
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_prefilter_cubemap() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const RD::Uniform tv = ubo(0, pool->uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
+	const RD::Uniform tv = ubo(0, pool->active_uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
 	const RD::Uniform hzb = texture(2, furthest_hzb(p_inputs)), point = sampler(3, pool->hzb_sampler);
 	const uint32_t rc_enabled = p_radiance_cache_enabled;
 	ERR_FAIL_COND_V(RD::get_singleton()->buffer_clear(pool->visible_count, 0, sizeof(uint32_t)) != OK, false);

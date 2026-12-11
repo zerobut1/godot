@@ -7,6 +7,7 @@
 #include "lumen_translucency_volume.h"
 
 #include "core/math/math_funcs_binary.h"
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
@@ -45,6 +46,8 @@ Size2i divide_up(Size2i p_size, int p_divisor) {
 struct LumenScreenProbeGather::Pool {
 	LocalVector<RID> owned;
 	bool packed = false, r8_frames = false, allocation_failed = false;
+	MultiUmaBuffer<1, 4> uniform_buffer{ "Lumen Screen Probe Uniforms" };
+	ScreenProbeUniformsGPU last_params = {};
 	RID resume_distances;
 
 	RID probe_depth[2], probe_position[2], gather_radiance[2], probe_radiance_history;
@@ -112,7 +115,8 @@ struct LumenScreenProbeGather::Pool {
 		const Size2i trace_size = r.atlas_size * r.tracing_oct_res;
 		const uint64_t texels = uint64_t(trace_size.x) * trace_size.y;
 		ERR_FAIL_COND_V(texels > UINT32_MAX / sizeof(uint32_t), false);
-		r.uniform_buffer = own(rd->uniform_buffer_create(sizeof(ScreenProbeUniformsGPU)), "Lumen Screen Probe Uniforms");
+		uniform_buffer.set_uniform_size(0, sizeof(ScreenProbeUniformsGPU));
+		r.uniform_buffer = RID();
 		r.screen_probe_world_normal = make_image(RD::DATA_FORMAT_R8G8_UNORM, r.atlas_size, "Lumen Screen Probe Normal");
 		r.screen_probe_world_speed = make_image(RD::DATA_FORMAT_R16_UINT, r.atlas_size, "Lumen Screen Probe Speed");
 		r.adaptive_probe_placement_mask = make_image(RD::DATA_FORMAT_R16_UINT, r.view_size, "Lumen Adaptive Placement Mask");
@@ -184,6 +188,7 @@ struct LumenScreenProbeGather::Pool {
 	}
 
 	~Pool() {
+		uniform_buffer.uninit();
 		for (RID rid : owned) {
 			RD::get_singleton()->free_rid(rid);
 		}
@@ -347,7 +352,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	const YutrelScopedLabel label("Lumen Screen Probe Gather");
 	outputs.screen_probe_scene_depth = pool->probe_depth[pool->probe_slot];
 	outputs.screen_probe_world_position = pool->probe_position[pool->probe_slot];
-	const Outputs &o = outputs;
+	Outputs &o = outputs;
 	const auto &targets = p_inputs.targets;
 	const auto &settings = p_inputs.environment.lumen;
 	const uint32_t prev_slot = pool->probe_slot ^ 1u;
@@ -400,7 +405,11 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	memcpy(params.sky_params, &p_inputs.sky_params, sizeof(params.sky_params));
 	params.quantization_error[0] = params.quantization_error[1] = pool->packed ? 1.0f / 64 : 1.0f / 1024;
 	params.quantization_error[2] = pool->packed ? 1.0f / 32 : 1.0f / 1024;
-	ERR_FAIL_COND_V(rd->buffer_update(o.uniform_buffer, 0, sizeof(params), &params) != OK, false);
+	pool->last_params = params;
+	pool->uniform_buffer.prepare_for_upload();
+	pool->uniform_buffer.upload(0, &params, sizeof(params));
+	o.uniform_buffer = pool->uniform_buffer._get(0);
+	ERR_FAIL_COND_V(o.uniform_buffer.is_null(), false);
 
 	const RD::Uniform sp = ubo(0, o.uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
 	const RD::Uniform depth = texture(2, o.screen_probe_scene_depth), position = texture(3, o.screen_probe_world_position);
@@ -539,9 +548,9 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 			!shaders[TEMPORAL].prepare("lumen/lumen_spg_temporal.slang", nullptr, 0)) {
 		return false;
 	}
-	const Outputs &o = outputs;
+	Outputs &o = outputs;
 	const auto &targets = p_inputs.targets;
-	const RD::Uniform sp = ubo(0, o.uniform_buffer), frame = ubo(1, p_inputs.frame_buffer);
+	const RD::Uniform frame = ubo(1, p_inputs.frame_buffer);
 	const RD::Uniform z = texture(9, targets.scene_depth), c = texture(10, targets.gbuffer_c), b = texture(11, targets.gbuffer_b);
 	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const Size2i groups = divide_up(o.viewport_size, 8);
@@ -550,7 +559,7 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	ERR_FAIL_COND_V(raw_srao.is_null(), false);
 	const uint32_t srao_ds = (use_srao && p_raw_srao_downsample >= 2) ? 2u : 1u;
 	const Size2i srao_sz = (use_srao && p_raw_srao_size.x > 0 && p_raw_srao_size.y > 0) ? p_raw_srao_size : o.viewport_size;
-	ScreenProbeUniformsGPU params = {};
+	ScreenProbeUniformsGPU &params = pool->last_params;
 	params.srao_enabled = use_srao;
 	params.srao_history_valid = use_srao && pool->can_reproject_temporal(p_inputs) && pool->srao_history_valid && pool->last_srao_frame + 1 == p_inputs.frame.frame_index;
 	params.srao_apply_during_integration = use_srao && p_apply_during_integration;
@@ -558,8 +567,11 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	params.srao_size[0] = uint32_t(srao_sz.x);
 	params.srao_size[1] = uint32_t(srao_sz.y);
 	params.srao_downsample_factor = srao_ds;
-	constexpr uint32_t srao_offset = offsetof(ScreenProbeUniformsGPU, srao_enabled);
-	ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(o.uniform_buffer, srao_offset, sizeof(params) - srao_offset, &params.srao_enabled) != OK, false);
+	pool->uniform_buffer.prepare_for_upload();
+	pool->uniform_buffer.upload(0, &params, sizeof(params));
+	o.uniform_buffer = pool->uniform_buffer._get(0);
+	ERR_FAIL_COND_V(o.uniform_buffer.is_null(), false);
+	const RD::Uniform sp = ubo(0, o.uniform_buffer);
 	const RD::Uniform stbn = texture(48, p_inputs.blue_noise);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG Integrate");
 	if (!dispatch(INTEGRATE, { sp, frame, texture(3, o.screen_probe_world_position), buffer(7, o.adaptive_probe_data), z, c, b, texture(13, pool->sh_ambient), texture(14, pool->sh_directional), texture(15, targets.gbuffer_a), texture(16, pool->probe_moving), texture(17, o.screen_tile_adaptive_probe_header), texture(18, o.screen_tile_adaptive_probe_indices), texture(19, pool->radiance_with_border), sampler(20, linear), image(21, pool->raw_diffuse), image(22, pool->raw_rough_specular), image(23, pool->light_is_moving), texture(24, raw_srao), texture(25, targets.gbuffer_d), image(26, pool->raw_backface_diffuse), stbn }, groups)) {

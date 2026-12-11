@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
@@ -73,7 +74,7 @@ class LumenSceneLighting {
 	LumenLightingBuffer masks, trace_count, traces, trace_args;
 	YutrelStorageBuffer packed_lights, influence_spheres;
 	RID black_indirect;
-	RID priority_uniform_buffer;
+	MultiUmaBuffer<1, 4> priority_uniform_buffer{ "Lumen Scene Lighting Priority UBO" };
 
 	bool prepare_buffers(uint32_t p_tiles, uint32_t p_lights, uint32_t p_shadowed);
 	bool prepare_shaders();

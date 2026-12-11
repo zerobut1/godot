@@ -201,6 +201,7 @@ public:
 	virtual void buffer_unmap(BufferID p_buffer) = 0;
 	virtual uint8_t *buffer_persistent_map_advance(BufferID p_buffer, uint64_t p_frames_drawn) = 0;
 	virtual uint64_t buffer_get_dynamic_offsets(Span<BufferID> p_buffers) = 0;
+	virtual uint32_t buffer_get_dynamic_frame_index(BufferID p_buffer) const { return 0; }
 	virtual void buffer_flush(BufferID p_buffer) {}
 	// Only for a buffer with BUFFER_USAGE_DEVICE_ADDRESS_BIT.
 	virtual uint64_t buffer_get_device_address(BufferID p_buffer) = 0;
@@ -543,7 +544,7 @@ public:
 		uint32_t id_offset = 0;
 		uint32_t id_count = 0;
 		uint32_t immutable_sampler = 0;
-		uint32_t _pad = 0;
+		uint32_t dynamic_frame_idx = 0;
 	};
 	static_assert(sizeof(PushDescriptorEntry) == 24);
 
