@@ -180,6 +180,7 @@ struct YutrelPipelineTargets {
 	RID output_color;
 	RID depth_framebuffer;
 	RID base_framebuffer;
+	RID decal_framebuffer;
 	RID forward_framebuffer;
 	RID lighting_framebuffer;
 	RID sss_lighting_framebuffer;

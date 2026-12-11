@@ -516,12 +516,13 @@ const YutrelGpuScene::MaterialEntry &YutrelGpuScene::_resolve_material(RID p_mat
 		entry.valid = true;
 		entry.revision = mat.revision;
 		entry.is_forward = mat.is_forward();
+		const bool is_decal = mat.is_decal();
 		const bool fwd_shadow = entry.is_forward && mat.render_config.cast_shadow;
 		const bool fwd_custom_shadow = fwd_shadow && (mat.render_config.has_custom_vertex || mat.render_config.has_custom_prepass);
 		entry.is_forward_opaque_shadow = fwd_shadow && !fwd_custom_shadow;
 		entry.is_forward_custom_shadow = fwd_custom_shadow;
-		entry.is_transparent = !entry.is_forward && mat.transparent && mat.custom_shader_rid.is_valid();
-		entry.is_opaque_deferred = !entry.is_forward && !entry.is_transparent && mat.custom_shader_rid.is_valid();
+		entry.is_transparent = !entry.is_forward && !is_decal && mat.transparent && mat.custom_shader_rid.is_valid();
+		entry.is_opaque_deferred = !entry.is_forward && !is_decal && !entry.is_transparent && mat.custom_shader_rid.is_valid();
 		entry.possible_shading_models = mat.possible_shading_models;
 		entry.blend_mode = uint8_t(mat.blend_mode);
 		entry.priority = mat.render_priority;
@@ -615,11 +616,12 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 		}
 
 		const bool new_forward = mat.is_forward();
+		const bool new_decal = mat.is_decal();
 		const bool new_fwd_shadow = new_forward && mat.render_config.cast_shadow;
 		const bool new_fwd_custom_shadow = new_fwd_shadow && (mat.render_config.has_custom_vertex || mat.render_config.has_custom_prepass);
 		const bool new_fwd_opaque_shadow = new_fwd_shadow && !new_fwd_custom_shadow;
-		const bool new_transparent = !new_forward && mat.transparent && mat.custom_shader_rid.is_valid();
-		const bool new_opaque = !new_forward && !new_transparent && mat.custom_shader_rid.is_valid();
+		const bool new_transparent = !new_forward && !new_decal && mat.transparent && mat.custom_shader_rid.is_valid();
+		const bool new_opaque = !new_forward && !new_decal && !new_transparent && mat.custom_shader_rid.is_valid();
 		const bool new_gpu_scene = new_opaque || new_transparent;
 		const uint32_t new_struct_flags = new_gpu_scene
 				? (((mat.data.flags & YutrelMaterialData::ALPHA_SCISSOR) ? 1u : 0u) |

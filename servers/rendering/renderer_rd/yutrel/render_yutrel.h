@@ -37,6 +37,7 @@
 #include "passes/bloom_pass.h"
 #include "passes/csm_shadow_pass.h"
 #include "passes/debug_view_pass.h"
+#include "passes/decal_pass.h"
 #include "passes/directional_light_pass.h"
 #include "passes/fog_pass.h"
 #include "passes/forward_pass.h"
@@ -117,6 +118,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 	SkinningPass skinning_pass;
 	RID frame_buffer;
 	BasePass base_pass;
+	DecalPass decal_pass;
 	ForwardPass forward_pass;
 	HZBPass hzb_pass;
 	ObjectID indirect_frame_passes_id;

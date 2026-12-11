@@ -81,7 +81,7 @@ bool is_emissive(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBr
 	for (int i = 0; i < count; ++i) {
 		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
 		YutrelMaterialBridge::Material resolved;
-		if (p_bridge.get_material(material, resolved) && !resolved.transparent) {
+		if (p_bridge.get_material(material, resolved) && !resolved.transparent && !resolved.is_decal()) {
 			const YutrelMaterialData &data = resolved.data;
 			const bool texture_emission = (data.flags & YutrelMaterialData::HAS_EMISSION_TEXTURE) && !(data.flags & YutrelMaterialData::EMISSION_OP_MULTIPLY);
 			const bool cpu_emissive = (data.flags & YutrelMaterialData::UNLIT) ||
@@ -102,7 +102,7 @@ bool has_two_sided_foliage(const YutrelSceneInstanceSnapshot &p_instance, Yutrel
 	for (int i = 0; i < count; ++i) {
 		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
 		YutrelMaterialBridge::Material resolved;
-		if (p_bridge.get_material(material, resolved) && !resolved.transparent && (resolved.possible_shading_models & foliage_bit)) {
+		if (p_bridge.get_material(material, resolved) && !resolved.transparent && !resolved.is_decal() && (resolved.possible_shading_models & foliage_bit)) {
 			return true;
 		}
 	}
@@ -114,7 +114,7 @@ bool allows_card_sharing(const YutrelSceneInstanceSnapshot &p_instance, YutrelMa
 	for (int i = 0; i < count; ++i) {
 		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
 		YutrelMaterialBridge::Material resolved;
-		if (p_bridge.get_material(material, resolved) && !resolved.transparent && resolved.custom_shader_rid.is_valid() &&
+		if (p_bridge.get_material(material, resolved) && !resolved.transparent && !resolved.is_decal() && resolved.custom_shader_rid.is_valid() &&
 				(resolved.render_config.uses_world_position || resolved.render_config.has_custom_vertex)) {
 			return false;
 		}

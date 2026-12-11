@@ -100,7 +100,7 @@ YutrelGeometryBatch::BatchMaterial YutrelGeometryBatch::resolve_material(RID p_m
 				return entry;
 			}
 		} else {
-			if (material.is_forward()) {
+			if (material.is_forward() || material.is_decal()) {
 				material_indices.insert(p_material, entry);
 				last_material_rid = p_material;
 				last_material_entry = entry;

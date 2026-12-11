@@ -135,7 +135,7 @@ struct RTMaterials {
 		}
 		YutrelMaterialBridge::Material mat;
 		int id = -1;
-		if (p_bridge.get_material(p_material, mat) && (!mat.is_forward() || mat.render_config.cast_shadow)) {
+		if (p_bridge.get_material(p_material, mat) && !mat.is_decal() && (!mat.is_forward() || mat.render_config.cast_shadow)) {
 			id = material_records.size();
 			material_records.push_back(mat.data);
 			uint64_t hash = rt_hash_bytes(5381, &mat.data, sizeof(mat.data));
@@ -291,7 +291,8 @@ struct YutrelRayTracingScene::MeshEntry {
 		YutrelMaterialBridge::Material surface_mat;
 		for (const MeshGeometryView::Surface &s : surfaces) {
 			bool default_opaque = false;
-			if (p_bridge.get_material(YutrelMaterialBridge::get_surface_material(p_seed_instance, p_mesh, s.mesh_surface), surface_mat)) {
+			if (p_bridge.get_material(YutrelMaterialBridge::get_surface_material(p_seed_instance, p_mesh, s.mesh_surface), surface_mat) &&
+					!surface_mat.is_decal() && (!surface_mat.is_forward() || surface_mat.render_config.cast_shadow)) {
 				const uint32_t mat_flags = surface_mat.data.flags;
 				default_opaque = (mat_flags & (YutrelMaterialData::TRANSPARENT | YutrelMaterialData::ALPHA_SCISSOR | YutrelMaterialData::CULL_FRONT)) == 0;
 			}
@@ -905,7 +906,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 			bool has_material = false;
 			YutrelMaterialBridge::Material material;
 			for (int j = 0; j < storage->mesh_get_surface_count(rid); j++) {
-				if (p_bridge.get_material(YutrelMaterialBridge::get_surface_material(instance, rid, j), material) && (!material.is_forward() || material.render_config.cast_shadow)) {
+				if (p_bridge.get_material(YutrelMaterialBridge::get_surface_material(instance, rid, j), material) && !material.is_decal() && (!material.is_forward() || material.render_config.cast_shadow)) {
 					has_material = true;
 					break;
 				}

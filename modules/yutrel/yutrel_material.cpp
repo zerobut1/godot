@@ -206,6 +206,11 @@ bool YutrelMaterial::is_volumetric_fog() const {
 	return active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::VOLUMETRIC_FOG;
 }
 
+bool YutrelMaterial::is_decal() const {
+	Ref<YutrelShader> active = _get_effective_shader();
+	return active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::DECAL;
+}
+
 void YutrelMaterial::set_shader_type(ShaderType p_type) {
 	ERR_FAIL_COND(p_type != SHADER_CUSTOM && _builtin_shader_filename(p_type) == nullptr);
 	if (shader_type == p_type) {
@@ -388,16 +393,17 @@ void YutrelMaterial::_validate_property(PropertyInfo &p_property) const {
 	const bool standard = is_standard_shader();
 	Ref<YutrelShader> active = _get_effective_shader();
 	const bool forward = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::FORWARD;
+	const bool decal = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::DECAL;
 	const bool light_function = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::LIGHT_FUNCTION;
 	const bool sky = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::SKY;
 	const bool volumetric_fog = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::VOLUMETRIC_FOG;
-	if ((standard || light_function || sky || volumetric_fog) && (p_property.name == "rt_base_color" || p_property.name == "rt_roughness" || p_property.name == "rt_metallic" || p_property.name == "subsurface_profile")) {
+	if ((standard || decal || light_function || sky || volumetric_fog) && (p_property.name == "rt_base_color" || p_property.name == "rt_roughness" || p_property.name == "rt_metallic" || p_property.name == "subsurface_profile")) {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
-	if ((light_function || sky || volumetric_fog) && (p_property.name == "alpha_mode" || p_property.name == "alpha_cutoff" || p_property.name == "blend_mode" || p_property.name == "cull_mode")) {
+	if ((decal || light_function || sky || volumetric_fog) && (p_property.name == "alpha_mode" || p_property.name == "alpha_cutoff" || p_property.name == "blend_mode" || p_property.name == "cull_mode")) {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
-	if (!forward && (p_property.name == "cull_mode_override" || p_property.name == "stencil_ref_override")) {
+	if (!forward && !decal && (p_property.name == "cull_mode_override" || p_property.name == "stencil_ref_override")) {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
 }
@@ -508,6 +514,7 @@ void YutrelMaterial::_publish() {
 			const Cull cull = cull_mode_override == CULL_OVERRIDE_FRONT ? Cull::FRONT : (cull_mode_override == CULL_OVERRIDE_DISABLED ? Cull::DISABLED : Cull::BACK);
 			settings.render_config.prepass.cull = cull;
 			settings.render_config.forward.cull = cull;
+			settings.render_config.decal.cull = cull;
 		}
 		if (stencil_ref_override >= 0) {
 			const uint8_t ref = uint8_t(CLAMP(stencil_ref_override, 0, 255));
@@ -516,6 +523,9 @@ void YutrelMaterial::_publish() {
 			}
 			if (settings.render_config.forward.stencil.enabled) {
 				settings.render_config.forward.stencil.reference = ref;
+			}
+			if (settings.render_config.decal.stencil.enabled) {
+				settings.render_config.decal.stencil.reference = ref;
 			}
 		}
 		settings.custom_ubo_bytes.resize_initialized(active->get_ubo_size());

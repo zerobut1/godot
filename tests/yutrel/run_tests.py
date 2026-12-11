@@ -219,6 +219,13 @@ SUITES = {
         "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {},
     },
+    "decal": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "DECAL PASS",
+        "image_pattern": r"^IMAGE .+$",
+        "expected_images": 3,
+        "reload_deps": {},
+    },
     "skinning": {
         "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
         "pass_marker": "SKINNING PASS",

@@ -60,7 +60,8 @@ enum class CustomPass {
 	LIGHT_FUNCTION_VOLUMETRIC,
 	SKY_SCREEN,
 	SKY_IBL_CUBE,
-	VOLUMETRIC_FOG_SETUP
+	VOLUMETRIC_FOG_SETUP,
+	DECAL
 };
 
 struct YutrelShaderSource {
@@ -114,6 +115,24 @@ struct YutrelForwardDynamicStateTracker {
 	uint32_t stencil_reference = 0;
 };
 
+struct YutrelDecalDynamicStateTracker {
+	bool initialized = false;
+	RD::PolygonCullMode cull_mode = RD::POLYGON_CULL_BACK;
+	RD::PolygonFrontFace front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	bool depth_test = true;
+	RD::CompareOperator depth_compare = RD::COMPARE_OP_GREATER_OR_EQUAL;
+	float depth_bias = 0.0f;
+	float slope_bias = 0.0f;
+	bool stencil_enabled = false;
+	RD::StencilOperation stencil_fail = RD::STENCIL_OP_KEEP;
+	RD::StencilOperation stencil_pass = RD::STENCIL_OP_KEEP;
+	RD::StencilOperation stencil_depth_fail = RD::STENCIL_OP_KEEP;
+	RD::CompareOperator stencil_compare = RD::COMPARE_OP_ALWAYS;
+	uint32_t stencil_read_mask = 0xFF;
+	uint32_t stencil_write_mask = 0xFF;
+	uint32_t stencil_reference = 0;
+};
+
 struct YutrelCustomProgram {
 	RID shader;
 	uint64_t version = 0;
@@ -130,7 +149,9 @@ struct YutrelCustomProgram {
 	RID get_compute_pipeline();
 	RID get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,
 			const YutrelPassRenderState &p_state, uint32_t p_color_attachment_count, bool p_transparent_reactive = false);
+	RID get_decal_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format, const YutrelDecalRenderState &p_state);
 	static void apply_forward_dynamic_state(RD::DrawListID p_list, const YutrelPassRenderState &p_state, bool p_mirrored, YutrelForwardDynamicStateTracker &r_tracker);
+	static void apply_decal_dynamic_state(RD::DrawListID p_list, const YutrelDecalRenderState &p_state, bool p_mirrored, YutrelDecalDynamicStateTracker &r_tracker);
 	RID material_set(RID p_param_buffer, YutrelMaterialBridge &p_bridge) const;
 	RID uniform_set(uint32_t p_set, const LocalVector<RD::Uniform> &p_uniforms) const;
 	~YutrelCustomProgram();

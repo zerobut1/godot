@@ -171,9 +171,10 @@ bool prepare_opaque_framebuffers(YutrelPipelineTargets &r_targets) {
 			"Yutrel requires at least 6 framebuffer color attachments.");
 	auto *framebuffers = FramebufferCacheRD::get_singleton();
 	r_targets.base_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.gbuffer_a, r_targets.gbuffer_b, r_targets.gbuffer_c, r_targets.gbuffer_d, r_targets.velocity, r_targets.scene_depth);
+	r_targets.decal_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.gbuffer_a, r_targets.gbuffer_b, r_targets.gbuffer_c, r_targets.scene_depth);
 	r_targets.forward_framebuffer = framebuffers->get_cache(r_targets.scene_color, r_targets.scene_depth);
 	r_targets.lighting_framebuffer = framebuffers->get_cache(r_targets.scene_color);
-	return r_targets.base_framebuffer.is_valid() && r_targets.forward_framebuffer.is_valid() && r_targets.lighting_framebuffer.is_valid();
+	return r_targets.base_framebuffer.is_valid() && r_targets.decal_framebuffer.is_valid() && r_targets.forward_framebuffer.is_valid() && r_targets.lighting_framebuffer.is_valid();
 }
 
 } // namespace
@@ -256,6 +257,7 @@ void RenderYutrel::GeometryInstanceYutrel::reset_motion_vectors() {
 
 void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	forward_pass.clear();
+	decal_pass.clear();
 #ifdef TOOLS_ENABLED
 	editor_gizmos.clear();
 	const bool editor_view = Engine::get_singleton()->is_editor_hint();
@@ -271,6 +273,7 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 	}
 
 	const bool collect_forward = YutrelMaterialSettings::has_forward_materials();
+	const bool collect_decal = YutrelMaterialSettings::has_decal_materials();
 	for (uint32_t i = 0; i < p_data.instances->size(); i++) {
 		const auto &instance = *static_cast<const GeometryInstanceYutrel *>((*p_data.instances)[i]);
 #ifdef TOOLS_ENABLED
@@ -290,11 +293,17 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 			if (collect_forward) {
 				forward_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_bridge, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det, teleported);
 			}
+			if (collect_decal) {
+				decal_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_bridge, &instance.get_cached_normal_basis(), &det, teleported);
+			}
 		} else {
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
 			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, nullptr, nullptr, material_bridge, teleported);
 			if (collect_forward) {
 				forward_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_bridge, camera.origin, camera_forward, prev_transform, nullptr, nullptr, teleported);
+			}
+			if (collect_decal) {
+				decal_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_bridge, nullptr, nullptr, teleported);
 			}
 		}
 	}
@@ -848,6 +857,10 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		RENDER_TIMESTAMP("Yutrel Forward Prepass");
 		ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, gpu_scene, material_bridge, p_render_data->render_info));
 	}
+	if (!rt_surface_debug && decal_pass.has_draws()) {
+		RENDER_TIMESTAMP("Yutrel Deferred Decals");
+		ERR_FAIL_COND(!decal_pass.render(targets, frame_buffer, gpu_scene, material_bridge, p_render_data->render_info));
+	}
 
 	const bool draw_sky = (final || provider_debug) && !p_render_data->transparent_bg;
 	const bool needs_frame_history = !rt_surface_debug && indirect_requirements.needs_frame_history();
@@ -1161,6 +1174,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			}
 			hash = gpu_scene.get_render_hash(hash);
 			hash = forward_pass.get_render_hash(hash);
+			hash = decal_pass.get_render_hash(hash);
 			if (sss_active) {
 				hash = hash_djb2_one_64(YutrelSubsurfaceProfileRegistry::get_revision(), hash);
 			}

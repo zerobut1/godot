@@ -700,6 +700,9 @@ LocalVector<SurfaceMode> get_surface_modes(RID p_mesh, YutrelMaterialBridge &p_b
 		if (!p_bridge.get_material(material_rid, material)) {
 			continue;
 		}
+		if (material.is_decal() || (material.is_forward() && !material.render_config.cast_shadow)) {
+			continue;
+		}
 		const uint32_t flags = material.data.flags;
 		if (flags & YutrelMaterialData::TRANSPARENT) {
 			continue;

@@ -1070,6 +1070,9 @@ bool YutrelMaterialBridge::get_material(RID p_material, Material &r_material, bo
 		if (r_material.is_forward()) {
 			r_material.possible_shading_models = shading_model_bit(SHADING_UNLIT);
 			r_material.transparent = r_material.render_config.queue != YutrelForwardQueue::OPAQUE;
+		} else if (r_material.is_decal()) {
+			r_material.possible_shading_models = 0;
+			r_material.transparent = false;
 		} else if (r_material.is_light_function() || r_material.is_sky() || r_material.is_volumetric_fog()) {
 			if (!p_allow_light_function) {
 				return false;

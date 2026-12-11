@@ -119,6 +119,12 @@ enum class YutrelShaderDomain : uint8_t {
 	LIGHT_FUNCTION = 2,
 	SKY = 3,
 	VOLUMETRIC_FOG = 4,
+	DECAL = 5,
+};
+
+enum class YutrelDecalBlendMode : uint8_t {
+	ALPHA = 0,
+	STAIN = 1,
 };
 
 enum class YutrelForwardQueue : uint8_t {
@@ -235,6 +241,44 @@ struct YutrelPassRenderState {
 	}
 };
 
+struct YutrelDecalRenderState {
+	YutrelCullMode cull = YutrelCullMode::BACK;
+	YutrelDepthCompare depth_test = YutrelDepthCompare::LESS_EQUAL;
+	YutrelDecalBlendMode color_blend = YutrelDecalBlendMode::ALPHA;
+	bool write_color = true;
+	bool write_normal = true;
+	bool write_roughness = true;
+	bool write_metallic = true;
+	bool write_specular = true;
+	bool write_emissive = false;
+	float depth_bias = 2.0f;
+	float slope_bias = 1.5f;
+	YutrelStencilState stencil;
+
+	uint32_t write_mask_bits() const {
+		return (write_color ? (1u << 0) : 0u) |
+				(write_normal ? (1u << 1) : 0u) |
+				(write_roughness ? (1u << 2) : 0u) |
+				(write_metallic ? (1u << 3) : 0u) |
+				(write_specular ? (1u << 4) : 0u) |
+				(write_emissive ? (1u << 5) : 0u);
+	}
+
+	bool has_any_write() const {
+		return write_mask_bits() != 0u;
+	}
+
+	bool operator==(const YutrelDecalRenderState &p_other) const {
+		return cull == p_other.cull && depth_test == p_other.depth_test &&
+				color_blend == p_other.color_blend &&
+				write_color == p_other.write_color && write_normal == p_other.write_normal &&
+				write_roughness == p_other.write_roughness && write_metallic == p_other.write_metallic &&
+				write_specular == p_other.write_specular && write_emissive == p_other.write_emissive &&
+				depth_bias == p_other.depth_bias && slope_bias == p_other.slope_bias &&
+				stencil == p_other.stencil;
+	}
+};
+
 struct YutrelShaderRenderConfig {
 	YutrelShaderDomain domain = YutrelShaderDomain::DEFERRED;
 	YutrelForwardQueue queue = YutrelForwardQueue::OPAQUE;
@@ -247,6 +291,7 @@ struct YutrelShaderRenderConfig {
 	bool uses_rt_scene = false;
 	YutrelPassRenderState prepass;
 	YutrelPassRenderState forward;
+	YutrelDecalRenderState decal;
 };
 
 struct YutrelCustomMaterialData {
@@ -333,6 +378,7 @@ public:
 		RID textures[TEXTURE_COUNT];
 
 		bool is_forward() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::FORWARD; }
+		bool is_decal() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::DECAL; }
 		bool is_light_function() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION; }
 		bool is_sky() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::SKY; }
 		bool is_volumetric_fog() const { return custom_shader_rid.is_valid() && render_config.domain == YutrelShaderDomain::VOLUMETRIC_FOG; }

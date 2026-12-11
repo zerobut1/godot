@@ -417,6 +417,10 @@ bool is_volumetric_fog_pass(CustomPass p_pass) {
 	return p_pass == CustomPass::VOLUMETRIC_FOG_SETUP;
 }
 
+bool is_decal_pass(CustomPass p_pass) {
+	return p_pass == CustomPass::DECAL;
+}
+
 String sky_pass_source(CustomPass p_pass) {
 	switch (p_pass) {
 		case CustomPass::SKY_SCREEN:
@@ -1020,6 +1024,92 @@ void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 			ERR_FAIL_V_MSG(String(), "Unknown custom forward pass.");
 	}
 }
+
+String decal_pass_source(const YutrelShaderRenderConfig &p_cfg) {
+	const String vertex_call = p_cfg.has_custom_vertex ? "evaluate_vertex(vin, g_material_params[material.param_index])" : "default_decal_vertex(vin)";
+	const String color_expr = p_cfg.decal.color_blend == YutrelDecalBlendMode::STAIN
+			? "float4(lerp(float3(1.0, 1.0, 1.0), saturate(sanitize_finite(d.base_color)), base_a), 1.0)"
+			: "float4(saturate(sanitize_finite(d.base_color)), base_a)";
+	return vformat(R"(
+[[vk::push_constant]] ConstantBuffer<DecalDrawData> draw;
+
+[shader("vertex")]
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID)
+{
+	InstanceData instance = yutrel_instances[draw.draw_id];
+	RasterMaterialData material = yutrel_materials[instance.material_id];
+	DecalVertexInput vin = make_pulled_decal_vertex_input(vertex_id, instance, yutrel_frame);
+	DecalVertexOutput vout = %s;
+	return pack_decal_vertex_output(vout, instance, yutrel_frame);
+}
+
+struct DecalTargets
+{
+	float4 scene_color : SV_Target0;
+	float4 gbuffer_a : SV_Target1;
+	float4 gbuffer_b : SV_Target2;
+	float4 gbuffer_c : SV_Target3;
+};
+
+[shader("fragment")]
+DecalTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
+{
+	float3 view_dir = yutrel_frame.camera_forward.w != 0.0 ? yutrel_frame.camera_forward.xyz : yutrel_frame.camera_position.xyz - v.world_pos;
+	float3 n = normalize_or(v.normal, float3(0.0, 1.0, 0.0));
+	float3 t = normalize_or(v.tangent - n * dot(n, v.tangent), float3(0.0));
+	float3 b = cross(n, t) * (dot(cross(n, t), v.binormal) < 0.0 ? -1.0 : 1.0);
+	if (!front)
+	{
+		n = -n;
+	}
+	DecalInput din;
+	din.world_pos = v.world_pos;
+	din.view_dir_ws = normalize_or(view_dir, float3(0.0, 0.0, 1.0));
+	din.normal_ws = n;
+	din.tangent_ws = t;
+	din.binormal_ws = b;
+	din.uv0 = v.raw_uv;
+	din.uv1 = v.uv2;
+	din.vertex_color = v.raw_color;
+	din.instance_color = v.instance_color;
+	din.instance_custom = v.instance_custom;
+	din.screen_pos = v.position.xy;
+	din.frag_coord = v.position;
+	din.frame_index = yutrel_frame.frame_index;
+	din.time = yutrel_frame.time;
+	din.is_front_face = front;
+	din.has_temporal_aa = yutrel_frame.camera_position.w != 0.0;
+	din.instance = yutrel_instances[draw.draw_id];
+	din.frame = yutrel_frame;
+	din.sampler = yutrel_linear_repeat;
+	din.linear_clamp = yutrel_linear_clamp;
+	din.point_clamp = yutrel_point_clamp;
+
+	DecalOutput d = evaluate_decal(din, g_material_params[yutrel_materials[v.material_id].param_index]);
+	float base_a = saturate(isfinite(d.alpha) ? d.alpha : 0.0);
+	float nrm_a = d.normal_alpha >= 0.0 ? saturate(isfinite(d.normal_alpha) ? d.normal_alpha : 0.0) : base_a;
+	float rma_a = d.rma_alpha >= 0.0 ? saturate(isfinite(d.rma_alpha) ? d.rma_alpha : 0.0) : base_a;
+	float em_a = d.emissive_alpha >= 0.0 ? saturate(isfinite(d.emissive_alpha) ? d.emissive_alpha : 0.0) : base_a;
+	if (d.discard_pixel || (base_a <= 0.0 && nrm_a <= 0.0 && rma_a <= 0.0 && em_a <= 0.0))
+	{
+		discard;
+	}
+
+	float3 out_n = normalize_or(sanitize_finite(d.normal_ws), n);
+	float3 out_em = clamp(sanitize_finite(d.emissive), 0.0, 65504.0) * em_a;
+	float rough = saturate(isfinite(d.roughness) ? d.roughness : 0.5);
+	float metal = saturate(isfinite(d.metallic) ? d.metallic : 0.0);
+	float spec = saturate(isfinite(d.specular) ? d.specular : 0.5);
+
+	DecalTargets out_gb;
+	out_gb.scene_color = float4(out_em, 0.0);
+	out_gb.gbuffer_a = %s;
+	out_gb.gbuffer_b = float4(out_n * 0.5 + 0.5, nrm_a);
+	out_gb.gbuffer_c = float4(rough, metal, spec, rma_a);
+	return out_gb;
+}
+)", vertex_call, color_expr);
+}
 } // namespace
 #endif
 
@@ -1029,20 +1119,22 @@ Error compile_custom_material(const YutrelShaderSource &p_source, CustomPass p_p
 	Service::SlangCompileRequest request;
 	HashMap<String, String> files;
 	const bool forward = is_forward_pass(p_pass);
+	const bool decal = is_decal_pass(p_pass);
 	const bool light_function = is_light_function_pass(p_pass);
 	const bool sky = is_sky_pass(p_pass);
 	const bool volumetric_fog = is_volumetric_fog_pass(p_pass);
 	const bool is_fwd_domain = p_source.render_config.domain == YutrelShaderDomain::FORWARD;
+	const bool is_decal_domain = p_source.render_config.domain == YutrelShaderDomain::DECAL;
 	const bool is_lf_domain = p_source.render_config.domain == YutrelShaderDomain::LIGHT_FUNCTION;
 	const bool is_sky_domain = p_source.render_config.domain == YutrelShaderDomain::SKY;
 	const bool is_vf_domain = p_source.render_config.domain == YutrelShaderDomain::VOLUMETRIC_FOG;
-	if (light_function != is_lf_domain || forward != is_fwd_domain || sky != is_sky_domain || volumetric_fog != is_vf_domain) {
+	if (light_function != is_lf_domain || forward != is_fwd_domain || decal != is_decal_domain || sky != is_sky_domain || volumetric_fog != is_vf_domain) {
 		r_result.diagnostics = "Shader domain does not match requested custom pass.";
 		return ERR_INVALID_PARAMETER;
 	}
 	request.module_path = "yutrel_pass_wrapper.slang";
 	request.reflect_parameter_block = "g_material_params";
-	request.reflect_function = (forward || light_function || sky || volumetric_fog) ? "" : "evaluate_material";
+	request.reflect_function = (forward || decal || light_function || sky || volumetric_fog) ? "" : "evaluate_material";
 	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	request.virtual_files = &files;
 	request.virtual_files_overlay = true;
@@ -1100,6 +1192,13 @@ import yutrel_user_material;
 [[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
 )";
 		files.insert(request.module_path, wrapper + light_function_pass_source(p_pass));
+	} else if (decal) {
+		const String wrapper = R"(import common;
+import yutrel_decal;
+import yutrel_user_material;
+[[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
+)";
+		files.insert(request.module_path, wrapper + decal_pass_source(p_source.render_config));
 	} else if (forward) {
 		const bool is_rt_pass = p_pass == CustomPass::FORWARD_RT || p_pass == CustomPass::FORWARD_TRANSPARENT_RT;
 		const String rt_bridge = is_rt_pass ? "__exported import yutrel_forward_rt_impl;\n" : "__exported import yutrel_forward_rt_stub;\n";
@@ -1351,6 +1450,118 @@ RID YutrelCustomProgram::get_state_pipeline(RD::VertexFormatID p_vertex_format, 
 	return pipeline;
 }
 
+RID YutrelCustomProgram::get_decal_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format, const YutrelDecalRenderState &p_state) {
+	if (shader.is_null()) {
+		return RID();
+	}
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_COND_V(!rd->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), RID());
+
+	uint64_t key = (1ull << 62) | uint64_t(p_state.write_mask_bits()) | (uint64_t(p_state.color_blend) << 8);
+	key ^= uint64_t(p_vertex_format) * 1099511628211ull;
+	key ^= uint64_t(p_fb_format) * 0x9e3779b97f4a7c15ull;
+	if (const RID *cached = state_pipelines.getptr(key); cached && cached->is_valid()) {
+		return *cached;
+	}
+
+	RD::PipelineRasterizationState raster;
+	raster.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	raster.cull_mode = RD::POLYGON_CULL_BACK;
+	raster.depth_bias_enabled = true;
+
+	RD::PipelineDepthStencilState depth;
+	depth.enable_depth_test = true;
+	depth.enable_depth_write = false;
+	depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
+
+	// 4 GBuffer MRTs: scene_color (emissive), gbuffer_a (base_color, protect .a=ao),
+	// gbuffer_b (normal, protect .a=aux), gbuffer_c (rough/metal/spec, protect .a=shading_model_id).
+	// gbuffer_d and velocity are intentionally NOT bound to the decal framebuffer.
+	RD::PipelineColorBlendState blend;
+	blend.attachments.resize(4);
+
+	// Attachment 0: scene_color (additive HDR emissive; .a preserved).
+	{
+		auto &a = blend.attachments.write[0];
+		a.enable_blend = true;
+		a.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+		a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+		a.color_blend_op = RD::BLEND_OP_ADD;
+		a.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		a.alpha_blend_op = RD::BLEND_OP_ADD;
+		a.write_r = a.write_g = a.write_b = p_state.write_emissive;
+		a.write_a = false;
+	}
+
+	// Attachment 1: gbuffer_a (sRGB hardware linear alpha or stain multiply; .a=material_ao preserved).
+	{
+		auto &a = blend.attachments.write[1];
+		a.enable_blend = true;
+		if (p_state.color_blend == YutrelDecalBlendMode::STAIN) {
+			a.src_color_blend_factor = RD::BLEND_FACTOR_ZERO;
+			a.dst_color_blend_factor = RD::BLEND_FACTOR_SRC_COLOR;
+		} else {
+			a.src_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
+			a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		}
+		a.color_blend_op = RD::BLEND_OP_ADD;
+		a.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		a.alpha_blend_op = RD::BLEND_OP_ADD;
+		a.write_r = a.write_g = a.write_b = p_state.write_color;
+		a.write_a = false;
+	}
+
+	// Attachment 2: gbuffer_b (linear 3D world normal; .a=gbuffer_b_aux preserved).
+	{
+		auto &a = blend.attachments.write[2];
+		a.enable_blend = true;
+		a.src_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
+		a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		a.color_blend_op = RD::BLEND_OP_ADD;
+		a.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		a.alpha_blend_op = RD::BLEND_OP_ADD;
+		a.write_r = a.write_g = a.write_b = p_state.write_normal;
+		a.write_a = false;
+	}
+
+	// Attachment 3: gbuffer_c (r=roughness, g=metallic, b=specular; .a=shading_model_id STRICTLY preserved).
+	{
+		auto &a = blend.attachments.write[3];
+		a.enable_blend = true;
+		a.src_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
+		a.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		a.color_blend_op = RD::BLEND_OP_ADD;
+		a.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		a.alpha_blend_op = RD::BLEND_OP_ADD;
+		a.write_r = p_state.write_roughness;
+		a.write_g = p_state.write_metallic;
+		a.write_b = p_state.write_specular;
+		a.write_a = false;
+	}
+
+	const BitField<RD::PipelineDynamicStateFlags> dynamic_states =
+			RD::DYNAMIC_STATE_CULL_MODE |
+			RD::DYNAMIC_STATE_FRONT_FACE |
+			RD::DYNAMIC_STATE_DEPTH_TEST_ENABLE |
+			RD::DYNAMIC_STATE_DEPTH_WRITE_ENABLE |
+			RD::DYNAMIC_STATE_DEPTH_COMPARE_OP |
+			RD::DYNAMIC_STATE_DEPTH_BIAS |
+			RD::DYNAMIC_STATE_STENCIL_TEST_ENABLE |
+			RD::DYNAMIC_STATE_STENCIL_OP |
+			RD::DYNAMIC_STATE_STENCIL_COMPARE_MASK |
+			RD::DYNAMIC_STATE_STENCIL_WRITE_MASK |
+			RD::DYNAMIC_STATE_STENCIL_REFERENCE;
+
+	const RID pipeline = rd->render_pipeline_create(shader, p_fb_format, p_vertex_format, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, depth, blend, dynamic_states, 0);
+	ERR_FAIL_COND_V(pipeline.is_null(), RID());
+	state_pipelines.insert(key, pipeline);
+	return pipeline;
+}
+
 void YutrelCustomProgram::apply_forward_dynamic_state(RD::DrawListID p_list, const YutrelPassRenderState &p_state, bool p_mirrored, YutrelForwardDynamicStateTracker &r_tracker) {
 	RD *rd = RD::get_singleton();
 	RD::PolygonCullMode cull_mode = RD::POLYGON_CULL_BACK;
@@ -1398,6 +1609,85 @@ void YutrelCustomProgram::apply_forward_dynamic_state(RD::DrawListID p_list, con
 	if (force || depth_compare != r_tracker.depth_compare) {
 		rd->draw_list_set_depth_compare_op(p_list, depth_compare);
 		r_tracker.depth_compare = depth_compare;
+	}
+	if (force || stencil_enabled != r_tracker.stencil_enabled) {
+		rd->draw_list_set_stencil_test_enable(p_list, stencil_enabled);
+		r_tracker.stencil_enabled = stencil_enabled;
+	}
+	if (force || stencil_fail != r_tracker.stencil_fail || stencil_pass != r_tracker.stencil_pass ||
+			stencil_depth_fail != r_tracker.stencil_depth_fail || stencil_compare != r_tracker.stencil_compare) {
+		rd->draw_list_set_stencil_op(p_list, RD::STENCIL_FACE_FRONT_AND_BACK, stencil_fail, stencil_pass, stencil_depth_fail, stencil_compare);
+		r_tracker.stencil_fail = stencil_fail;
+		r_tracker.stencil_pass = stencil_pass;
+		r_tracker.stencil_depth_fail = stencil_depth_fail;
+		r_tracker.stencil_compare = stencil_compare;
+	}
+	if (force || stencil_read_mask != r_tracker.stencil_read_mask) {
+		rd->draw_list_set_stencil_compare_mask(p_list, RD::STENCIL_FACE_FRONT_AND_BACK, stencil_read_mask);
+		r_tracker.stencil_read_mask = stencil_read_mask;
+	}
+	if (force || stencil_write_mask != r_tracker.stencil_write_mask) {
+		rd->draw_list_set_stencil_write_mask(p_list, RD::STENCIL_FACE_FRONT_AND_BACK, stencil_write_mask);
+		r_tracker.stencil_write_mask = stencil_write_mask;
+	}
+	if (force || stencil_reference != r_tracker.stencil_reference) {
+		rd->draw_list_set_stencil_reference(p_list, RD::STENCIL_FACE_FRONT_AND_BACK, stencil_reference);
+		r_tracker.stencil_reference = stencil_reference;
+	}
+	r_tracker.initialized = true;
+}
+
+void YutrelCustomProgram::apply_decal_dynamic_state(RD::DrawListID p_list, const YutrelDecalRenderState &p_state, bool p_mirrored, YutrelDecalDynamicStateTracker &r_tracker) {
+	RD *rd = RD::get_singleton();
+	RD::PolygonCullMode cull_mode = RD::POLYGON_CULL_BACK;
+	switch (p_state.cull) {
+		case YutrelCullMode::BACK:
+			cull_mode = RD::POLYGON_CULL_BACK;
+			break;
+		case YutrelCullMode::FRONT:
+			cull_mode = RD::POLYGON_CULL_FRONT;
+			break;
+		case YutrelCullMode::DISABLED:
+			cull_mode = RD::POLYGON_CULL_DISABLED;
+			break;
+	}
+	const RD::PolygonFrontFace front_face = p_mirrored ? RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE : RD::POLYGON_FRONT_FACE_CLOCKWISE;
+	const RD::CompareOperator depth_compare = to_rd_depth_compare(p_state.depth_test);
+	const bool depth_test = p_state.depth_test != YutrelDepthCompare::ALWAYS;
+	const bool stencil_enabled = p_state.stencil.enabled;
+	const RD::StencilOperation stencil_fail = stencil_enabled ? to_rd_stencil_op(p_state.stencil.fail_op) : RD::STENCIL_OP_KEEP;
+	const RD::StencilOperation stencil_pass = stencil_enabled ? to_rd_stencil_op(p_state.stencil.pass_op) : RD::STENCIL_OP_KEEP;
+	const RD::StencilOperation stencil_depth_fail = stencil_enabled ? to_rd_stencil_op(p_state.stencil.depth_fail_op) : RD::STENCIL_OP_KEEP;
+	const RD::CompareOperator stencil_compare = stencil_enabled ? to_rd_compare(p_state.stencil.compare_op) : RD::COMPARE_OP_ALWAYS;
+	const uint32_t stencil_read_mask = stencil_enabled ? uint32_t(p_state.stencil.read_mask) : 0xFFu;
+	const uint32_t stencil_write_mask = stencil_enabled ? uint32_t(p_state.stencil.write_mask) : 0xFFu;
+	const uint32_t stencil_reference = stencil_enabled ? uint32_t(p_state.stencil.reference) : 0u;
+
+	const bool force = !r_tracker.initialized;
+	if (force) {
+		// Decals strictly never write to the depth buffer.
+		rd->draw_list_set_depth_write_enable(p_list, false);
+	}
+	if (force || cull_mode != r_tracker.cull_mode) {
+		rd->draw_list_set_cull_mode(p_list, cull_mode);
+		r_tracker.cull_mode = cull_mode;
+	}
+	if (force || front_face != r_tracker.front_face) {
+		rd->draw_list_set_front_face(p_list, front_face);
+		r_tracker.front_face = front_face;
+	}
+	if (force || depth_test != r_tracker.depth_test) {
+		rd->draw_list_set_depth_test_enable(p_list, depth_test);
+		r_tracker.depth_test = depth_test;
+	}
+	if (force || depth_compare != r_tracker.depth_compare) {
+		rd->draw_list_set_depth_compare_op(p_list, depth_compare);
+		r_tracker.depth_compare = depth_compare;
+	}
+	if (force || p_state.depth_bias != r_tracker.depth_bias || p_state.slope_bias != r_tracker.slope_bias) {
+		rd->draw_list_set_depth_bias(p_list, p_state.depth_bias, 0.0f, p_state.slope_bias);
+		r_tracker.depth_bias = p_state.depth_bias;
+		r_tracker.slope_bias = p_state.slope_bias;
 	}
 	if (force || stencil_enabled != r_tracker.stencil_enabled) {
 		rd->draw_list_set_stencil_test_enable(p_list, stencil_enabled);

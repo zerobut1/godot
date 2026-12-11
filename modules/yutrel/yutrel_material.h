@@ -132,6 +132,7 @@ public:
 	bool is_light_function() const;
 	bool is_sky() const;
 	bool is_volumetric_fog() const;
+	bool is_decal() const;
 	void set_subsurface_profile(const Ref<YutrelSubsurfaceProfile> &p_profile);
 	Ref<YutrelSubsurfaceProfile> get_subsurface_profile() const { return subsurface_profile; }
 	void set_shader_parameter(const StringName &p_name, const Variant &p_value);
