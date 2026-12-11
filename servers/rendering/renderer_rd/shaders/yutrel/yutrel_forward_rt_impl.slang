@@ -11,9 +11,9 @@ public bool yutrel_rt_has_scene()
 	return true;
 }
 
-public bool yutrel_rt_trace_shadow(float3 origin, float3 dir, float t_min, float t_max)
+public bool yutrel_rt_trace_shadow(float3 origin, float3 dir, float t_min, float t_max, float avoid_self_dist = 0.0)
 {
-	return yutrel_rt_scene.trace_shadow_ray(origin, dir, t_min, t_max);
+	return yutrel_rt_scene.trace_shadow_ray(origin, dir, t_min, t_max, avoid_self_dist);
 }
 
 public bool yutrel_rt_trace_reflection(ForwardInput fin, float3 origin, float3 dir, float t_min, float t_max,

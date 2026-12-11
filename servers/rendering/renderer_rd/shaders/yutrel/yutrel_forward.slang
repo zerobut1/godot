@@ -218,6 +218,7 @@ public struct ForwardPrepassOutput
 	public float specular;
 	public float material_ao;
 	public bool receive_indirect;
+	public float shadow_wrap;
 };
 
 public ForwardPrepassOutput default_forward_prepass(SurfaceInput input)
@@ -233,6 +234,7 @@ public ForwardPrepassOutput default_forward_prepass(SurfaceInput input)
 	o.specular = 0.5;
 	o.material_ao = 1.0;
 	o.receive_indirect = true;
+	o.shadow_wrap = 0.0;
 	return o;
 }
 

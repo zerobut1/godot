@@ -176,6 +176,7 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 		depth,
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_shadow),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_targets.gbuffer_c),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.gbuffer_b),
 	};
 
 	const float max_distance = p_light.shadow_max_distance > 0.0f ? p_light.shadow_max_distance : 0.0f;

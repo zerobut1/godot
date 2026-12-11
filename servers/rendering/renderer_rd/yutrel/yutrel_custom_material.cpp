@@ -880,7 +880,7 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	GBufferTargets out_gb;
 	out_gb.scene_color = float4(0.0, 0.0, 0.0, 1.0);
 	out_gb.gbuffer_a = float4(saturate(p.base_color), saturate(p.material_ao));
-	out_gb.gbuffer_b = float4(normalize_or(p.normal_ws, float3(0, 1, 0)) * 0.5 + 0.5, 0.0);
+	out_gb.gbuffer_b = float4(normalize_or(p.normal_ws, float3(0, 1, 0)) * 0.5 + 0.5, saturate(p.shadow_wrap));
 	out_gb.gbuffer_c = float4(clamp(p.roughness, 0.0, 1.0), saturate(p.metallic), saturate(p.specular), p.receive_indirect ? float(SHADING_FORWARD_LIT) / 255.0 : 0.0);
 	out_gb.gbuffer_d = saturate(p.aux);
 	out_gb.velocity = float4(motion_vector_3d(v.curr_clip, v.prev_clip), 0.0);

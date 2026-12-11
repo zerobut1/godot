@@ -215,6 +215,78 @@ func test_transparent_shadows(digest: HashingContext) -> void:
 	await test_cutout()
 
 
+func test_curved_terminator() -> void:
+	rig.get_node("Receiver").hide()
+	rig.get_node("Pillar").hide()
+	rig.get_node("Glass").hide()
+	environment.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
+	environment.shadow_rt_half_resolution = false
+	environment.shadow_rt_samples = 1
+	sun.light_color = Color.WHITE
+	sun.shadow_opacity = 1.0
+	sun.light_angular_distance = 0.65
+	sun.rotation = Vector3(0.0, PI * 0.5, 0.0) # Sun shines from +X toward -X (L = +X).
+
+	var sphere := MeshInstance3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.6
+	mesh.height = 1.2
+	mesh.radial_segments = 12
+	mesh.rings = 6
+	sphere.mesh = mesh
+	sphere.rotation = Vector3(0.15, 0.25, 0.0)
+	var std_mat := StandardMaterial3D.new()
+	std_mat.metallic_specular = 0.0
+	sphere.material_override = std_mat
+	rig.add_child(sphere)
+
+	sun.shadow_enabled = false
+	var std_ref := await snapshot(4)
+	sun.shadow_enabled = true
+	var std_rt := await snapshot(16)
+	var min_ratio := 1.0
+	for i in range(6):
+		var x := 0.06 + i * 0.04
+		var ref_v := value(std_ref, x, 0.0)
+		var rt_v := value(std_rt, x, 0.0)
+		if ref_v > 0.01:
+			min_ratio = minf(min_ratio, rt_v / ref_v)
+	print("RT_SHADOW CURVED_TERMINATOR std_min_ratio=%.4f" % min_ratio)
+	check(min_ratio > 0.85, "Curved low-poly standard mesh has no flat-triangle RT shadow terminator dropout")
+
+	var wrap_mat := YutrelMaterial.new()
+	wrap_mat.shader = load("res://wrap_forward.slang")
+	check(wrap_mat.shader != null and wrap_mat.shader.get_last_error().is_empty(), "Compile wrapped forward shadow shader")
+	wrap_mat.set_shader_parameter("wrap", 0.5)
+	sphere.material_override = wrap_mat
+
+	sun.shadow_enabled = false
+	var wrap_ref := await snapshot(4)
+	sun.shadow_enabled = true
+	var wrap_rt := await snapshot(16)
+	var wrap_ref_v := value(wrap_ref, -0.18, 0.0)
+	var wrap_rt_v := value(wrap_rt, -0.18, 0.0)
+	print("RT_SHADOW SHADOW_WRAP unoccluded ref=%.4f rt=%.4f" % [wrap_ref_v, wrap_rt_v])
+	check(wrap_ref_v > 0.10 and wrap_rt_v > wrap_ref_v * 0.90,
+			"Forward shadow_wrap preserves smooth illumination past geometric terminator")
+
+	var blocker := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.2, 1.5, 1.5)
+	blocker.mesh = box
+	blocker.position = Vector3(1.0, 0.0, 0.0)
+	rig.add_child(blocker)
+	var wrap_blocked := await snapshot(16)
+	var blocked_wrap_v := value(wrap_blocked, -0.18, 0.0)
+	var blocked_lit_v := value(wrap_blocked, 0.25, 0.0)
+	print("RT_SHADOW SHADOW_WRAP occluded wrap=%.4f lit=%.4f" % [blocked_wrap_v, blocked_lit_v])
+	check(blocked_wrap_v < wrap_ref_v * 0.05 and blocked_lit_v < value(wrap_ref, 0.25, 0.0) * 0.05,
+			"External occluder still casts crisp shadow across shadow_wrap region")
+
+	blocker.free()
+	sphere.free()
+
+
 func run() -> void:
 	root.disable_3d = true
 	view = SubViewport.new()
@@ -274,6 +346,7 @@ func run() -> void:
 	view.size = Vector2i(193, 129)
 	await test_two_lights()
 	await test_transparent_shadows(digest)
+	await test_curved_terminator()
 	print("RT_SHADOW IMAGE ", digest.finish().hex_encode())
 	print("RT_SHADOW RUNTIME PASS" if failures == 0 else "RT_SHADOW RUNTIME FAIL")
 	quit(failures)
