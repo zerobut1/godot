@@ -47,6 +47,7 @@
 #include "servers/rendering/rendering_server_default.h"
 #endif
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/utilities.h"
 #include "servers/rendering/renderer_viewport.h"
@@ -278,21 +279,22 @@ void RenderYutrel::_collect_geometry(const RenderDataRD &p_data) {
 			continue;
 		}
 #endif
+		const bool teleported = instance.is_teleported_on_frame(frame);
 		if (instance.has_cached_transform()) {
 			if (!instance.has_cached_valid_normal_basis()) {
 				continue;
 			}
 			const real_t det = instance.get_cached_determinant();
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
-			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, &instance.get_cached_normal_basis(), &det, material_bridge);
+			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, &instance.get_cached_normal_basis(), &det, material_bridge, teleported);
 			if (collect_forward) {
-				forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det);
+				forward_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_bridge, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det, teleported);
 			}
 		} else {
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
-			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, nullptr, nullptr, material_bridge);
+			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, nullptr, nullptr, material_bridge, teleported);
 			if (collect_forward) {
-				forward_pass.add(instance, camera_mirrored, material_bridge, camera.origin, camera_forward, prev_transform);
+				forward_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_bridge, camera.origin, camera_forward, prev_transform, nullptr, nullptr, teleported);
 			}
 		}
 	}
@@ -683,6 +685,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		(atmosphere_mode || custom_sky_mode) ? 1.0f : Math::cos(environment.sky_rotation_radians),
 	};
 	material_bridge.begin_frame();
+	skinning_pass.begin_frame(RSG::rasterizer->get_frame_number());
 	light_function_pass.begin_frame();
 	custom_sky_pass.begin_frame();
 	volumetric_fog_pass.begin_frame();
@@ -720,10 +723,11 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			_collect_geometry(*p_render_data);
 			ERR_FAIL_COND(!base_pass.render(targets, frame_buffer, gpu_scene, material_bridge, p_default_color.srgb_to_linear(), p_render_data->render_info));
 			if (forward_pass.has_prepass_draws()) {
-				ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, material_bridge, p_render_data->render_info));
+				ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, gpu_scene, material_bridge, p_render_data->render_info));
 			}
 		}
 #endif
+		gpu_scene.get_geometry_pool().begin_frame(RSG::rasterizer->get_frame_number());
 		if (custom->path_tracer_accum.is_null()) {
 			custom->path_tracer_accum = p_render_data->render_buffers->create_texture(SNAME("YutrelPathTracer"), SNAME("PathTracerAccum"),
 					RD::DATA_FORMAT_R32G32B32A32_SFLOAT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT);
@@ -818,14 +822,15 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		RENDER_TIMESTAMP("Yutrel CSM Shadows");
 		const auto sync_shadow_caster = [](const RenderGeometryInstanceBase &p_base, uint64_t p_frame, YutrelGpuScene &r_gpu_scene, YutrelMaterialBridge &r_bridge) -> bool {
 			const auto &inst = static_cast<const GeometryInstanceYutrel &>(p_base);
+			const bool teleported = inst.is_teleported_on_frame(p_frame);
 			if (inst.has_cached_transform()) {
 				if (!inst.has_cached_valid_normal_basis()) {
 					return false;
 				}
 				const real_t det = inst.get_cached_determinant();
-				return r_gpu_scene.add_shadow_instance(inst, inst.get_gpu_sync(), inst.get_prev_transform(p_frame), &inst.get_cached_normal_basis(), &det, r_bridge);
+				return r_gpu_scene.add_shadow_instance(inst, inst.get_gpu_sync(), inst.get_prev_transform(p_frame), &inst.get_cached_normal_basis(), &det, r_bridge, teleported);
 			}
-			return r_gpu_scene.add_shadow_instance(inst, inst.get_gpu_sync(), inst.get_prev_transform(p_frame), nullptr, nullptr, r_bridge);
+			return r_gpu_scene.add_shadow_instance(inst, inst.get_gpu_sync(), inst.get_prev_transform(p_frame), nullptr, nullptr, r_bridge, teleported);
 		};
 		ERR_FAIL_COND(!csm_shadow_pass.prepare() || !csm_shadow_pass.render(*p_render_data, lights, environment.shadow_resolution, frame.frame_index, gpu_scene, material_bridge, frame_buffer, sync_shadow_caster));
 	}
@@ -841,7 +846,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	}
 	if (forward_pass.has_prepass_draws()) {
 		RENDER_TIMESTAMP("Yutrel Forward Prepass");
-		ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, material_bridge, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, gpu_scene, material_bridge, p_render_data->render_info));
 	}
 
 	const bool draw_sky = (final || provider_debug) && !p_render_data->transparent_bg;
@@ -1026,7 +1031,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Opaque");
-		ERR_FAIL_COND(!forward_pass.render_opaque(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, &fog_pass, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_opaque(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, &fog_pass, p_render_data->render_info));
 	}
 	if (!rt_surface_debug) {
 		if (atmosphere_ready) {
@@ -1056,7 +1061,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Pre-Transparent");
-		ERR_FAIL_COND(!forward_pass.render_pre_transparent(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, true, &fog_pass, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_pre_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, true, &fog_pass, p_render_data->render_info));
 	}
 
 	if (fog_active) {
@@ -1125,7 +1130,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			ERR_FAIL_COND(!_copy_scene_color(p_render_data->render_buffers, targets));
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Transparent");
-		ERR_FAIL_COND(!forward_pass.render_transparent(targets, frame_buffer, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, !draw_transparent && !draw_forward_pre_transparent, &fog_pass, p_render_data->render_info));
+		ERR_FAIL_COND(!forward_pass.render_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, ibl_ready, sky_params, material_bridge, forward_rt, !draw_transparent && !draw_forward_pre_transparent, &fog_pass, p_render_data->render_info));
 	}
 
 	if (active) {
@@ -1261,6 +1266,7 @@ void RenderYutrel::geometry_instance_free(RenderGeometryInstance *p_geometry_ins
 	ERR_FAIL_NULL(p_geometry_instance);
 	GeometryInstanceYutrel *instance = static_cast<GeometryInstanceYutrel *>(p_geometry_instance);
 	rt_scene.notify_geometry_freed(instance);
+	skinning_pass.notify_geometry_freed(instance, gpu_scene.get_geometry_pool());
 	gpu_scene.notify_geometry_freed(instance->get_gpu_sync());
 	memdelete(instance);
 }
@@ -1270,10 +1276,19 @@ RenderYutrel::RenderYutrel() {
 	runtime_path_tracing = enabled && !Engine::get_singleton()->is_editor_hint();
 	sky.set_texture_format(_render_buffers_get_preferred_color_format());
 	directional_light_pass.initialize_dfg_lut();
+	if (RendererRD::MeshStorage::get_singleton()) {
+		RendererRD::MeshStorage::get_singleton()->set_skip_3d_mesh_instance_compute(true);
+	}
+	gpu_scene.set_skinning_pass(&skinning_pass);
+	rt_scene.set_skinning_pass(&skinning_pass, &gpu_scene.get_geometry_pool());
+	skinning_pass.set_rt_pool_reallocate_callback(&YutrelRayTracingScene::on_dynamic_rt_pool_will_reallocate_cb, &rt_scene);
 	print_verbose("Yutrel: Slang deferred renderer created.");
 }
 
 RenderYutrel::~RenderYutrel() {
+	if (RendererRD::MeshStorage::get_singleton()) {
+		RendererRD::MeshStorage::get_singleton()->set_skip_3d_mesh_instance_compute(false);
+	}
 	RD *rd = RD::get_singleton();
 	if (frame_buffer.is_valid()) {
 		rd->free_rid(frame_buffer);

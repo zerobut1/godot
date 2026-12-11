@@ -40,6 +40,8 @@ class RenderGeometryInstanceBase;
 
 namespace RendererSceneRenderImplementation {
 
+class SkinningPass;
+
 struct alignas(16) YutrelGpuDrawRecord {
 	float local_aabb_center[3] = {};
 	uint32_t first_index = 0;
@@ -48,7 +50,7 @@ struct alignas(16) YutrelGpuDrawRecord {
 	int32_t vertex_offset = 0;
 	uint32_t shader_index = 0;
 	uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor
-	uint32_t _pad = 0;
+	int32_t prev_vertex_offset = 0;
 };
 
 static_assert(sizeof(YutrelGpuDrawRecord) == 48);
@@ -208,6 +210,11 @@ private:
 		uint64_t synced_mat_structural_version = 0;
 		uint64_t motion_frame = 0;
 		uint64_t shadow_seen_serial = 0;
+		uint64_t synced_skin_pose_revision = 0;
+		uint32_t synced_curr_ping = 0;
+		uint32_t synced_prev_ping = 0;
+		AABB synced_dynamic_aabb;
+		bool is_dynamic_skinned = false;
 		bool has_motion_prev = false;
 		bool mirrored = false;
 		bool cast_double_sided_shadows = false;
@@ -226,6 +233,7 @@ private:
 	};
 
 	YutrelGeometryPool geometry_pool;
+	SkinningPass *skinning_pass = nullptr;
 	YutrelComputeShader scatter_shader;
 	YutrelComputeShader cull_shader;
 
@@ -335,12 +343,12 @@ private:
 	bool _ensure_shadow_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts);
 	bool _sync_scene_buffers();
 	InstanceRecord *_sync_record(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
-			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge);
+			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge, bool p_teleported = false);
 	uint32_t _get_or_create_shader_entry(RID p_shader_rid, uint64_t p_version, uint32_t p_param_stride);
 	const MaterialEntry &_resolve_material(RID p_material_rid, YutrelMaterialBridge &p_bridge);
 	void _refresh_dirty_materials(YutrelMaterialBridge &p_bridge);
 	void _rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance, const Transform3D &p_prev_transform,
-			const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge);
+			const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge, bool p_teleported = false);
 	void _update_record_transform(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance, const Transform3D &p_prev_transform,
 			const Basis *p_normal_basis, const real_t *p_determinant);
 	void _scatter_updates();
@@ -351,11 +359,16 @@ public:
 	YutrelGpuScene() = default;
 	~YutrelGpuScene();
 
+	void set_skinning_pass(SkinningPass *p_skinning_pass) { skinning_pass = p_skinning_pass; }
+	SkinningPass *get_skinning_pass() const { return skinning_pass; }
+	YutrelGeometryPool &get_geometry_pool() { return geometry_pool; }
+	const YutrelGeometryPool &get_geometry_pool() const { return geometry_pool; }
+
 	bool prepare();
 	void begin_view(uint64_t p_frame, bool p_camera_mirrored, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, YutrelMaterialBridge &p_bridge);
 	void add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
 			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant,
-			YutrelMaterialBridge &p_bridge);
+			YutrelMaterialBridge &p_bridge, bool p_teleported = false);
 	void notify_geometry_freed(InstanceSyncState &r_sync);
 	bool finalize_and_cull_phase1(RID p_frame_buffer, const CullHZBParams &p_prev_hzb = {});
 	bool cull_phase2(RID p_frame_buffer, const CullHZBParams &p_curr_hzb);
@@ -365,7 +378,7 @@ public:
 	// Registers/updates a shadow caster and returns true if it needs CustomPass::FORWARD_SHADOW fallback.
 	bool add_shadow_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
 			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant,
-			YutrelMaterialBridge &p_bridge);
+			YutrelMaterialBridge &p_bridge, bool p_teleported = false);
 	bool cull_shadow_cascades(RID p_frame_buffer, const LocalVector<ShadowCascadeView> &p_cascades);
 
 	bool has_draws() const { return !visible_slots.is_empty(); }
@@ -384,6 +397,7 @@ public:
 	const LocalVector<ActiveBucket> &get_active_shadow_buckets() const { return active_shadow_buckets; }
 
 	RID get_instance_buffer() const { return gpu_instances; }
+	RID get_draw_buffer() const { return gpu_draws; }
 	RID get_material_buffer() const { return gpu_materials.get_buffer(); }
 	RID get_position_buffer() const { return geometry_pool.get_position_buffer(); }
 	RID get_attribute_buffer() const { return geometry_pool.get_attribute_buffer(); }

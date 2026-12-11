@@ -59,6 +59,7 @@ struct YutrelSceneInstanceSnapshot {
 	uint64_t material_hash = 0;
 	bool shadows_only = false;
 	bool casts_shadow = true;
+	bool is_dynamic_skinned = false;
 	bool active = false;
 };
 

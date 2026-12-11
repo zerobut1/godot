@@ -1,4 +1,5 @@
 import brdf;
+import ibl_common;
 import local_lights;
 import local_light_ray;
 import lumen_refl_hwrt_common;
@@ -139,7 +140,29 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 		LocalLightRay shadow = { hit_origin, hit.geom_normal, max(0.002, hit.t * 0.0005) };
 		float3 hit_radiance = surface.emissive + direct_lighting_at_hit(hit_pos, shadow, N, V, NoV, diffuse_albedo * diffuse_weight, f0, roughness * roughness, comp, px, bounce);
 		ray_cone.x += hit.t * ray_cone.y;
-		float3 irradiance = sample_card_lighting(hit.instance, hit_pos, hit.geom_normal, px, ray_cone.x, false) * surface.material_ao;
+		float3 irradiance = 0;
+		if (hit.is_dynamic)
+		{
+			// Dynamic skinned/morphed meshes skip static Surface Cache card baking; gather
+			// indirect irradiance from Lumen Radiance Cache (with sky SH fallback) so shadowed
+			// sides of animated characters in reflections receive accurate ambient/GI.
+			float dither = sample_blue_noise_scalar(blue_noise, px, rf.state_frame_index);
+			RadianceCacheCoverage cov = rf.rc_enabled != 0 ? rc_read.coverage_checked(hit_origin, dither) : (RadianceCacheCoverage)0;
+			if (cov.valid)
+			{
+				irradiance = rc_read.sample_interpolated(cov, hit_origin, N).radiance * PI;
+			}
+			else if (rf.has_sky_sh != 0 && rf.sky_params.x > 0.0)
+			{
+				float3 rotated = inverse_sky_rotation(N, rf.sky_params.y, rf.sky_params.z);
+				irradiance = evaluate_sh3(sky_sh, rotated) * (rf.sky_params.x * PI);
+			}
+		}
+		else
+		{
+			irradiance = sample_card_lighting(hit.instance, hit_pos, hit.geom_normal, px, ray_cone.x, false);
+		}
+		irradiance *= surface.material_ao;
 		float3 rough_spec = spec_response * (1.0 - next_alpha);
 		// UE6 fe37688a36e9: combine diffuse and rough specular fallback before applying DiffuseColorBoost.
 		float3 combined_albedo = apply_diffuse_color_boost(diffuse_albedo * diffuse_weight + rough_spec, surface_cache.scene.diffuse_color_boost);

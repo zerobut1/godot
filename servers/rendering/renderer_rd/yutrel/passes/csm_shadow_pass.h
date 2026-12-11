@@ -50,6 +50,7 @@ class CSMShadowPass {
 		using YutrelGeometryBatch::prepare;
 
 		uint32_t get_draw_count() const { return draws.size(); }
+		void set_gpu_scene(YutrelGpuScene *p_gpu_scene) { shadow_gpu_scene = p_gpu_scene; }
 		void add(const RenderGeometryInstanceBase &p_instance, bool p_mirrored, YutrelMaterialBridge &p_bridge) {
 			add_geometry(p_instance, p_mirrored, p_bridge);
 		}

@@ -388,7 +388,9 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 		rdd_geometry.vertex_format = rd_geometry.vertex_format;
 
 		if (vertex_buffer->draw_tracker != nullptr) {
-			draw_trackers.push_back(vertex_buffer->draw_tracker);
+			if (!draw_trackers.has(vertex_buffer->draw_tracker)) {
+				draw_trackers.push_back(vertex_buffer->draw_tracker);
+			}
 		} else {
 			untracked_buffers.insert(rd_geometry.vertex_buffer);
 		}
@@ -402,7 +404,7 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 			uint32_t index_stride = (index_buffer->format == INDEX_BUFFER_FORMAT_UINT32 ? sizeof(uint32_t) : sizeof(uint16_t));
 			ERR_FAIL_COND_V_MSG((rd_geometry.index_offset + rd_geometry.index_count * index_stride) > index_buffer->size, RID(), "The specified index offset and count are outside the range of the index buffer.");
 #ifdef DEBUG_ENABLED
-			ERR_FAIL_COND_V_MSG(index_buffer->max_index != 0xFFFFFFFF && index_buffer->max_index >= rd_geometry.vertex_count, RID(), "The index buffer contains an index that is outside the specified vertex range.");
+			ERR_FAIL_COND_V_MSG(rd_geometry.index_offset == 0 && rd_geometry.index_count == index_buffer->index_count && index_buffer->max_index != 0xFFFFFFFF && index_buffer->max_index >= rd_geometry.vertex_count, RID(), "The index buffer contains an index that is outside the specified vertex range.");
 #endif
 			rdd_geometry.index_buffer = index_buffer->driver_id;
 			rdd_geometry.index_offset = rd_geometry.index_offset;
@@ -410,7 +412,9 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 			rdd_geometry.index_format = index_buffer->format;
 
 			if (index_buffer->draw_tracker != nullptr) {
-				draw_trackers.push_back(index_buffer->draw_tracker);
+				if (!draw_trackers.has(index_buffer->draw_tracker)) {
+					draw_trackers.push_back(index_buffer->draw_tracker);
+				}
 			} else {
 				untracked_buffers.insert(rd_geometry.index_buffer);
 			}
@@ -421,6 +425,7 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 
 	AccelerationStructure acceleration_structure;
 	acceleration_structure.type = RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+	acceleration_structure.flags = p_flags;
 	acceleration_structure.driver_id = driver->blas_create(rdd_geometries, p_flags);
 	ERR_FAIL_COND_V_MSG(!acceleration_structure.driver_id, RID(), "Failed to create BLAS.");
 
@@ -497,7 +502,7 @@ RID RenderingDevice::tlas_create(uint32_t p_max_instance_count, BitField<Acceler
 	return id;
 }
 
-Error RenderingDevice::blas_build(RID p_blas) {
+Error RenderingDevice::_blas_build_internal(RID p_blas, bool p_update) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 
 	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Building BLAS is forbidden during creation of a draw list.");
@@ -506,16 +511,39 @@ Error RenderingDevice::blas_build(RID p_blas) {
 
 	AccelerationStructure *blas = acceleration_structure_owner.get_or_null(p_blas);
 	ERR_FAIL_NULL_V_MSG(blas, ERR_INVALID_PARAMETER, "BLAS argument is not valid.");
+	ERR_FAIL_COND_V_MSG(blas->type != RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, ERR_INVALID_PARAMETER, "Acceleration structure argument is not a BLAS.");
+	if (p_update) {
+		ERR_FAIL_COND_V_MSG(!blas->flags.has_flag(ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT), ERR_INVALID_PARAMETER, "BLAS update requires ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT.");
+		ERR_FAIL_COND_V_MSG(!blas->built, ERR_INVALID_PARAMETER, "BLAS must be built at least once before calling blas_update().");
+	}
 
 	Error err = _acceleration_structure_scratch_buffer_create(blas);
 	ERR_FAIL_COND_V(err != OK, err);
 
-	draw_graph.add_blas_build(blas->driver_id, blas->scratch_buffer, blas->draw_tracker, blas->draw_trackers);
+	thread_local LocalVector<RDG::ResourceTracker *> dependent_tlas_trackers;
+	dependent_tlas_trackers.clear();
+	for (RID tlas_id : blas->acceleration_structure_dependencies) {
+		AccelerationStructure *tlas = acceleration_structure_owner.get_or_null(tlas_id);
+		if (tlas != nullptr && tlas->draw_tracker != nullptr) {
+			dependent_tlas_trackers.push_back(tlas->draw_tracker);
+		}
+	}
+
+	draw_graph.add_blas_build(blas->driver_id, blas->scratch_buffer, blas->draw_tracker, blas->draw_trackers, dependent_tlas_trackers, p_update);
 
 	blas->invalidated = false;
+	blas->built = true;
 	_blas_remove_tlas_dependencies(blas, p_blas);
 
 	return OK;
+}
+
+Error RenderingDevice::blas_build(RID p_blas) {
+	return _blas_build_internal(p_blas, false);
+}
+
+Error RenderingDevice::blas_update(RID p_blas) {
+	return _blas_build_internal(p_blas, true);
 }
 
 Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances) {

@@ -191,6 +191,16 @@ struct YutrelPipelineTargets {
 	RID get_lighting_framebuffer() const { return sss_lighting_framebuffer.is_valid() ? sss_lighting_framebuffer : lighting_framebuffer; }
 };
 
+struct YutrelDrawIndexedIndirectCommand {
+	uint32_t index_count = 0;
+	uint32_t instance_count = 1;
+	uint32_t first_index = 0;
+	int32_t vertex_offset = 0;
+	uint32_t first_instance = 0;
+};
+
+static_assert(sizeof(YutrelDrawIndexedIndirectCommand) == 20);
+
 class YutrelStorageBuffer {
 	RID buffer;
 	uint32_t capacity = 0;
@@ -205,7 +215,7 @@ public:
 	RID get_buffer() const { return buffer; }
 
 	template <typename T>
-	bool upload(const LocalVector<T> &p_data, const char *p_name) {
+	bool upload(const LocalVector<T> &p_data, const char *p_name, BitField<RD::StorageBufferUsage> p_usage = 0) {
 		if (p_data.is_empty()) {
 			return true;
 		}
@@ -220,7 +230,7 @@ public:
 
 		if (bytes > capacity) {
 			const uint32_t new_capacity = uint32_t(MIN(MAX(bytes, uint64_t(capacity) * 2), limit));
-			const RID new_buffer = rd->storage_buffer_create(new_capacity);
+			const RID new_buffer = rd->storage_buffer_create(new_capacity, {}, p_usage);
 			ERR_FAIL_COND_V(new_buffer.is_null(), false);
 			rd->set_resource_name(new_buffer, p_name);
 			if (buffer.is_valid()) {

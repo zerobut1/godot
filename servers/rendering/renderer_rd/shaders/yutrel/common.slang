@@ -87,6 +87,18 @@ public struct GpuVertexAttributes
 	public float2 uv1;
 };
 
+public struct GpuDrawRecord
+{
+	public float3 local_aabb_center;
+	public uint first_index;
+	public float3 local_aabb_extent;
+	public uint index_count;
+	public int vertex_offset;
+	public uint shader_index;
+	public uint flags; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided
+	public int prev_vertex_offset;
+};
+
 public float4 unpack_rgba8_unorm(uint packed)
 {
 	return float4(

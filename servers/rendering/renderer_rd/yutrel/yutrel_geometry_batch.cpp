@@ -30,6 +30,9 @@
 
 #include "yutrel_geometry_batch.h"
 
+#include "passes/skinning_pass.h"
+#include "yutrel_gpu_scene.h"
+
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 
@@ -62,6 +65,7 @@ void YutrelGeometryBatch::clear() {
 	}
 	draws.clear();
 	instances.clear();
+	shadow_indirect_cmds.clear();
 	materials.clear();
 	material_indices.clear();
 	last_material_rid = RID();
@@ -167,7 +171,11 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 		surfaces = last_mesh_surfaces;
 		surface_count = last_mesh_surface_count;
 	} else {
-		meshes->mesh_get_surfaces_if_rigid(p_mesh_rid, surfaces, surface_count);
+		if (pass == SHADOW) {
+			meshes->mesh_get_surfaces(p_mesh_rid, surfaces, surface_count);
+		} else {
+			meshes->mesh_get_surfaces_if_rigid(p_mesh_rid, surfaces, surface_count);
+		}
 		last_mesh_rid = p_mesh_rid;
 		last_mesh_surfaces = surfaces;
 		last_mesh_surface_count = surface_count;
@@ -183,6 +191,9 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 	const bool mirrored = (determinant < 0) != p_camera_mirrored;
 	bool gpu_instance_ready = false;
 	YutrelInstanceData gpu_instance;
+	const YutrelGeometryPool::MeshEntry *pool_mesh = nullptr;
+	const SkinningPass::InstanceState *skin_state = nullptr;
+	bool pool_resolved = false;
 	auto init_transform = [&](YutrelInstanceData &r_inst) {
 		r_inst.set_transform(p_transform, p_transform.basis.inverse().transposed());
 		r_inst.set_instance_data(p_instance_color, p_instance_custom);
@@ -192,7 +203,9 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 		void *surface = surfaces[surface_index];
 		const uint64_t format = meshes->mesh_surface_get_format(surface);
 		constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
-		constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
+		const uint64_t unsupported = (pass == SHADOW)
+				? uint64_t(RSE::ARRAY_FLAG_USE_2D_VERTICES)
+				: uint64_t(RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS);
 		const uint32_t vertices_drawn = meshes->mesh_surface_get_vertices_drawn_count(surface);
 		if ((format & required) != required || (format & unsupported) ||
 				meshes->mesh_surface_get_primitive(surface) != RSE::PRIMITIVE_TRIANGLES ||
@@ -205,6 +218,31 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 		if (entry.id < 0) {
 			continue;
 		}
+
+		YutrelGeometryPool::SurfaceRange sr;
+		int32_t curr_voff = 0;
+		if (pass == SHADOW) {
+			if (!shadow_gpu_scene) {
+				continue;
+			}
+			if (!pool_resolved) {
+				YutrelGeometryPool &pool = shadow_gpu_scene->get_geometry_pool();
+				pool_mesh = pool.ensure_mesh(p_mesh_rid);
+				if (pool_mesh && data.base_type == RSE::INSTANCE_MESH && shadow_gpu_scene->get_skinning_pass()) {
+					skin_state = shadow_gpu_scene->get_skinning_pass()->ensure_instance(p_instance, false, pool);
+				}
+				pool_resolved = true;
+			}
+			if (!pool_mesh || surface_index >= pool_mesh->surfaces.size() || !pool_mesh->surfaces[surface_index].valid) {
+				continue;
+			}
+			sr = pool_mesh->surfaces[surface_index];
+			curr_voff = int32_t(sr.first_vertex);
+			if (skin_state && surface_index < skin_state->surfaces.size() && skin_state->surfaces[surface_index].valid) {
+				curr_voff = int32_t(skin_state->get_curr_vertex_offset(surface_index));
+			}
+		}
+
 		const YutrelRasterMaterialData &material = materials[entry.id];
 
 		const uint32_t instance_id = instances.size();
@@ -222,7 +260,7 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 		YutrelInstanceData &surface_instance = instances[instance_id];
 		surface_instance.material_id = entry.id;
 
-		if (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
+		if (pass != SHADOW && (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
 			surface_instance.set_compressed_aabb(meshes->mesh_surface_get_aabb(surface));
 			const Vector4 uv_scale = meshes->mesh_surface_get_uv_scale(surface);
 			surface_instance.uv_scale[0] = uv_scale.x;
@@ -242,14 +280,18 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 			surface_instance.flags |= YutrelInstanceData::HAS_UV2;
 		}
 
+		if (pass == SHADOW) {
+			shadow_indirect_cmds.push_back({ sr.index_count, 1u, sr.first_index, curr_voff, instance_id });
+		}
+
 		const uint32_t draw_idx = draws.size();
 		draws.resize_initialized(draw_idx + 1);
 		DrawItem &item = draws[draw_idx];
 		item.surface = surface;
-		item.index_array = meshes->mesh_surface_get_index_array(surface, 0);
+		item.index_array = (pass == SHADOW) ? RID() : meshes->mesh_surface_get_index_array(surface, 0);
 		item.instance_id = instance_id;
 		item.view_id = p_view_id;
-		item.primitive_count = vertices_drawn / 3;
+		item.primitive_count = (pass == SHADOW) ? (sr.index_count / 3) : (vertices_drawn / 3);
 		item.material = entry;
 		item.mirrored = mirrored != ((material.flags & YutrelMaterialData::CULL_FRONT) != 0);
 		item.double_sided = (pass == SHADOW && data.cast_double_sided_shadows) || (material.flags & YutrelMaterialData::DOUBLE_SIDED) != 0;
@@ -259,7 +301,7 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelMaterialBridge &p_bridge,
 		bool p_include_transparent, uint32_t p_view_id) {
 	const auto &data = *p_instance.data;
-	if (data.skeleton.is_valid()) {
+	if (pass == OFFSCREEN && data.skeleton.is_valid()) {
 		return;
 	}
 	if (data.base_type == RSE::INSTANCE_MESH) {
@@ -279,6 +321,11 @@ void YutrelGeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_insta
 bool YutrelGeometryBatch::upload_geometry() {
 	if (!instance_buffer.upload(instances, "Yutrel Instances") || !material_buffer.upload(materials, "Yutrel Materials")) {
 		return false;
+	}
+	if (pass == SHADOW && !shadow_indirect_cmds.is_empty()) {
+		if (!shadow_indirect_buffer.upload(shadow_indirect_cmds, "Yutrel Forward Shadow Indirect Cmds", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT)) {
+			return false;
+		}
 	}
 	for (KeyValue<RID, ShaderParamPool> &pool : shader_param_pools) {
 		if (!pool.value.bytes.is_empty() && !pool.value.buffer.upload(pool.value.bytes, "Yutrel Material Params")) {
@@ -357,6 +404,14 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, material_bridge->get_linear_clamp_sampler()));
 					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, material_bridge->get_material_sampler()));
 					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, material_bridge->get_point_clamp_sampler()));
+					if (shadow_gpu_scene) {
+						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, shadow_gpu_scene->get_position_buffer()));
+						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 19, shadow_gpu_scene->get_attribute_buffer()));
+						const RID draw_buf = shadow_gpu_scene->get_draw_buffer().is_valid()
+								? shadow_gpu_scene->get_draw_buffer()
+								: shadow_gpu_scene->get_position_buffer();
+						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 20, draw_buf));
+					}
 				} else {
 					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, material_bridge->get_material_sampler()));
 				}
@@ -387,20 +442,25 @@ void YutrelGeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomP
 			continue;
 		}
 
-		const uint64_t vertex_mask = sets->vertex_mask;
-		const uint32_t sslot = (uint32_t(uintptr_t(item.surface) >> 6) ^ uint32_t(uintptr_t(item.surface) >> 15)) & (SURFACE_VERTEX_CACHE_SIZE - 1);
-		SurfaceVertexCacheEntry &se = surface_cache[sslot];
-		RD::VertexFormatID vertex_format;
-		if (se.generation == cache_gen && se.surface == item.surface && se.mask == vertex_mask) {
-			item.vertex_array = se.vertex_array;
-			vertex_format = se.vertex_format;
+		RD::VertexFormatID vertex_format = RD::INVALID_FORMAT_ID;
+		if (pass == SHADOW) {
+			item.vertex_array = RID();
+			item.index_array = shadow_gpu_scene ? shadow_gpu_scene->get_index_array() : RID();
 		} else {
-			meshes->mesh_surface_get_vertex_arrays_and_format(item.surface, vertex_mask, false, false, item.vertex_array, vertex_format);
-			se.surface = item.surface;
-			se.mask = vertex_mask;
-			se.vertex_array = item.vertex_array;
-			se.vertex_format = vertex_format;
-			se.generation = cache_gen;
+			const uint64_t vertex_mask = sets->vertex_mask;
+			const uint32_t sslot = (uint32_t(uintptr_t(item.surface) >> 6) ^ uint32_t(uintptr_t(item.surface) >> 15)) & (SURFACE_VERTEX_CACHE_SIZE - 1);
+			SurfaceVertexCacheEntry &se = surface_cache[sslot];
+			if (se.generation == cache_gen && se.surface == item.surface && se.mask == vertex_mask) {
+				item.vertex_array = se.vertex_array;
+				vertex_format = se.vertex_format;
+			} else {
+				meshes->mesh_surface_get_vertex_arrays_and_format(item.surface, vertex_mask, false, false, item.vertex_array, vertex_format);
+				se.surface = item.surface;
+				se.mask = vertex_mask;
+				se.vertex_array = item.vertex_array;
+				se.vertex_format = vertex_format;
+				se.generation = cache_gen;
+			}
 		}
 
 		PipelineCacheRD *pipeline_cache = &program->pipelines[0];
@@ -438,7 +498,7 @@ void YutrelGeometryBatch::sort_pipeline_range(uint32_t p_begin, uint32_t p_end, 
 }
 
 bool YutrelGeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array, BoundDynamicCull &r_bound_cull) {
-	if (p_item.pipeline.is_null() || p_item.vertex_array.is_null() || p_item.sets.frame.is_null()) {
+	if (p_item.pipeline.is_null() || p_item.sets.frame.is_null() || (pass != SHADOW && p_item.vertex_array.is_null()) || (pass == SHADOW && p_item.index_array.is_null())) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -460,7 +520,7 @@ bool YutrelGeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_ite
 		rd->draw_list_bind_uniform_set(p_list, sets.material, 1);
 		r_bound.material = sets.material;
 	}
-	if (p_item.vertex_array != r_bound_vertex_array) {
+	if (pass != SHADOW && p_item.vertex_array != r_bound_vertex_array) {
 		rd->draw_list_bind_vertex_array(p_list, p_item.vertex_array);
 		r_bound_vertex_array = p_item.vertex_array;
 	}

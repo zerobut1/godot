@@ -161,6 +161,7 @@ void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, light_buffer.get_buffer()),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer()),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_gpu_scene.get_attribute_buffer()),
+		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_gpu_scene.get_draw_buffer()),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_dfg_lut),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, linear),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),

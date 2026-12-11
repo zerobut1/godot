@@ -30,6 +30,8 @@
 
 #include "yutrel_gpu_scene.h"
 
+#include "passes/skinning_pass.h"
+
 #include "yutrel_custom_material.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
@@ -450,6 +452,9 @@ bool YutrelGpuScene::_ensure_shadow_indirect_buffers(uint32_t p_min_cmds, uint32
 
 bool YutrelGpuScene::_sync_scene_buffers() {
 	ERR_FAIL_COND_V(!geometry_pool.flush_packs(), false);
+	if (skinning_pass && skinning_pass->has_pending()) {
+		ERR_FAIL_COND_V(!skinning_pass->dispatch_pending(geometry_pool), false);
+	}
 	if (next_slot == 0 && !materials_dirty && dirty_instance_indices.is_empty() && dirty_draw_indices.is_empty()) {
 		return true;
 	}
@@ -888,7 +893,7 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 }
 
 void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance,
-		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge) {
+		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge, bool p_teleported) {
 	_free_record_slots(r_rec);
 	r_rec.has_forward_custom_shadow = false;
 	r_rec.cast_double_sided_shadows = p_instance.data->cast_double_sided_shadows;
@@ -897,10 +902,15 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 	r_rec.multimesh_rid = RID();
 	r_rec.synced_multimesh_version = 0;
 	r_rec.mesh_entry = nullptr;
+	r_rec.is_dynamic_skinned = false;
+	r_rec.synced_skin_pose_revision = 0;
+	r_rec.synced_curr_ping = 0;
+	r_rec.synced_prev_ping = 0;
+	r_rec.synced_dynamic_aabb = AABB();
 
 	const auto &data = *p_instance.data;
 	const bool is_multimesh = data.base_type == RSE::INSTANCE_MULTIMESH;
-	if ((!is_multimesh && data.base_type != RSE::INSTANCE_MESH) || data.skeleton.is_valid()) {
+	if (!is_multimesh && data.base_type != RSE::INSTANCE_MESH) {
 		return;
 	}
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
@@ -917,7 +927,11 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 
 	void *const *surfaces = nullptr;
 	uint32_t surface_count = 0;
-	meshes->mesh_get_surfaces_if_rigid(mesh_rid, surfaces, surface_count);
+	if (is_multimesh) {
+		meshes->mesh_get_surfaces_if_rigid(mesh_rid, surfaces, surface_count);
+	} else {
+		meshes->mesh_get_surfaces(mesh_rid, surfaces, surface_count);
+	}
 	if (surface_count == 0) {
 		return;
 	}
@@ -939,6 +953,18 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 	r_rec.mesh_entry = pool_mesh;
 	r_rec.synced_pool_version = pool_mesh->pool_version;
 	r_rec.synced_mesh_mat_version = meshes->mesh_get_material_version(mesh_rid);
+
+	const SkinningPass::InstanceState *skin_state = nullptr;
+	if (!is_multimesh && skinning_pass != nullptr) {
+		skin_state = skinning_pass->ensure_instance(p_instance, p_teleported, geometry_pool);
+		if (skin_state != nullptr) {
+			r_rec.is_dynamic_skinned = true;
+			r_rec.synced_skin_pose_revision = skin_state->pose_revision;
+			r_rec.synced_curr_ping = skin_state->curr_ping;
+			r_rec.synced_prev_ping = skin_state->prev_ping;
+			r_rec.synced_dynamic_aabb = data.aabb;
+		}
+	}
 
 	struct ResolvedSurface {
 		YutrelGpuDrawRecord draw_record;
@@ -989,8 +1015,19 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 		const bool cull_front = (me.structural_flags & 4u) != 0;
 		const bool shadow_ds = data.cast_double_sided_shadows || double_sided;
 
-		const Vector3 aabb_center = sr.local_aabb.position + sr.local_aabb.size * 0.5f;
-		const Vector3 aabb_extent = sr.local_aabb.size * 0.5f;
+		AABB local_aabb = sr.local_aabb;
+		int32_t v_offset = int32_t(sr.first_vertex);
+		int32_t prev_v_offset = v_offset;
+		if (skin_state != nullptr && s_idx < skin_state->surfaces.size() && skin_state->surfaces[s_idx].valid) {
+			v_offset = int32_t(skin_state->get_curr_vertex_offset(s_idx));
+			prev_v_offset = int32_t(skin_state->get_prev_vertex_offset(s_idx));
+			if (data.aabb.has_surface()) {
+				local_aabb.merge_with(data.aabb);
+			}
+			local_aabb.grow_by(0.25f);
+		}
+		const Vector3 aabb_center = local_aabb.position + local_aabb.size * 0.5f;
+		const Vector3 aabb_extent = local_aabb.size * 0.5f;
 		const uint32_t mat_id = shadow_only ? 0u : me.material_id;
 		const uint32_t sh_idx = shadow_only ? 0u : me.shader_index;
 
@@ -1014,8 +1051,9 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 		rs.draw_record.local_aabb_extent[1] = aabb_extent.y;
 		rs.draw_record.local_aabb_extent[2] = aabb_extent.z;
 		rs.draw_record.index_count = sr.index_count;
-		rs.draw_record.vertex_offset = int32_t(sr.first_vertex);
+		rs.draw_record.vertex_offset = v_offset;
 		rs.draw_record.shader_index = sh_idx;
+		rs.draw_record.prev_vertex_offset = prev_v_offset;
 		resolved_surfaces.push_back(rs);
 	}
 	if (resolved_surfaces.is_empty()) {
@@ -1109,6 +1147,9 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 #ifdef TOOLS_ENABLED
 	h = hash_djb2_one_64(r_rec.mesh_rid.get_id(), h);
 	h = hash_djb2_one_64(r_rec.synced_pool_version, h);
+	if (r_rec.is_dynamic_skinned) {
+		h = hash_djb2_one_64(r_rec.synced_skin_pose_revision, h);
+	}
 	if (is_multimesh) {
 		h = hash_djb2_one_64(r_rec.synced_multimesh_version, h);
 	}
@@ -1120,7 +1161,7 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 }
 
 YutrelGpuScene::InstanceRecord *YutrelGpuScene::_sync_record(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
-		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge) {
+		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge, bool p_teleported) {
 	InstanceRecord *rec = static_cast<InstanceRecord *>(r_sync.record);
 	if (unlikely(!rec)) {
 		rec = memnew(InstanceRecord);
@@ -1145,17 +1186,25 @@ YutrelGpuScene::InstanceRecord *YutrelGpuScene::_sync_record(const RenderGeometr
 	const RID mm_rid = is_mm ? p_instance.data->base : RID();
 	const uint64_t mm_ver = is_mm ? RendererRD::MeshStorage::get_singleton()->multimesh_get_data_version(mm_rid) : 0;
 
+	const bool maybe_dynamic_skinned = (skinning_pass != nullptr) && !is_mm && (p_instance.data->base_type == RSE::INSTANCE_MESH) &&
+			(rec->is_dynamic_skinned || p_instance.data->skeleton.is_valid() || (rec->mesh_entry ? rec->mesh_entry->has_blend_shapes : SkinningPass::is_dynamic_skinned_instance(p_instance)));
+	const SkinningPass::InstanceState *skin_state = nullptr;
+	if (unlikely(maybe_dynamic_skinned)) {
+		skin_state = skinning_pass->ensure_instance(p_instance, p_teleported, geometry_pool);
+	}
+
 	const bool structural_dirty =
 			rec->synced_structural_version != r_sync.structural_version ||
 			rec->synced_mat_structural_version != mat_structural_version ||
 			rec->cast_double_sided_shadows != p_instance.data->cast_double_sided_shadows ||
 			rec->multimesh_rid != mm_rid ||
+			rec->is_dynamic_skinned != (skin_state != nullptr) ||
 			(is_mm && rec->synced_multimesh_version != mm_ver) ||
 			(rec->mesh_entry && (rec->mesh_entry->dirty || rec->synced_pool_version != rec->mesh_entry->pool_version)) ||
 			(rec->mesh_rid.is_valid() && rec->synced_mesh_mat_version != mesh_mat_ver);
 
 	if (unlikely(structural_dirty)) {
-		_rebuild_record(*rec, p_instance, p_prev_transform, p_normal_basis, p_determinant, p_bridge);
+		_rebuild_record(*rec, p_instance, p_prev_transform, p_normal_basis, p_determinant, p_bridge, p_teleported);
 		rec->synced_structural_version = r_sync.structural_version;
 		rec->synced_transform_version = r_sync.transform_version;
 		rec->synced_mat_structural_version = mat_structural_version;
@@ -1178,17 +1227,60 @@ YutrelGpuScene::InstanceRecord *YutrelGpuScene::_sync_record(const RenderGeometr
 			shadow_bucket_max.resize_initialized(depth_buckets);
 			memset(shadow_bucket_max.ptr() + old, 0, (depth_buckets - old) * sizeof(uint32_t));
 		}
-	} else if (unlikely(rec->synced_transform_version != r_sync.transform_version ||
-					   (rec->has_motion_prev && rec->motion_frame != current_frame))) {
-		_update_record_transform(*rec, p_instance, p_prev_transform, p_normal_basis, p_determinant);
-		rec->synced_transform_version = r_sync.transform_version;
+	} else {
+		if (unlikely(rec->synced_transform_version != r_sync.transform_version ||
+					 (rec->has_motion_prev && rec->motion_frame != current_frame))) {
+			_update_record_transform(*rec, p_instance, p_prev_transform, p_normal_basis, p_determinant);
+			rec->synced_transform_version = r_sync.transform_version;
+		}
+		if (unlikely(skin_state != nullptr &&
+					 (rec->synced_skin_pose_revision != skin_state->pose_revision ||
+							 rec->synced_curr_ping != skin_state->curr_ping ||
+							 rec->synced_prev_ping != skin_state->prev_ping ||
+							 rec->synced_dynamic_aabb != p_instance.data->aabb))) {
+			const AABB &inst_aabb = p_instance.data->aabb;
+			for (SurfaceSlot &s : rec->slots) {
+				if (s.surface_index >= skin_state->surfaces.size() || !skin_state->surfaces[s.surface_index].valid) {
+					continue;
+				}
+				s.draw_record.vertex_offset = int32_t(skin_state->get_curr_vertex_offset(s.surface_index));
+				s.draw_record.prev_vertex_offset = int32_t(skin_state->get_prev_vertex_offset(s.surface_index));
+				if (rec->mesh_entry && s.surface_index < rec->mesh_entry->surfaces.size()) {
+					AABB dyn_aabb = rec->mesh_entry->surfaces[s.surface_index].local_aabb;
+					if (inst_aabb.has_surface()) {
+						dyn_aabb.merge_with(inst_aabb);
+					}
+					dyn_aabb.grow_by(0.25f);
+					const Vector3 center = dyn_aabb.position + dyn_aabb.size * 0.5f;
+					const Vector3 extent = dyn_aabb.size * 0.5f;
+					s.draw_record.local_aabb_center[0] = center.x;
+					s.draw_record.local_aabb_center[1] = center.y;
+					s.draw_record.local_aabb_center[2] = center.z;
+					s.draw_record.local_aabb_extent[0] = extent.x;
+					s.draw_record.local_aabb_extent[1] = extent.y;
+					s.draw_record.local_aabb_extent[2] = extent.z;
+					if (s.is_transparent) {
+						s.world_aabb_center = p_instance.transform.xform(center);
+					}
+				}
+				dirty_draw_indices.push_back(s.slot_id);
+				dirty_draw_data.push_back(s.draw_record);
+			}
+			rec->synced_skin_pose_revision = skin_state->pose_revision;
+			rec->synced_curr_ping = skin_state->curr_ping;
+			rec->synced_prev_ping = skin_state->prev_ping;
+			rec->synced_dynamic_aabb = inst_aabb;
+#ifdef TOOLS_ENABLED
+			rec->cached_hash = hash_djb2_one_64(skin_state->pose_revision, rec->cached_hash);
+#endif
+		}
 	}
 	return rec;
 }
 
 void YutrelGpuScene::add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
-		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge) {
-	InstanceRecord *rec = _sync_record(p_instance, r_sync, p_prev_transform, p_normal_basis, p_determinant, p_bridge);
+		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge, bool p_teleported) {
+	InstanceRecord *rec = _sync_record(p_instance, r_sync, p_prev_transform, p_normal_basis, p_determinant, p_bridge, p_teleported);
 
 	if (!rec->slots.is_empty()) {
 		visible_shading_models |= rec->visible_shading_models;
@@ -1242,8 +1334,8 @@ void YutrelGpuScene::begin_shadow_pass() {
 }
 
 bool YutrelGpuScene::add_shadow_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
-		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge) {
-	InstanceRecord *rec = _sync_record(p_instance, r_sync, p_prev_transform, p_normal_basis, p_determinant, p_bridge);
+		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, YutrelMaterialBridge &p_bridge, bool p_teleported) {
+	InstanceRecord *rec = _sync_record(p_instance, r_sync, p_prev_transform, p_normal_basis, p_determinant, p_bridge, p_teleported);
 	if (rec->shadow_seen_serial != shadow_pass_serial) {
 		rec->shadow_seen_serial = shadow_pass_serial;
 		if (!rec->shadow_slot_ids.is_empty()) {

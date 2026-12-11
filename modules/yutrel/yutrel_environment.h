@@ -66,6 +66,8 @@ public:
 	bool get_upscaler_dlss_ray_reconstruction() const { return upscaler_dlss_ray_reconstruction; }
 	static bool is_dlss_available();
 	static bool is_dlss_ray_reconstruction_available();
+	static void set_viewport_debug_view(RID p_viewport, int p_mode);
+	static int get_viewport_debug_view(RID p_viewport);
 
 	enum ShadowMode {
 		SHADOW_MODE_CSM,

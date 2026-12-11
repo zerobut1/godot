@@ -43,6 +43,9 @@ public struct ForwardDrawData
 [[vk::binding(15, 0)]] public Texture2D<float4> yutrel_gbuffer_a;
 [[vk::binding(16, 0)]] public Texture2D<float4> yutrel_gbuffer_b;
 [[vk::binding(17, 0)]] public Texture2D<float4> yutrel_gbuffer_c;
+[[vk::binding(18, 0)]] public StructuredBuffer<GpuVertexPosition> yutrel_mega_positions;
+[[vk::binding(19, 0)]] public StructuredBuffer<GpuVertexAttributes> yutrel_mega_attributes;
+[[vk::binding(20, 0)]] public StructuredBuffer<int> yutrel_prev_vertex_deltas;
 [[vk::binding(27, 0)]] public ConstantBuffer<FogUniforms> yutrel_fog;
 [[vk::binding(28, 0)]] public Texture3D<float4> yutrel_fog_inscatter_3d;
 [[vk::binding(29, 0)]] public Texture3D<float4> yutrel_fog_transmittance_3d;
@@ -51,6 +54,7 @@ public struct ForwardDrawData
 public struct VertexTransformInput
 {
 	public float3 position_os;
+	public float3 prev_position_os;
 	public float3 normal_os;
 	public float3 tangent_os;
 	public float3 binormal_os;
@@ -85,7 +89,7 @@ public VertexTransformOutput default_vertex_transform(VertexTransformInput input
 {
 	VertexTransformOutput o = {};
 	o.world_pos = mul_3x4(input.instance.model, float4(input.position_os, 1.0));
-	o.prev_world_pos = mul_3x4(input.instance.prev_model, float4(input.position_os, 1.0));
+	o.prev_world_pos = mul_3x4(input.instance.prev_model, float4(input.prev_position_os, 1.0));
 	o.normal_ws = normalize_or(mul_normal_3x3(input.instance.normal, input.normal_os), float3(0, 1, 0));
 	o.tangent_ws = mul_normal_3x3(input.instance.model, input.tangent_os);
 	o.binormal_ws = mul_normal_3x3(input.instance.model, input.binormal_os);
@@ -103,12 +107,42 @@ public VertexTransformInput make_vertex_transform_input(VertexInput input, Insta
 {
 	VertexTransformInput o;
 	o.position_os = unpack_position(input.position, instance);
+	o.prev_position_os = o.position_os;
 	unpack_tbn(input.axis_tangent, input.position.w, instance.flags, o.normal_os, o.tangent_os, o.binormal_os);
 	o.tangent_sign = dot(cross(o.normal_os, o.tangent_os), o.binormal_os) < 0.0 ? -1.0 : 1.0;
 	float2 uv0_raw = unpack_uv(input.uv, instance);
 	o.uv0 = uv0_raw;
 	o.uv1 = (instance.flags & INSTANCE_HAS_UV2) != 0 ? unpack_uv2(input.uv2, instance) : uv0_raw;
 	o.vertex_color = (instance.flags & INSTANCE_HAS_COLOR) != 0 ? input.color : float4(1.0);
+	o.instance = instance;
+	o.frame = frame;
+	o.sampler = yutrel_linear_repeat;
+	o.linear_clamp = yutrel_linear_clamp;
+	o.point_clamp = yutrel_point_clamp;
+	return o;
+}
+
+public VertexTransformInput make_pulled_vertex_transform_input(uint vertex_id, uint draw_id, InstanceData instance, RasterMaterialData material, FrameData frame, bool use_prev_delta)
+{
+	GpuVertexPosition gp = yutrel_mega_positions[vertex_id];
+	GpuVertexAttributes ga = yutrel_mega_attributes[vertex_id];
+	float3 prev_pos = gp.position;
+	if (use_prev_delta && frame.history_valid != 0u)
+	{
+		int prev_delta = yutrel_prev_vertex_deltas[draw_id];
+		prev_pos = yutrel_mega_positions[uint(int(vertex_id) + prev_delta)].position;
+	}
+
+	VertexTransformInput o;
+	o.position_os = gp.position;
+	o.prev_position_os = prev_pos;
+	o.normal_os = ga.normal;
+	o.tangent_os = ga.tangent;
+	o.tangent_sign = gp.tangent_sign != 0.0 ? gp.tangent_sign : 1.0;
+	o.binormal_os = (ga.flags & INSTANCE_HAS_TANGENT) != 0u ? cross(ga.normal, ga.tangent) * o.tangent_sign : float3(0.0);
+	o.uv0 = ga.uv0;
+	o.uv1 = (ga.flags & INSTANCE_HAS_UV2) != 0u ? ga.uv1 : ga.uv0;
+	o.vertex_color = (ga.flags & INSTANCE_HAS_COLOR) != 0u ? unpack_rgba8_unorm(ga.color_rgba) : float4(1.0);
 	o.instance = instance;
 	o.frame = frame;
 	o.sampler = yutrel_linear_repeat;

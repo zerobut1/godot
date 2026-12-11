@@ -116,14 +116,27 @@ public struct RTScene
 	public StructuredBuffer<RTMaterialTextures> material_textures;
 	public SamplerState sampler;
 	public Texture2D<float4> textures[2048];
+	public StructuredBuffer<RTVertex> dynamic_vertices;
 
 	public Triangle load_triangle(RTSurface s, uint primitive, float2 bary)
 	{
 		uint first = s.index_offset + 3 * primitive;
+		uint i0 = indices[first];
+		uint i1 = indices[first + 1];
+		uint i2 = indices[first + 2];
 		Triangle tri;
-		tri.a = vertices[s.vertex_offset + indices[first]];
-		tri.b = vertices[s.vertex_offset + indices[first + 1]];
-		tri.c = vertices[s.vertex_offset + indices[first + 2]];
+		if ((s.flags & 2u) != 0u)
+		{
+			tri.a = dynamic_vertices[s.vertex_offset + i0];
+			tri.b = dynamic_vertices[s.vertex_offset + i1];
+			tri.c = dynamic_vertices[s.vertex_offset + i2];
+		}
+		else
+		{
+			tri.a = vertices[s.vertex_offset + i0];
+			tri.b = vertices[s.vertex_offset + i1];
+			tri.c = vertices[s.vertex_offset + i2];
+		}
 		tri.weights = float3(1.0 - bary.x - bary.y, bary);
 		return tri;
 	}

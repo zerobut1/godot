@@ -234,6 +234,7 @@ namespace {
 constexpr char pulled_camera_pass[] = R"(
 [[vk::binding(4, 0)]] StructuredBuffer<GpuVertexPosition> mega_positions;
 [[vk::binding(5, 0)]] StructuredBuffer<GpuVertexAttributes> mega_attributes;
+[[vk::binding(6, 0)]] StructuredBuffer<GpuDrawRecord> draw_records;
 
 [shader("vertex")]
 VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_StartInstanceLocation)
@@ -244,7 +245,10 @@ VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_S
 	VertexOutput output = transform_pulled_geometry(pos, attr, instance);
 	output.position = clip_position_from_local(pos.position, instance, frame);
 	output.curr_clip = mul_4x4(frame.unjittered_view_projection, float4(output.world_pos, 1));
-	output.prev_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(mul_3x4(instance.prev_model, float4(pos.position, 1.0)), 1));
+	GpuDrawRecord draw_rec = draw_records[draw_id];
+	int prev_vid = (frame.history_valid != 0u) ? (int(vertex_id) + (draw_rec.prev_vertex_offset - draw_rec.vertex_offset)) : int(vertex_id);
+	float3 prev_local_pos = mega_positions[uint(prev_vid)].position;
+	output.prev_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(mul_3x4(instance.prev_model, float4(prev_local_pos, 1.0)), 1));
 	return output;
 }
 
@@ -818,16 +822,17 @@ void compute_main(uint3 cell : SV_DispatchThreadID)
 
 String forward_pass_source(CustomPass p_pass, const YutrelShaderRenderConfig &p_cfg) {
 	const String vertex_call = p_cfg.has_custom_vertex ? "evaluate_vertex(vin, g_material_params[material.param_index])" : "default_vertex_transform(vin)";
+	const char *use_prev_delta = (p_pass == CustomPass::FORWARD_SHADOW) ? "false" : "true";
 	const String vertex_helper = vformat(R"(
-VertexOutput forward_transform_vertex(VertexInput input, uint draw_id)
+VertexOutput forward_transform_vertex(uint vertex_id, uint draw_id)
 {
 	InstanceData instance = yutrel_instances[draw_id];
 	RasterMaterialData material = yutrel_materials[instance.material_id];
-	VertexTransformInput vin = make_vertex_transform_input(input, instance, material, yutrel_frame);
+	VertexTransformInput vin = make_pulled_vertex_transform_input(vertex_id, draw_id, instance, material, yutrel_frame, %s);
 	VertexTransformOutput vout = %s;
 	return pack_vertex_transform_output(vout, instance, yutrel_frame);
 }
-)", vertex_call);
+)", use_prev_delta, vertex_call);
 
 	switch (p_pass) {
 		case CustomPass::FORWARD_PREPASS: {
@@ -837,9 +842,9 @@ struct CustomDraw { uint draw_id; };
 [[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
 
 [shader("vertex")]
-VertexOutput vertex_main(VertexInput input)
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID)
 {
-	return forward_transform_vertex(input, draw.draw_id);
+	return forward_transform_vertex(vertex_id, draw.draw_id);
 }
 
 [shader("fragment")]
@@ -892,9 +897,9 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 [[vk::push_constant]] ConstantBuffer<ForwardDrawData> draw;
 
 [shader("vertex")]
-VertexOutput vertex_main(VertexInput input)
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID)
 {
-	return forward_transform_vertex(input, draw.draw_id);
+	return forward_transform_vertex(vertex_id, draw.draw_id);
 }
 
 ForwardInput make_forward_input(VertexOutput v, bool front)
@@ -996,9 +1001,9 @@ struct CustomDraw { float4 vp[4]; uint draw_id; uint frame_index; };
 [[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
 
 [shader("vertex")]
-VertexOutput vertex_main(VertexInput input)
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID)
 {
-	VertexOutput v = forward_transform_vertex(input, draw.draw_id);
+	VertexOutput v = forward_transform_vertex(vertex_id, draw.draw_id);
 	v.position = mul_4x4(draw.vp, float4(v.world_pos, 1.0));
 	v.position.z = min(v.position.z, v.position.w);
 	return v;

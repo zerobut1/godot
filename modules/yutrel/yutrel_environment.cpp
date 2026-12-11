@@ -37,6 +37,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/main/viewport.h"
+#include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
 #include "servers/rendering/rendering_server_default.h"
 
 using RendererSceneRenderImplementation::ToneMappingMode;
@@ -87,6 +88,8 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_upscaler_dlss_ray_reconstruction"), &YutrelEnvironment::get_upscaler_dlss_ray_reconstruction);
 	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("is_dlss_available"), &YutrelEnvironment::is_dlss_available);
 	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("is_dlss_ray_reconstruction_available"), &YutrelEnvironment::is_dlss_ray_reconstruction_available);
+	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("set_viewport_debug_view", "viewport", "mode"), &YutrelEnvironment::set_viewport_debug_view);
+	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("get_viewport_debug_view", "viewport"), &YutrelEnvironment::get_viewport_debug_view);
 
 	ClassDB::bind_method(D_METHOD("set_sky_mode", "sky_mode"), &YutrelEnvironment::set_sky_mode);
 	ClassDB::bind_method(D_METHOD("get_sky_mode"), &YutrelEnvironment::get_sky_mode);
@@ -1787,6 +1790,35 @@ PackedStringArray YutrelEnvironment::get_configuration_warnings() const {
 		warnings.push_back(RTR("Assigned fog_volumetric_material does not use a @domain(volumetric_fog) shader (falling back to built-in medium)."));
 	}
 	return warnings;
+}
+
+void YutrelEnvironment::set_viewport_debug_view(RID p_viewport, int p_mode) {
+	ERR_FAIL_COND(!p_viewport.is_valid());
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
+	const RID target = rs->viewport_get_render_target(p_viewport);
+	ERR_FAIL_COND(!target.is_valid());
+	if (p_mode <= 0) {
+		RendererSceneRenderImplementation::YutrelViewportSettings::erase(target);
+	} else {
+		RendererSceneRenderImplementation::YutrelViewportSettings::set(target, { RendererSceneRenderImplementation::DebugViewMode(p_mode) });
+	}
+	RenderingServerDefault::redraw_request();
+}
+
+int YutrelEnvironment::get_viewport_debug_view(RID p_viewport) {
+	if (!p_viewport.is_valid()) {
+		return 0;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs) {
+		return 0;
+	}
+	const RID target = rs->viewport_get_render_target(p_viewport);
+	if (!target.is_valid()) {
+		return 0;
+	}
+	return int(RendererSceneRenderImplementation::YutrelViewportSettings::get(target).debug_view);
 }
 
 YutrelEnvironment::~YutrelEnvironment() {

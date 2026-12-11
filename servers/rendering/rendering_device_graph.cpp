@@ -1252,7 +1252,7 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 		switch (command->type) {
 			case RecordedCommand::TYPE_BOTTOM_LEVEL_ACCELERATION_STRUCTURE_BUILD: {
 				const RecordedBottomLevelAccelerationStructureBuildCommand *blas_build_command = reinterpret_cast<const RecordedBottomLevelAccelerationStructureBuildCommand *>(command);
-				driver->command_build_blas(r_command_buffer, blas_build_command->acceleration_structure, blas_build_command->scratch_buffer);
+				driver->command_build_blas(r_command_buffer, blas_build_command->acceleration_structure, blas_build_command->scratch_buffer, blas_build_command->update);
 			} break;
 			case RecordedCommand::TYPE_TOP_LEVEL_ACCELERATION_STRUCTURE_BUILD: {
 				const RecordedTopLevelAccelerationStructureBuildCommand *tlas_build_command = reinterpret_cast<const RecordedTopLevelAccelerationStructureBuildCommand *>(command);
@@ -2042,13 +2042,14 @@ void RenderingDeviceGraph::begin() {
 #endif
 }
 
-void RenderingDeviceGraph::add_blas_build(RDD::AccelerationStructureID p_acceleration_structure, RDD::BufferID p_scratch_buffer, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers) {
+void RenderingDeviceGraph::add_blas_build(RDD::AccelerationStructureID p_acceleration_structure, RDD::BufferID p_scratch_buffer, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers, VectorView<ResourceTracker *> p_dependent_tlas_trackers, bool p_update) {
 	int32_t command_index;
 	RecordedBottomLevelAccelerationStructureBuildCommand *command = static_cast<RecordedBottomLevelAccelerationStructureBuildCommand *>(_allocate_command(sizeof(RecordedBottomLevelAccelerationStructureBuildCommand), command_index));
 	command->type = RecordedCommand::TYPE_BOTTOM_LEVEL_ACCELERATION_STRUCTURE_BUILD;
 	command->self_stages = RDD::PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT;
 	command->acceleration_structure = p_acceleration_structure;
 	command->scratch_buffer = p_scratch_buffer;
+	command->update = p_update;
 
 	thread_local LocalVector<ResourceTracker *> trackers;
 	thread_local LocalVector<ResourceUsage> usages;
@@ -2067,6 +2068,40 @@ void RenderingDeviceGraph::add_blas_build(RDD::AccelerationStructureID p_acceler
 	usages[resource_count - 1] = RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ_WRITE;
 
 	_add_command_to_graph(trackers.ptr(), usages.ptr(), usages.size(), command_index, command);
+
+	// Synchronize against any TLAS that previously referenced this BLAS so in-flight ray queries / RT shaders
+	// finish reading this BLAS before an in-place refit or rebuild overwrites it.
+	for (uint32_t i = 0; i < p_dependent_tlas_trackers.size(); ++i) {
+		ResourceTracker *tlas_tracker = p_dependent_tlas_trackers[i];
+		if (tlas_tracker == nullptr) {
+			continue;
+		}
+		tlas_tracker->reset_if_outdated(tracking_frame);
+		const BitField<RDD::PipelineStageBits> tlas_stages = tlas_tracker->previous_frame_stages | tlas_tracker->current_frame_stages;
+		if (!tlas_stages.is_empty()) {
+			command->previous_stages = command->previous_stages | tlas_stages;
+			command->memory_barrier.src_access = command->memory_barrier.src_access | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT;
+			command->memory_barrier.dst_access = command->memory_barrier.dst_access | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT;
+		}
+		int32_t read_list_idx = tlas_tracker->read_full_command_list_index;
+		while (read_list_idx >= 0) {
+			const int32_t read_cmd_idx = command_list_nodes[read_list_idx].command_index;
+			if (read_cmd_idx >= 0 && read_cmd_idx != command_index) {
+				_add_adjacent_command(read_cmd_idx, command_index, command);
+			}
+			read_list_idx = command_list_nodes[read_list_idx].next_list_index;
+		}
+		if (!tlas_tracker->write_command_list_enabled && tlas_tracker->write_command_or_list_index >= 0 && tlas_tracker->write_command_or_list_index != command_index) {
+			_add_adjacent_command(tlas_tracker->write_command_or_list_index, command_index, command);
+		}
+	}
+
+	if (p_update) {
+		// Ensure previous AS build/update writes to both the BLAS and its per-AS scratch buffer complete before refitting.
+		command->previous_stages = command->previous_stages | RDD::PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT;
+		command->memory_barrier.src_access = command->memory_barrier.src_access | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT;
+		command->memory_barrier.dst_access = command->memory_barrier.dst_access | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT;
+	}
 }
 
 void RenderingDeviceGraph::add_tlas_build(RDD::AccelerationStructureID p_acceleration_structure, RDD::BufferID p_scratch_buffer, RDD::BufferID p_instance_buffer, uint32_t p_instance_offset, uint32_t p_instance_count, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers) {

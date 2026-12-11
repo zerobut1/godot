@@ -219,6 +219,13 @@ SUITES = {
         "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {},
     },
+    "skinning": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "SKINNING PASS",
+        "image_pattern": r"^SKINNING IMAGE ([0-9a-f]{64})$",
+        "expected_images": 1,
+        "reload_deps": {},
+    },
 }
 
 RUNTIME_SHIM = """extends Node

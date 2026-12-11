@@ -50,6 +50,7 @@
 #include "passes/rt_geometry_pass.h"
 #include "passes/rt_shadow_pass.h"
 #include "passes/shadow_mask_pass.h"
+#include "passes/skinning_pass.h"
 #include "passes/custom_sky_pass.h"
 #include "passes/sky_atmosphere_pass.h"
 #include "passes/skybox_pass.h"
@@ -97,6 +98,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 		const Basis &get_cached_normal_basis() const { return cached_normal_basis; }
 		bool has_cached_transform() const { return has_transform; }
 		bool has_cached_valid_normal_basis() const { return has_valid_normal_basis; }
+		bool is_teleported_on_frame(uint64_t p_current_frame) const { return teleported && prev_transform_change_frame == p_current_frame; }
 		YutrelGpuScene::InstanceSyncState &get_gpu_sync() const { return gpu_sync; }
 
 		void _mark_dirty() override { ++gpu_sync.structural_version; }
@@ -112,6 +114,7 @@ class RenderYutrel : public RendererSceneRenderRD {
 
 	YutrelMaterialBridge material_bridge;
 	YutrelGpuScene gpu_scene;
+	SkinningPass skinning_pass;
 	RID frame_buffer;
 	BasePass base_pass;
 	ForwardPass forward_pass;

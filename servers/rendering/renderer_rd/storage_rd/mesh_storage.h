@@ -202,6 +202,7 @@ private:
 		LocalVector<float> blend_weights;
 
 		RID blend_weights_buffer;
+		uint64_t blend_weights_version = 1;
 		List<MeshInstance *>::Element *I = nullptr; //used to erase itself
 		uint64_t skeleton_version = 0;
 		bool dirty = false;
@@ -353,6 +354,7 @@ private:
 	_FORCE_INLINE_ void _skeleton_make_dirty(Skeleton *skeleton);
 
 	Skeleton *skeleton_dirty_list = nullptr;
+	bool skip_3d_mesh_instance_compute = false;
 
 	enum AttributeLocation {
 		ATTRIBUTE_LOCATION_PREV_VERTEX = 12,
@@ -369,6 +371,7 @@ public:
 	bool free(RID p_rid);
 
 	RID get_default_rd_storage_buffer() const { return default_rd_storage_buffer; }
+	void set_skip_3d_mesh_instance_compute(bool p_skip) { skip_3d_mesh_instance_compute = p_skip; }
 
 	/* MESH API */
 
@@ -446,6 +449,23 @@ public:
 		return mesh->surfaces[p_surface_index];
 	}
 
+	_FORCE_INLINE_ bool mesh_get_surfaces(RID p_mesh, void *const *&r_surfaces, uint32_t &r_surface_count) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		if (!mesh || mesh->surface_count == 0) {
+			r_surfaces = nullptr;
+			r_surface_count = 0;
+			return false;
+		}
+		r_surfaces = reinterpret_cast<void *const *>(mesh->surfaces);
+		r_surface_count = mesh->surface_count;
+		return true;
+	}
+
+	_FORCE_INLINE_ bool mesh_has_bone_weights(RID p_mesh) const {
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		return mesh ? mesh->has_bone_weights : false;
+	}
+
 	_FORCE_INLINE_ bool mesh_get_surfaces_if_rigid(RID p_mesh, void *const *&r_surfaces, uint32_t &r_surface_count) const {
 		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 		if (!mesh || mesh->blend_shape_count != 0 || mesh->surface_count == 0) {
@@ -493,6 +513,22 @@ public:
 
 	_FORCE_INLINE_ RID mesh_surface_get_index_buffer(void *p_surface) const {
 		return reinterpret_cast<const Mesh::Surface *>(p_surface)->index_buffer;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_skin_buffer(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->skin_buffer;
+	}
+
+	_FORCE_INLINE_ uint32_t mesh_surface_get_skin_buffer_size(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->skin_buffer_size;
+	}
+
+	_FORCE_INLINE_ RID mesh_surface_get_blend_shape_buffer(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->blend_shape_buffer;
+	}
+
+	_FORCE_INLINE_ uint32_t mesh_surface_get_blend_shape_buffer_size(void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->blend_shape_buffer_size;
 	}
 
 	_FORCE_INLINE_ uint64_t mesh_get_geometry_version(RID p_mesh) const {
@@ -702,6 +738,18 @@ public:
 	virtual void mesh_instance_check_for_update(RID p_mesh_instance) override;
 	virtual void mesh_instance_set_canvas_item_transform(RID p_mesh_instance, const Transform2D &p_transform) override;
 	virtual void update_mesh_instances() override;
+
+	_FORCE_INLINE_ RID mesh_instance_get_blend_weights_buffer(RID p_mesh_instance) const {
+		const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+		return mi ? mi->blend_weights_buffer : RID();
+	}
+
+	_FORCE_INLINE_ uint64_t mesh_instance_get_blend_weights_version(RID p_mesh_instance) const {
+		const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+		return mi ? mi->blend_weights_version : 0;
+	}
+
+	void mesh_instance_flush_blend_weights(RID p_mesh_instance);
 
 	/* MULTIMESH API */
 
@@ -928,6 +976,27 @@ public:
 
 	_FORCE_INLINE_ bool skeleton_is_valid(RID p_skeleton) {
 		return skeleton_owner.get_or_null(p_skeleton) != nullptr;
+	}
+
+	_FORCE_INLINE_ RID skeleton_get_buffer(RID p_skeleton) const {
+		const Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
+		if (!skeleton || skeleton->use_2d || skeleton->size == 0) {
+			return RID();
+		}
+		return skeleton->buffer;
+	}
+
+	_FORCE_INLINE_ uint64_t skeleton_get_version(RID p_skeleton) const {
+		const Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
+		return skeleton ? skeleton->version : 0;
+	}
+
+	_FORCE_INLINE_ uint32_t skeleton_get_bone_count_fast(RID p_skeleton) const {
+		const Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
+		if (!skeleton || skeleton->use_2d || skeleton->size <= 0) {
+			return 0;
+		}
+		return uint32_t(skeleton->size);
 	}
 
 	_FORCE_INLINE_ RID skeleton_get_3d_uniform_set(RID p_skeleton, RID p_shader, uint32_t p_set) const {

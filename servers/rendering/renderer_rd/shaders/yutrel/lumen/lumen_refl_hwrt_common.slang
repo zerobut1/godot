@@ -70,6 +70,7 @@ public struct ReflectionHit
 	public float t;
 	public float3 geom_normal;
 	public bool visible;
+	public bool is_dynamic;
 	public SurfaceData surface;
 };
 
@@ -101,6 +102,7 @@ public bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_
 	bool front = dot(n, ray.Direction) < 0;
 	hit.geom_normal = front ? n : -n;
 	hit.visible = front || (mat.flags & DOUBLE_SIDED) != 0;
+	hit.is_dynamic = (surface.flags & 2u) != 0u;
 	if (shade_material && hit.visible)
 		hit.surface = evaluate_rt_surface(inst, surface, tri, mat, face, area, ray.Direction, hit.t, ray_cone, dot(face, ray.Direction) < 0, false);
 	return true;

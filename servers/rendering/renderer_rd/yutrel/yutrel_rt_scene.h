@@ -38,6 +38,9 @@ class RenderDataRD;
 
 namespace RendererSceneRenderImplementation {
 
+class SkinningPass;
+class YutrelGeometryPool;
+
 struct YutrelRTVertex {
 	float position[3];
 	float u;
@@ -98,8 +101,21 @@ struct YutrelRTGeometryHash {
 class YutrelRayTracingScene {
 	struct MeshEntry;
 	struct InstanceUpdate;
+	struct DynamicBLAS {
+		RID blas;
+		RID mesh_rid;
+		uint64_t mesh_version = 0;
+		RID rt_vertex_pool;
+		uint64_t built_pose_revision = 0;
+		LocalVector<uint32_t> surface_rt_offsets;
+		LocalVector<uint8_t> surface_opaque_flags;
+		bool built = false;
+	};
+	SkinningPass *skinning_pass = nullptr;
+	YutrelGeometryPool *geometry_pool = nullptr;
 	HashMap<RID, MeshEntry *> meshes;
 	HashMap<RID, uint64_t> mesh_versions;
+	HashMap<const RenderGeometryInstanceBase *, DynamicBLAS> dynamic_blases;
 	LocalVector<RID> deleted_meshes;
 	struct ShaderSet {
 		RID shader;
@@ -116,8 +132,11 @@ class YutrelRayTracingScene {
 			const RenderGeometryInstanceBase *geometry = nullptr;
 			RID base;
 			RID skeleton;
+			RID mesh_instance;
 			RID material_override;
 			uint64_t multimesh_version = 0;
+			uint64_t skeleton_version = 0;
+			uint64_t blend_weights_version = 0;
 			uint32_t surface_materials_offset = 0;
 			uint32_t surface_materials_count = 0;
 			uint32_t layer_mask = 0;
@@ -146,10 +165,11 @@ class YutrelRayTracingScene {
 		bool scene_invalidated = true;
 		RID scenario;
 		uint64_t last_seen_frame = 0;
-		Vector<RID> arena_blas;
+		Vector<Pair<RID, uint64_t>> arena_mesh_versions;
 		HashMap<RID, ArenaOffset> arena_offsets;
 		Vector<RID> textures;
 		YutrelStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;
+		RID last_dynamic_vertices_buffer;
 		RID tlas;
 		uint32_t capacity = 0;
 		bool tables_valid = false;
@@ -181,6 +201,8 @@ public:
 			uint32_t index_count = 0;
 			uint64_t geometry_hash_lo = 0;
 			uint64_t geometry_hash_hi = 0;
+			uint32_t first_vertex = 0;
+			uint32_t vertex_count = 0;
 		};
 		Span<const Surface> surfaces;
 		Span<const YutrelRTVertex> vertices;
@@ -199,6 +221,13 @@ public:
 	YutrelRayTracingScene(const YutrelRayTracingScene &) = delete;
 	YutrelRayTracingScene &operator=(const YutrelRayTracingScene &) = delete;
 	~YutrelRayTracingScene();
+
+	void set_skinning_pass(SkinningPass *p_skinning_pass, YutrelGeometryPool *p_geometry_pool) {
+		skinning_pass = p_skinning_pass;
+		geometry_pool = p_geometry_pool;
+	}
+	void on_dynamic_rt_pool_will_reallocate();
+	static void on_dynamic_rt_pool_will_reallocate_cb(void *p_userdata);
 
 	// Compute passes bind the scene at set 1. Forward geometry uses set 2.
 	bool update(const RenderDataRD &p_data, YutrelMaterialBridge &p_bridge);

@@ -1071,9 +1071,26 @@ void MeshStorage::mesh_instance_set_blend_shape_weight(RID p_mesh_instance, int 
 	MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
 	ERR_FAIL_NULL(mi);
 	ERR_FAIL_INDEX(p_shape, (int)mi->blend_weights.size());
-	mi->blend_weights[p_shape] = p_weight;
-	mi->weights_dirty = true;
+	if (mi->blend_weights[p_shape] != p_weight) {
+		mi->blend_weights[p_shape] = p_weight;
+		mi->weights_dirty = true;
+		mi->blend_weights_version++;
+	}
 	//will be eventually updated
+}
+
+void MeshStorage::mesh_instance_flush_blend_weights(RID p_mesh_instance) {
+	MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+	if (!mi || !mi->weights_dirty) {
+		return;
+	}
+	if (mi->blend_weights_buffer.is_valid() && !mi->blend_weights.is_empty()) {
+		RD::get_singleton()->buffer_update(mi->blend_weights_buffer, 0, mi->blend_weights.size() * sizeof(float), mi->blend_weights.ptr());
+	}
+	if (mi->weight_update_list.in_list()) {
+		dirty_mesh_instance_weights.remove(&mi->weight_update_list);
+	}
+	mi->weights_dirty = false;
 }
 
 void MeshStorage::_mesh_instance_clear(MeshInstance *mi) {
@@ -1094,7 +1111,8 @@ void MeshStorage::_mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint3
 	}
 
 	MeshInstance::Surface s;
-	if ((mesh->blend_shape_count > 0 || (mesh->surfaces[p_surface]->format & RSE::ARRAY_FORMAT_BONES)) && mesh->surfaces[p_surface]->vertex_buffer_size > 0) {
+	const bool array_is_2d = (mesh->surfaces[p_surface]->format & RSE::ARRAY_FLAG_USE_2D_VERTICES) != 0;
+	if ((!skip_3d_mesh_instance_compute || array_is_2d) && (mesh->blend_shape_count > 0 || (mesh->surfaces[p_surface]->format & RSE::ARRAY_FORMAT_BONES)) && mesh->surfaces[p_surface]->vertex_buffer_size > 0) {
 		_mesh_instance_add_surface_buffer(mi, mesh, &s, p_surface, 0);
 	}
 
@@ -1205,7 +1223,8 @@ void MeshStorage::update_mesh_instances() {
 	//process skeletons and blend shapes
 	uint64_t frame = RSG::rasterizer->get_frame_number();
 	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::ComputeListID compute_list = 0;
+	bool compute_list_begun = false;
 
 	while (dirty_mesh_instance_arrays.first()) {
 		MeshInstance *mi = dirty_mesh_instance_arrays.first()->self();
@@ -1213,9 +1232,18 @@ void MeshStorage::update_mesh_instances() {
 		Skeleton *sk = skeleton_owner.get_or_null(mi->skeleton);
 
 		for (uint32_t i = 0; i < mi->surfaces.size(); i++) {
+			bool array_is_2d = mi->mesh->surfaces[i]->format & RSE::ARRAY_FLAG_USE_2D_VERTICES;
+			if (skip_3d_mesh_instance_compute && !array_is_2d) {
+				continue;
+			}
 			if (mi->surfaces[i].uniform_set[0].is_null() || mi->mesh->surfaces[i]->uniform_set.is_null()) {
 				// Skip over mesh instances that don't require their own uniform buffers.
 				continue;
+			}
+
+			if (!compute_list_begun) {
+				compute_list = RD::get_singleton()->compute_list_begin();
+				compute_list_begun = true;
 			}
 
 			mi->surfaces[i].previous_buffer = mi->surfaces[i].current_buffer;
@@ -1239,8 +1267,6 @@ void MeshStorage::update_mesh_instances() {
 			if (mi_surface_uniform_set.is_null()) {
 				continue;
 			}
-
-			bool array_is_2d = mi->mesh->surfaces[i]->format & RSE::ARRAY_FLAG_USE_2D_VERTICES;
 
 			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, skeleton_shader.pipeline[array_is_2d ? SkeletonShader::SHADER_MODE_2D : SkeletonShader::SHADER_MODE_3D]);
 
@@ -1302,7 +1328,9 @@ void MeshStorage::update_mesh_instances() {
 		dirty_mesh_instance_arrays.remove(&mi->array_update_list);
 	}
 
-	RD::get_singleton()->compute_list_end();
+	if (compute_list_begun) {
+		RD::get_singleton()->compute_list_end();
+	}
 }
 
 RD::VertexFormatID MeshStorage::_mesh_surface_generate_vertex_format(uint64_t p_surface_format, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t &r_position_stride) {
@@ -2477,18 +2505,25 @@ void MeshStorage::skeleton_bone_set_transform(RID p_skeleton, int p_bone, const 
 
 	float *dataptr = skeleton->data.ptr() + p_bone * 12;
 
-	dataptr[0] = p_transform.basis.rows[0][0];
-	dataptr[1] = p_transform.basis.rows[0][1];
-	dataptr[2] = p_transform.basis.rows[0][2];
-	dataptr[3] = p_transform.origin.x;
-	dataptr[4] = p_transform.basis.rows[1][0];
-	dataptr[5] = p_transform.basis.rows[1][1];
-	dataptr[6] = p_transform.basis.rows[1][2];
-	dataptr[7] = p_transform.origin.y;
-	dataptr[8] = p_transform.basis.rows[2][0];
-	dataptr[9] = p_transform.basis.rows[2][1];
-	dataptr[10] = p_transform.basis.rows[2][2];
-	dataptr[11] = p_transform.origin.z;
+	float next_data[12];
+	next_data[0] = p_transform.basis.rows[0][0];
+	next_data[1] = p_transform.basis.rows[0][1];
+	next_data[2] = p_transform.basis.rows[0][2];
+	next_data[3] = p_transform.origin.x;
+	next_data[4] = p_transform.basis.rows[1][0];
+	next_data[5] = p_transform.basis.rows[1][1];
+	next_data[6] = p_transform.basis.rows[1][2];
+	next_data[7] = p_transform.origin.y;
+	next_data[8] = p_transform.basis.rows[2][0];
+	next_data[9] = p_transform.basis.rows[2][1];
+	next_data[10] = p_transform.basis.rows[2][2];
+	next_data[11] = p_transform.origin.z;
+
+	if (memcmp(dataptr, next_data, sizeof(next_data)) == 0) {
+		return;
+	}
+
+	memcpy(dataptr, next_data, sizeof(next_data));
 
 	_skeleton_make_dirty(skeleton);
 }

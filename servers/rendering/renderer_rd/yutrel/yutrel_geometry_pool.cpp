@@ -276,17 +276,18 @@ void YutrelGeometryPool::_rebuild_mesh(RID p_mesh, MeshEntry &p_entry) {
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	void *const *surfaces = nullptr;
 	uint32_t surface_count = 0;
-	storage->mesh_get_surfaces_if_rigid(p_mesh, surfaces, surface_count);
+	storage->mesh_get_surfaces(p_mesh, surfaces, surface_count);
 	p_entry.geometry_version = storage->mesh_get_geometry_version(p_mesh);
 	p_entry.pool_version = next_pool_version++;
 	p_entry.dirty = false;
+	p_entry.has_blend_shapes = storage->mesh_get_blend_shape_count(p_mesh) > 0;
 	if (surface_count == 0) {
 		return;
 	}
 
 	p_entry.surfaces.resize_initialized(surface_count);
 	constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
-	constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
+	constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES;
 
 	for (uint32_t s_idx = 0; s_idx < surface_count; ++s_idx) {
 		void *surface = surfaces[s_idx];
@@ -483,6 +484,19 @@ bool YutrelGeometryPool::flush_packs() {
 	rd->compute_list_end();
 	pending_packs.clear();
 	return true;
+}
+
+uint32_t YutrelGeometryPool::allocate_dynamic_vertices(uint32_t p_count) {
+	return vertex_allocator.allocate(p_count);
+}
+
+void YutrelGeometryPool::free_dynamic_vertices(uint32_t p_offset, uint32_t p_count) {
+	vertex_allocator.free_deferred({ p_offset, p_count }, current_frame);
+}
+
+bool YutrelGeometryPool::ensure_capacity() {
+	ERR_FAIL_COND_V(!prepare(), false);
+	return _ensure_buffers(vertex_allocator.get_used_end(), index_allocator.get_used_end());
 }
 
 } // namespace RendererSceneRenderImplementation

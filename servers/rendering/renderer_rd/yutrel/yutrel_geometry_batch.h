@@ -35,6 +35,8 @@
 
 namespace RendererSceneRenderImplementation {
 
+class YutrelGpuScene;
+
 // Lightweight legacy VertexInput batch used exclusively by:
 // - YutrelOffscreenCaptureBatch (OFFSCREEN: Lumen Mesh Cards / offscreen captures)
 // - CSMShadowPass::ForwardShadowBatch (SHADOW: CustomPass::FORWARD_SHADOW casters)
@@ -171,8 +173,11 @@ protected:
 	PassBindings geometry_bindings(RID p_view_buffer = RID()) const;
 	YutrelStorageBuffer instance_buffer;
 	YutrelStorageBuffer material_buffer;
+	YutrelStorageBuffer shadow_indirect_buffer;
+	YutrelGpuScene *shadow_gpu_scene = nullptr;
 	LocalVector<DrawItem> draws;
 	LocalVector<YutrelInstanceData> instances;
+	LocalVector<YutrelDrawIndexedIndirectCommand> shadow_indirect_cmds;
 	LocalVector<YutrelRasterMaterialData> materials;
 	HashMap<RID, BatchMaterial> material_indices;
 	RID last_material_rid;
@@ -206,6 +211,7 @@ protected:
 		RID bound_vertex_array;
 		RID bound_index_array;
 		BoundDynamicCull bound_cull;
+		const RID shadow_indirect_buf = (pass == SHADOW) ? shadow_indirect_buffer.get_buffer() : RID();
 		int *info = p_render_info ? p_render_info->info[pass == SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : nullptr;
 		const DrawItem *draw_ptr = draws.ptr();
 		const KeyT *order_ptr = p_order.ptr();
@@ -215,7 +221,11 @@ protected:
 			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_vertex_array, bound_index_array, bound_cull)) {
 				r_constants.draw_id = item.instance_id;
 				rd->draw_list_set_push_constant(p_list, &r_constants, sizeof(ConstT));
-				rd->draw_list_draw(p_list, item.index_array.is_valid());
+				if (pass == SHADOW) {
+					rd->draw_list_draw_indirect(p_list, true, shadow_indirect_buf, item.instance_id * sizeof(YutrelDrawIndexedIndirectCommand), 1, sizeof(YutrelDrawIndexedIndirectCommand));
+				} else {
+					rd->draw_list_draw(p_list, item.index_array.is_valid());
+				}
 				if (info) {
 					info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
 					info[RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += int(item.primitive_count);

@@ -743,15 +743,15 @@ void append_triangle(LocalVector<LumenMeshTriangleInput> &r_triangles, SurfaceMo
 }
 
 void extract_rt_triangles(const MeshGeometryView &p_view, const LocalVector<SurfaceMode> &p_modes, LocalVector<LumenMeshTriangleInput> &r_triangles) {
-	const auto position = [&](uint32_t p_index) {
-		const float *v = p_view.vertices[p_view.indices[p_index]].position;
-		return Vector3(v[0], v[1], v[2]);
-	};
 	for (const MeshGeometryView::Surface &surface : p_view.surfaces) {
 		const SurfaceMode mode = p_modes[surface.mesh_surface];
 		if (mode == SurfaceMode::SKIP) {
 			continue;
 		}
+		const auto position = [&](uint32_t p_index) {
+			const float *v = p_view.vertices[surface.first_vertex + p_view.indices[p_index]].position;
+			return Vector3(v[0], v[1], v[2]);
+		};
 		for (uint32_t j = 0; j < surface.index_count; j += 3) {
 			const uint32_t i = surface.first_index + j;
 			append_triangle(r_triangles, mode, position(i), position(i + 1), position(i + 2));

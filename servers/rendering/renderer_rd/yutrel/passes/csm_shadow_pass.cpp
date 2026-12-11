@@ -113,6 +113,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 
 	p_gpu_scene.begin_shadow_pass();
 	forward_shadow_batch.clear();
+	forward_shadow_batch.set_gpu_scene(&p_gpu_scene);
 
 	LocalVector<YutrelGpuScene::ShadowCascadeView> cascades;
 	LocalVector<uint32_t> fwd_draw_ends;

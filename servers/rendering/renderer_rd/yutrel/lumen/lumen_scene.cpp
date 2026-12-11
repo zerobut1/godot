@@ -666,7 +666,7 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 	constexpr uint32_t mask_surface = 2;
 	MeshCards &mesh = meshes[p_slot];
 	PrimitiveCullingInfo &cull = primitive_culling_infos[p_slot];
-	if (!p_instance.active || !(p_instance.ray_mask & mask_surface) || !p_instance.geometry) {
+	if (!p_instance.active || p_instance.is_dynamic_skinned || !(p_instance.ray_mask & mask_surface) || !p_instance.geometry) {
 		release_instance(p_slot);
 		return;
 	}

@@ -126,7 +126,7 @@ bool check_live_mesh_cache(const IndirectLightingInputs &p_inputs, String &r_rep
 	uint32_t empty_meshes = 0;
 	constexpr uint32_t surface_mask = 2; // MASK_SURFACE in yutrel_rt_scene.cpp.
 	for (const auto &instance : p_inputs.rt_scene.get_snapshot().instances) {
-		if (!instance.active || !(instance.ray_mask & surface_mask) || cache.get_version(instance.mesh_rid)) {
+		if (!instance.active || instance.is_dynamic_skinned || !(instance.ray_mask & surface_mask) || cache.get_version(instance.mesh_rid)) {
 			continue;
 		}
 		const RID mesh = instance.mesh_rid;

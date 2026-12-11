@@ -66,6 +66,7 @@ public:
 		YutrelGeometryPool *owner = nullptr;
 		DependencyTracker dependency;
 		bool dirty = false;
+		bool has_blend_shapes = false;
 	};
 
 private:
@@ -146,6 +147,11 @@ public:
 	RID get_position_buffer() const { return mega_positions; }
 	RID get_attribute_buffer() const { return mega_attributes; }
 	RID get_index_array() const { return mega_index_array; }
+	RID get_dummy_buffer() const { return dummy_buffer; }
+
+	uint32_t allocate_dynamic_vertices(uint32_t p_count);
+	void free_dynamic_vertices(uint32_t p_offset, uint32_t p_count);
+	bool ensure_capacity();
 };
 
 } // namespace RendererSceneRenderImplementation
