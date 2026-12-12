@@ -5,3 +5,6 @@
 	path = thirdparty/dlss
 	url = https://github.com/NVIDIA/DLSS.git
 	shallow = true
+[submodule "thirdparty/luisa_compute"]
+	path = thirdparty/luisa_compute
+	url = https://github.com/zerobut1/LuisaCompute.git
