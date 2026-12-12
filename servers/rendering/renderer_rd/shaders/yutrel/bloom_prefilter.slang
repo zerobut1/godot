@@ -17,6 +17,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	source.GetDimensions(src_size.x, src_size.y);
 	float2 center = (params.origin + (tid.xy + 0.5) * params.size / size) / src_size;
 	float active = params.use_auto_exposure != 0 ? exposure_tex.Load(int3(0,0,0)).r : params.exposure;
+	// Keep the 13 taps one source texel apart. At 3x and 4x downsampling,
+	// scaling the offsets with the center stride would miss entire pixel phases.
 	float3 c = bloom_downfilter(source, linear_clamp, center, 1.0 / float2(src_size),
 			(params.origin + 0.5) / src_size, (params.origin + params.size - 0.5) / src_size,
 			true, active, params.threshold, params.soft_knee);

@@ -61,7 +61,7 @@ class RTShadowPass {
 public:
 	struct History {
 		HashMap<RID, LightHistory> lights;
-		RID raw_shadow, denoise_temp, filtered_shadow;
+		RID raw_shadow, tile_minmax, tile_visibility, denoise_temp, filtered_shadow;
 		Size2i full_size;
 		bool half_resolution = true;
 		uint32_t slot = 0;

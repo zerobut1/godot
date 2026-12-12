@@ -4,9 +4,11 @@ import rt_shadow_common;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<uint2> work_surface;
+[[vk::binding(2, 0)]] Texture2D<float2> tile_minmax;
 [[vk::binding(3, 0)]] Texture2D<float2> input_shadow;
 [[vk::binding(4, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> intermediate;
 [[vk::binding(5, 0)]] [[vk::image_format("r16f")]] RWTexture2D<float> resolved;
+[[vk::binding(6, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> tile_visibility;
 
 struct FilterParams
 {
@@ -17,15 +19,45 @@ struct FilterParams
 };
 [[vk::push_constant]] ConstantBuffer<FilterParams> params;
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void compute_main(uint3 tid : SV_DispatchThreadID)
+groupshared uint tile_flags;
+
+// Classify once for all three passes and upsampling. A negative result means
+// run the original filter. Skip both exact-zero shadowed regions and exact-one
+// lit/sky regions (avoiding FP16 x/x rounding drift below 1.0 on fully lit tiles).
+float classify_tile(int2 tile, int2 size, uint lane)
 {
-	int2 size = params.grid.work_size();
-	if (any(tid.xy >= uint2(size)))
-		return;
-	int2 center = int2(tid.xy);
-	int2 pixel = params.grid.frame_pixel(center, frame);
+	const uint NONZERO_INNER = 1, NONZERO_OUTER = 2, NONONE_INNER = 4, NONONE_OUTER = 8;
+	if (lane == 0)
+		tile_flags = 0;
+	GroupMemoryBarrierWithGroupSync();
+	if (lane < 25)
+	{
+		int2 offset = int2(lane % 5, lane / 5) - 2;
+		int2 tap = clamp(tile + offset, 0, (size - 1) / 8);
+		float2 bounds = tile_minmax.Load(int3(tap, 0));
+		bool inner = all(abs(offset) <= 1);
+		uint flags = 0;
+		if (bounds.y != 0)
+			flags |= inner ? NONZERO_INNER : NONZERO_OUTER;
+		if (abs(bounds.x) < 1.0)
+			flags |= inner ? NONONE_INNER : NONONE_OUTER;
+		InterlockedOr(tile_flags, flags);
+	}
+	GroupMemoryBarrierWithGroupSync();
+
+	// Final visibility depends on a radius of 1+2+4 = 7 (3x3 tiles).
+	// Intermediate radii can influence final pixels up to 6 or 4 texels away.
+	// Discard them only when all those pixels are constant too (7+6 <= 16).
+	float final_vis = (tile_flags & NONONE_INNER) == 0 ? 1.0 : ((tile_flags & NONZERO_INNER) == 0 ? 0.0 : -1.0);
+	float intermediate_vis = (final_vis == 1.0 && (tile_flags & NONONE_OUTER) == 0) ? 1.0
+			: ((final_vis == 0.0 && (tile_flags & NONZERO_OUTER) == 0) ? 0.0 : -1.0);
+	if (lane == 0)
+		tile_visibility[tile] = float2(intermediate_vis, final_vis);
+	return intermediate_vis;
+}
+
+float2 filter_shadow(int2 center, int2 pixel, int2 size)
+{
 	float4 nd = load_surface(work_surface, center);
 	float depth = nd.w;
 	float2 result = input_shadow.Load(int3(center, 0));
@@ -66,6 +98,29 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		float2 total = float2(result.r, 1) + spatial * axial + spatial * spatial * diagonal;
 		result.r = saturate(total.x / total.y);
 	}
+	return result;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void compute_main(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+	int2 size = params.grid.work_size();
+	float uniform_vis;
+	if (params.step_size == 1)
+		uniform_vis = classify_tile(int2(group.xy), size, lane);
+	else
+	{
+		float2 cached = tile_visibility[group.xy];
+		uniform_vis = params.is_final != 0 ? cached.y : cached.x;
+	}
+	if (any(tid.xy >= uint2(size)))
+		return;
+	int2 center = int2(tid.xy);
+	int2 pixel = params.grid.frame_pixel(center, frame);
+	float2 result = float2(uniform_vis, 0);
+	if (uniform_vis < 0)
+		result = filter_shadow(center, pixel, size);
 	if (params.is_final == 0)
 		intermediate[center] = result;
 	else if (params.grid.pixel_scale == 1)

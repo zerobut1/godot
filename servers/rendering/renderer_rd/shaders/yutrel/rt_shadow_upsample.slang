@@ -9,11 +9,13 @@ import rtao_common;
 [[vk::binding(4, 0)]] [[vk::image_format("r16f")]] RWTexture2D<float> shadow_mask;
 
 [[vk::binding(5, 0)]] Texture2D<uint2> half_surface;
+[[vk::binding(6, 0)]] Texture2D<float2> tile_visibility;
 
 struct UpsampleParams
 {
 	ShadowGrid grid;
 	float opacity;
+	uint use_tile_visibility;
 };
 [[vk::push_constant]] ConstantBuffer<UpsampleParams> params;
 
@@ -30,6 +32,22 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
 		return;
 	}
 	int2 tile_origin = int2(group.xy) * 4;
+	if (params.use_tile_visibility != 0)
+	{
+		// The 5x5 half-res cache reads [4g, 4g+4]. Including denoising,
+		// [4g-7, 4g+11] fits in the 3x3 temporal tiles around floor(g/2).
+		float uniform_vis = tile_visibility.Load(int3(group.xy / 2, 0)).y;
+		if (uniform_vis >= 0)
+		{
+			if (any(tid.xy >= uint2(full_size)))
+				return;
+			if (uniform_vis == 1)
+				shadow_mask[pixel] = 1;
+			else
+				shadow_mask[pixel] = full_depth.Load(int3(pixel, 0)) > 0 ? lerp(1.0, 0.0, params.opacity) : 1.0;
+			return;
+		}
+	}
 	cache_half_visibility(lane, tile_origin, full_size, frame, half_surface, input_shadow);
 	if (any(tid.xy >= uint2(full_size)))
 		return;

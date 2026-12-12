@@ -300,6 +300,15 @@ func bloom_test() -> void:
 	var hi_sample := hi_res.get_pixel(mini(hi_edge + 24, view.size.x - 1), view.size.y / 2).r
 	check(lo_sample > 0.02 and hi_sample > lo_sample * 0.75 and hi_sample < lo_sample * 1.35,
 			"Resolution-independent bloom halo at 2x size: lo=%.4f hi=%.4f" % [lo_sample, hi_sample])
+	# Change the pyramid size without changing the display or emitter.
+	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
+	for quality in [1, 3, 0]:
+		env.upscaler_quality = quality
+		var upscaled := await snapshot(8)
+		var halo := upscaled.get_pixel(hi_edge + 24, view.size.y / 2).r
+		check(upscaled.get_size() == view.size and halo > hi_sample * 0.7 and halo < hi_sample * 1.5,
+				"FSR bloom halo at preset %d: native=%.4f upscaled=%.4f" % [quality, hi_sample, halo])
+	env.upscaler_mode = 0
 	view.size = Vector2i(333, 211)
 	env.bloom_enabled = false
 	box.free()

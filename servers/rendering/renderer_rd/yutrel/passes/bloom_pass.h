@@ -44,7 +44,7 @@ public:
 	struct History {
 	private:
 		friend class BloomPass;
-		Size2i display_size;
+		Size2i base_size;
 		Size2i sizes[MAX_MIPS];
 		RID down_mips[MAX_MIPS], up_mips[MAX_MIPS - 1];
 		int count = 0;
@@ -55,7 +55,7 @@ public:
 		~History() { clear(); }
 	};
 
-	RID render(History &r_history, RID p_hdr, RID p_exposure, Rect2i p_region, const YutrelEnvironmentSettings &p_environment);
+	RID render(History &r_history, RID p_hdr, RID p_exposure, Rect2i p_region, Size2i p_base_size, const YutrelEnvironmentSettings &p_environment);
 };
 
 } // namespace RendererSceneRenderImplementation

@@ -53,12 +53,12 @@ void BloomPass::History::clear() {
 			rid = RID();
 		}
 	}
-	display_size = Size2i();
+	base_size = Size2i();
 	count = 0;
 }
 
 bool BloomPass::History::allocate(Size2i p_size) {
-	if (display_size == p_size) {
+	if (base_size == p_size) {
 		return true;
 	}
 	clear();
@@ -74,13 +74,13 @@ bool BloomPass::History::allocate(Size2i p_size) {
 		up_mips[i] = ScreenSpaceCompute::create_image(sizes[i], RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel Bloom Up");
 		ERR_FAIL_COND_V(up_mips[i].is_null(), false);
 	}
-	display_size = p_size;
+	base_size = p_size;
 	return true;
 }
 
-RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, const YutrelEnvironmentSettings &p_environment) {
+RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, Size2i p_base_size, const YutrelEnvironmentSettings &p_environment) {
 	ERR_FAIL_COND_V(!prefilter.prepare("bloom_prefilter.slang", nullptr, 0) || !downsample.prepare("bloom_downsample.slang", nullptr, 0) || !upsample.prepare("bloom_upsample.slang", nullptr, 0), RID());
-	ERR_FAIL_COND_V(!h.allocate(p_region.size), RID());
+	ERR_FAIL_COND_V(!h.allocate(p_base_size), RID());
 	RENDER_TIMESTAMP("Yutrel Bloom");
 	using Uniform = RD::Uniform;
 	const Uniform sampler(RD::UNIFORM_TYPE_SAMPLER, 2, RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED));

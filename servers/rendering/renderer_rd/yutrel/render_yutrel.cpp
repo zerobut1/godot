@@ -1213,7 +1213,8 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		}
 		RID bloom;
 		if (final && environment.bloom_enabled && environment.bloom_intensity > 0.0f) {
-			bloom = bloom_pass.render(custom->bloom_history, hdr, exposure, targets.output_region, environment);
+			// Sample resolved highlights across the output, but size the pyramid from the render region.
+			bloom = bloom_pass.render(custom->bloom_history, hdr, exposure, targets.output_region, targets.region.size, environment);
 			ERR_FAIL_COND(bloom.is_null());
 		}
 		const RID alpha_source = (active && p_render_data->transparent_bg) ? targets.scene_color : RID();

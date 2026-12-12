@@ -83,8 +83,9 @@ struct FilterParams {
 struct UpsampleParams {
 	ShadowGrid grid;
 	float opacity;
+	uint32_t use_tile_visibility;
 };
-static_assert(sizeof(TraceParams) == 52 && sizeof(TemporalParams) == 28 && sizeof(FilterParams) == 28 && sizeof(UpsampleParams) == 20);
+static_assert(sizeof(TraceParams) == 52 && sizeof(TemporalParams) == 28 && sizeof(FilterParams) == 28 && sizeof(UpsampleParams) == 24);
 
 } // namespace
 
@@ -103,7 +104,7 @@ void RTShadowPass::History::invalidate() {
 
 void RTShadowPass::History::clear() {
 	invalidate();
-	for (RID *rid : { &raw_shadow, &denoise_temp, &filtered_shadow }) {
+	for (RID *rid : { &raw_shadow, &tile_minmax, &tile_visibility, &denoise_temp, &filtered_shadow }) {
 		free_resource(*rid);
 	}
 	full_size = Size2i();
@@ -120,11 +121,14 @@ bool RTShadowPass::History::ensure_size(Size2i p_full_size, bool p_half_resoluti
 		half_resolution = p_half_resolution;
 	}
 	if (p_soft && denoise_temp.is_null()) {
+		const Size2i tile_size = (size + Size2i(7, 7)) / 8;
+		tile_minmax = create_image(tile_size, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel RT Shadow Tile Min/Max");
+		tile_visibility = create_image(tile_size, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel RT Shadow Tile Visibility");
 		denoise_temp = create_image(size, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel RT Shadow Filter Temp");
 		if (p_half_resolution) {
 			filtered_shadow = create_image(size, RD::DATA_FORMAT_R16_SFLOAT, "Yutrel RT Shadow Filtered");
 		}
-		bool valid = denoise_temp.is_valid() && (!p_half_resolution || filtered_shadow.is_valid());
+		const bool valid = tile_minmax.is_valid() && tile_visibility.is_valid() && denoise_temp.is_valid() && (!p_half_resolution || filtered_shadow.is_valid());
 		if (!valid) {
 			clear();
 			return false;
@@ -211,6 +215,7 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, light.visibility[prev]),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_geo.velocity),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 7, light.visibility[curr]),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, h.tile_minmax),
 		};
 
 		// The raw image is free after temporal. Reuse it for the second RG16F filter output.
@@ -227,9 +232,11 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 			const Uniform filter_uniforms[] = {
 				frame,
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_geo.curr_surface),
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, h.tile_minmax),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, inputs[i]),
 				Uniform(RD::UNIFORM_TYPE_IMAGE, 4, i == 1 ? h.raw_shadow : h.denoise_temp),
 				Uniform(RD::UNIFORM_TYPE_IMAGE, 5, output),
+				Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.tile_visibility),
 			};
 			dispatch_push(denoise_labels[i], denoise.pipeline, filter_uniforms, FilterParams{ grid, 1 << i, i == 2, p_light.shadow_opacity }, size, RID(), label_color);
 		}
@@ -257,13 +264,16 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 	}
 	if (resolve) {
 		const Uniform upsample_uniforms[] = {
-			frame, normal, depth,
+			frame,
+			normal,
+			depth,
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, is_soft ? h.filtered_shadow : h.raw_shadow),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_targets.shadow_mask),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_geo.curr_surface),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, is_soft ? h.tile_visibility : h.raw_shadow),
 		};
 		RENDER_TIMESTAMP("Yutrel RT Shadow Upsample");
-		dispatch_push("RT Shadow Upsample", upsample.pipeline, upsample_uniforms, UpsampleParams{ grid, p_light.shadow_opacity }, full_size, RID(), label_color);
+		dispatch_push("RT Shadow Upsample", upsample.pipeline, upsample_uniforms, UpsampleParams{ grid, p_light.shadow_opacity, is_soft }, full_size, RID(), label_color);
 	}
 	return true;
 }
