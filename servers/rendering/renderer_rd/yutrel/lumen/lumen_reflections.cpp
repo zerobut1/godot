@@ -52,6 +52,16 @@ static_assert(offsetof(ReflectionUniformsGPU, sky_light_leaking) == 148);
 static_assert(offsetof(ReflectionUniformsGPU, has_sky_sh) == 152);
 static_assert(offsetof(ReflectionUniformsGPU, bypass_denoiser) == 156);
 
+// A separable world-space grid per 32 consecutive lights. Each axis stores
+// the light mask of each slab. Intersecting three masks conservatively tests
+// all 32 range boxes without reordering floating-point light accumulation.
+struct ReflectionLightGrid {
+	float lower[3], pad0;
+	float scale[3], pad1;
+	uint32_t masks[3][32];
+};
+static_assert(sizeof(ReflectionLightGrid) == 416);
+
 struct DebugParams {
 	Rect2i region, output_region;
 	uint32_t linear_output, reflections_ready;
@@ -100,6 +110,7 @@ struct LumenReflections::Pool {
 	Size2i size, tile_grid_size;
 	bool packed = false, r8_frames = false, allocation_failed = false;
 	MultiUmaBuffer<1, 4> uniform_buffer{ "Lumen Reflection Uniforms" };
+	YutrelStorageBuffer light_grids;
 	RID tile_indirect_args, active_tiles, clear_tiles, compact_count, compact_data;
 	RID ray_depth, ray_buffer, ray_trace_distance, trace_radiance, trace_hit;
 	RID resolved_radiance, resolved_hit_distance, final_specular;
@@ -159,6 +170,39 @@ struct LumenReflections::Pool {
 		final_specular = make_image(lighting, "Lumen Filtered Reflections");
 		hzb_sampler = own(rd->sampler_create(RD::SamplerState()), "Lumen Reflection HZB Sampler");
 		return !allocation_failed;
+	}
+
+	bool upload_light_grids(Span<YutrelLocalLightData> p_lights) {
+		LocalVector<ReflectionLightGrid> grids;
+		const uint32_t count = uint32_t(p_lights.size());
+		grids.reserve((count + 31u) / 32u);
+		for (uint32_t base = 0; base < count; base += 32u) {
+			const uint32_t end = MIN(base + 32u, count);
+			ReflectionLightGrid grid = {};
+			for (uint32_t axis = 0; axis < 3; ++axis) {
+				float lower = p_lights[base].position[axis];
+				float upper = lower;
+				for (uint32_t i = base + 1; i < end; ++i) {
+					lower = MIN(lower, p_lights[i].position[axis]);
+					upper = MAX(upper, p_lights[i].position[axis]);
+				}
+				grid.lower[axis] = lower;
+				grid.scale[axis] = 32.0f / MAX(upper - lower, 1e-4f);
+				for (uint32_t i = base; i < end; ++i) {
+					const YutrelLocalLightData &light = p_lights[i];
+					// Clamp both ends to the edge slabs so hits outside the grid
+					// still find lights. Include a guard slab for FP32 rounding.
+					const double pos = double(light.position[axis]) - lower;
+					const int first = MAX(0, int(CLAMP((pos - light.range) * grid.scale[axis], 0.0, 31.0)) - 1);
+					const int last = MIN(31, int(CLAMP((pos + light.range) * grid.scale[axis], 0.0, 31.0)) + 1);
+					for (int slab = first; slab <= last; ++slab) {
+						grid.masks[axis][slab] |= 1u << (i - base);
+					}
+				}
+			}
+			grids.push_back(grid);
+		}
+		return light_grids.upload(grids, "Lumen Reflection Light Grids");
 	}
 
 	bool prepare(bool p_hit_lighting) {
@@ -361,6 +405,8 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		hwrt_uniforms.push_back(p_inputs.light_snapshot.directional_uniform(13));
 		hwrt_uniforms.push_back(texture(14, p_inputs.dfg_lut));
 		hwrt_uniforms.push_back(p_inputs.light_snapshot.local_uniform(16));
+		ERR_FAIL_COND_V(!pool->upload_light_grids(p_inputs.light_snapshot.local_lights), false);
+		hwrt_uniforms.push_back(buffer(17, params.local_light_count ? pool->light_grids.get_buffer() : p_inputs.light_snapshot.local_buffer));
 	}
 	RENDER_TIMESTAMP(hit_lighting ? "Yutrel Lumen Refl HWRT HitLight" : "Yutrel Lumen Refl HWRT");
 	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set, cache_set, rc_set) ||

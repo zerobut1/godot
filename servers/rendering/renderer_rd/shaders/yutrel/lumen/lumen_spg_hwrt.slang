@@ -52,7 +52,7 @@ void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint l
 	if (index >= compact_count[0])
 		return;
 	ProbeRay probe = get_compacted_ray(index);
-	RadianceCacheCoverage coverage = probe_cache_coverage(probe.world);
+	RadianceCacheCoverage coverage = unpack_probe_coverage(probe.coverage, false);
 	float limit = coverage.valid ? min(sp.max_trace_distance, coverage.min_trace_distance_before_interpolation) : sp.max_trace_distance;
 	const float bias = 0.001;
 	float tmin = max(resume_distances[index], bias);
@@ -60,7 +60,7 @@ void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint l
 	if (tmin < tmax)
 		tmin = max(tmin - 0.08, bias);
 	float3 probe_n = get_screen_probe_normal(probe.atlas);
-	uint spd = probe_speed.Load(int3(probe.atlas, 0));
+	uint spd = probe.speed;
 	if ((decode_screen_probe_is_foliage(spd) || decode_screen_probe_is_hair(spd)) && dot(probe.direction, probe_n) < 0.0)
 		probe_n = -probe_n;
 	RayDesc ray = { probe.world + 0.001 * probe_n, tmin, probe.direction, tmax };
@@ -97,8 +97,9 @@ void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint l
 			float3 world = ray.Origin + ray.Direction * distance;
 			float3 local = tri.a.position * tri.weights.x + tri.b.position * tri.weights.y + tri.c.position * tri.weights.z;
 			float3 prev_world = mul_3x4(previous_transforms[instance].rows, float4(local, 1));
-			moving = is_trace_moving(probe.atlas, get_screen_probe_depth(probe.atlas, probe_depth), world - prev_world);
-			float3 lighting = sample_final_lighting(instance, world, normal, probe.tile, tan(probe.cone_half_angle) * distance);
+			moving = is_trace_moving(probe.speed, probe.depth, world - prev_world);
+			uint2 tile = screen_tile(probe_pixel(probe_index(probe.atlas)));
+			float3 lighting = sample_final_lighting(instance, world, normal, tile, tan(probe.cone_half_angle) * distance);
 			lighting = (distance >= 0.10 && (front || (flags & DOUBLE_SIDED) != 0) ? lighting : float3(0)) + skylight_leaking(ray.Direction, distance);
 			out_radiance[probe.buffer_coord] = float4(quantize_for_float_render_target(lighting * frame.exposure,
 					probe.texel_center.y, sp.quantization_error), 0);

@@ -14,6 +14,16 @@ struct DirectionalLight
 [[vk::binding(14)]] Texture2D<float2> dfg_lut;
 [[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
 
+struct ReflectionLightGrid
+{
+	float3 lower;
+	float pad0;
+	float3 scale;
+	float pad1;
+	uint masks[3][32];
+};
+[[vk::binding(17)]] StructuredBuffer<ReflectionLightGrid> light_grids;
+
 float3 sample_directional_disk(float3 L, float tan_radius, float2 u)
 {
 	float2 disk = uniform_sample_disk_concentric(u) * tan_radius;
@@ -56,15 +66,25 @@ float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, fl
 		radiance += evaluate_brdf(diffuse, f0, roughness_squared, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), compensation)
 				* light.radiance * (NoL * visibility);
 	}
-	for (uint i = 0; i < rf.local_light_count; ++i)
+	// Conservatively reject 32 lights at a time, even behind the camera.
+	// Walk set bits in snapshot order and keep the original exact range test.
+	for (uint base = 0; base < rf.local_light_count; base += 32u)
 	{
-		float3 L;
-		float NoL;
-		float3 incident = shadow.incident_light(local_lights[i], hit_pos, N, L, NoL);
-		if (any(incident != 0))
+		uint grid = base >> 5u;
+		uint3 slab = uint3(clamp((hit_pos - light_grids[grid].lower) * light_grids[grid].scale, 0.0, 31.0));
+		uint mask = light_grids[grid].masks[0][slab.x] & light_grids[grid].masks[1][slab.y] & light_grids[grid].masks[2][slab.z];
+		while (mask != 0)
 		{
-			float3 H = normalize_or(V + L, N);
-			radiance += incident * evaluate_brdf(diffuse, f0, roughness_squared, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), compensation);
+			uint i = base + firstbitlow(mask);
+			mask &= mask - 1u;
+			float3 L;
+			float NoL;
+			float3 incident = shadow.incident_light(local_lights[i], hit_pos, N, L, NoL);
+			if (any(incident != 0))
+			{
+				float3 H = normalize_or(V + L, N);
+				radiance += incident * evaluate_brdf(diffuse, f0, roughness_squared, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), compensation);
+			}
 		}
 	}
 	return radiance;

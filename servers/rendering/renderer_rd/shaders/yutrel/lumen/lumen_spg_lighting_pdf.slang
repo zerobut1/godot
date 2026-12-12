@@ -6,6 +6,9 @@ import lumen_spg_trace_common;
 [[vk::binding(16)]] Texture2D<float3> history_radiance;
 [[vk::binding(0, 3)]] ParameterBlock<LumenRadianceCacheRead> rc_read;
 
+[[vk::binding(17)]] RWStructuredBuffer<uint4> out_trace_data;
+groupshared uint4 group_trace_data;
+
 interface ISPGReductionScratch
 {
 	static void store(uint index, float value);
@@ -79,18 +82,40 @@ void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, ui
 	const uint res = uint(N);
 	uint index = lane.y * res + lane.x;
 
+	// One workgroup per active probe, after update_after_mark has finalized indirection.
+	if (index == 0)
+	{
+		uint2 packed = uint2(RC_NUM_CLIPMAPS, 0);
+		if (sp.rc_enabled != 0)
+		{
+			float3 world = probe_position.Load(int3(atlas, 0)).xyz;
+			RadianceCacheCoverage coverage = rc_read.coverage(world, 0);
+			if (coverage.valid)
+			{
+				bool allocated = radiance_cache_corners_valid(rc_read.rc, rc_read.indirection, world, coverage.clipmap);
+				packed = uint2(coverage.clipmap | (allocated ? PROBE_CORNERS_VALID : 0u), asuint(coverage.min_trace_distance_before_interpolation));
+			}
+		}
+		uint probe = probe_index(atlas);
+		uint2 tile = screen_tile(probe_pixel(probe));
+		packed.x |= probe_speed.Load(int3(atlas, 0)) << 8u;
+		uint4 data = uint4(packed, asuint(get_probe_texel_center(tile, blue_noise)));
+		group_trace_data = data;
+		out_trace_data[probe] = data;
+	}
+
 	float pdf = 0;
 	{
 		float transparency;
 		float3 lighting = lighting_from_history(atlas, lane.xy, depth, transparency);
+		GroupMemoryBarrierWithGroupSync();
 		if (transparency > 0)
 		{
 			float3 world = probe_position.Load(int3(atlas, 0)).xyz;
-			RadianceCacheCoverage coverage = sp.rc_enabled != 0 ? rc_read.coverage_checked(world, 0) : (RadianceCacheCoverage)0;
+			RadianceCacheCoverage coverage = unpack_probe_coverage(group_trace_data.xy, true);
 			if (coverage.valid)
 			{
-				uint2 tile = screen_tile(probe_pixel(probe_index(atlas)));
-				float3 direction = equi_area_spherical_mapping((lane.xy + get_probe_texel_center(tile, blue_noise)) / res);
+				float3 direction = equi_area_spherical_mapping((lane.xy + asfloat(group_trace_data.zw)) / res);
 				lighting += rc_read.sample_interpolated(coverage, world, direction).radiance * (frame.exposure * transparency);
 			}
 			else

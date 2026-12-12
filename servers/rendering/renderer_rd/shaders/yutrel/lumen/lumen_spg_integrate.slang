@@ -16,11 +16,10 @@ import shading_models;
 [[vk::binding(26)]] RWTexture2D<float4> out_backface_diffuse;
 [[vk::binding(48)]] Texture2D<float4> blue_noise;
 
-float2 full_res_jitter(uint2 pixel, ProbeMaterial m)
+float2 full_res_jitter(uint2 pixel, ProbeMaterial m, float2 e)
 {
 	float fade = saturate((m.scene_z - SPG_FULL_RES_JITTER_FADE_DIST_M) / SPG_FULL_RES_JITTER_FADE_DIST_M);
 	float width = sp.full_res_jitter_width * lerp(1.0, 0.5, fade);
-	float2 e = sample_blue_noise_vec2(blue_noise, pixel, sp.state_frame_index);
 	float2 offset = (e * 2.0 - 1.0) * float(sp.downsample_factor) * width;
 	uint2 jittered = uint2(clamp(float2(pixel) + offset, 0.0, float2(sp.viewport_size - 1u)));
 	float device_z = scene_depth.Load(int3(jittered + sp.viewport_origin, 0));
@@ -64,7 +63,7 @@ float lighting_luminance(float3 c) { return dot(c, float3(0.2126390059, 0.715168
 float3 tonemap_lighting(float3 c) { c = max(c, 0.0); return c * rcp(1.0 + lighting_luminance(c)); }
 float3 inverse_tonemap_lighting(float3 c) { return c * rcp(max(1.0 - lighting_luminance(c), 1e-4)); }
 
-float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, ProbeSample probes, float ao, float3 bent_normal)
+float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, ProbeSample probes, float ao, float3 bent_normal, float rand_p)
 {
 	float3 v = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - m.position, m.normal);
 	float3 n = m.normal;
@@ -75,7 +74,6 @@ float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, P
 	float3 bitangent = float3(b, sign_z + a * n.y * n.y, -n.y);
 	float3 tangent_v = float3(dot(tangent, v), dot(bitangent, v), max(dot(n, v), 1e-4));
 	uint2 seed = rand3d_pcg16(uint3(pixel, sp.frame_index_mod8)).xy;
-	float rand_p = sample_blue_noise_scalar(blue_noise, pixel, sp.state_frame_index);
 	float2 alpha = float2(roughness * roughness);
 	float3 sum = 0;
 	float occlusion = 1.0;
@@ -110,23 +108,16 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	float device_z = scene_depth.Load(p);
 	float4 gc = gbuffer_c.Load(p);
 	uint shading_model_id = decode_shading_model_id(gc.a);
+	// Temporal reads these transient images only at this pixel, with the same
+	// lit/foliage predicates. Its persistent history still needs explicit zeros.
 	if (device_z <= 0.0 || !is_lit_shading_model(shading_model_id))
-	{
-		out_diffuse[pixel] = 0;
-		out_backface_diffuse[pixel] = 0;
-		out_rough_specular[pixel] = 0;
-		out_light_is_moving[pixel] = 0;
 		return;
-	}
-	float4 gd = (shading_model_id == SHADING_EYE || shading_model_id == SHADING_SUBSURFACE_PROFILE)
-			? gbuffer_d.Load(p)
-			: float4(0.0);
-	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(p), gbuffer_b.Load(p), gc, gd);
+	SurfaceData surface = decode_gbuffer(float4(0), gbuffer_b.Load(p), gc);
 	ProbeMaterial m = make_probe_material((float2(pixel) + 0.5) / float2(sp.viewport_size), device_z, surface);
 
-	ProbeSample probes = calculate_upsample_interpolation_weights(adaptive_header, adaptive_indices, pixel, full_res_jitter(pixel, m), m);
+	float3 noise = sample_blue_noise(blue_noise, pixel, sp.state_frame_index);
+	ProbeSample probes = calculate_upsample_interpolation_weights(adaptive_header, adaptive_indices, pixel, full_res_jitter(pixel, m, noise.rg), m);
 	bool valid = normalize_probe_weights(probes);
-	float3 albedo = surface.base_color * (1.0 - surface.metallic);
 	float ao = 1.0;
 	float3 lighting_normal = m.normal, bent_normal = m.normal;
 	if (sp.srao_enabled != 0 && sp.srao_apply_during_integration != 0)
@@ -152,7 +143,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		else if (shading_model_id == SHADING_EYE)
 		{
 			ProbeLightingSH probe_sh = interpolate_probe_sh(probes);
-			EyeData eye = unpack_eye(surface.custom_data);
+			EyeData eye = unpack_eye(gbuffer_d.Load(p));
 			float3 sclera_irr = 4.0 * evaluate_sh_irradiance(lighting_normal, ao, probe_sh);
 			float iris_mask = saturate(eye.iris_mask);
 			if (iris_mask > 0.0)
@@ -179,7 +170,6 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		}
 	}
 	float3 raw_diffuse = diffuse;
-	diffuse *= ao_multi_bounce(min(albedo, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), surface.material_ao);
 
 	float moving = 0.0;
 	if (valid)
@@ -191,7 +181,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	float rough_spec_roughness = surface.roughness;
 	if (shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
-		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
+		SubsurfaceProfileData sss = unpack_subsurface_profile(gbuffer_d.Load(p));
 		if (sss.dual_lobe_weight > 0.0)
 			rough_spec_roughness = lerp(surface.roughness, sss.secondary_roughness, sss.dual_lobe_weight);
 	}
@@ -201,13 +191,16 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	if (valid && diffuse_lerp < 1.0)
 	{
 		float roughness = max(rough_spec_roughness, SPG_ROUGH_SPECULAR_MIN_ROUGHNESS);
-		specular = lerp(integrate_rough_specular(pixel, m, roughness, probes, ao, bent_normal), raw_diffuse, diffuse_lerp);
+		specular = lerp(integrate_rough_specular(pixel, m, roughness, probes, ao, bent_normal, noise.b), raw_diffuse, diffuse_lerp);
 	}
+	// Keep albedo and material AO out of the live set during SH and GGX evaluation.
+	float4 ga = gbuffer_a.Load(p);
+	float3 albedo = ga.rgb * (1.0 - surface.metallic);
+	diffuse *= ao_multi_bounce(min(albedo, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), ga.a);
 	float random_scalar = sample_blue_noise_scalar(blue_noise, pixel, sp.frame_index_mod8);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
-	out_backface_diffuse[pixel] = shading_model_id == SHADING_TWO_SIDED_FOLIAGE
-			? float4(quantize_for_float_render_target(backface_diffuse, random_scalar, sp.quantization_error), 0)
-			: float4(0);
+	if (m.is_foliage)
+		out_backface_diffuse[pixel] = float4(quantize_for_float_render_target(backface_diffuse, random_scalar, sp.quantization_error), 0);
 	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
 	out_light_is_moving[pixel] = valid ? max(moving, 0.004) : 0.0;
 }

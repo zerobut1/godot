@@ -48,51 +48,68 @@ float4 clamp_srao_history(float4 history, int2 center)
 	return clamp(history, m1 - extent, m1 + extent);
 }
 
+// An 8x8 output group touches a 4x4 half-resolution tile plus a one-texel
+// border. Reconstruct each jittered tap once, including clamped edge taps.
+groupshared float4 srao_geometry[36];
+groupshared uint2 srao_pixel[36];
+
+void cache_srao_geometry(uint2 group, uint lane)
+{
+	if (lane >= 36)
+		return;
+	int2 ds = int2(group * 4u + uint2(lane % 6u, lane / 6u)) - 1;
+	uint2 tap = uint2(clamp(ds, int2(0), int2(sp.srao_size) - 1));
+	uint2 full_p = min(tap * 2u + get_srao_downsample_jitter(tap, sp.state_frame_index), sp.viewport_size - 1u);
+	int3 p = int3(full_p + sp.viewport_origin, 0);
+	float dz = scene_depth.Load(p);
+	float4 sc = gbuffer_c.Load(p);
+	float4 geom = float4(0.0);
+	if (dz > 0.0 && sc.a != 0.0)
+	{
+		float2 uv = (float2(full_p) + 0.5) * (1.0 / float2(sp.viewport_size));
+		float4 clip = float4(uv * 2.0 - 1.0, dz, 1.0);
+		float z = dot(depth_plane_coeffs(frame), clip) / dot(frame.inv_view_projection[3], clip);
+		float3 n = decode_gbuffer(float4(0), gbuffer_b.Load(p), sc).normal_ws;
+		geom = float4(n, z);
+	}
+	srao_geometry[lane] = geom;
+	srao_pixel[lane] = full_p;
+}
+
 float4 upsample_half_res_srao(uint2 pixel, float scene_z, float3 normal)
 {
-	int2 max_srao = int2(sp.srao_size) - 1;
 	int2 base_ds = (int2(pixel) - 1) >> 1;
 	float2 inv_srao_size = 1.0 / float2(sp.srao_size);
 	uint4 srao_packed4 = in_short_range_ao.GatherRed(point_clamp, (float2(base_ds) + 1.0) * inv_srao_size).wzxy;
 	float inv_z = rcp(max(abs(scene_z), 0.01));
-	float4 depth_plane = depth_plane_coeffs(frame);
-	float2 inv_vp_size = 1.0 / float2(sp.viewport_size);
+	uint2 local = ((pixel & 7u) + 1u) >> 1u;
 	float4 sum = 0;
 	float w_sum = 0;
 	[unroll] for (uint oy = 0; oy < 2; ++oy)
 	{
 		[unroll] for (uint ox = 0; ox < 2; ++ox)
 		{
-			int2 ds_p = clamp(base_ds + int2(ox, oy), int2(0), max_srao);
-			uint2 full_p = min(uint2(ds_p) * 2u + get_srao_downsample_jitter(uint2(ds_p), sp.state_frame_index), sp.viewport_size - 1u);
+			uint tap = (local.y + oy) * 6u + local.x + ox;
+			uint2 full_p = srao_pixel[tap];
 			// Match UE5 StochasticLightingTileClassification.usf:315-332 triangle filter using true jittered sample offset.
 			float2 d = abs(float2(full_p) - float2(pixel));
 			float sw = max(2.0 - d.x, 0.0) * max(2.0 - d.y, 0.0);
 			if (sw <= 0.0)
 				continue;
-			int3 gbuf_p = int3(int2(full_p + sp.viewport_origin), 0);
-			float dz = scene_depth.Load(gbuf_p);
-			float4 sc = gbuffer_c.Load(gbuf_p);
-			if (dz > 0.0 && sc.a != 0.0)
+			float4 geometry = srao_geometry[tap];
+			if (geometry.w > 0.0)
 			{
-				float2 s_uv = (float2(full_p) + 0.5) * inv_vp_size;
-				float4 clip = float4(s_uv * 2.0 - 1.0, dz, 1.0);
-				float sz = dot(depth_plane, clip) / dot(frame.inv_view_projection[3], clip);
-				if (sz > 0.0)
+				float rel_z = abs(geometry.w - scene_z) * inv_z;
+				float dw = exp2(-100.0 * rel_z * rel_z);
+				if (dw > 1e-4)
 				{
-					float rel_z = abs(sz - scene_z) * inv_z;
-					float dw = exp2(-100.0 * rel_z * rel_z);
-					if (dw > 1e-4)
-					{
-						float3 sn = decode_gbuffer(float4(0), gbuffer_b.Load(gbuf_p), sc).normal_ws;
-						float nd = saturate(dot(sn, normal));
-						float nd2 = nd * nd;
-						float nd4 = nd2 * nd2;
-						float nw = nd4 * nd4;
-						float w = sw * dw * nw;
-						sum += unpack_shared_short_range_ao(srao_packed4[oy * 2u + ox]) * w;
-						w_sum += w;
-					}
+					float nd = saturate(dot(geometry.xyz, normal));
+					float nd2 = nd * nd;
+					float nd4 = nd2 * nd2;
+					float nw = nd4 * nd4;
+					float w = sw * dw * nw;
+					sum += unpack_shared_short_range_ao(srao_packed4[oy * 2u + ox]) * w;
+					w_sum += w;
 				}
 			}
 		}
@@ -193,12 +210,17 @@ bool validate_history_taps(uint2 pixel, ProbeMaterial m, float random_scalar,
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID)
+void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
 	uint2 pixel = tid.xy;
+	bool srao_half = sp.srao_enabled != 0 && sp.srao_downsample_factor > 1u;
+	if (srao_half)
+	{
+		cache_srao_geometry(pixel >> 3u, lane);
+		GroupMemoryBarrierWithGroupSync();
+	}
 	if (any(pixel >= sp.viewport_size))
 		return;
-	bool srao_half = sp.srao_enabled != 0 && sp.srao_downsample_factor > 1u;
 	ProbeMaterial m = read_probe_material(pixel);
 	if (!m.valid)
 	{

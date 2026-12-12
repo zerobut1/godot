@@ -1,4 +1,4 @@
-import lumen_tv_common;
+import lumen_common;
 
 [[vk::binding(0)]] StructuredBuffer<uint> visible_count;
 [[vk::binding(1)]] RWStructuredBuffer<LumenDispatchIndirectArgs> args;

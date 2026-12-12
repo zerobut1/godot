@@ -13,7 +13,7 @@ void ScreenProbeApplyRadianceCacheAndSkyCS(uint3 group : SV_GroupID, uint lane :
 	if (index >= compact_count[0])
 		return;
 	ProbeRay ray = get_compacted_ray(index);
-	RadianceCacheCoverage coverage = sp.rc_enabled != 0 ? rc_read.coverage_checked(ray.world, 0) : (RadianceCacheCoverage)0;
+	RadianceCacheCoverage coverage = unpack_probe_coverage(ray.coverage, true);
 	float distance = sp.max_trace_distance;
 	float3 lighting;
 	bool rc_miss = false;

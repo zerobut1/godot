@@ -4,18 +4,14 @@ import rt_scene;
 import ibl_common;
 import lumen_surface_cache;
 
-[[vk::binding(4)]] Texture2D<float> scene_depth;
 [[vk::binding(5)]] RWTexture3D<float4> out_trace_radiance;
 [[vk::binding(6)]] StructuredBuffer<uint> visible_count;
-[[vk::binding(7)]] StructuredBuffer<uint> visible_froxels;
+[[vk::binding(7)]] StructuredBuffer<uint4> visible_froxels;
 [[vk::binding(26)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(27)]] SamplerState sky_sampler;
 [[vk::binding(48)]] Texture2D<float4> blue_noise;
 [[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 [[vk::binding(0, 3)]] ParameterBlock<LumenRadianceCacheRead> rc_read;
-
-struct TraceParams { uint rc_enabled; };
-[[vk::push_constant]] ConstantBuffer<TraceParams> trace_params;
 
 float3 sample_card_lighting(uint instance, float3 world, float3 normal, float radius)
 {
@@ -23,32 +19,14 @@ float3 sample_card_lighting(uint instance, float3 world, float3 normal, float ra
 	return hit.valid ? hit.final_lighting : float3(0);
 }
 
-float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle)
+float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle, uint clipmap)
 {
 	RadianceCacheCoverage coverage = {};
-	if (trace_params.rc_enabled != 0)
+	if (clipmap < RC_NUM_CLIPMAPS)
 	{
-		uint finest = get_radiance_probe_clipmap(rc_read.rc, world, 0.5);
-		if (finest < RC_NUM_CLIPMAPS)
-		{
-			uint c = min(finest + tv.rc_clipmap_bias, RC_NUM_CLIPMAPS - 1);
-			coverage.clipmap = c;
-			coverage.valid = true;
-			coverage.min_trace_distance_before_interpolation = rc_read.rc.probe_tmin[c] + rc_read.rc.clipmap_corner_and_cell_size[c].w * sqrt(3.0);
-			int3 corner = int3(floor(probe_coord_float(rc_read.rc, world - rc_read.rc.camera_position, c) - 0.5));
-			[unroll] for (int z = 0; z < 2; ++z)
-			{
-				[unroll] for (int y = 0; y < 2; ++y)
-				{
-					[unroll] for (int x = 0; x < 2; ++x)
-					{
-						int3 probe = corner + int3(x, y, z);
-						if (!in_clipmap(probe) || decode_probe_indirection(rc_read.indirection.Load(int4(indirection_coord(probe, c), 0))).probe_index == INVALID_PROBE_INDEX)
-							coverage.valid = false;
-					}
-				}
-			}
-		}
+		coverage.clipmap = clipmap;
+		coverage.valid = true;
+		coverage.min_trace_distance_before_interpolation = rc_read.rc.probe_tmin[clipmap] + rc_read.rc.clipmap_corner_and_cell_size[clipmap].w * sqrt(3.0);
 	}
 	float limit = coverage.valid ? min(tv.max_trace_distance, coverage.min_trace_distance_before_interpolation) : tv.max_trace_distance;
 	RayDesc ray = { world, 0.0, dir, limit };
@@ -107,20 +85,18 @@ void TraceTranslucencyVolumeCS(uint3 tid : SV_DispatchThreadID)
 	uint idx = tid.x;
 	if (idx >= visible_count[0])
 		return;
-	uint packed = visible_froxels[idx];
-	uint3 cell = uint3(packed & 1023u, (packed >> 10) & 1023u, packed >> 20);
+	uint4 froxel = visible_froxels[idx];
+	float3 world = asfloat(froxel.xyz);
+	uint packed = froxel.w;
+	uint3 cell = uint3(packed & 1023u, (packed >> 10) & 1023u, (packed >> 20) & 255u);
 	uint dir_idx = tid.y;
 	uint2 oct = uint2(dir_idx % TV_OCT_RESOLUTION, dir_idx / TV_OCT_RESOLUTION);
 	uint3 write_coord = uint3(cell.xy * TV_OCT_RESOLUTION + oct, cell.z);
 
-	float3 offset = tv.frame_jitter_offset;
-	apply_depth_constraints_to_offset(cell, offset, scene_depth);
-	float depth;
-	float3 world = compute_froxel_world_position(cell, offset, depth);
 	float2 jitter = sample_blue_noise_vec2(blue_noise, cell.xy, tv.direction_frame);
 	float3 dir = equi_area_spherical_mapping((oct + jitter) / TV_OCT_RESOLUTION);
 	float cone = acos(1.0 - 1.0 / (TV_OCT_RESOLUTION * TV_OCT_RESOLUTION));
-	float3 radiance = trace_volume_ray(world, dir, cone) * frame.exposure;
+	float3 radiance = trace_volume_ray(world, dir, cone, packed >> 28) * frame.exposure;
 	radiance *= TV_MAX_RAY_INTENSITY / max(TV_MAX_RAY_INTENSITY, max(radiance.x, max(radiance.y, radiance.z)));
 	out_trace_radiance[write_coord] = float4(quantize_for_float_render_target(radiance, volume_noise_seed(write_coord, write_coord.z), tv.quantization_error), 0);
 }

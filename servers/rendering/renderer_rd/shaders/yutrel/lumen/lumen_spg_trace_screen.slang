@@ -17,7 +17,7 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 	uint index = probe_index(atlas);
 	ProbeRay ray = get_probe_ray(index, tid.xy % sp.tracing_oct_res);
 	float3 probe_n = get_screen_probe_normal(atlas);
-	uint spd = probe_speed.Load(int3(atlas, 0));
+	uint spd = ray.speed;
 	// Match UE 5.8.4 LumenScreenProbeTracing.usf: skip screen-space HZB trace for backface hemisphere
 	// rays on two-sided probes so HWRT traces them directly from t = 0 without depth self-hits.
 	if ((decode_screen_probe_is_foliage(spd) || decode_screen_probe_is_hair(spd)) && dot(ray.direction, probe_n) < 0.0)
@@ -28,7 +28,7 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 	float4 clip = mul_4x4(frame.view_projection, float4(origin, 1));
 	if (clip.w <= 0 || any(abs(clip.xy) > clip.w))
 		return;
-	RadianceCacheCoverage coverage = probe_cache_coverage(ray.world);
+	RadianceCacheCoverage coverage = unpack_probe_coverage(ray.coverage, false);
 	float limit = coverage.valid ? min(sp.max_trace_distance, coverage.min_trace_distance_before_interpolation) : sp.max_trace_distance;
 	ScreenTraceHit result = trace_hzb(origin, ray.direction, limit, SPG_SCREEN_TRACE_CERTAINTY_STEPS);
 	bool hit = result.hit && !result.uncertain;
@@ -55,7 +55,7 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 			float3 lighting = prev_color.Load(int3(pixel_from_uv(prev_uv), 0)).rgb;
 			lighting = max(sanitize_finite(lighting), 0.0) * (frame.exposure / max(frame.prev_pre_exposure, 1e-6)) + skylight_leaking(ray.direction, distance) * frame.exposure;
 			out_radiance[tid.xy] = float4(quantize_for_float_render_target(lighting, noise, sp.quantization_error), 0);
-			moving = is_trace_moving(atlas, get_screen_probe_depth(atlas, probe_depth),
+			moving = is_trace_moving(ray.speed, ray.depth,
 					hit_world - reconstruct_prev_world_position(prev_uv, prev_z, frame));
 		}
 	}

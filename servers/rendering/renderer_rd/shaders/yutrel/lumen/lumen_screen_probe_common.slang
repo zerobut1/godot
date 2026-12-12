@@ -161,9 +161,9 @@ public float2 get_probe_tracing_uv(uint ray_info, float2 center, out float cone_
 }
 public float get_screen_probe_depth(uint2 coord, Texture2D<uint> depth_texture) { return asfloat(depth_texture.Load(int3(coord, 0))); }
 public float3 get_screen_probe_normal(uint2 coord) { return unpack_octahedral_normal(probe_normal.Load(int3(coord, 0))); }
-public bool is_trace_moving(uint2 atlas, float scene_z, float3 hit_velocity)
+public bool is_trace_moving(uint speed, float scene_z, float3 hit_velocity)
 {
-	return abs(decode_screen_probe_speed(probe_speed.Load(int3(atlas, 0))) - length(hit_velocity)) / max(scene_z, 1.0) > 0.005;
+	return abs(decode_screen_probe_speed(speed) - length(hit_velocity)) / max(scene_z, 1.0) > 0.005;
 }
 public float3 world_from_uv(float2 uv, float device_z)
 {

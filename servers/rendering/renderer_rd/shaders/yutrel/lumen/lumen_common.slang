@@ -280,16 +280,20 @@ public static const uint BLUE_NOISE_MASK_XY = BLUE_NOISE_DIM_XY - 1u;
 public static const uint BLUE_NOISE_MASK_Z = BLUE_NOISE_DIM_Z - 1u;
 
 // Matches UE 5.8.4 BlueNoiseCommon.ush (128x128x64 stacked 2D STBN texture: .rg = Vec2, .b = Scalar).
-public float2 sample_blue_noise_vec2(Texture2D<float4> stbn, uint2 coord, uint frame_index)
+public float3 sample_blue_noise(Texture2D<float4> stbn, uint2 coord, uint frame_index)
 {
 	uint3 p = uint3(coord & BLUE_NOISE_MASK_XY, frame_index & BLUE_NOISE_MASK_Z);
-	return stbn.Load(int3(int(p.x), int((p.z << 7u) | p.y), 0)).rg;
+	return stbn.Load(int3(int(p.x), int((p.z << 7u) | p.y), 0)).rgb;
+}
+
+public float2 sample_blue_noise_vec2(Texture2D<float4> stbn, uint2 coord, uint frame_index)
+{
+	return sample_blue_noise(stbn, coord, frame_index).rg;
 }
 
 public float sample_blue_noise_scalar(Texture2D<float4> stbn, uint2 coord, uint frame_index)
 {
-	uint3 p = uint3(coord & BLUE_NOISE_MASK_XY, frame_index & BLUE_NOISE_MASK_Z);
-	return stbn.Load(int3(int(p.x), int((p.z << 7u) | p.y), 0)).b;
+	return sample_blue_noise(stbn, coord, frame_index).b;
 }
 
 public float lumen_interleaved_gradient_noise(float2 pixel, uint temporal_index)

@@ -166,15 +166,10 @@ public RadianceCacheCoverage get_radiance_cache_coverage(LumenRadianceCacheUnifo
 	return coverage;
 }
 
-// Match UE 5.8.4 GetRadianceCacheCoverageWithUncertainCoverage (LumenRadianceCacheCommon.ush:11-51):
-// verify all 8 trilinear probe corners are allocated before shortening reflection traces.
-public RadianceCacheCoverage get_radiance_cache_coverage_with_indirection(LumenRadianceCacheUniforms rc,
-		Texture3D<uint> indirection, float3 world_pos, float dither)
+public bool radiance_cache_corners_valid(LumenRadianceCacheUniforms rc, Texture3D<uint> indirection, float3 world_pos, uint clipmap)
 {
-	RadianceCacheCoverage coverage = get_radiance_cache_coverage(rc, world_pos, dither);
-	if (!coverage.valid)
-		return coverage;
-	int3 corner = int3(floor(probe_coord_float(rc, world_pos - rc.camera_position, coverage.clipmap) - 0.5));
+	bool valid = true;
+	int3 corner = int3(floor(probe_coord_float(rc, world_pos - rc.camera_position, clipmap) - 0.5));
 	[unroll] for (int z = 0; z < 2; ++z)
 	{
 		[unroll] for (int y = 0; y < 2; ++y)
@@ -182,11 +177,22 @@ public RadianceCacheCoverage get_radiance_cache_coverage_with_indirection(LumenR
 			[unroll] for (int x = 0; x < 2; ++x)
 			{
 				int3 probe = corner + int3(x, y, z);
-				if (!in_clipmap(probe) || decode_probe_indirection(indirection.Load(int4(indirection_coord(probe, coverage.clipmap), 0))).probe_index == INVALID_PROBE_INDEX)
-					coverage.valid = false;
+				if (!in_clipmap(probe) || decode_probe_indirection(indirection.Load(int4(indirection_coord(probe, clipmap), 0))).probe_index == INVALID_PROBE_INDEX)
+					valid = false;
 			}
 		}
 	}
+	return valid;
+}
+
+// Match UE 5.8.4 GetRadianceCacheCoverageWithUncertainCoverage (LumenRadianceCacheCommon.ush:11-51):
+// verify all 8 trilinear probe corners are allocated before shortening reflection traces.
+public RadianceCacheCoverage get_radiance_cache_coverage_with_indirection(LumenRadianceCacheUniforms rc,
+		Texture3D<uint> indirection, float3 world_pos, float dither)
+{
+	RadianceCacheCoverage coverage = get_radiance_cache_coverage(rc, world_pos, dither);
+	if (coverage.valid)
+		coverage.valid = radiance_cache_corners_valid(rc, indirection, world_pos, coverage.clipmap);
 	return coverage;
 }
 

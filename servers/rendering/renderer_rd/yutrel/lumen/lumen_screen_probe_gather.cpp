@@ -48,7 +48,7 @@ struct LumenScreenProbeGather::Pool {
 	bool packed = false, r8_frames = false, allocation_failed = false;
 	MultiUmaBuffer<1, 4> uniform_buffer{ "Lumen Screen Probe Uniforms" };
 	ScreenProbeUniformsGPU last_params = {};
-	RID resume_distances;
+	RID resume_distances, probe_trace_data;
 
 	RID probe_depth[2], probe_position[2], gather_radiance[2], probe_radiance_history;
 	RID hit_distance, trace_moving, probe_moving, probe_disocclusion, sh_ambient, sh_directional, radiance_with_border;
@@ -125,6 +125,7 @@ struct LumenScreenProbeGather::Pool {
 		r.num_adaptive_probes = make_buffer(4, "Lumen Adaptive Probe Count");
 		r.adaptive_probe_data = make_buffer(4 * MAX(r.max_num_adaptive_probes, 1u), "Lumen Adaptive Probe Data");
 		r.probe_indirect_args = make_buffer(ARG_COUNT * sizeof(LumenDispatchIndirectArgs), "Lumen Probe Indirect Args", true);
+		probe_trace_data = make_buffer(4 * sizeof(uint32_t) * r.atlas_size.x * r.atlas_size.y, "Lumen Probe Trace Data");
 		r.brdf_pdf_sh = make_buffer(9 * sizeof(float) * r.atlas_size.x * r.atlas_size.y, "Lumen Probe BRDF PDF SH3");
 		r.lighting_pdf = make_image(RD::DATA_FORMAT_R16_SFLOAT, trace_size, "Lumen Probe Lighting PDF");
 		r.structured_is_ray_infos = make_image(RD::DATA_FORMAT_R16_UINT, trace_size, "Lumen Probe Ray Infos");
@@ -454,15 +455,14 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	const RD::Uniform sky_texture = texture(26, cube), sky_sampler = sampler(27, sky.is_valid() ? p_inputs.ibl_pass.get_cube_sampler() : point);
 	const RID filtered = sky.is_valid() ? p_inputs.ibl_pass.get_prefilter_cubemap() : cube;
 	const RD::Uniform filtered_sky = texture(28, filtered);
-	const RID rc_ubo = updated_radiance_cache ? p_radiance_cache.get_uniform_buffer() : p_radiance_cache.get_inactive_uniform_buffer();
 	const RID pdf_rc_set = p_radiance_cache.get_read_uniform_set(shaders[LIGHTING_PDF].shader.get_shader(), updated_radiance_cache);
 	const RID sky_rc_set = p_radiance_cache.get_read_uniform_set(shaders[APPLY_SKY].shader.get_shader(), updated_radiance_cache);
-	ERR_FAIL_COND_V(rc_ubo.is_null() || pdf_rc_set.is_null() || sky_rc_set.is_null(), false);
-	const RD::Uniform rc = ubo(30, rc_ubo);
+	ERR_FAIL_COND_V(pdf_rc_set.is_null() || sky_rc_set.is_null(), false);
+	const RD::Uniform trace_data = buffer(30, pool->probe_trace_data);
 	const RD::Uniform stbn = texture(48, p_inputs.blue_noise);
 	const RD::Uniform write_radiance = image(13, o.trace_radiance), write_hit = image(14, o.trace_hit);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG RayGen");
-	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, speed, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, pool->probe_depth[prev_slot]), texture(15, pool->probe_position[prev_slot]), texture(16, pool->probe_radiance_history), stbn },
+	if (!dispatch(LIGHTING_PDF, { sp, frame, depth, position, normal, speed, count, adaptive, velocity, image(13, o.lighting_pdf), texture(14, pool->probe_depth[prev_slot]), texture(15, pool->probe_position[prev_slot]), texture(16, pool->probe_radiance_history), buffer(17, pool->probe_trace_data), stbn },
 				{}, args, GROUP_PER_PROBE, RID(), nullptr, 0, RID(), pdf_rc_set) ||
 			!dispatch(GENERATE_RAYS, { sp, depth, count, buffer(13, o.brdf_pdf_sh), texture(14, o.lighting_pdf), image(15, o.structured_is_ray_infos) },
 					{}, args, GROUP_PER_PROBE) ||
@@ -471,7 +471,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	}
 	if (!p_inputs.reset && settings.screen_traces_enabled && p_inputs.frame_history.valid && p_inputs.hzb.is_valid()) {
 		RENDER_TIMESTAMP("Yutrel Lumen SPG Screen Trace");
-		if (!dispatch(TRACE_SCREEN, { sp, frame, depth, position, normal, speed, count, adaptive, rays, z, velocity, write_radiance, write_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, p_inputs.frame_history.prev_scene_color), texture(17, p_inputs.frame_history.prev_scene_depth), sampler(19, pool->hzb_sampler), sky_texture, sky_sampler, filtered_sky, rc, stbn }, {}, args, THREAD_PER_TRACE)) {
+		if (!dispatch(TRACE_SCREEN, { sp, frame, depth, position, normal, count, adaptive, rays, z, velocity, write_radiance, write_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, p_inputs.frame_history.prev_scene_color), texture(17, p_inputs.frame_history.prev_scene_depth), sampler(19, pool->hzb_sampler), sky_texture, sky_sampler, filtered_sky, trace_data }, {}, args, THREAD_PER_TRACE)) {
 			return false;
 		}
 	}
@@ -486,13 +486,13 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	}
 	const auto feedback_params = feedback.get_params(p_scene.get_update_frame_index());
 	const RD::Uniform compact_count = buffer(20, o.compacted_trace_allocator), compact_data = buffer(21, o.compacted_trace_data);
-	if (!dispatch(HWRT, { sp, frame, depth, position, normal, speed, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, buffer(22, pool->resume_distances), buffer(23, pool->previous_models.get_buffer()), sky_texture, sky_sampler, filtered_sky, rc, stbn, buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
+	if (!dispatch(HWRT, { sp, frame, position, normal, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, buffer(22, pool->resume_distances), buffer(23, pool->previous_models.get_buffer()), sky_texture, sky_sampler, filtered_sky, trace_data, buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true)) },
 				{}, o.compacted_trace_indirect_args, 0, rt_set, &feedback_params, sizeof(feedback_params), cache_set) ||
 			!compact(true)) {
 		return false;
 	}
 	RENDER_TIMESTAMP("Yutrel Lumen SPG Apply Sky");
-	ready = dispatch(APPLY_SKY, { sp, frame, position, adaptive, rays, write_radiance, write_hit, compact_count, compact_data, sky_texture, sky_sampler, filtered_sky, stbn },
+	ready = dispatch(APPLY_SKY, { sp, frame, position, rays, write_radiance, write_hit, compact_count, compact_data, sky_texture, sky_sampler, filtered_sky, trace_data },
 			{}, o.compacted_trace_indirect_args, 0, RID(), nullptr, 0, RID(), sky_rc_set);
 	return ready;
 }
