@@ -32,7 +32,7 @@
 
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 bool BasePass::prepare() {
 	RD *rd = RD::get_singleton();
@@ -57,8 +57,8 @@ bool BasePass::prepare() {
 	return depth_shader.get_shader().is_valid();
 }
 
-YutrelCustomProgram *BasePass::_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass) {
-	return programs.get_or_compile(p_shader_rid, p_version, p_pass, [&](YutrelCustomProgram &r_program) {
+CustomShaderProgram *BasePass::_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass) {
+	return programs.get_or_compile(p_shader_rid, p_version, p_pass, [&](CustomShaderProgram &r_program) {
 		if (p_pass == CustomPass::DEPTH) {
 			setup_dynamic_cull_pipeline(r_program.pipelines[0], r_program.shader, depth_state, depth_blend);
 		} else {
@@ -67,7 +67,7 @@ YutrelCustomProgram *BasePass::_get_program(RID p_shader_rid, uint64_t p_version
 	});
 }
 
-bool BasePass::_render_depth(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear) {
+bool BasePass::_render_depth(const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene, MaterialSystem &p_material_system, bool p_clear) {
 	RENDER_TIMESTAMP(p_clear ? "Yutrel Depth Prepass" : "Yutrel Depth Prepass P2");
 	const ScopedGpuLabel pass_label(p_clear ? Span<char>("Yutrel Depth Prepass") : Span<char>("Yutrel Depth Prepass P2"), Color(0.3, 0.5, 0.8));
 	RD *rd = RD::get_singleton();
@@ -86,7 +86,7 @@ bool BasePass::_render_depth(const SceneTextures &p_targets, RID p_frame_buffer,
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer));
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_gpu_scene.get_instance_buffer()));
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_gpu_scene.get_material_buffer()));
-	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_material_bridge.get_material_sampler()));
+	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_material_system.get_material_sampler()));
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer()));
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_gpu_scene.get_attribute_buffer()));
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_gpu_scene.get_draw_buffer()));
@@ -104,7 +104,7 @@ bool BasePass::_render_depth(const SceneTextures &p_targets, RID p_frame_buffer,
 	int8_t bound_cull = -1;
 	int8_t bound_face = -1;
 
-	for (const YutrelGpuScene::ActiveBucket &bucket : p_gpu_scene.get_active_depth_buckets()) {
+	for (const GPUScene::ActiveBucket &bucket : p_gpu_scene.get_active_depth_buckets()) {
 		if (!bucket.custom_shader.is_valid()) {
 			if (opaque_pipeline != bound_pipeline) {
 				rd->draw_list_bind_render_pipeline(list, opaque_pipeline);
@@ -115,7 +115,7 @@ bool BasePass::_render_depth(const SceneTextures &p_targets, RID p_frame_buffer,
 				bound_shader = depth_shader_rid;
 			}
 		} else {
-			YutrelCustomProgram *program = _get_program(bucket.custom_shader, bucket.shader_version, CustomPass::DEPTH);
+			CustomShaderProgram *program = _get_program(bucket.custom_shader, bucket.shader_version, CustomPass::DEPTH);
 			if (!program) {
 				continue;
 			}
@@ -134,7 +134,7 @@ bool BasePass::_render_depth(const SceneTextures &p_targets, RID p_frame_buffer,
 				}
 				rd->draw_list_bind_uniform_set(list, set0, 0);
 				if (program->reflection.active_bindings.has(1)) {
-					const RID set1 = program->material_set(bucket.param_buffer, p_material_bridge);
+					const RID set1 = program->material_set(bucket.param_buffer, p_material_system);
 					if (set1.is_null()) {
 						continue;
 					}
@@ -144,20 +144,20 @@ bool BasePass::_render_depth(const SceneTextures &p_targets, RID p_frame_buffer,
 			}
 		}
 		apply_dynamic_cull(rd, list, bucket.cull_key, bound_cull, bound_face);
-		rd->draw_list_draw_indirect_count(list, true, indirect_buf, bucket.cmd_offset_bytes, count_buf, bucket.count_offset_bytes, bucket.max_draw_count, YutrelGpuScene::INDIRECT_CMD_SIZE);
+		rd->draw_list_draw_indirect_count(list, true, indirect_buf, bucket.cmd_offset_bytes, count_buf, bucket.count_offset_bytes, bucket.max_draw_count, GPUScene::INDIRECT_CMD_SIZE);
 	}
 	rd->draw_list_end();
 	return true;
 }
 
-bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
-		YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info,
+bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, GPUScene &p_gpu_scene,
+		MaterialSystem &p_material_system, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info,
 		const TwoPhaseHZB *p_hzb) {
 	RD *rd = RD::get_singleton();
 	const bool has_draws = p_gpu_scene.has_draws();
 	const HZBPass::View prev_view = (p_hzb && p_hzb->prev_hzb_valid && p_hzb->hzb_history) ? p_hzb->hzb_history->get_view() : HZBPass::View{};
 	const bool two_phase = has_draws && p_hzb && p_hzb->hzb_pass && p_hzb->hzb_history && prev_view.is_valid() && prev_view.view_size == p_targets.region.size;
-	YutrelGpuScene::CullHZBParams prev_hzb_params;
+	GPUScene::CullHZBParams prev_hzb_params;
 	if (two_phase) {
 		prev_hzb_params.furthest_hzb = prev_view.furthest_hzb;
 		prev_hzb_params.hzb_size = prev_view.hzb_size;
@@ -168,20 +168,20 @@ bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, Yutrel
 
 	ERR_FAIL_COND_V(!p_gpu_scene.finalize_and_cull_phase1(p_frame_buffer, prev_hzb_params), false);
 	if (has_draws) {
-		ERR_FAIL_COND_V(!_render_depth(p_targets, p_frame_buffer, p_gpu_scene, p_material_bridge, true), false);
+		ERR_FAIL_COND_V(!_render_depth(p_targets, p_frame_buffer, p_gpu_scene, p_material_system, true), false);
 		if (two_phase) {
 			RENDER_TIMESTAMP("Yutrel HZB Phase 1");
 			p_hzb->hzb_pass->build(*p_hzb->hzb_history, p_targets.scene_depth, p_targets.region);
 			const HZBPass::View curr_view = p_hzb->hzb_history->get_view();
 			ERR_FAIL_COND_V(!curr_view.is_valid(), false);
-			YutrelGpuScene::CullHZBParams curr_hzb_params;
+			GPUScene::CullHZBParams curr_hzb_params;
 			curr_hzb_params.furthest_hzb = curr_view.furthest_hzb;
 			curr_hzb_params.hzb_size = curr_view.hzb_size;
 			curr_hzb_params.view_size = curr_view.view_size;
 			curr_hzb_params.mip_count = curr_view.mip_count;
 			curr_hzb_params.vp = p_hzb->curr_vp;
 			ERR_FAIL_COND_V(!p_gpu_scene.cull_phase2(p_frame_buffer, curr_hzb_params), false);
-			ERR_FAIL_COND_V(!_render_depth(p_targets, p_frame_buffer, p_gpu_scene, p_material_bridge, false), false);
+			ERR_FAIL_COND_V(!_render_depth(p_targets, p_frame_buffer, p_gpu_scene, p_material_system, false), false);
 		}
 	}
 
@@ -200,7 +200,7 @@ bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, Yutrel
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer));
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_gpu_scene.get_instance_buffer()));
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_gpu_scene.get_material_buffer()));
-		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_material_bridge.get_material_sampler()));
+		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_material_system.get_material_sampler()));
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer()));
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_gpu_scene.get_attribute_buffer()));
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_gpu_scene.get_draw_buffer()));
@@ -216,8 +216,8 @@ bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, Yutrel
 		int8_t bound_face = -1;
 		uint32_t draw_calls = 0;
 
-		for (const YutrelGpuScene::ActiveBucket &bucket : p_gpu_scene.get_active_base_buckets()) {
-			YutrelCustomProgram *program = _get_program(bucket.custom_shader, bucket.shader_version, CustomPass::BASE);
+		for (const GPUScene::ActiveBucket &bucket : p_gpu_scene.get_active_base_buckets()) {
+			CustomShaderProgram *program = _get_program(bucket.custom_shader, bucket.shader_version, CustomPass::BASE);
 			if (!program) {
 				continue;
 			}
@@ -236,7 +236,7 @@ bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, Yutrel
 				}
 				rd->draw_list_bind_uniform_set(list, set0, 0);
 				if (program->reflection.active_bindings.has(1)) {
-					const RID set1 = program->material_set(bucket.param_buffer, p_material_bridge);
+					const RID set1 = program->material_set(bucket.param_buffer, p_material_system);
 					if (set1.is_null()) {
 						continue;
 					}
@@ -245,7 +245,7 @@ bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, Yutrel
 				bound_shader = program->shader;
 			}
 			apply_dynamic_cull(rd, list, bucket.cull_key, bound_cull, bound_face);
-			rd->draw_list_draw_indirect_count(list, true, indirect_buf, bucket.cmd_offset_bytes, count_buf, bucket.count_offset_bytes, bucket.max_draw_count, YutrelGpuScene::INDIRECT_CMD_SIZE);
+			rd->draw_list_draw_indirect_count(list, true, indirect_buf, bucket.cmd_offset_bytes, count_buf, bucket.count_offset_bytes, bucket.max_draw_count, GPUScene::INDIRECT_CMD_SIZE);
 			++draw_calls;
 		}
 		if (p_render_info) {
@@ -259,4 +259,4 @@ bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, Yutrel
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

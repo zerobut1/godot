@@ -41,7 +41,7 @@
 #include "servers/rendering/rendering_server_default.h"
 #endif
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 using namespace ScreenSpaceCompute;
 using Uniform = RD::Uniform;
@@ -137,9 +137,9 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 	return true;
 }
 
-bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
-		const YutrelEnvironmentSettings &p_environment, const YutrelLightSnapshot &p_lights, const IBLPass &p_ibl,
-		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step,
+bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_half_geo, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
+		const EnvironmentSettings &p_environment, const LightSnapshot &p_lights, const IBLPass &p_ibl,
+		const SkyParams &p_sky, const WorldGIBindings &p_world_gi, RayTracingScene &p_scene, double p_time_step,
 		bool p_bypass_denoiser) {
 	const bool half_res = !p_bypass_denoiser && p_environment.rt_reflection_half_resolution;
 	const Size2i full_size = p_targets.region.size;
@@ -258,7 +258,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 		Size2i full_size;
 		uint32_t pixel_scale, dispatch_rows;
 		uint32_t samples, frame_index, light_count;
-		YutrelSkyParams sky;
+		SkyParams sky;
 		float max_mip;
 		uint32_t local_count;
 	} trace_params = { full_size, pixel_scale, dispatch_rows, uint32_t(p_environment.rt_reflection_samples), frame_index, p_lights.get_directional_count(), p_sky, p_ibl.get_prefilter_max_mip(), p_lights.get_local_count() };
@@ -345,4 +345,4 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

@@ -40,7 +40,7 @@
 #include "servers/rendering/rendering_server_default.h"
 #endif
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 using namespace ScreenSpaceCompute;
 using Uniform = RD::Uniform;
@@ -104,8 +104,8 @@ bool RTAOPass::History::ensure_size(Size2i p_full_size, Size2i p_work_size) {
 	return true;
 }
 
-bool RTAOPass::render(History &h, const RTGeometryPass::View &p_geo, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
-		const YutrelEnvironmentSettings &p_environment, YutrelRayTracingScene &p_scene, double p_time_step) {
+bool RTAOPass::render(History &h, const RTGeometryHistoryPass::View &p_geo, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
+		const EnvironmentSettings &p_environment, RayTracingScene &p_scene, double p_time_step) {
 	const bool half_res = p_environment.rtao_half_resolution;
 	const Size2i full_size = p_targets.region.size;
 	const Size2i work_size = p_geo.work_size;
@@ -217,4 +217,4 @@ bool RTAOPass::render(History &h, const RTGeometryPass::View &p_geo, const Scene
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

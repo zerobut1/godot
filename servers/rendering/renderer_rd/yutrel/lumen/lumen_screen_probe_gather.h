@@ -3,7 +3,7 @@
 #include "lumen_scene_lighting.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class LumenRadianceCache;
 class LumenTranslucencyVolume;
@@ -127,7 +127,7 @@ private:
 	RID inactive_short_range_ao;
 	bool ready = false, filter_ready = false, updated_radiance_cache = false;
 	ComputePipeline shaders[PASS_COUNT];
-	YutrelShaderProgram debug_shader;
+	ShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 
 	bool prepare(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache);
@@ -136,4 +136,4 @@ private:
 			RID p_cache_set = RID(), RID p_rc_set = RID());
 	bool compact(bool p_for_sky);
 };
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

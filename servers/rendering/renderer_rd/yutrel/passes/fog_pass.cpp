@@ -33,7 +33,7 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -255,4 +255,4 @@ void FogPass::append_inline_uniforms(LocalVector<RD::Uniform> &r_uniforms) const
 	r_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 30, active_ap_3d.is_valid() ? active_ap_3d : dummy_ap_3d));
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

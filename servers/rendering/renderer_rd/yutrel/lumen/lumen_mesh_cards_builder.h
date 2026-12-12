@@ -45,10 +45,10 @@
 
 class RenderGeometryInstanceBase;
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
-class YutrelMaterialBridge;
-class YutrelRayTracingScene;
+class MaterialSystem;
+class RayTracingScene;
 
 struct LumenCardOBB {
 	// Mesh-local center and positive half-extents along the right-handed axes.
@@ -96,7 +96,7 @@ public:
 	static constexpr uint64_t CACHE_ALGO_VERSION = UINT64_C(0x4c4d43315f303032);
 	static Vector3 axis_aligned_direction(uint32_t p_direction);
 	static LumenMeshCardsBuildData build_from_triangles(Span<const LumenMeshTriangleInput> p_triangles, const LumenMeshCardsBuildSettings &p_settings = {});
-	static LumenMeshCardsBuildData build_from_mesh(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {}, const RenderGeometryInstanceBase *p_geometry = nullptr);
+	static LumenMeshCardsBuildData build_from_mesh(RID p_mesh, MaterialSystem &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {}, const RenderGeometryInstanceBase *p_geometry = nullptr);
 	static void set_cards_from_bounds(LumenMeshCardsBuildData &r_data, bool p_cover_half_bounds);
 	static void build_card_lookup(const LumenMeshCardsBuildData &p_data, uint32_t (&r_lookup)[6]);
 	static PackedByteArray serialize(const LumenMeshCardsBuildData &p_data);
@@ -139,15 +139,15 @@ public:
 	LumenMeshCardsCache &operator=(const LumenMeshCardsCache &) = delete;
 	~LumenMeshCardsCache();
 
-	QueryStatus request_or_get(RID p_mesh, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene *p_rt_scene,
+	QueryStatus request_or_get(RID p_mesh, MaterialSystem &p_bridge, const RayTracingScene *p_rt_scene,
 			const LumenMeshCardsBuildData *&r_data, const LumenMeshCardsBuildSettings &p_settings = {}, bool p_allow_async = true,
 			const RenderGeometryInstanceBase *p_geometry = nullptr, uint64_t *r_version = nullptr, uint64_t *r_variant_id = nullptr);
-	const LumenMeshCardsBuildData *get_or_build(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {}, const YutrelRayTracingScene *p_rt_scene = nullptr, const RenderGeometryInstanceBase *p_geometry = nullptr);
+	const LumenMeshCardsBuildData *get_or_build(RID p_mesh, MaterialSystem &p_bridge, const LumenMeshCardsBuildSettings &p_settings = {}, const RayTracingScene *p_rt_scene = nullptr, const RenderGeometryInstanceBase *p_geometry = nullptr);
 	uint64_t poll_completed();
 	bool mesh_completed_since(RID p_mesh, uint64_t p_revision) const;
 	void finish_frame_telemetry();
-	bool is_ready(RID p_mesh, const RenderGeometryInstanceBase *p_geometry = nullptr, YutrelMaterialBridge *p_bridge = nullptr, const LumenMeshCardsBuildSettings &p_settings = {}) const;
-	uint64_t get_version(RID p_mesh, const RenderGeometryInstanceBase *p_geometry = nullptr, YutrelMaterialBridge *p_bridge = nullptr, const LumenMeshCardsBuildSettings &p_settings = {}) const;
+	bool is_ready(RID p_mesh, const RenderGeometryInstanceBase *p_geometry = nullptr, MaterialSystem *p_bridge = nullptr, const LumenMeshCardsBuildSettings &p_settings = {}) const;
+	uint64_t get_version(RID p_mesh, const RenderGeometryInstanceBase *p_geometry = nullptr, MaterialSystem *p_bridge = nullptr, const LumenMeshCardsBuildSettings &p_settings = {}) const;
 	// Raw vertex/index buffer-region updates do not emit a mesh dependency notification.
 	void invalidate(RID p_mesh);
 	void erase(RID p_mesh);
@@ -155,4 +155,4 @@ public:
 	uint32_t get_cached_count() const { return entries.size(); }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

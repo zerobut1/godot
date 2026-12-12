@@ -31,10 +31,10 @@
 #include "custom_sky_pass.h"
 
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/material_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/directional_light_pass.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_material_settings.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -76,8 +76,8 @@ void CustomSkyPass::begin_frame() {
 	for (auto it = material_buffers.begin(); it;) {
 		const auto cur = it;
 		++it;
-		YutrelMaterialSettings settings;
-		if (!YutrelMaterialSettings::get(cur->key, settings)) {
+		MaterialSettings settings;
+		if (!MaterialSettings::get(cur->key, settings)) {
 			if (cur->value) {
 				memdelete(cur->value);
 			}
@@ -87,7 +87,7 @@ void CustomSkyPass::begin_frame() {
 	for (auto it = screen_pipelines.begin(); it;) {
 		const auto cur = it;
 		++it;
-		const uint64_t live_version = YutrelShaderRegistry::get_version(cur->key);
+		const uint64_t live_version = ShaderRegistry::get_version(cur->key);
 		if (!cur->value || live_version == 0 || live_version != cur->value->version) {
 			if (cur->value) {
 				memdelete(cur->value);
@@ -109,14 +109,14 @@ bool CustomSkyPass::_ensure_params_buffer() {
 		return true;
 	}
 	RD *rd = RD::get_singleton();
-	params_buffer = rd->uniform_buffer_create(sizeof(CustomSkyGPUParams));
+	params_buffer = rd->uniform_buffer_create(sizeof(CustomSkyParamsGPU));
 	ERR_FAIL_COND_V(params_buffer.is_null(), false);
 	rd->set_resource_name(params_buffer, "Yutrel CustomSky Params");
 	return true;
 }
 
-bool CustomSkyPass::_pack_material_params(RID p_material_rid, const YutrelMaterialBridge::Material &p_material,
-		YutrelMaterialBridge &p_bridge, RID &r_param_buffer) {
+bool CustomSkyPass::_pack_material_params(RID p_material_rid, const MaterialSystem::Material &p_material,
+		MaterialSystem &p_bridge, RID &r_param_buffer) {
 	r_param_buffer = RID();
 	const uint32_t param_size = uint32_t(p_material.custom_ubo_bytes.size());
 	if (param_size == 0) {
@@ -178,8 +178,8 @@ CustomSkyPass::SkyScreenPipelines *CustomSkyPass::_get_screen_pipelines(RID p_sh
 	return entry;
 }
 
-bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, const FrameData &p_frame,
-		YutrelMaterialBridge &p_bridge, bool p_need_screen) {
+bool CustomSkyPass::prepare(const EnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, const FrameData &p_frame,
+		MaterialSystem &p_bridge, bool p_need_screen) {
 	ready = false;
 	prepared_ibl_program = nullptr;
 	prepared_screen_program = nullptr;
@@ -192,17 +192,17 @@ bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const Atmosp
 		return false;
 	}
 
-	YutrelMaterialBridge::Material material;
+	MaterialSystem::Material material;
 	if (!p_bridge.get_material(p_env.sky_material_rid, material, false, false, true) || !material.is_sky()) {
 		return false;
 	}
 
-	YutrelCustomProgram *ibl_program = programs.get_or_compile(material.custom_shader_rid, material.custom_shader_version, CustomPass::SKY_IBL_CUBE);
+	CustomShaderProgram *ibl_program = programs.get_or_compile(material.custom_shader_rid, material.custom_shader_version, CustomPass::SKY_IBL_CUBE);
 	if (!ibl_program || ibl_program->get_compute_pipeline().is_null()) {
 		return false;
 	}
 
-	YutrelCustomProgram *screen_program = nullptr;
+	CustomShaderProgram *screen_program = nullptr;
 	if (p_need_screen) {
 		screen_program = programs.get_or_compile(material.custom_shader_rid, material.custom_shader_version, CustomPass::SKY_SCREEN);
 		if (!screen_program || screen_program->shader.is_null()) {
@@ -225,7 +225,7 @@ bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const Atmosp
 			: Color(0.0f, 0.0f, 0.0f);
 	const float sun_cos_half = Math::cos(CLAMP(p_sun.angular_radius_rad, 1e-4f, float(Math::PI) * 0.49f));
 
-	CustomSkyGPUParams gpu_params;
+	CustomSkyParamsGPU gpu_params;
 	gpu_params.sun_dir_cos_half[0] = sun_dir.x;
 	gpu_params.sun_dir_cos_half[1] = sun_dir.y;
 	gpu_params.sun_dir_cos_half[2] = sun_dir.z;
@@ -273,7 +273,7 @@ bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const Atmosp
 	return true;
 }
 
-bool CustomSkyPass::bake_to_cubemap(const LocalVector<RID> &p_cube_faces, uint32_t p_size, YutrelMaterialBridge &p_bridge) const {
+bool CustomSkyPass::bake_to_cubemap(const LocalVector<RID> &p_cube_faces, uint32_t p_size, MaterialSystem &p_bridge) const {
 	ERR_FAIL_COND_V(!ready || !prepared_ibl_program || p_cube_faces.size() < 6 || params_buffer.is_null(), false);
 	const RID pipeline = prepared_ibl_program->get_compute_pipeline();
 	ERR_FAIL_COND_V(pipeline.is_null(), false);
@@ -310,7 +310,7 @@ bool CustomSkyPass::bake_to_cubemap(const LocalVector<RID> &p_cube_faces, uint32
 	return true;
 }
 
-void CustomSkyPass::render_sky(const SceneTextures &p_targets, RID p_frame_buffer, bool p_draw_color, YutrelMaterialBridge &p_bridge) {
+void CustomSkyPass::render_sky(const SceneTextures &p_targets, RID p_frame_buffer, bool p_draw_color, MaterialSystem &p_bridge) {
 	if (!ready || !prepared_screen_program || prepared_screen_program->shader.is_null() || params_buffer.is_null()) {
 		return;
 	}
@@ -346,4 +346,4 @@ void CustomSkyPass::render_sky(const SceneTextures &p_targets, RID p_frame_buffe
 	rd->draw_list_end();
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

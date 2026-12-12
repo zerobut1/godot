@@ -33,7 +33,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 void StandardIndirectProvider::History::clear() {
 	ddgi_history.clear();
@@ -62,15 +62,15 @@ StandardIndirectProvider::Plan StandardIndirectProvider::_plan(const IndirectLig
 	const bool lighting = p_inputs.is_lighting_view();
 	const bool indirect_only = p_inputs.debug_view == DebugViewMode::DDGI_INDIRECT;
 	plan.reflection = p_inputs.environment.rt_reflection_enabled && p_inputs.has_opaque_draws &&
-			(lighting || p_inputs.debug_view == DebugViewMode::RT_REFLECTION) && YutrelRayTracingScene::is_supported(RTReflectionPass::RT_SAMPLED_IMAGES);
+			(lighting || p_inputs.debug_view == DebugViewMode::RT_REFLECTION) && RayTracingScene::is_supported(RTReflectionPass::RT_SAMPLED_IMAGES);
 	plan.rtao = p_inputs.environment.rtao_enabled && p_inputs.has_opaque_draws &&
-			(lighting || indirect_only || p_inputs.debug_view == DebugViewMode::RTAO) && YutrelRayTracingScene::is_supported(2);
+			(lighting || indirect_only || p_inputs.debug_view == DebugViewMode::RTAO) && RayTracingScene::is_supported(2);
 	plan.ao_half_resolution = p_inputs.environment.rtao_half_resolution;
 	if (p_inputs.environment.gi_mode == GIMode::DDGI) {
-		plan.has_volume = YutrelDDGISettings::get(YutrelRayTracingScene::get_scenario(p_inputs.render_data), plan.volume);
+		plan.has_volume = DDGISettings::get(RayTracingScene::get_scenario(p_inputs.render_data), plan.volume);
 		const Vector3 &size = plan.volume.size;
 		plan.ddgi = plan.has_volume && size[size.min_axis_index()] > 0 &&
-				(lighting || indirect_only || plan.reflection) && YutrelRayTracingScene::is_supported(4);
+				(lighting || indirect_only || plan.reflection) && RayTracingScene::is_supported(4);
 	}
 	return plan;
 }
@@ -173,4 +173,4 @@ void StandardIndirectProvider::draw_debug_overlay(const IndirectLightingProvider
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

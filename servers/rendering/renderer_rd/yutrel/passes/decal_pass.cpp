@@ -34,9 +34,9 @@
 
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 void DecalPass::clear() {
 	custom_programs.evict_stale();
@@ -55,29 +55,29 @@ void DecalPass::clear() {
 	geometry_uploaded = false;
 }
 
-void DecalPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelGpuScene &p_gpu_scene, SkinningPass *p_skinning_pass,
-		YutrelMaterialBridge &p_material_bridge, const Basis *p_normal_basis, const real_t *p_determinant, bool p_teleported) {
+void DecalPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, GPUScene &p_gpu_scene, SkinningPass *p_skinning_pass,
+		MaterialSystem &p_material_system, const Basis *p_normal_basis, const real_t *p_determinant, bool p_teleported) {
 	const auto &data = *p_instance.data;
 	if (data.base_type == RSE::INSTANCE_MESH) {
 		_add_mesh(p_instance, data.base, p_instance.transform, p_camera_mirrored, p_gpu_scene, p_skinning_pass, p_teleported,
-				p_material_bridge, p_normal_basis, p_determinant, Color(1, 1, 1, 1), Color(0, 0, 0, 0));
+				p_material_system, p_normal_basis, p_determinant, Color(1, 1, 1, 1), Color(0, 0, 0, 0));
 	} else if (data.base_type == RSE::INSTANCE_MULTIMESH) {
 		RendererRD::MeshStorage::MultiMeshCPUView mm_view;
 		if (!RendererRD::MeshStorage::get_singleton()->multimesh_get_cpu_view(data.base, mm_view) || mm_view.count == 0) {
 			return;
 		}
-		if (!_mesh_has_decal_material(p_instance, mm_view.mesh, p_material_bridge)) {
+		if (!_mesh_has_decal_material(p_instance, mm_view.mesh, p_material_system)) {
 			return;
 		}
 		for (uint32_t i = 0; i < mm_view.count; ++i) {
 			const Transform3D world = p_instance.transform * mm_view.get_transform(i);
 			_add_mesh(p_instance, mm_view.mesh, world, p_camera_mirrored, p_gpu_scene, nullptr, false,
-					p_material_bridge, nullptr, nullptr, mm_view.get_color(i), mm_view.get_custom_data(i));
+					p_material_system, nullptr, nullptr, mm_view.get_color(i), mm_view.get_custom_data(i));
 		}
 	}
 }
 
-DecalPass::CachedDecalMaterial DecalPass::_resolve_material(RID p_mat_rid, YutrelMaterialBridge &p_material_bridge) {
+DecalPass::CachedDecalMaterial DecalPass::_resolve_material(RID p_mat_rid, MaterialSystem &p_material_system) {
 	if (has_last_resolved && p_mat_rid == last_resolved_rid) {
 		return last_resolved_entry;
 	}
@@ -88,8 +88,8 @@ DecalPass::CachedDecalMaterial DecalPass::_resolve_material(RID p_mat_rid, Yutre
 		return *existing;
 	}
 	CachedDecalMaterial cached;
-	YutrelMaterialBridge::Material material;
-	if (p_material_bridge.get_material(p_mat_rid, material, true, false)) {
+	MaterialSystem::Material material;
+	if (p_material_system.get_material(p_mat_rid, material, true, false)) {
 		cached.valid = true;
 		cached.next_pass = material.next_pass;
 		if (material.is_decal() && material.render_config.decal.has_any_write()) {
@@ -112,12 +112,12 @@ DecalPass::CachedDecalMaterial DecalPass::_resolve_material(RID p_mat_rid, Yutre
 					if (tex.param_offset + sizeof(uint32_t) > param_size) {
 						continue;
 					}
-					const uint32_t packed = p_material_bridge.resolve_custom_texture(tex);
+					const uint32_t packed = p_material_system.resolve_custom_texture(tex);
 					memcpy(dst + tex.param_offset, &packed, sizeof(uint32_t));
 				}
 			}
 
-			YutrelRasterMaterialData raster_mat;
+			RasterMaterialData raster_mat;
 			raster_mat.param_index = param_index;
 			raster_mat.flags = material.data.flags;
 			raster_mat.alpha_scissor_threshold = material.data.alpha_scissor_threshold;
@@ -133,7 +133,7 @@ DecalPass::CachedDecalMaterial DecalPass::_resolve_material(RID p_mat_rid, Yutre
 	return cached;
 }
 
-bool DecalPass::_mesh_has_decal_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, YutrelMaterialBridge &p_material_bridge) {
+bool DecalPass::_mesh_has_decal_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, MaterialSystem &p_material_system) {
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	void *const *surfaces = nullptr;
 	uint32_t surface_count = 0;
@@ -150,7 +150,7 @@ bool DecalPass::_mesh_has_decal_material(const RenderGeometryInstanceBase &p_ins
 				meshes->mesh_surface_get_vertices_drawn_count(surface) == 0) {
 			continue;
 		}
-		RID mat_rid = YutrelMaterialBridge::get_surface_material_from_surface(p_instance, surface, int(surface_index));
+		RID mat_rid = MaterialSystem::get_surface_material_from_surface(p_instance, surface, int(surface_index));
 		RID visited[8];
 		int chain_depth = 0;
 		while (mat_rid.is_valid() && chain_depth < 8) {
@@ -165,7 +165,7 @@ bool DecalPass::_mesh_has_decal_material(const RenderGeometryInstanceBase &p_ins
 				break;
 			}
 			visited[chain_depth++] = mat_rid;
-			const CachedDecalMaterial cached = _resolve_material(mat_rid, p_material_bridge);
+			const CachedDecalMaterial cached = _resolve_material(mat_rid, p_material_system);
 			if (!cached.valid) {
 				break;
 			}
@@ -179,8 +179,8 @@ bool DecalPass::_mesh_has_decal_material(const RenderGeometryInstanceBase &p_ins
 }
 
 void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
-		bool p_camera_mirrored, YutrelGpuScene &p_gpu_scene, SkinningPass *p_skinning_pass,
-		bool p_teleported, YutrelMaterialBridge &p_material_bridge,
+		bool p_camera_mirrored, GPUScene &p_gpu_scene, SkinningPass *p_skinning_pass,
+		bool p_teleported, MaterialSystem &p_material_system,
 		const Basis *p_normal_basis, const real_t *p_determinant,
 		const Color &p_instance_color, const Color &p_instance_custom) {
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
@@ -197,7 +197,7 @@ void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_me
 	const bool mirrored = (determinant < 0) != p_camera_mirrored;
 	bool gpu_instance_ready = false;
 	InstanceData gpu_instance;
-	const YutrelGeometryPool::MeshEntry *pool_mesh = nullptr;
+	const GeometryPool::MeshEntry *pool_mesh = nullptr;
 	const SkinningPass::InstanceState *skin_state = nullptr;
 	bool pool_resolved = false;
 
@@ -213,7 +213,7 @@ void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_me
 			continue;
 		}
 
-		RID mat_rid = YutrelMaterialBridge::get_surface_material_from_surface(p_instance, surface, int(surface_index));
+		RID mat_rid = MaterialSystem::get_surface_material_from_surface(p_instance, surface, int(surface_index));
 		RID visited[8];
 		int chain_depth = 0;
 		while (mat_rid.is_valid() && chain_depth < 8) {
@@ -229,7 +229,7 @@ void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_me
 			}
 			visited[chain_depth++] = mat_rid;
 
-			const CachedDecalMaterial cached = _resolve_material(mat_rid, p_material_bridge);
+			const CachedDecalMaterial cached = _resolve_material(mat_rid, p_material_system);
 			if (!cached.valid) {
 				break;
 			}
@@ -240,7 +240,7 @@ void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_me
 			}
 
 			if (!pool_resolved) {
-				YutrelGeometryPool &pool = p_gpu_scene.get_geometry_pool();
+				GeometryPool &pool = p_gpu_scene.get_geometry_pool();
 				pool_mesh = pool.ensure_mesh(p_mesh_rid);
 				if (pool_mesh && p_skinning_pass) {
 					skin_state = p_skinning_pass->ensure_instance(p_instance, p_teleported, pool);
@@ -250,7 +250,7 @@ void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_me
 			if (!pool_mesh || surface_index >= pool_mesh->surfaces.size() || !pool_mesh->surfaces[surface_index].valid) {
 				break;
 			}
-			const YutrelGeometryPool::SurfaceRange &sr = pool_mesh->surfaces[surface_index];
+			const GeometryPool::SurfaceRange &sr = pool_mesh->surfaces[surface_index];
 
 			if (!gpu_instance_ready) {
 				gpu_instance.set_transform(p_transform, p_normal_basis ? *p_normal_basis : p_transform.basis.inverse().transposed());
@@ -301,7 +301,7 @@ void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_me
 	}
 }
 
-YutrelCustomProgram *DecalPass::_get_program(RID p_shader_rid, RID p_material_rid) {
+CustomShaderProgram *DecalPass::_get_program(RID p_shader_rid, RID p_material_rid) {
 	return custom_programs.get_or_compile(p_shader_rid, custom_materials[p_material_rid].custom_shader_version, CustomPass::DECAL);
 }
 
@@ -323,7 +323,7 @@ bool DecalPass::_ensure_geometry_uploaded() {
 	return true;
 }
 
-bool DecalPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge,
+bool DecalPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene, MaterialSystem &p_bridge,
 		RenderingServerTypes::RenderInfo *p_render_info) {
 	if (draws.is_empty()) {
 		return true;
@@ -346,8 +346,8 @@ bool DecalPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const
 
 	const RD::FramebufferFormatID fb_format = rd->framebuffer_get_format(p_targets.decal_framebuffer);
 	for (DrawItem &item : draws) {
-		const YutrelCustomMaterialData &mat = custom_materials[item.material_rid];
-		YutrelCustomProgram *program = _get_program(item.custom_shader, item.material_rid);
+		const CustomMaterialData &mat = custom_materials[item.material_rid];
+		CustomShaderProgram *program = _get_program(item.custom_shader, item.material_rid);
 		if (!program) {
 			continue;
 		}
@@ -368,7 +368,7 @@ bool DecalPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const
 	RID bound_pipeline;
 	RID bound_frame;
 	RID bound_material;
-	YutrelDecalDynamicStateTracker dynamic_state;
+	DecalStateTracker dynamic_state;
 	struct {
 		uint32_t draw_id;
 	} pc = {};
@@ -383,7 +383,7 @@ bool DecalPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const
 			bound_frame = RID();
 			bound_material = RID();
 		}
-		YutrelCustomProgram::apply_decal_dynamic_state(list, item.render_state, item.mirrored, dynamic_state);
+		CustomShaderProgram::apply_decal_dynamic_state(list, item.render_state, item.mirrored, dynamic_state);
 		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
 			rd->draw_list_bind_uniform_set(list, item.frame_set, 0);
 			bound_frame = item.frame_set;
@@ -423,7 +423,7 @@ uint64_t DecalPass::get_render_hash(uint64_t p_hash) const {
 		p_hash = decal_hash_bytes_u64(p_hash, instances.ptr(), instances.size() * sizeof(InstanceData));
 	}
 	if (!materials.is_empty()) {
-		p_hash = decal_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(YutrelRasterMaterialData));
+		p_hash = decal_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(RasterMaterialData));
 	}
 	for (const KeyValue<RID, ShaderParamPool> &kv : shader_param_pools) {
 		if (!kv.value.bytes.is_empty()) {
@@ -442,4 +442,4 @@ uint64_t DecalPass::get_render_hash(uint64_t p_hash) const {
 }
 #endif
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

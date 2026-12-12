@@ -35,7 +35,7 @@
 #include "rt_reflection_pass.h"
 #include "rtao_pass.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class StandardIndirectProvider : public IndirectLightingProvider {
 	DDGIPass ddgi_pass;
@@ -64,7 +64,7 @@ public:
 
 private:
 	struct Plan {
-		YutrelDDGISettings volume;
+		DDGISettings volume;
 		bool has_volume = false;
 		bool ddgi = false;
 		bool rtao = false;
@@ -77,4 +77,4 @@ private:
 	void _prepare_screen_space(History &r_history, const IndirectLightingInputs &p_inputs, const Plan &p_plan, const IndirectLightingGeometry &p_geometry, IndirectLightingOutputs &r_outputs);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

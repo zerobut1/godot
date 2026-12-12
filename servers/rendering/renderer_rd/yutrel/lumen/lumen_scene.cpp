@@ -39,13 +39,13 @@
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
 #include <algorithm>
 #include <array>
 #include <cfloat>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 using namespace LumenConstants;
 
@@ -77,17 +77,17 @@ void store_size(uint32_t (&r_xy)[2], Size2i p_size) {
 	r_xy[1] = p_size.y;
 }
 
-bool is_emissive(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBridge &p_bridge) {
+bool is_emissive(const SceneInstanceSnapshot &p_instance, MaterialSystem &p_bridge) {
 	const int count = RendererRD::MeshStorage::get_singleton()->mesh_get_surface_count(p_instance.mesh_rid);
 	for (int i = 0; i < count; ++i) {
 		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
-		YutrelMaterialBridge::Material resolved;
+		MaterialSystem::Material resolved;
 		if (p_bridge.get_material(material, resolved) && !resolved.transparent && !resolved.is_decal()) {
-			const YutrelMaterialData &data = resolved.data;
-			const bool texture_emission = (data.flags & YutrelMaterialData::HAS_EMISSION_TEXTURE) && !(data.flags & YutrelMaterialData::EMISSION_OP_MULTIPLY);
-			const bool cpu_emissive = (data.flags & YutrelMaterialData::UNLIT) ||
+			const MaterialData &data = resolved.data;
+			const bool texture_emission = (data.flags & MaterialData::HAS_EMISSION_TEXTURE) && !(data.flags & MaterialData::EMISSION_OP_MULTIPLY);
+			const bool cpu_emissive = (data.flags & MaterialData::UNLIT) ||
 					(data.emission_energy > 0 && (texture_emission || data.emission[0] > 0 || data.emission[1] > 0 || data.emission[2] > 0));
-			const bool custom_unlit = resolved.possible_shading_models == YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_UNLIT);
+			const bool custom_unlit = resolved.possible_shading_models == MaterialSystem::shading_model_bit(MaterialSystem::SHADING_UNLIT);
 			const bool custom_emissive = resolved.custom_shader_rid.is_valid() && resolved.render_config.has_emissive_output;
 			if (cpu_emissive || custom_unlit || custom_emissive) {
 				return true;
@@ -97,12 +97,12 @@ bool is_emissive(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBr
 	return false;
 }
 
-bool has_two_sided_foliage(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBridge &p_bridge) {
-	const uint32_t foliage_bit = YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_TWO_SIDED_FOLIAGE);
+bool has_two_sided_foliage(const SceneInstanceSnapshot &p_instance, MaterialSystem &p_bridge) {
+	const uint32_t foliage_bit = MaterialSystem::shading_model_bit(MaterialSystem::SHADING_TWO_SIDED_FOLIAGE);
 	const int count = RendererRD::MeshStorage::get_singleton()->mesh_get_surface_count(p_instance.mesh_rid);
 	for (int i = 0; i < count; ++i) {
 		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
-		YutrelMaterialBridge::Material resolved;
+		MaterialSystem::Material resolved;
 		if (p_bridge.get_material(material, resolved) && !resolved.transparent && !resolved.is_decal() && (resolved.possible_shading_models & foliage_bit)) {
 			return true;
 		}
@@ -110,11 +110,11 @@ bool has_two_sided_foliage(const YutrelSceneInstanceSnapshot &p_instance, Yutrel
 	return false;
 }
 
-bool allows_card_sharing(const YutrelSceneInstanceSnapshot &p_instance, YutrelMaterialBridge &p_bridge) {
+bool allows_card_sharing(const SceneInstanceSnapshot &p_instance, MaterialSystem &p_bridge) {
 	const int count = RendererRD::MeshStorage::get_singleton()->mesh_get_surface_count(p_instance.mesh_rid);
 	for (int i = 0; i < count; ++i) {
 		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
-		YutrelMaterialBridge::Material resolved;
+		MaterialSystem::Material resolved;
 		if (p_bridge.get_material(material, resolved) && !resolved.transparent && !resolved.is_decal() && resolved.custom_shader_rid.is_valid() &&
 				(resolved.render_config.uses_world_position || (resolved.is_forward() && resolved.render_config.has_custom_vertex))) {
 			return false;
@@ -581,7 +581,7 @@ void LumenScene::release_instance(uint32_t p_slot) {
 	dirty_gpu_instances.add(p_slot);
 }
 
-void LumenScene::add_mesh_cards(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene &p_rt_scene) {
+void LumenScene::add_mesh_cards(uint32_t p_slot, const SceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, MaterialSystem &p_bridge, const RayTracingScene &p_rt_scene) {
 	MeshCards &mesh = meshes[p_slot];
 	PrimitiveCullingInfo &cull = primitive_culling_infos[p_slot];
 	if (cull.cards_active || !cull.valid_mesh_cards || !p_instance.active || !p_instance.geometry) {
@@ -664,7 +664,7 @@ void LumenScene::add_mesh_cards(uint32_t p_slot, const YutrelSceneInstanceSnapsh
 	dirty_gpu_instances.add(p_slot);
 }
 
-void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene &p_rt_scene) {
+void LumenScene::sync_instance(uint32_t p_slot, const SceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, MaterialSystem &p_bridge, const RayTracingScene &p_rt_scene) {
 	constexpr uint32_t mask_surface = 2;
 	MeshCards &mesh = meshes[p_slot];
 	PrimitiveCullingInfo &cull = primitive_culling_infos[p_slot];
@@ -952,7 +952,7 @@ void LumenScene::cull_primitives(const IndirectLightingInputs &p_inputs, LumenMe
 		const auto &instances = p_inputs.rt_scene.get_snapshot().instances;
 		for (uint32_t i = 0; i < to_add; ++i) {
 			const uint32_t slot = all_adds[i].slot;
-			add_mesh_cards(slot, instances[slot], p_cache, *p_inputs.material_bridge, p_inputs.rt_scene);
+			add_mesh_cards(slot, instances[slot], p_cache, *p_inputs.material_system, p_inputs.rt_scene);
 		}
 	}
 }
@@ -1231,12 +1231,12 @@ void LumenScene::unregister_view(uint64_t p_view_id) {
 void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache, uint64_t p_view_id) {
 	// Each scenario observes completions independently, including updates polled by another world.
 	const uint64_t completion_revision = p_cache.poll_completed();
-	const YutrelSceneSnapshot &snapshot = p_inputs.rt_scene.get_snapshot();
-	const YutrelSceneDelta &delta = snapshot.delta;
+	const SceneSnapshot &snapshot = p_inputs.rt_scene.get_snapshot();
+	const SceneDelta &delta = snapshot.delta;
 	const int size = p_inputs.environment.lumen.surface_cache_atlas_size;
 	card_pages_to_render.clear();
 	const uint64_t frame = RendererCompositor::get_singleton()->get_frame_number();
-	const RID scenario = YutrelRayTracingScene::get_scenario(p_inputs.render_data);
+	const RID scenario = RayTracingScene::get_scenario(p_inputs.render_data);
 	register_view(p_view_id, scenario, p_inputs, frame);
 	if (render_frame != frame) {
 		render_frame = frame;
@@ -1315,12 +1315,12 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			}
 			for (const auto *slots : { &delta.added_slots, &delta.mesh_changed_slots, &delta.material_changed_slots, &delta.transform_changed_slots }) {
 				for (uint32_t slot : *slots) {
-					sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge, p_inputs.rt_scene);
+					sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_system, p_inputs.rt_scene);
 				}
 			}
 		} else {
 			for (uint32_t slot = 0; slot < meshes.size(); ++slot) {
-				sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge, p_inputs.rt_scene);
+				sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_system, p_inputs.rt_scene);
 			}
 		}
 		revision = delta.revision;
@@ -1335,7 +1335,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			}
 			const auto &instance = snapshot.instances[slot];
 			const bool completed = cards_changed && p_cache.mesh_completed_since(instance.mesh_rid, mesh_cards_completion_revision);
-			if (instance.active && (completed || p_cache.is_ready(instance.mesh_rid, instance.geometry, p_inputs.material_bridge))) {
+			if (instance.active && (completed || p_cache.is_ready(instance.mesh_rid, instance.geometry, p_inputs.material_system))) {
 				slots.insert(slot);
 			}
 		}
@@ -1347,7 +1347,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			}
 		}
 		for (uint32_t slot : slots) {
-			sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_bridge, p_inputs.rt_scene);
+			sync_instance(slot, snapshot.instances[slot], p_cache, *p_inputs.material_system, p_inputs.rt_scene);
 			locked_levels_converged = false;
 		}
 	}
@@ -1909,4 +1909,4 @@ LumenScene::~LumenScene() {
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

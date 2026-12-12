@@ -30,10 +30,10 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class BloomPass {
 	static constexpr int MAX_MIPS = 8;
@@ -55,7 +55,7 @@ public:
 		~History() { clear(); }
 	};
 
-	RID render(History &r_history, RID p_hdr, RID p_exposure, Rect2i p_region, Size2i p_base_size, const YutrelEnvironmentSettings &p_environment);
+	RID render(History &r_history, RID p_hdr, RID p_exposure, Rect2i p_region, Size2i p_base_size, const EnvironmentSettings &p_environment);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

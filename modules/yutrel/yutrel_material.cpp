@@ -32,13 +32,9 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_material_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/material_settings.h"
 #include "servers/rendering/rendering_server_default.h"
-
-using RendererSceneRenderImplementation::YutrelMaterialBridge;
-using RendererSceneRenderImplementation::YutrelMaterialData;
-using RendererSceneRenderImplementation::YutrelMaterialSettings;
 
 void YutrelMaterial::_bind_methods() {
 	BIND_ENUM_CONSTANT(SHADER_STANDARD_PBR);
@@ -193,22 +189,22 @@ bool YutrelMaterial::is_standard_shader() const {
 
 bool YutrelMaterial::is_light_function() const {
 	Ref<YutrelShader> active = _get_effective_shader();
-	return active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::LIGHT_FUNCTION;
+	return active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::LIGHT_FUNCTION;
 }
 
 bool YutrelMaterial::is_sky() const {
 	Ref<YutrelShader> active = _get_effective_shader();
-	return active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::SKY;
+	return active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::SKY;
 }
 
 bool YutrelMaterial::is_volumetric_fog() const {
 	Ref<YutrelShader> active = _get_effective_shader();
-	return active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::VOLUMETRIC_FOG;
+	return active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::VOLUMETRIC_FOG;
 }
 
 bool YutrelMaterial::is_decal() const {
 	Ref<YutrelShader> active = _get_effective_shader();
-	return active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::DECAL;
+	return active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::DECAL;
 }
 
 void YutrelMaterial::set_shader_type(ShaderType p_type) {
@@ -392,11 +388,11 @@ void YutrelMaterial::_validate_property(PropertyInfo &p_property) const {
 	}
 	const bool standard = is_standard_shader();
 	Ref<YutrelShader> active = _get_effective_shader();
-	const bool forward = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::FORWARD;
-	const bool decal = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::DECAL;
-	const bool light_function = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::LIGHT_FUNCTION;
-	const bool sky = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::SKY;
-	const bool volumetric_fog = active.is_valid() && active->get_render_config().domain == RendererSceneRenderImplementation::YutrelShaderDomain::VOLUMETRIC_FOG;
+	const bool forward = active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::FORWARD;
+	const bool decal = active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::DECAL;
+	const bool light_function = active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::LIGHT_FUNCTION;
+	const bool sky = active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::SKY;
+	const bool volumetric_fog = active.is_valid() && active->get_render_config().domain == yutrel::ShaderDomain::VOLUMETRIC_FOG;
 	if ((standard || decal || light_function || sky || volumetric_fog) && (p_property.name == "rt_base_color" || p_property.name == "rt_roughness" || p_property.name == "rt_metallic" || p_property.name == "subsurface_profile")) {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
@@ -475,7 +471,7 @@ static void fill_channel_mask(float (&r_mask)[4], int p_channel) {
 }
 
 void YutrelMaterial::_publish() {
-	YutrelMaterialSettings settings;
+	yutrel::MaterialSettings settings;
 	auto &data = settings.data;
 	Color linear = rt_base_color.srgb_to_linear();
 	for (int i = 0; i < 4; i++) {
@@ -486,19 +482,19 @@ void YutrelMaterial::_publish() {
 	data.alpha_scissor_threshold = alpha_cutoff;
 	data.blend_mode = blend_mode;
 	if (subsurface_profile.is_valid()) {
-		data.flags |= (uint32_t(subsurface_profile->get_profile_id()) << YutrelMaterialData::SUBSURFACE_PROFILE_SHIFT) & YutrelMaterialData::SUBSURFACE_PROFILE_MASK;
+		data.flags |= (uint32_t(subsurface_profile->get_profile_id()) << yutrel::MaterialData::SUBSURFACE_PROFILE_SHIFT) & yutrel::MaterialData::SUBSURFACE_PROFILE_MASK;
 	}
 	if (alpha_mode == ALPHA_MODE_BLEND || blend_mode != BLEND_MODE_MIX) {
-		data.flags |= YutrelMaterialData::TRANSPARENT;
+		data.flags |= yutrel::MaterialData::TRANSPARENT;
 	}
 	if (alpha_mode == ALPHA_MODE_MASK && blend_mode == BLEND_MODE_MIX) {
-		data.flags |= YutrelMaterialData::ALPHA_SCISSOR;
+		data.flags |= yutrel::MaterialData::ALPHA_SCISSOR;
 	}
 	if (cull_mode == CULL_MODE_DISABLED) {
-		data.flags |= YutrelMaterialData::DOUBLE_SIDED;
+		data.flags |= yutrel::MaterialData::DOUBLE_SIDED;
 	}
 	if (cull_mode == CULL_MODE_FRONT) {
-		data.flags |= YutrelMaterialData::CULL_FRONT;
+		data.flags |= yutrel::MaterialData::CULL_FRONT;
 	}
 
 	Ref<YutrelShader> active = _get_effective_shader();
@@ -510,8 +506,7 @@ void YutrelMaterial::_publish() {
 		settings.possible_shading_models = active->get_shading_model_mask();
 		settings.render_config = active->get_render_config();
 		if (cull_mode_override != CULL_OVERRIDE_INHERIT) {
-			using Cull = RendererSceneRenderImplementation::YutrelCullMode;
-			const Cull cull = cull_mode_override == CULL_OVERRIDE_FRONT ? Cull::FRONT : (cull_mode_override == CULL_OVERRIDE_DISABLED ? Cull::DISABLED : Cull::BACK);
+			const yutrel::CullMode cull = cull_mode_override == CULL_OVERRIDE_FRONT ? yutrel::CullMode::FRONT : (cull_mode_override == CULL_OVERRIDE_DISABLED ? yutrel::CullMode::DISABLED : yutrel::CullMode::BACK);
 			settings.render_config.prepass.cull = cull;
 			settings.render_config.forward.cull = cull;
 			settings.render_config.decal.cull = cull;
@@ -531,8 +526,8 @@ void YutrelMaterial::_publish() {
 		settings.custom_ubo_bytes.resize_initialized(active->get_ubo_size());
 		bool srgb_albedo = false;
 		if (standard) {
-			data.flags |= YutrelMaterialData::EMISSION_OP_MULTIPLY;
-			settings.possible_shading_models = YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_STANDARD);
+			data.flags |= yutrel::MaterialData::EMISSION_OP_MULTIPLY;
+			settings.possible_shading_models = yutrel::MaterialSystem::shading_model_bit(yutrel::MaterialSystem::SHADING_STANDARD);
 			settings.render_config.has_emissive_output = false;
 			settings.render_config.uses_world_position = false;
 		}
@@ -546,19 +541,19 @@ void YutrelMaterial::_publish() {
 					if (param_name == "shading_model") {
 						const bool unlit = int(value) == 1;
 						if (unlit) {
-							data.flags |= YutrelMaterialData::UNLIT;
-							settings.possible_shading_models = YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_UNLIT);
+							data.flags |= yutrel::MaterialData::UNLIT;
+							settings.possible_shading_models = yutrel::MaterialSystem::shading_model_bit(yutrel::MaterialSystem::SHADING_UNLIT);
 						} else {
-							data.flags &= ~YutrelMaterialData::UNLIT;
-							settings.possible_shading_models = YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_STANDARD);
+							data.flags &= ~yutrel::MaterialData::UNLIT;
+							settings.possible_shading_models = yutrel::MaterialSystem::shading_model_bit(yutrel::MaterialSystem::SHADING_STANDARD);
 						}
 					} else if (param_name == "vertex_color_use_as_albedo") {
 						if (bool(value)) {
-							data.flags |= YutrelMaterialData::VERTEX_COLOR;
+							data.flags |= yutrel::MaterialData::VERTEX_COLOR;
 						}
 					} else if (param_name == "vertex_color_is_srgb") {
 						if (bool(value)) {
-							data.flags |= YutrelMaterialData::SRGB_VERTEX_COLOR;
+							data.flags |= yutrel::MaterialData::SRGB_VERTEX_COLOR;
 						}
 					} else if (param_name == "base_color") {
 						const Color c = Color(value).srgb_to_linear();
@@ -590,9 +585,9 @@ void YutrelMaterial::_publish() {
 						data.emission_energy = MAX(0.0f, float(value));
 					} else if (param_name == "emission_operator") {
 						if (int(value) == 0) {
-							data.flags |= YutrelMaterialData::EMISSION_OP_MULTIPLY;
+							data.flags |= yutrel::MaterialData::EMISSION_OP_MULTIPLY;
 						} else {
-							data.flags &= ~YutrelMaterialData::EMISSION_OP_MULTIPLY;
+							data.flags &= ~yutrel::MaterialData::EMISSION_OP_MULTIPLY;
 						}
 					} else if (param_name == "uv_scale") {
 						const Vector2 s = value;
@@ -610,56 +605,56 @@ void YutrelMaterial::_publish() {
 				Ref<TextureLayered> texture = value;
 				const RID rid = (texture.is_valid() && texture->get_layered_type() == TextureLayered::LAYERED_TYPE_2D_ARRAY) ? texture->get_rid() : RID();
 				const bool normal = field.is_normal || param_name.containsn("normal");
-				settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, RendererSceneRenderImplementation::YutrelTextureKind::TEX_2D_ARRAY });
+				settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, yutrel::TextureKind::TEX_2D_ARRAY });
 				continue;
 			}
 			if (field.texture_kind == YutrelShader::Reflection::TEX_3D) {
 				Ref<Texture3D> texture = value;
 				const RID rid = texture.is_valid() ? texture->get_rid() : RID();
 				const bool normal = field.is_normal || param_name.containsn("normal");
-				settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, RendererSceneRenderImplementation::YutrelTextureKind::TEX_3D });
+				settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, yutrel::TextureKind::TEX_3D });
 				continue;
 			}
 			Ref<Texture2D> texture = value;
 			const RID rid = texture.is_valid() ? texture->get_rid() : RID();
 			const bool normal = field.is_normal || param_name.containsn("normal");
-			settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, RendererSceneRenderImplementation::YutrelTextureKind::TEX_2D });
+			settings.custom_textures.push_back({ param_name, rid, field.offset, field.srgb, normal, false, yutrel::TextureKind::TEX_2D });
 			if (rid.is_null()) {
 				continue;
 			}
 			if (standard) {
 				if (param_name == "base_color_texture") {
-					settings.textures[YutrelMaterialBridge::ALBEDO] = rid;
+					settings.textures[yutrel::MaterialSystem::ALBEDO] = rid;
 					settings.albedo_srgb = field.srgb;
 				} else if (param_name == "normal_texture") {
-					settings.textures[YutrelMaterialBridge::NORMAL] = rid;
-					data.flags |= YutrelMaterialData::HAS_NORMAL_MAP;
+					settings.textures[yutrel::MaterialSystem::NORMAL] = rid;
+					data.flags |= yutrel::MaterialData::HAS_NORMAL_MAP;
 				} else if (param_name == "roughness_texture") {
-					settings.textures[YutrelMaterialBridge::ROUGHNESS] = rid;
+					settings.textures[yutrel::MaterialSystem::ROUGHNESS] = rid;
 				} else if (param_name == "metallic_texture") {
-					settings.textures[YutrelMaterialBridge::METALLIC] = rid;
+					settings.textures[yutrel::MaterialSystem::METALLIC] = rid;
 				} else if (param_name == "occlusion_texture") {
-					settings.textures[YutrelMaterialBridge::AO] = rid;
+					settings.textures[yutrel::MaterialSystem::AO] = rid;
 				} else if (param_name == "emissive_texture") {
-					settings.textures[YutrelMaterialBridge::EMISSION] = rid;
-					data.flags |= YutrelMaterialData::HAS_EMISSION_TEXTURE;
+					settings.textures[yutrel::MaterialSystem::EMISSION] = rid;
+					data.flags |= yutrel::MaterialData::HAS_EMISSION_TEXTURE;
 				}
 			} else {
-				RID &albedo = settings.textures[YutrelMaterialBridge::ALBEDO];
+				RID &albedo = settings.textures[yutrel::MaterialSystem::ALBEDO];
 				if ((!srgb_albedo && field.srgb) || (albedo.is_null() && (param_name.containsn("albedo") || param_name.containsn("base_color")))) {
 					albedo = rid;
 					srgb_albedo = field.srgb;
 					settings.albedo_srgb = field.srgb;
 				}
-				if (normal && settings.textures[YutrelMaterialBridge::NORMAL].is_null()) {
-					settings.textures[YutrelMaterialBridge::NORMAL] = rid;
-					data.flags |= YutrelMaterialData::HAS_NORMAL_MAP;
+				if (normal && settings.textures[yutrel::MaterialSystem::NORMAL].is_null()) {
+					settings.textures[yutrel::MaterialSystem::NORMAL] = rid;
+					data.flags |= yutrel::MaterialData::HAS_NORMAL_MAP;
 				}
 			}
 		}
 	}
 	settings.render_priority = get_render_priority();
-	YutrelMaterialSettings::set(get_rid(), settings);
+	yutrel::MaterialSettings::set(get_rid(), settings);
 	emit_changed();
 	RenderingServerDefault::redraw_request();
 }
@@ -677,7 +672,7 @@ YutrelMaterial::~YutrelMaterial() {
 		connected_shader.unref();
 	}
 	const RID rid = get_rid();
-	YutrelMaterialSettings::erase(rid);
+	yutrel::MaterialSettings::erase(rid);
 	if (RS::get_singleton()) {
 		RS::get_singleton()->free_rid(rid);
 	}

@@ -32,15 +32,15 @@
 
 #include "hzb_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // GPU-Driven Deferred Depth Prepass + BasePass using Vertex Pulling & vkCmdDrawIndexedIndirectCount.
 class BasePass {
-	YutrelShaderProgram depth_shader;
+	ShaderProgram depth_shader;
 	PipelineCacheRD depth_opaque_pipeline;
 	RD::PipelineDepthStencilState depth_state;
 	RD::PipelineColorBlendState depth_blend;
@@ -48,10 +48,10 @@ class BasePass {
 	RD::PipelineColorBlendState base_blend;
 	bool templates_ready = false;
 
-	YutrelCustomProgramCache programs;
+	CustomPipelineCache programs;
 
-	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
-	bool _render_depth(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear);
+	CustomShaderProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
+	bool _render_depth(const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene, MaterialSystem &p_material_system, bool p_clear);
 
 public:
 	struct TwoPhaseHZB {
@@ -63,9 +63,9 @@ public:
 	};
 
 	bool prepare();
-	bool render(const SceneTextures &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
-			YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info = nullptr,
+	bool render(const SceneTextures &p_targets, RID p_frame_buffer, GPUScene &p_gpu_scene,
+			MaterialSystem &p_material_system, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info = nullptr,
 			const TwoPhaseHZB *p_hzb = nullptr);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

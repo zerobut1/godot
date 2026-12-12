@@ -34,10 +34,10 @@
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_light_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/light_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 DirectionalLightPass::~DirectionalLightPass() {
 	if (dfg_lut.is_valid()) {
@@ -122,8 +122,8 @@ LocalVector<DirectionalLightItem> DirectionalLightPass::collect(const RenderData
 			}
 			DirectionalLightItem item;
 			item.instance = instance;
-			YutrelLightSettings light_settings;
-			if (YutrelLightSettings::get(light, light_settings) && light_settings.light_function_enabled && light_settings.light_function_material_rid.is_valid()) {
+			LightSettings light_settings;
+			if (LightSettings::get(light, light_settings) && light_settings.light_function_enabled && light_settings.light_function_material_rid.is_valid()) {
 				item.light_function_material = light_settings.light_function_material_rid;
 				item.light_function_revision = light_settings.revision;
 			}
@@ -222,4 +222,4 @@ void DirectionalLightPass::render(const SceneTextures &p_targets, RID p_frame_bu
 	draw_fullscreen_push("Yutrel DirectionalLightPass", Color(0.9, 0.8, 0.3), p_targets.region, p_targets.get_lighting_framebuffer(), lighting[split].pipeline, light_uniforms, &p_light, sizeof(p_light), p_clear);
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

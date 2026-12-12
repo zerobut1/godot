@@ -33,7 +33,7 @@
 #include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_device.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // Non-owning shader bindings. Inactive backends still supply valid descriptors for sky-only lighting.
 struct WorldGIBindings {
@@ -55,4 +55,4 @@ struct WorldGIBindings {
 	}
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

@@ -32,7 +32,7 @@
 
 #include "world_gi.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // Matches ddgi_common.slang's constant buffer layout.
 struct alignas(16) DDGIVolumeData {
@@ -74,4 +74,4 @@ struct DDGIBindings {
 	}
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

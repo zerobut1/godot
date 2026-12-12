@@ -33,11 +33,11 @@
 #include "local_light_pass.h"
 #include "screen_space_compute.h"
 
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_subsurface_profile_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/subsurface_profile_registry.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 SubsurfacePass::~SubsurfacePass() {
 	for (RID buffer : { tile_list, indirect_args, profile_table }) {
@@ -49,7 +49,7 @@ SubsurfacePass::~SubsurfacePass() {
 
 void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
 		RID p_directional_buffer, uint32_t p_directional_count,
-		const LocalLightPass *p_local_lights, YutrelRayTracingScene *p_rt_scene) {
+		const LocalLightPass *p_local_lights, RayTracingScene *p_rt_scene) {
 	ERR_FAIL_COND(!classify.prepare("subsurface_classify.slang", nullptr, 0) || !burley.prepare("subsurface_burley.slang", nullptr, 0));
 	RD *rd = RD::get_singleton();
 	const Rect2i region = p_targets.region;
@@ -79,13 +79,13 @@ void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 		rd->set_resource_name(indirect_args, "Yutrel Subsurface Dispatch Args");
 	}
 	if (profile_table.is_null()) {
-		profile_table = rd->storage_buffer_create(YutrelSubsurfaceProfileRegistry::SLOT_COUNT * sizeof(YutrelSubsurfaceProfileGPU));
+		profile_table = rd->storage_buffer_create(SubsurfaceProfileRegistry::SLOT_COUNT * sizeof(SubsurfaceProfileGPU));
 		ERR_FAIL_COND(profile_table.is_null());
 		rd->set_resource_name(profile_table, "Yutrel Subsurface Profiles");
 	}
-	if (uploaded_revision != YutrelSubsurfaceProfileRegistry::get_revision()) {
-		YutrelSubsurfaceProfileGPU profiles[YutrelSubsurfaceProfileRegistry::SLOT_COUNT];
-		const uint64_t revision = YutrelSubsurfaceProfileRegistry::copy_table(profiles);
+	if (uploaded_revision != SubsurfaceProfileRegistry::get_revision()) {
+		SubsurfaceProfileGPU profiles[SubsurfaceProfileRegistry::SLOT_COUNT];
+		const uint64_t revision = SubsurfaceProfileRegistry::copy_table(profiles);
 		const ScopedGpuLabel upload_label("Yutrel Subsurface Profile Upload");
 		ERR_FAIL_COND(rd->buffer_update(profile_table, 0, sizeof(profiles), profiles) != OK);
 		uploaded_revision = revision;
@@ -115,7 +115,7 @@ void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 	RID trans_rt_set, trans_clustered_set;
 	const bool run_transmission = p_rt_scene && p_local_lights && p_directional_buffer.is_valid() &&
 			(p_directional_count > 0 || p_local_lights->get_lights().size() > 0) &&
-			YutrelSubsurfaceProfileRegistry::has_transmission() &&
+			SubsurfaceProfileRegistry::has_transmission() &&
 			transmission.prepare("subsurface_transmission.slang", nullptr, 0);
 	const Uniform trans_uniforms[] = {
 		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
@@ -208,4 +208,4 @@ void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

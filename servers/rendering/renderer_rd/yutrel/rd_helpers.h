@@ -30,11 +30,11 @@
 
 #pragma once
 
-#include "yutrel_shader_program.h"
+#include "shader_program.h"
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct ScopedGpuLabel {
 	bool active = false;
@@ -101,7 +101,7 @@ public:
 	}
 };
 
-inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bool p_variable_path = false, const Vector<String> &p_entry_points = {}, int32_t p_push_descriptor_set = -1) {
+inline bool refresh_shader(ShaderProgram &p_shader, const char *p_path, bool p_variable_path = false, const Vector<String> &p_entry_points = {}, int32_t p_push_descriptor_set = -1) {
 	const uint64_t version = p_shader.get_version();
 	if (p_variable_path || !p_shader.is_loaded()) {
 		p_shader.load(p_path, p_entry_points, p_push_descriptor_set);
@@ -112,7 +112,7 @@ inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bo
 
 // Each opaque lighting pass lazily prepares the variant matching its active framebuffer.
 struct LightingPipeline {
-	YutrelShaderProgram shader;
+	ShaderProgram shader;
 	PipelineCacheRD pipeline;
 
 	RID prepare(const char *p_path, bool p_split, const char *p_fragment_entry = nullptr, bool p_write_sss = true, const char *p_vertex_entry = "vertex_main", int32_t p_push_descriptor_set = -1) {
@@ -146,7 +146,7 @@ struct LightingPipeline {
 };
 
 struct ComputePipeline {
-	YutrelShaderProgram shader;
+	ShaderProgram shader;
 	RID pipeline;
 	CharString dispatch_label;
 
@@ -166,7 +166,7 @@ inline bool ComputePipeline::prepare(const char *p_path, const char *p_entry_poi
 		entries.push_back(p_entry_point);
 	}
 	if (refresh_shader(shader, p_path, p_entry_point != nullptr, entries, p_push_descriptor_set)) {
-		// YutrelShaderProgram frees the old shader and its dependent compute pipeline.
+		// ShaderProgram frees the old shader and its dependent compute pipeline.
 		pipeline = RID();
 	}
 	if (pipeline.is_null() && shader.get_shader().is_valid()) {
@@ -226,4 +226,4 @@ inline void draw_fullscreen_push(Span<char> p_label, const Color &p_color, const
 	rd->draw_list_end();
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

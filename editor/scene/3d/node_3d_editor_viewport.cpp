@@ -75,7 +75,7 @@
 #include "scene/resources/immediate_mesh.h"
 #include "scene/resources/packed_scene.h"
 #include "servers/physics_3d/physics_server_3d_types.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/viewport_settings.h"
 #include "servers/rendering/rendering_server.h"
 
 #ifndef PHYSICS_3D_DISABLED
@@ -6921,16 +6921,15 @@ void Node3DEditorViewport::_load_viewport_inputs() {
 }
 
 void Node3DEditorViewport::_yutrel_menu_option(int p_id) {
-	using namespace RendererSceneRenderImplementation;
 	const RID target = RS::get_singleton()->viewport_get_render_target(viewport->get_viewport_rid());
 	if (target.is_null()) {
 		return;
 	}
 	if (yutrel_settings_target.is_valid() && yutrel_settings_target != target) {
-		YutrelViewportSettings::erase(yutrel_settings_target);
+		yutrel::ViewportSettings::erase(yutrel_settings_target);
 	}
 	yutrel_settings_target = target;
-	YutrelViewportSettings::set(target, { DebugViewMode(p_id) });
+	yutrel::ViewportSettings::set(target, { yutrel::DebugViewMode(p_id) });
 
 	PopupMenu *popup = yutrel_menu->get_popup();
 	for (int i = 0; i < popup->get_item_count(); ++i) {
@@ -7005,59 +7004,58 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	hbox->add_child(view_display_menu);
 
 	if (OS::get_singleton()->get_current_rendering_method() == "yutrel") {
-		using namespace RendererSceneRenderImplementation;
 		yutrel_menu = memnew(MenuButton);
 		yutrel_menu->set_text("Yutrel");
 		yutrel_menu->set_flat(false);
 		hbox->add_child(yutrel_menu);
 		PopupMenu *popup = yutrel_menu->get_popup();
 		popup->add_separator(TTRC("Output"));
-		popup->add_radio_check_item(TTRC("Final"), int(DebugViewMode::FINAL));
-		popup->add_radio_check_item(TTRC("Path Tracer"), int(DebugViewMode::PATH_TRACER));
-		popup->add_radio_check_item(TTRC("Auto Exposure Histogram"), int(DebugViewMode::AUTO_EXPOSURE));
+		popup->add_radio_check_item(TTRC("Final"), int(yutrel::DebugViewMode::FINAL));
+		popup->add_radio_check_item(TTRC("Path Tracer"), int(yutrel::DebugViewMode::PATH_TRACER));
+		popup->add_radio_check_item(TTRC("Auto Exposure Histogram"), int(yutrel::DebugViewMode::AUTO_EXPOSURE));
 		popup->set_item_tooltip(-1, TTR("Overlays the 256-bin log2 luminance histogram, metering percentile window, EV clamp bounds, and live adapted EV."));
 
 		popup->add_separator(TTRC("G-Buffer"));
-		popup->add_radio_check_item(TTRC("Base Color"), int(DebugViewMode::ALBEDO));
-		popup->add_radio_check_item(TTRC("World Normal"), int(DebugViewMode::WORLD_NORMAL));
-		popup->add_radio_check_item(TTRC("Roughness"), int(DebugViewMode::ROUGHNESS));
-		popup->add_radio_check_item(TTRC("Metallic"), int(DebugViewMode::METALLIC));
-		popup->add_radio_check_item(TTRC("Material AO"), int(DebugViewMode::MATERIAL_AO));
-		popup->add_radio_check_item(TTRC("G-Buffer Custom Data (RGB)"), int(DebugViewMode::GBUFFER_CUSTOM_DATA));
-		popup->add_radio_check_item(TTRC("Shading Model"), int(DebugViewMode::SHADING_MODEL));
-		popup->add_radio_check_item(TTRC("Depth"), int(DebugViewMode::DEPTH));
-		popup->add_radio_check_item(TTRC("Motion Vectors"), int(DebugViewMode::MOTION_VECTORS));
+		popup->add_radio_check_item(TTRC("Base Color"), int(yutrel::DebugViewMode::ALBEDO));
+		popup->add_radio_check_item(TTRC("World Normal"), int(yutrel::DebugViewMode::WORLD_NORMAL));
+		popup->add_radio_check_item(TTRC("Roughness"), int(yutrel::DebugViewMode::ROUGHNESS));
+		popup->add_radio_check_item(TTRC("Metallic"), int(yutrel::DebugViewMode::METALLIC));
+		popup->add_radio_check_item(TTRC("Material AO"), int(yutrel::DebugViewMode::MATERIAL_AO));
+		popup->add_radio_check_item(TTRC("G-Buffer Custom Data (RGB)"), int(yutrel::DebugViewMode::GBUFFER_CUSTOM_DATA));
+		popup->add_radio_check_item(TTRC("Shading Model"), int(yutrel::DebugViewMode::SHADING_MODEL));
+		popup->add_radio_check_item(TTRC("Depth"), int(yutrel::DebugViewMode::DEPTH));
+		popup->add_radio_check_item(TTRC("Motion Vectors"), int(yutrel::DebugViewMode::MOTION_VECTORS));
 
 		popup->add_separator(TTRC("Lighting & Shadows"));
-		popup->add_radio_check_item(TTRC("Lighting"), int(DebugViewMode::LIGHTING));
+		popup->add_radio_check_item(TTRC("Lighting"), int(yutrel::DebugViewMode::LIGHTING));
 		popup->set_item_tooltip(-1, TTR("Shows directional, local, and indirect light contributions."));
-		popup->add_radio_check_item(TTRC("Subsurface Diffuse"), int(DebugViewMode::SUBSURFACE_DIFFUSE));
+		popup->add_radio_check_item(TTRC("Subsurface Diffuse"), int(yutrel::DebugViewMode::SUBSURFACE_DIFFUSE));
 		popup->set_item_tooltip(-1, TTR("Shows the pre-scattering split diffuse buffer for Subsurface Profile surfaces."));
-		popup->add_radio_check_item(TTRC("Shadow Mask"), int(DebugViewMode::SHADOW_MASK));
-		popup->add_radio_check_item(TTRC("CSM Cascades"), int(DebugViewMode::CSM_CASCADES));
+		popup->add_radio_check_item(TTRC("Shadow Mask"), int(yutrel::DebugViewMode::SHADOW_MASK));
+		popup->add_radio_check_item(TTRC("CSM Cascades"), int(yutrel::DebugViewMode::CSM_CASCADES));
 
 		popup->add_separator(TTRC("Indirect & RT"));
-		popup->add_radio_check_item(TTRC("RTAO"), int(DebugViewMode::RTAO));
-		popup->add_radio_check_item(TTRC("RT Reflection"), int(DebugViewMode::RT_REFLECTION));
-		popup->add_radio_check_item(TTRC("DDGI Indirect"), int(DebugViewMode::DDGI_INDIRECT));
-		popup->add_radio_check_item(TTRC("DDGI Probes"), int(DebugViewMode::DDGI_PROBES));
+		popup->add_radio_check_item(TTRC("RTAO"), int(yutrel::DebugViewMode::RTAO));
+		popup->add_radio_check_item(TTRC("RT Reflection"), int(yutrel::DebugViewMode::RT_REFLECTION));
+		popup->add_radio_check_item(TTRC("DDGI Indirect"), int(yutrel::DebugViewMode::DDGI_INDIRECT));
+		popup->add_radio_check_item(TTRC("DDGI Probes"), int(yutrel::DebugViewMode::DDGI_PROBES));
 
 		popup->add_separator(TTRC("RT Surface"));
-		popup->add_radio_check_item(TTRC("RT Base Color"), int(DebugViewMode::RT_ALBEDO));
-		popup->add_radio_check_item(TTRC("RT Shading Normal"), int(DebugViewMode::RT_WORLD_NORMAL));
-		popup->add_radio_check_item(TTRC("RT Geometric Normal"), int(DebugViewMode::RT_GEOMETRIC_NORMAL));
-		popup->add_radio_check_item(TTRC("RT Roughness"), int(DebugViewMode::RT_ROUGHNESS));
-		popup->add_radio_check_item(TTRC("RT Metallic"), int(DebugViewMode::RT_METALLIC));
-		popup->add_radio_check_item(TTRC("RT Emissive"), int(DebugViewMode::RT_EMISSIVE));
-		popup->add_radio_check_item(TTRC("RT Hit & Facing"), int(DebugViewMode::RT_HIT_FACE));
+		popup->add_radio_check_item(TTRC("RT Base Color"), int(yutrel::DebugViewMode::RT_ALBEDO));
+		popup->add_radio_check_item(TTRC("RT Shading Normal"), int(yutrel::DebugViewMode::RT_WORLD_NORMAL));
+		popup->add_radio_check_item(TTRC("RT Geometric Normal"), int(yutrel::DebugViewMode::RT_GEOMETRIC_NORMAL));
+		popup->add_radio_check_item(TTRC("RT Roughness"), int(yutrel::DebugViewMode::RT_ROUGHNESS));
+		popup->add_radio_check_item(TTRC("RT Metallic"), int(yutrel::DebugViewMode::RT_METALLIC));
+		popup->add_radio_check_item(TTRC("RT Emissive"), int(yutrel::DebugViewMode::RT_EMISSIVE));
+		popup->add_radio_check_item(TTRC("RT Hit & Facing"), int(yutrel::DebugViewMode::RT_HIT_FACE));
 		popup->set_item_tooltip(-1, TTR("Green: front face, Yellow: double-sided back face, Red: single-sided back face, Black: miss."));
 
-		for (const DebugViewSection &section : YutrelViewportSettings::get_debug_view_sections()) {
+		for (const yutrel::DebugViewSection &section : yutrel::ViewportSettings::get_debug_view_sections()) {
 			if (section.views.is_empty()) {
 				continue;
 			}
 			popup->add_separator(TTR(section.title));
-			for (const DebugViewDescriptor &view : section.views) {
+			for (const yutrel::DebugViewDescriptor &view : section.views) {
 				popup->add_radio_check_item(TTR(view.label), int(view.mode));
 				if (view.tooltip && view.tooltip[0] != '\0') {
 					popup->set_item_tooltip(-1, TTR(view.tooltip));
@@ -7065,7 +7063,7 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 			}
 		}
 
-		popup->set_item_checked(popup->get_item_index(int(DebugViewMode::FINAL)), true);
+		popup->set_item_checked(popup->get_item_index(int(yutrel::DebugViewMode::FINAL)), true);
 		popup->connect(SceneStringName(id_pressed), callable_mp(this, &Node3DEditorViewport::_yutrel_menu_option));
 	}
 
@@ -7475,7 +7473,7 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 
 Node3DEditorViewport::~Node3DEditorViewport() {
 	if (yutrel_settings_target.is_valid()) {
-		RendererSceneRenderImplementation::YutrelViewportSettings::erase(yutrel_settings_target);
+		yutrel::ViewportSettings::erase(yutrel_settings_target);
 	}
 	_finish_gizmo_instances();
 	memdelete(ruler);

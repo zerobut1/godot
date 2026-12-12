@@ -35,7 +35,7 @@
 
 #include <memory>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class LumenBlueNoise;
 class LumenMeshCardsCache;
@@ -94,4 +94,4 @@ public:
 	void draw_debug_overlay(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

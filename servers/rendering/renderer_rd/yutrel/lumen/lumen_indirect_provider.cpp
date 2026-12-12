@@ -45,9 +45,9 @@
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 #ifdef DEV_ENABLED
@@ -57,14 +57,14 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #endif
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
 using Uniform = RD::Uniform;
 using TextureStorage = RendererRD::TextureStorage;
 
-static_assert(YutrelLumenSettings{}.surface_cache_atlas_size == LumenConstants::DEFAULT_ATLAS_SIZE);
+static_assert(LumenSettings{}.surface_cache_atlas_size == LumenConstants::DEFAULT_ATLAS_SIZE);
 
 static constexpr DebugViewDescriptor LUMEN_DEBUG_VIEWS[] = {
 	{ DebugViewMode::LUMEN_OVERVIEW, TTRC("Overview"), TTRC("2x2 overview of Surface Cache Albedo, Normal, Mesh Cards, and Final Lighting.") },
@@ -82,7 +82,7 @@ static constexpr DebugViewDescriptor LUMEN_DEBUG_VIEWS[] = {
 };
 
 struct LumenCompositeParams {
-	YutrelSkyParams sky;
+	SkyParams sky;
 	float prefilter_max_mip;
 	float indirect_intensity;
 	float reflection_max_roughness;
@@ -125,15 +125,15 @@ bool is_surface_cache_view(DebugViewMode p_mode) {
 bool check_live_mesh_cache(const IndirectLightingInputs &p_inputs, String &r_report) {
 	LumenMeshCardsCache cache(false);
 	uint32_t empty_meshes = 0;
-	constexpr uint32_t surface_mask = 2; // MASK_SURFACE in yutrel_rt_scene.cpp.
+	constexpr uint32_t surface_mask = 2; // MASK_SURFACE in ray_tracing_scene.cpp.
 	for (const auto &instance : p_inputs.rt_scene.get_snapshot().instances) {
 		if (!instance.active || instance.is_dynamic_skinned || !(instance.ray_mask & surface_mask) || cache.get_version(instance.mesh_rid)) {
 			continue;
 		}
 		const RID mesh = instance.mesh_rid;
-		const auto *data = cache.get_or_build(mesh, *p_inputs.material_bridge, {}, &p_inputs.rt_scene);
+		const auto *data = cache.get_or_build(mesh, *p_inputs.material_system, {}, &p_inputs.rt_scene);
 		if (!data || cache.get_version(mesh) != 1 || LumenMeshCardsBuilder::serialize(*data).is_empty() ||
-				cache.get_or_build(mesh, *p_inputs.material_bridge, {}, &p_inputs.rt_scene) != data || cache.get_version(mesh) != 1) {
+				cache.get_or_build(mesh, *p_inputs.material_system, {}, &p_inputs.rt_scene) != data || cache.get_version(mesh) != 1) {
 			r_report = "Live mesh cache build or reuse failed for RID " + itos(mesh.get_id());
 			return false;
 		}
@@ -148,7 +148,7 @@ bool check_live_mesh_cache(const IndirectLightingInputs &p_inputs, String &r_rep
 
 void run_l1_self_tests(const IndirectLightingInputs &p_inputs, bool &r_pending) {
 	static String report;
-	const bool live_scene_ready = p_inputs.material_bridge && p_inputs.rt_ready && p_inputs.render_data.instances &&
+	const bool live_scene_ready = p_inputs.material_system && p_inputs.rt_ready && p_inputs.render_data.instances &&
 			p_inputs.render_data.instances->size() && p_inputs.rt_scene.get_snapshot().active_instance_count;
 	if (report.is_empty()) {
 		if (!LumenMeshCardsBuilder::run_self_tests(report)) {
@@ -178,7 +178,7 @@ LumenIndirectProvider::LumenIndirectProvider() {
 	GLOBAL_DEF("rendering/yutrel/lumen/mesh_cards_disk_cache", true);
 	mesh_cards_cache = std::make_unique<LumenMeshCardsCache>();
 	blue_noise = std::make_unique<LumenBlueNoise>();
-	YutrelViewportSettings::register_debug_view_section(TTRC("Lumen"), LUMEN_DEBUG_VIEWS);
+	ViewportSettings::register_debug_view_section(TTRC("Lumen"), LUMEN_DEBUG_VIEWS);
 }
 
 bool LumenIndirectProvider::handles_debug_view(DebugViewMode p_mode) const {
@@ -221,13 +221,13 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 	LumenRadiosity radiosity;
 	bool cache_ready = false;
 	WorldUpdateKey last_world_update;
-	YutrelShaderProgram cache_view_shader;
+	ShaderProgram cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
 	LightingPipeline composite[2];
 	WorldGIBindings inactive;
 
 	bool render_surface_cache_view(const IndirectLightingInputs &p_inputs) {
-		if (!cache_ready || !p_inputs.rt_ready || !YutrelRayTracingScene::is_supported(7)) {
+		if (!cache_ready || !p_inputs.rt_ready || !RayTracingScene::is_supported(7)) {
 			return false;
 		}
 		if (refresh_shader(cache_view_shader, "lumen/lumen_visualize.slang", false, {}, 0)) {
@@ -376,7 +376,7 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 	outputs.rt_reflection_texture = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
 	History &history = static_cast<History &>(r_history);
 	const bool lighting = p_requirements.needs_rt_scene();
-	const YutrelRayTracingScene::WorldKey rt_world_key = YutrelRayTracingScene::get_world_key(p_inputs.render_data);
+	const RayTracingScene::WorldKey rt_world_key = RayTracingScene::get_world_key(p_inputs.render_data);
 	const SharedWorldKey shared_key = {
 		rt_world_key.first,
 		rt_world_key.second,
@@ -398,7 +398,7 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 			}
 			view.shared = _acquire_scenario_world(shared_key);
 			view.bound_world = shared_key;
-			view.bound_scenario = YutrelRayTracingScene::get_scenario(p_inputs.render_data);
+			view.bound_scenario = RayTracingScene::get_scenario(p_inputs.render_data);
 			view.has_prev_global_lighting = false;
 		}
 	} else if (history.resources.is_null() || history.resources->bound_world != shared_key) {
@@ -445,7 +445,7 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const IndirectLightingInputs &p_inputs, bool p_lighting, LumenMeshCardsCache &p_mesh_cards_cache) {
 	SharedResources &resources = *shared.ptr();
 	LumenScreenProbeGather &gather = screen_probe_gather;
-	const bool radiance_cache_enabled = p_inputs.environment.lumen.radiance_cache_enabled && YutrelRayTracingScene::is_supported(8);
+	const bool radiance_cache_enabled = p_inputs.environment.lumen.radiance_cache_enabled && RayTracingScene::is_supported(8);
 	if (!radiance_cache_enabled || (!p_lighting && p_inputs.reset)) {
 		radiance_cache.disable();
 	}
@@ -453,7 +453,7 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 	if (!want_translucency) {
 		translucency_volume.disable();
 	}
-	const bool radiosity_enabled = p_inputs.environment.lumen.radiosity_enabled && YutrelRayTracingScene::is_supported(8);
+	const bool radiosity_enabled = p_inputs.environment.lumen.radiosity_enabled && RayTracingScene::is_supported(8);
 	if (!radiosity_enabled && !resources.radiosity.disable(resources.surface_cache)) {
 		disable_gather();
 		radiance_cache.disable();
@@ -473,7 +473,7 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 	const uint64_t view_id = uint64_t(get_instance_id());
 	const uint64_t engine_frame = RendererCompositor::get_singleton()->get_frame_number();
 	const bool is_new_view = resources.lumen_scene.register_view(view_id, bound_scenario, p_inputs, engine_frame);
-	if (!p_inputs.rt_ready || !p_inputs.material_bridge) {
+	if (!p_inputs.rt_ready || !p_inputs.material_system) {
 		resources.cache_ready = false;
 		resources.last_world_update = {};
 	} else {
@@ -515,7 +515,7 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 			}
 		}
 	}
-	if (resources.cache_ready && YutrelRayTracingScene::is_supported(8)) {
+	if (resources.cache_ready && RayTracingScene::is_supported(8)) {
 		// Match UE 5.8.4 LumenSceneRendering.cpp:2489-2538: detect global sky/directional lighting cuts (>4x or <0.25x)
 		// and invalidate SPG, Radiance Cache, Reflections, and Translucency Volume history immediately.
 		float sky_brightness = 0.0f;
@@ -664,7 +664,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, sp_sh_directional),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, use_spg ? gather.get_backface_diffuse_indirect() : black),
 	};
-	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
+	const LumenSettings &settings = p_inputs.environment.lumen;
 	const LumenCompositeParams params = {
 		p_inputs.sky_params,
 		IBLPass::get_prefilter_max_mip(),
@@ -718,4 +718,4 @@ void LumenIndirectProvider::draw_debug_overlay(const IndirectLightingProvider::H
 	// Card and probe overlays become available with their respective caches.
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

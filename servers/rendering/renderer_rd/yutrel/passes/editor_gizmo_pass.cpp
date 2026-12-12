@@ -39,9 +39,9 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_material_bridge.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -102,9 +102,9 @@ void EditorGizmoPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RI
 			continue;
 		}
 
-		const RID material = YutrelMaterialBridge::get_surface_material(p_instance, p_mesh, i);
+		const RID material = MaterialSystem::get_surface_material(p_instance, p_mesh, i);
 		int32_t priority = 0;
-		const auto *style = YutrelMaterialBridge::get_gizmo_style(material, priority);
+		const auto *style = MaterialSystem::get_gizmo_style(material, priority);
 		if (!style) {
 			continue;
 		}
@@ -129,7 +129,7 @@ void EditorGizmoPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RI
 			item.data.uv_scale[1] = uv_scale.y;
 		}
 		if (!(format & RSE::ARRAY_FORMAT_COLOR)) {
-			item.data.flags &= ~(YutrelMaterialBridge::VERTEX_COLOR | YutrelMaterialBridge::SRGB_VERTEX_COLOR);
+			item.data.flags &= ~(MaterialSystem::VERTEX_COLOR | MaterialSystem::SRGB_VERTEX_COLOR);
 		}
 
 		switch (meshes->mesh_surface_get_primitive(surface)) {
@@ -144,7 +144,7 @@ void EditorGizmoPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RI
 				break;
 			case RSE::PRIMITIVE_POINTS:
 				item.primitive = POINTS;
-				if ((style->flags & YutrelMaterialBridge::POINT_SPRITE) && !(format & RSE::ARRAY_FORMAT_INDEX)) {
+				if ((style->flags & MaterialSystem::POINT_SPRITE) && !(format & RSE::ARRAY_FORMAT_INDEX)) {
 					item.primitive = TRIANGLES;
 					item.point_instances = meshes->mesh_surface_get_vertex_count(surface);
 					item.data.point_size = MAX(float(materials->material_get_param(material, SNAME("point_size"))), 1.0f);
@@ -154,9 +154,9 @@ void EditorGizmoPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RI
 				continue;
 		}
 		if (item.point_instances == 0) {
-			item.data.flags &= ~YutrelMaterialBridge::POINT_SPRITE;
+			item.data.flags &= ~MaterialSystem::POINT_SPRITE;
 		}
-		if (style->flags & YutrelMaterialBridge::GRID) {
+		if (style->flags & MaterialSystem::GRID) {
 			item.data.grid_size = MAX(float(materials->material_get_param(material, SNAME("grid_size"))), 0.001f);
 		}
 		if (style->alpha_scissor) {
@@ -293,6 +293,6 @@ void EditorGizmoPass::render(const SceneTextures &p_targets, const RenderSceneDa
 	rd->draw_list_end();
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel
 
 #endif // TOOLS_ENABLED

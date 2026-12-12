@@ -41,7 +41,7 @@
 #include "servers/rendering/rendering_server_default.h"
 #endif
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 using namespace ScreenSpaceCompute;
 
@@ -154,9 +154,9 @@ void RTShadowPass::History::finish_frame() {
 	slot = 1 - slot;
 }
 
-bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const DirectionalLightItem &p_light, const SceneTextures &p_targets,
-		RID p_frame_buffer, const FrameData &p_frame, const YutrelEnvironmentSettings &p_environment,
-		YutrelRayTracingScene &p_scene, double p_time_step) {
+bool RTShadowPass::render(History &h, const RTGeometryHistoryPass::View &p_geo, const DirectionalLightItem &p_light, const SceneTextures &p_targets,
+		RID p_frame_buffer, const FrameData &p_frame, const EnvironmentSettings &p_environment,
+		RayTracingScene &p_scene, double p_time_step) {
 	const bool half_res = p_environment.shadow_rt_half_resolution;
 	const bool is_soft = p_light.params.direction[3] > 0;
 	const bool resolve = half_res || !is_soft;
@@ -278,4 +278,4 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

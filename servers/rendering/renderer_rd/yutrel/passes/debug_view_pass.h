@@ -31,24 +31,24 @@
 #pragma once
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_shader_program.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/shader_program.h"
+#include "servers/rendering/renderer_rd/yutrel/viewport_settings.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct SceneTextures;
-class YutrelRayTracingScene;
+class RayTracingScene;
 
 class DebugViewPass {
-	YutrelShaderProgram debug_shader;
+	ShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
-	YutrelShaderProgram rt_debug_shader;
+	ShaderProgram rt_debug_shader;
 	PipelineCacheRD rt_debug_pipeline;
 
 public:
 	bool prepare();
 	void render(const SceneTextures &p_targets, DebugViewMode p_mode, bool p_has_primary_shadow);
-	bool render_rt_surface(const SceneTextures &p_targets, RID p_frame_buffer, YutrelRayTracingScene &p_scene, DebugViewMode p_mode);
+	bool render_rt_surface(const SceneTextures &p_targets, RID p_frame_buffer, RayTracingScene &p_scene, DebugViewMode p_mode);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

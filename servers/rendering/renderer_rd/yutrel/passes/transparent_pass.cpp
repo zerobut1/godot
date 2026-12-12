@@ -33,9 +33,9 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 TransparentPass::~TransparentPass() {
 	if (fallback_depth.is_valid() && RD::get_singleton()) {
@@ -77,8 +77,8 @@ bool TransparentPass::prepare() {
 	return true;
 }
 
-YutrelCustomProgram *TransparentPass::_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass) {
-	return programs.get_or_compile(p_shader_rid, p_version, p_pass, [&](YutrelCustomProgram &r_program) {
+CustomShaderProgram *TransparentPass::_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass) {
+	return programs.get_or_compile(p_shader_rid, p_version, p_pass, [&](CustomShaderProgram &r_program) {
 		RD::PipelineRasterizationState raster;
 		raster.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
 		raster.cull_mode = RD::POLYGON_CULL_DISABLED;
@@ -88,12 +88,12 @@ YutrelCustomProgram *TransparentPass::_get_program(RID p_shader_rid, uint64_t p_
 	});
 }
 
-bool TransparentPass::_upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const YutrelRayTracingScene *p_rt_scene) {
-	LocalVector<YutrelForwardDirectionalLight> lights;
+bool TransparentPass::_upload_lights(const LocalVector<DirectionalLightItem> &p_lights, const RayTracingScene *p_rt_scene) {
+	LocalVector<ForwardDirectionalLight> lights;
 	LocalVector<CSMShadowData> shadows;
 	const bool trace_shadows = p_rt_scene && p_rt_scene->has_tlas();
 	for (const DirectionalLightItem &item : p_lights) {
-		YutrelForwardDirectionalLight light;
+		ForwardDirectionalLight light;
 		memcpy(light.direction, item.params.direction, sizeof(light.direction));
 		memcpy(light.radiance, item.params.radiance, sizeof(light.radiance));
 		light.shadow_opacity = trace_shadows && item.shadow_enabled ? item.shadow_opacity : 0;
@@ -135,10 +135,10 @@ void TransparentPass::_build_csm_bindings(RID p_shadow_array, RID p_comparison_s
 	};
 }
 
-void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge,
-		const YutrelGpuScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
-		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
-		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
+void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer, GPUScene &p_gpu_scene, MaterialSystem &p_material_system,
+		const GPUScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
+		RayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
+		const SkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
 		const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info, bool p_clear_reactive) {
 	ERR_FAIL_COND(!prepare());
 	const bool use_extension = p_indirect_extension.is_valid();
@@ -150,7 +150,7 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 	ERR_FAIL_COND(shadow_bindings.is_empty());
 
 	RD *rd = RD::get_singleton();
-	const RID sh_buf = p_has_ibl ? p_ibl.get_sh_buffer() : p_material_bridge.get_empty_sh_buffer();
+	const RID sh_buf = p_has_ibl ? p_ibl.get_sh_buffer() : p_material_system.get_empty_sh_buffer();
 	ERR_FAIL_COND(sh_buf.is_null());
 	using TextureStorage = RendererRD::TextureStorage;
 	const RID cube = p_has_ibl ? p_ibl.get_prefilter_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
@@ -170,7 +170,7 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, p_has_ibl ? p_ibl.get_cube_sampler() : linear),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, sh_buf),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 31, p_material_bridge.get_material_sampler()),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 31, p_material_system.get_material_sampler()),
 	};
 	if (use_extension) {
 		for (const Uniform &uniform : p_indirect_extension.uniforms) {
@@ -196,7 +196,7 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 		uint32_t camera_mirrored;
 		uint32_t light_count;
 		uint32_t has_ibl;
-		YutrelSkyParams sky;
+		SkyParams sky;
 		float prefilter_max_mip;
 		uint32_t pad;
 	} draw = { p_gpu_scene.is_camera_mirrored() ? 1u : 0u, p_lights.size(), uint32_t(p_has_ibl), p_sky, IBLPass::get_prefilter_max_mip(), 0 };
@@ -212,8 +212,8 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 	RID bound_shader;
 	uint32_t draw_calls = 0;
 
-	for (const YutrelGpuScene::TransparentRun &run : p_gpu_scene.get_transparent_runs()) {
-		YutrelCustomProgram *program = _get_program(run.custom_shader, run.shader_version, variant);
+	for (const GPUScene::TransparentRun &run : p_gpu_scene.get_transparent_runs()) {
+		CustomShaderProgram *program = _get_program(run.custom_shader, run.shader_version, variant);
 		if (!program) {
 			continue;
 		}
@@ -231,7 +231,7 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 				set2 = p_rt_scene->get_uniform_set(program->shader, 2);
 			}
 			if (program->reflection.active_bindings.has(1)) {
-				set1 = program->material_set(run.param_buffer, p_material_bridge);
+				set1 = program->material_set(run.param_buffer, p_material_system);
 			}
 			const bool missing_required =
 					(program->reflection.active_bindings.has(0) && set0.is_null()) ||
@@ -270,7 +270,7 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 		if (pipe_changed || shader_changed) {
 			rd->draw_list_set_push_constant(list, &draw, sizeof(draw));
 		}
-		rd->draw_list_draw_indirect(list, true, indirect_buf, run.first_cmd * YutrelGpuScene::INDIRECT_CMD_SIZE, run.cmd_count, YutrelGpuScene::INDIRECT_CMD_SIZE);
+		rd->draw_list_draw_indirect(list, true, indirect_buf, run.first_cmd * GPUScene::INDIRECT_CMD_SIZE, run.cmd_count, GPUScene::INDIRECT_CMD_SIZE);
 		++draw_calls;
 	}
 	rd->draw_list_end();
@@ -282,4 +282,4 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

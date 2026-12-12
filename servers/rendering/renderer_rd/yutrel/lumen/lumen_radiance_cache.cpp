@@ -10,9 +10,9 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 using namespace LumenConstants;
 
@@ -292,7 +292,7 @@ bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, cons
 	}
 	data.frame_number = p.frame_number;
 	data.num_frames_to_keep = RC_UNUSED_PROBE_FRAMES;
-	const YutrelLumenSettings &settings = p_inputs.environment.lumen;
+	const LumenSettings &settings = p_inputs.environment.lumen;
 	const float speed = CLAMP(settings.scene_lighting_update_speed, 0.5f, 4.0f);
 	const uint32_t steady_budget = CLAMP(uint32_t(Math::round(float(RC_TRACE_BUDGET_EPIC) * speed)), 1u, MAX_NUM_PROBES);
 	uint32_t temp_side = RC_ATLAS_PROBES_X;
@@ -489,4 +489,4 @@ bool LumenRadianceCache::render_debug_view(const IndirectLightingInputs &p_input
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

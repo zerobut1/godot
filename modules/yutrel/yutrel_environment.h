@@ -34,7 +34,7 @@
 #include "scene/resources/3d/world_3d.h"
 #include "scene/resources/environment.h"
 #include "scene/resources/texture.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "yutrel_material.h"
 
 class YutrelEnvironment : public Node {
@@ -534,7 +534,7 @@ private:
 	ToneMapping tone_mapping = TONE_MAPPING_AGX_PUNCHY;
 	float exposure = 1.0f;
 	GIMode gi_mode = GI_MODE_DDGI;
-	RendererSceneRenderImplementation::YutrelLumenSettings lumen;
+	yutrel::LumenSettings lumen;
 	bool rtao_enabled = true;
 	bool rtao_half_resolution = true;
 	float rtao_radius = 1.0f;

@@ -35,7 +35,7 @@
 #include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_compositor.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 constexpr uint32_t COMPACT_BYTES = LumenSurfaceCacheFeedback::CAPACITY * sizeof(LumenSurfaceCacheFeedbackGPU);
@@ -234,4 +234,4 @@ LumenSurfaceCacheFeedback::~LumenSurfaceCacheFeedback() {
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

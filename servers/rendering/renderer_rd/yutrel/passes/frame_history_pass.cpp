@@ -32,7 +32,7 @@
 
 #include "screen_space_compute.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 void FrameHistoryPass::History::clear() {
 	if (view.prev_scene_color.is_valid()) {
@@ -78,4 +78,4 @@ void FrameHistoryPass::capture(History &r_history, const SceneTextures &p_target
 	r_history.view.valid = true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

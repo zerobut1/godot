@@ -30,9 +30,9 @@
 
 #include "light_function_pass.h"
 
-#include "servers/rendering/renderer_rd/yutrel/yutrel_material_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/material_settings.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -74,8 +74,8 @@ void LightFunctionPass::begin_frame() {
 	for (auto it = material_buffers.begin(); it;) {
 		const auto cur = it;
 		++it;
-		YutrelMaterialSettings settings;
-		if (!YutrelMaterialSettings::get(cur->key, settings)) {
+		MaterialSettings settings;
+		if (!MaterialSettings::get(cur->key, settings)) {
 			if (cur->value) {
 				memdelete(cur->value);
 			}
@@ -84,24 +84,24 @@ void LightFunctionPass::begin_frame() {
 	}
 }
 
-bool LightFunctionPass::is_valid_light_function(RID p_material_rid, YutrelMaterialBridge &p_bridge) const {
+bool LightFunctionPass::is_valid_light_function(RID p_material_rid, MaterialSystem &p_bridge) const {
 	if (p_material_rid.is_null()) {
 		return false;
 	}
-	YutrelMaterialBridge::Material material;
+	MaterialSystem::Material material;
 	return p_bridge.get_material(p_material_rid, material, false, false, true) && material.is_light_function();
 }
 
-bool LightFunctionPass::_prepare_material(RID p_material_rid, CustomPass p_pass, YutrelMaterialBridge &p_bridge,
-		YutrelCustomProgram *&r_program, RID &r_param_buffer) {
+bool LightFunctionPass::_prepare_material(RID p_material_rid, CustomPass p_pass, MaterialSystem &p_bridge,
+		CustomShaderProgram *&r_program, RID &r_param_buffer) {
 	if (p_material_rid.is_null()) {
 		return false;
 	}
-	YutrelMaterialBridge::Material material;
+	MaterialSystem::Material material;
 	if (!p_bridge.get_material(p_material_rid, material, false, false, true) || !material.is_light_function()) {
 		return false;
 	}
-	YutrelCustomProgram *program = programs.get_or_compile(material.custom_shader_rid, material.custom_shader_version, p_pass);
+	CustomShaderProgram *program = programs.get_or_compile(material.custom_shader_rid, material.custom_shader_version, p_pass);
 	if (!program || program->get_compute_pipeline().is_null()) {
 		return false;
 	}
@@ -147,8 +147,8 @@ bool LightFunctionPass::_prepare_material(RID p_material_rid, CustomPass p_pass,
 }
 
 bool LightFunctionPass::render_screen(const SceneTextures &p_targets, RID p_frame_buffer, const DirectionalLightItem &p_light,
-		bool p_has_existing_shadow, YutrelMaterialBridge &p_bridge) {
-	YutrelCustomProgram *program = nullptr;
+		bool p_has_existing_shadow, MaterialSystem &p_bridge) {
+	CustomShaderProgram *program = nullptr;
 	RID param_buffer;
 	if (!_prepare_material(p_light.light_function_material, CustomPass::LIGHT_FUNCTION_SCREEN, p_bridge, program, param_buffer)) {
 		return false;
@@ -191,8 +191,8 @@ bool LightFunctionPass::render_screen(const SceneTextures &p_targets, RID p_fram
 	return true;
 }
 
-bool LightFunctionPass::render_lumen(const LumenInputs &p_lumen, RID p_material_rid, YutrelMaterialBridge &p_bridge) {
-	YutrelCustomProgram *program = nullptr;
+bool LightFunctionPass::render_lumen(const LumenInputs &p_lumen, RID p_material_rid, MaterialSystem &p_bridge) {
+	CustomShaderProgram *program = nullptr;
 	RID param_buffer;
 	if (!_prepare_material(p_material_rid, CustomPass::LIGHT_FUNCTION_LUMEN, p_bridge, program, param_buffer)) {
 		return false;
@@ -242,11 +242,11 @@ bool LightFunctionPass::render_lumen(const LumenInputs &p_lumen, RID p_material_
 	return true;
 }
 
-bool LightFunctionPass::render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, YutrelMaterialBridge &p_bridge) {
+bool LightFunctionPass::render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, MaterialSystem &p_bridge) {
 	if (p_volumetric.grid_w == 0 || p_volumetric.grid_h == 0 || p_volumetric.grid_d == 0 || p_volumetric.output_3d.is_null()) {
 		return false;
 	}
-	YutrelCustomProgram *program = nullptr;
+	CustomShaderProgram *program = nullptr;
 	RID param_buffer;
 	if (!_prepare_material(p_material_rid, CustomPass::LIGHT_FUNCTION_VOLUMETRIC, p_bridge, program, param_buffer)) {
 		return false;
@@ -286,4 +286,4 @@ bool LightFunctionPass::render_volumetric(const VolumetricInputs &p_volumetric, 
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

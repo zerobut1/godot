@@ -33,7 +33,7 @@
 #include "lumen_scene_lighting.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class LumenRadiosity {
 	enum Pass { BUILD_TILES, INDIRECT_ARGS, HWRT, SPATIAL_FILTER, CONVERT_SH, INTEGRATE, PASS_COUNT };
@@ -56,4 +56,4 @@ public:
 	~LumenRadiosity();
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

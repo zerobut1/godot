@@ -8,13 +8,13 @@
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 using namespace LumenConstants;
 
@@ -173,7 +173,7 @@ struct LumenReflections::Pool {
 		return !allocation_failed;
 	}
 
-	bool upload_light_grids(Span<YutrelLocalLightData> p_lights) {
+	bool upload_light_grids(Span<LocalLightData> p_lights) {
 		LocalVector<ReflectionLightGrid> grids;
 		const uint32_t count = uint32_t(p_lights.size());
 		grids.reserve((count + 31u) / 32u);
@@ -190,7 +190,7 @@ struct LumenReflections::Pool {
 				grid.lower[axis] = lower;
 				grid.scale[axis] = 32.0f / MAX(upper - lower, 1e-4f);
 				for (uint32_t i = base; i < end; ++i) {
-					const YutrelLocalLightData &light = p_lights[i];
+					const LocalLightData &light = p_lights[i];
 					// Clamp both ends to the edge slabs so hits outside the grid
 					// still find lights. Include a guard slab for FP32 rounding.
 					const double pos = double(light.position[axis]) - lower;
@@ -290,7 +290,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	}
 	const auto &settings = p_inputs.environment.lumen;
 	// Hit lighting also samples GBuffer C and the DFG LUT alongside the bindless material table.
-	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && YutrelRayTracingScene::is_supported(10);
+	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(10);
 	if (!pool->prepare(hit_lighting)) {
 		return false;
 	}
@@ -458,4 +458,4 @@ bool LumenReflections::render_debug_view(const IndirectLightingInputs &p_inputs)
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

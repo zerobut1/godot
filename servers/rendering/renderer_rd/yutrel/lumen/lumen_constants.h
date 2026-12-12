@@ -32,7 +32,7 @@
 
 #include <cstdint>
 
-namespace RendererSceneRenderImplementation::LumenConstants {
+namespace yutrel::LumenConstants {
 
 // UE 5.8.4 Epic settings. Keep in sync with lumen_common.slang.
 // World units
@@ -171,4 +171,4 @@ constexpr float REFLECTION_SPATIAL_DEPTH_WEIGHT_SCALE = 10000.0f;
 constexpr float REFLECTION_SPATIAL_MAX_DISOCCLUSION_FRAMES = 2.0f;
 constexpr float REFLECTION_RC_ROUGHNESS_FADE_LENGTH = 0.05f;
 
-} // namespace RendererSceneRenderImplementation::LumenConstants
+} // namespace yutrel::LumenConstants

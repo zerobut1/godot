@@ -32,18 +32,18 @@
 
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 
 #include <array>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class CustomSkyPass;
 class SkyAtmospherePass;
-class YutrelMaterialBridge;
+class MaterialSystem;
 
 class IBLPass {
 	static constexpr uint32_t SOURCE_SIZE = 512;
@@ -95,13 +95,13 @@ class IBLPass {
 	uint64_t bake_version = 0;
 
 	bool _initialize_resources();
-	bool _bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, YutrelMaterialBridge *p_bridge);
+	bool _bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge);
 
 public:
 	~IBLPass();
 
-	bool prepare_environment(const YutrelEnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere = nullptr,
-			const CustomSkyPass *p_custom_sky = nullptr, YutrelMaterialBridge *p_bridge = nullptr);
+	bool prepare_environment(const EnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere = nullptr,
+			const CustomSkyPass *p_custom_sky = nullptr, MaterialSystem *p_bridge = nullptr);
 	RID get_source_cubemap() const { return baked ? source.texture : RID(); }
 	uint64_t get_bake_version() const { return bake_version; }
 	// The shared cubemap can be rebaked when switching between editor worlds.
@@ -122,7 +122,7 @@ public:
 	static constexpr float get_prefilter_max_mip() { return PREFILTER_MIPS - 1.0f; }
 	RID get_cube_sampler() const { return cube_sampler; }
 
-	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, const SkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

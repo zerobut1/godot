@@ -32,7 +32,7 @@
 
 #include "core/templates/local_vector.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class LumenBinaryHeap {
 	struct Entry {
@@ -111,4 +111,4 @@ public:
 	}
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

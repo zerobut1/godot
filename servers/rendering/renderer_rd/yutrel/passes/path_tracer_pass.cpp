@@ -34,15 +34,15 @@
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_server_default.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 bool PathTracerPass::is_supported() {
-	return YutrelRayTracingScene::is_supported(1);
+	return RayTracingScene::is_supported(1);
 }
 
 bool PathTracerPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
-		const YutrelLightSnapshot &p_lights, const YutrelEnvironmentSettings &p_environment,
-		const IBLPass &p_ibl, YutrelRayTracingScene &p_scene, uint64_t &r_state_hash, uint32_t &r_sample_count) {
+		const LightSnapshot &p_lights, const EnvironmentSettings &p_environment,
+		const IBLPass &p_ibl, RayTracingScene &p_scene, uint64_t &r_state_hash, uint32_t &r_sample_count) {
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(!compute.prepare("path_tracer.slang", nullptr, 0), false);
 
@@ -73,7 +73,7 @@ bool PathTracerPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 	struct Push {
 		uint32_t origin[2], size[2];
 		uint32_t sample, lights, has_tlas, has_sky;
-		YutrelSkyParams sky;
+		SkyParams sky;
 		uint32_t local_count;
 	};
 	static_assert(sizeof(Push) == 48);
@@ -112,4 +112,4 @@ bool PathTracerPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

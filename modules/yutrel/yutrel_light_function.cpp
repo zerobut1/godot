@@ -33,11 +33,8 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/3d/light_3d.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_light_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/light_settings.h"
 #include "servers/rendering/rendering_server_default.h"
-
-using RendererSceneRenderImplementation::YutrelLightSettings;
-using RendererSceneRenderImplementation::YutrelShaderDomain;
 
 void YutrelLightFunction::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_material", "material"), &YutrelLightFunction::set_material);
@@ -62,7 +59,7 @@ void YutrelLightFunction::_bind_parent_light() {
 
 void YutrelLightFunction::_unbind_parent_light() {
 	if (bound_light_rid.is_valid()) {
-		YutrelLightSettings::erase(bound_light_rid);
+		yutrel::LightSettings::erase(bound_light_rid);
 		bound_light_rid = RID();
 		RenderingServerDefault::redraw_request();
 	}
@@ -72,11 +69,11 @@ void YutrelLightFunction::_publish_settings() {
 	if (bound_light_rid.is_null()) {
 		return;
 	}
-	YutrelLightSettings settings;
+	yutrel::LightSettings settings;
 	settings.light_function_material_rid = material.is_valid() ? material->get_rid() : RID();
 	settings.light_function_enabled = enabled;
 	settings.revision = ++revision;
-	YutrelLightSettings::set(bound_light_rid, settings);
+	yutrel::LightSettings::set(bound_light_rid, settings);
 	RenderingServerDefault::redraw_request();
 }
 
@@ -129,7 +126,7 @@ PackedStringArray YutrelLightFunction::get_configuration_warnings() const {
 	}
 	if (material.is_valid()) {
 		Ref<YutrelShader> sh = material->get_shader();
-		if (sh.is_null() || sh->get_render_config().domain != YutrelShaderDomain::LIGHT_FUNCTION) {
+		if (sh.is_null() || sh->get_render_config().domain != yutrel::ShaderDomain::LIGHT_FUNCTION) {
 			warnings.push_back(RTR("Assigned YutrelMaterial must use a Light Function YutrelShader defining evaluate_light_function()."));
 		}
 	}

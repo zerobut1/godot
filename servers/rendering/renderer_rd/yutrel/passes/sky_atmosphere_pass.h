@@ -33,17 +33,17 @@
 #include "core/templates/local_vector.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct AtmosphereSunLight;
 
 // Must match SkyAtmosphereParams in sky_atmosphere_common.slang (240 bytes, 15 x float4).
-struct SkyAtmosphereGPUParams {
+struct SkyAtmosphereParamsGPU {
 	float rayleigh_scattering_density[4] = {};
 	float mie_scattering_density[4] = {};
 	float mie_extinction_phase[4] = {};
@@ -60,7 +60,7 @@ struct SkyAtmosphereGPUParams {
 	float ap_depth_params[4] = {};
 	float ap_control_params[4] = {};
 };
-static_assert(sizeof(SkyAtmosphereGPUParams) == 240);
+static_assert(sizeof(SkyAtmosphereParamsGPU) == 240);
 
 class SkyAtmospherePass {
 	static constexpr uint32_t TRANSMITTANCE_W = 256;
@@ -78,11 +78,11 @@ class SkyAtmospherePass {
 	ComputePipeline to_cube_shader;
 	ComputePipeline ap_volume_shader;
 
-	YutrelShaderProgram sky_shader;
+	ShaderProgram sky_shader;
 	PipelineCacheRD sky_pipeline;
 	PipelineCacheRD sky_velocity_only;
 
-	YutrelShaderProgram ap_apply_shader;
+	ShaderProgram ap_apply_shader;
 	PipelineCacheRD ap_apply_pipeline;
 
 	MultiUmaBuffer<1, 8> params_buffer{ "Yutrel SkyAtmosphere Params UBO" };
@@ -105,15 +105,15 @@ class SkyAtmospherePass {
 
 	bool _initialize_resources();
 	bool _prepare_shaders();
-	SkyAtmosphereGPUParams _build_params(const YutrelEnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, float p_camera_altitude_km) const;
-	uint64_t _hash_medium(const YutrelSkyAtmosphereSettings &p_atmo) const;
-	uint64_t _hash_skyview(uint64_t p_medium_hash, const YutrelSkyAtmosphereSettings &p_atmo, const AtmosphereSunLight &p_sun, float p_quantized_altitude_km) const;
-	uint64_t _hash_ap(uint64_t p_skyview_hash, const YutrelEnvironmentSettings &p_env, const FrameData &p_frame) const;
+	SkyAtmosphereParamsGPU _build_params(const EnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, float p_camera_altitude_km) const;
+	uint64_t _hash_medium(const SkyAtmosphereSettings &p_atmo) const;
+	uint64_t _hash_skyview(uint64_t p_medium_hash, const SkyAtmosphereSettings &p_atmo, const AtmosphereSunLight &p_sun, float p_quantized_altitude_km) const;
+	uint64_t _hash_ap(uint64_t p_skyview_hash, const EnvironmentSettings &p_env, const FrameData &p_frame) const;
 
 public:
 	~SkyAtmospherePass();
 
-	bool prepare(const YutrelEnvironmentSettings &p_environment, const AtmosphereSunLight &p_sun, RID p_frame_buffer, const FrameData &p_frame, bool p_update_aerial_perspective);
+	bool prepare(const EnvironmentSettings &p_environment, const AtmosphereSunLight &p_sun, RID p_frame_buffer, const FrameData &p_frame, bool p_update_aerial_perspective);
 	bool is_ready() const { return ready; }
 	uint64_t get_ibl_bake_hash() const { return ibl_bake_hash; }
 
@@ -133,4 +133,4 @@ public:
 	RID get_skyview_sampler() const { return skyview_sampler; }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

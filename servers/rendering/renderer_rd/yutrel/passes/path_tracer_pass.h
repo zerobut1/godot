@@ -33,12 +33,12 @@
 #include "ibl_pass.h"
 
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class PathTracerPass {
 	ComputePipeline compute;
@@ -46,8 +46,8 @@ class PathTracerPass {
 public:
 	static bool is_supported();
 	bool render(const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
-			const YutrelLightSnapshot &p_lights, const YutrelEnvironmentSettings &p_environment,
-			const IBLPass &p_ibl, YutrelRayTracingScene &p_scene, uint64_t &r_state_hash, uint32_t &r_sample_count);
+			const LightSnapshot &p_lights, const EnvironmentSettings &p_environment,
+			const IBLPass &p_ibl, RayTracingScene &p_scene, uint64_t &r_state_hash, uint32_t &r_sample_count);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

@@ -35,11 +35,11 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_material_bridge.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/renderer_scene_cull.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -56,7 +56,7 @@ struct alignas(16) ClusterParams {
 };
 static_assert(sizeof(ClusterParams) == 176);
 
-void append_light(RID p_instance, uint32_t p_layers, LocalVector<YutrelLocalLightData> &r_items, bool &r_shadowed) {
+void append_light(RID p_instance, uint32_t p_layers, LocalVector<LocalLightData> &r_items, bool &r_shadowed) {
 	auto *lights = RendererRD::LightStorage::get_singleton();
 	const RID light = lights->light_instance_get_base_light(p_instance);
 	const RSE::LightType type = lights->light_get_type(light);
@@ -81,7 +81,7 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<YutrelLocalLigh
 	}
 
 	const Transform3D transform = lights->light_instance_get_base_transform(p_instance);
-	YutrelLocalLightData item = {};
+	LocalLightData item = {};
 	item.range = range;
 	item.inv_range = 1.0f / range;
 	item.attenuation = lights->light_get_param(light, RSE::LIGHT_PARAM_ATTENUATION);
@@ -91,7 +91,7 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<YutrelLocalLigh
 		item.radiance[i] = radiance[i];
 	}
 	if (type == RSE::LIGHT_SPOT) {
-		item.flags |= YutrelLocalLightData::IS_SPOT;
+		item.flags |= LocalLightData::IS_SPOT;
 		const Vector3 direction = -transform.basis.get_column(2).normalized();
 		for (int i = 0; i < 3; ++i) {
 			item.direction[i] = direction[i];
@@ -100,7 +100,7 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<YutrelLocalLigh
 		item.spot_attenuation = 1.0f / MAX(lights->light_get_param(light, RSE::LIGHT_PARAM_SPOT_ATTENUATION), 0.0001f);
 	}
 	if (lights->light_has_shadow(light)) {
-		item.flags |= YutrelLocalLightData::HAS_SHADOW;
+		item.flags |= LocalLightData::HAS_SHADOW;
 		item.shadow_opacity = lights->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_OPACITY);
 		r_shadowed |= item.shadow_opacity > 0;
 	}
@@ -113,7 +113,7 @@ bool LocalLightPass::collect(const RenderDataRD &p_data) {
 	collected_lights.clear();
 	shadowed = false;
 	const uint32_t layers = p_data.scene_data->camera_visible_layers;
-	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(YutrelRayTracingScene::get_scenario(p_data));
+	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(RayTracingScene::get_scenario(p_data));
 	if (scenario) {
 		using CullInstanceData = RendererSceneCull::InstanceData;
 		for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
@@ -131,10 +131,10 @@ bool LocalLightPass::collect(const RenderDataRD &p_data) {
 			append_light((*p_data.lights)[i], layers, collected_lights, shadowed);
 		}
 	}
-	light_hash = rt_hash_bytes(5381, collected_lights.ptr(), collected_lights.size() * sizeof(YutrelLocalLightData));
+	light_hash = rt_hash_bytes(5381, collected_lights.ptr(), collected_lights.size() * sizeof(LocalLightData));
 	const ScopedGpuLabel upload_label("Yutrel Local Lights Upload", Color(0.95, 0.65, 0.25));
 	if (collected_lights.is_empty()) {
-		return local_light_buffer.upload<YutrelLocalLightData>({ {} }, "Yutrel Local Lights");
+		return local_light_buffer.upload<LocalLightData>({ {} }, "Yutrel Local Lights");
 	}
 	return local_light_buffer.upload(collected_lights, "Yutrel Local Lights");
 }
@@ -215,9 +215,9 @@ RID LocalLightPass::get_clustered_set(RID p_shader, uint32_t p_set_index) const 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, p_set_index, get_clustered_uniforms());
 }
 
-void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models) {
-	const bool draw_standard = (p_visible_shading_models & YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_STANDARD)) != 0;
-	const bool draw_complex = (p_visible_shading_models & YutrelMaterialBridge::SHADING_COMPLEX_MODELS) != 0;
+void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, RayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models) {
+	const bool draw_standard = (p_visible_shading_models & MaterialSystem::shading_model_bit(MaterialSystem::SHADING_STANDARD)) != 0;
+	const bool draw_complex = (p_visible_shading_models & MaterialSystem::SHADING_COMPLEX_MODELS) != 0;
 	RD *rd = RD::get_singleton();
 	if (!draw_standard && !draw_complex) {
 		if (p_clear) {
@@ -279,7 +279,7 @@ void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 		const bool write_sss = p_complex && split;
 		LightingPipeline &rt_pipe = p_complex ? rt_complex_lighting[split] : rt_standard_lighting[split];
 		LightingPipeline &base_pipe = p_complex ? complex_lighting[split] : standard_lighting[split];
-		YutrelRayTracingScene *scene = p_scene;
+		RayTracingScene *scene = p_scene;
 		RID active;
 		if (scene) {
 			active = rt_pipe.prepare("local_light_rt.slang", split, entry, write_sss, vertex_entry, 0);
@@ -347,4 +347,4 @@ LocalLightPass::~LocalLightPass() {
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

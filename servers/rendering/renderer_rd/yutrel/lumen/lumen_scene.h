@@ -42,10 +42,10 @@
 
 #include <memory>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct IndirectLightingInputs;
-struct YutrelSceneInstanceSnapshot;
+struct SceneInstanceSnapshot;
 
 constexpr uint32_t LUMEN_INVALID_MESH_CARDS_INDEX = UINT32_MAX;
 
@@ -312,9 +312,9 @@ private:
 	LumenSceneUniformsGPU uniforms = {};
 
 	void release_instance(uint32_t p_slot);
-	void add_mesh_cards(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene &p_rt_scene);
+	void add_mesh_cards(uint32_t p_slot, const SceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, MaterialSystem &p_bridge, const RayTracingScene &p_rt_scene);
 	void remove_mesh_cards(uint32_t p_slot);
-	void sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene &p_rt_scene);
+	void sync_instance(uint32_t p_slot, const SceneInstanceSnapshot &p_instance, LumenMeshCardsCache &p_cache, MaterialSystem &p_bridge, const RayTracingScene &p_rt_scene);
 	void cull_primitives(const IndirectLightingInputs &p_inputs, LumenMeshCardsCache &p_cache);
 	void free_mip(uint32_t p_card_index, int p_level);
 	LumenSurfaceMipMap &allocate_mip(uint32_t p_card, int p_level, bool p_lock);
@@ -380,4 +380,4 @@ public:
 	RID get_uniform_buffer() const { return uniform_buffer; }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

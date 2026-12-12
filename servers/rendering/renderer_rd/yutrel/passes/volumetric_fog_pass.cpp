@@ -36,17 +36,17 @@
 #include "sky_atmosphere_pass.h"
 
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
-#include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/lumen/lumen_translucency_volume.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_material_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/material_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 #include <cmath>
 #include <cstring>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -225,8 +225,8 @@ void VolumetricFogPass::begin_frame() {
 	for (auto it = material_buffers.begin(); it;) {
 		const auto cur = it;
 		++it;
-		YutrelMaterialSettings settings;
-		if (!YutrelMaterialSettings::get(cur->key, settings)) {
+		MaterialSettings settings;
+		if (!MaterialSettings::get(cur->key, settings)) {
 			if (cur->value) {
 				memdelete(cur->value);
 			}
@@ -393,16 +393,16 @@ bool VolumetricFogPass::_initialize_dummies() {
 	return true;
 }
 
-bool VolumetricFogPass::_prepare_custom_material(RID p_material_rid, YutrelMaterialBridge &p_bridge,
-		YutrelCustomProgram *&r_program, RID &r_param_buffer) {
+bool VolumetricFogPass::_prepare_custom_material(RID p_material_rid, MaterialSystem &p_bridge,
+		CustomShaderProgram *&r_program, RID &r_param_buffer) {
 	if (p_material_rid.is_null()) {
 		return false;
 	}
-	YutrelMaterialBridge::Material material;
+	MaterialSystem::Material material;
 	if (!p_bridge.get_material(p_material_rid, material, false, false, true) || !material.is_volumetric_fog()) {
 		return false;
 	}
-	YutrelCustomProgram *program = custom_programs.get_or_compile(material.custom_shader_rid, material.custom_shader_version, CustomPass::VOLUMETRIC_FOG_SETUP);
+	CustomShaderProgram *program = custom_programs.get_or_compile(material.custom_shader_rid, material.custom_shader_version, CustomPass::VOLUMETRIC_FOG_SETUP);
 	if (!program || program->get_compute_pipeline().is_null()) {
 		return false;
 	}
@@ -451,7 +451,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	if (!r_fog_pass.ensure_resources()) {
 		return false;
 	}
-	const YutrelFogSettings &fog = p_inputs.environment.fog;
+	const FogSettings &fog = p_inputs.environment.fog;
 	if (!fog.enabled) {
 		r_history.clear();
 		r_fog_pass.update_disabled();
@@ -532,7 +532,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	// Aerial Perspective parameters (folded into FogPass when SkyAtmosphere is active).
 	RID ap_3d;
 	if (p_inputs.atmosphere_ready && p_inputs.want_aerial_perspective && p_inputs.atmosphere_pass) {
-		const YutrelSkyAtmosphereSettings &atmo = p_inputs.environment.atmosphere;
+		const SkyAtmosphereSettings &atmo = p_inputs.environment.atmosphere;
 		if (atmo.aerial_perspective_view_distance_scale > 0.0f && p_inputs.atmosphere_pass->get_aerial_perspective_lut().is_valid()) {
 			flags |= FOG_FLAG_AP_ENABLED;
 			ap_3d = p_inputs.atmosphere_pass->get_aerial_perspective_lut();
@@ -572,8 +572,8 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	const uint32_t grid_d = uint32_t(CLAMP(fog.volumetric_depth_slices, 16, 256));
 	const bool colored = fog.volumetric_colored_transmittance;
 
-	const bool want_lf = primary_sun && primary_sun->light_function_material.is_valid() && p_inputs.light_function_pass && p_inputs.material_bridge &&
-			p_inputs.light_function_pass->is_valid_light_function(primary_sun->light_function_material, *p_inputs.material_bridge);
+	const bool want_lf = primary_sun && primary_sun->light_function_material.is_valid() && p_inputs.light_function_pass && p_inputs.material_system &&
+			p_inputs.light_function_pass->is_valid_light_function(primary_sun->light_function_material, *p_inputs.material_system);
 
 	if (!r_history.ensure(grid_w, grid_h, grid_d, colored, want_lf, packed_rgb_supported)) {
 		gpu.grid_size_flags[3] = flags;
@@ -650,14 +650,14 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	}
 
 	// Upload local YutrelFogVolume SSBO (always upload >= 1 entry so SSBO is valid).
-	const uint32_t vol_count = MIN(uint32_t(p_inputs.volumes.size()), YutrelFogVolumeSettings::MAX_ACTIVE_VOLUMES);
+	const uint32_t vol_count = MIN(uint32_t(p_inputs.volumes.size()), FogVolumeSettings::MAX_ACTIVE_VOLUMES);
 	LocalVector<FogVolumeGPU> gpu_volumes;
 	gpu_volumes.resize(MAX(vol_count, 1u));
 	if (vol_count == 0) {
 		gpu_volumes[0] = {};
 	} else {
 		for (uint32_t i = 0; i < vol_count; ++i) {
-			const YutrelFogVolumeSettings &src = p_inputs.volumes[i];
+			const FogVolumeSettings &src = p_inputs.volumes[i];
 			FogVolumeGPU &dst = gpu_volumes[i];
 			store_transform_3x4(src.world_to_local, dst.world_to_local);
 			dst.albedo_density[0] = CLAMP(src.linear_albedo.r, 0.0f, 1.0f);
@@ -780,7 +780,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 		lf_in.grid_h = grid_h;
 		lf_in.grid_d = grid_d;
 		memcpy(lf_in.light_dir, primary_sun->params.direction, sizeof(lf_in.light_dir));
-		lf_ready = p_inputs.light_function_pass->render_volumetric(lf_in, primary_sun->light_function_material, *p_inputs.material_bridge);
+		lf_ready = p_inputs.light_function_pass->render_volumetric(lf_in, primary_sun->light_function_material, *p_inputs.material_system);
 	}
 	if ((flags & FOG_FLAG_HAS_LIGHT_FUNCTION) != 0u && !lf_ready) {
 		flags &= ~FOG_FLAG_HAS_LIGHT_FUNCTION;
@@ -791,10 +791,10 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	// Stage 1: Material Setup (either @domain(volumetric_fog) custom shader or built-in).
 	RENDER_TIMESTAMP("Yutrel Volumetric Fog Setup");
 	{
-		YutrelCustomProgram *custom_program = nullptr;
+		CustomShaderProgram *custom_program = nullptr;
 		RID custom_param_buffer;
-		const bool use_custom = fog.volumetric_material_rid.is_valid() && p_inputs.material_bridge &&
-				_prepare_custom_material(fog.volumetric_material_rid, *p_inputs.material_bridge, custom_program, custom_param_buffer);
+		const bool use_custom = fog.volumetric_material_rid.is_valid() && p_inputs.material_system &&
+				_prepare_custom_material(fog.volumetric_material_rid, *p_inputs.material_system, custom_program, custom_param_buffer);
 
 		const LocalVector<Uniform> setup_uniforms = {
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
@@ -806,14 +806,14 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 6, r_history.vbuffer_b),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 7, r_history.vbuffer_c),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, r_history.vbuffer_emissive),
-			Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, p_inputs.material_bridge ? p_inputs.material_bridge->get_material_sampler() : linear_clamp_sampler),
+			Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, p_inputs.material_system ? p_inputs.material_system->get_material_sampler() : linear_clamp_sampler),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, linear_clamp_sampler),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, furthest_hzb),
 		};
 
 		if (use_custom) {
 			const RID set0 = custom_program->uniform_set(0, setup_uniforms);
-			const RID set1 = custom_program->material_set(custom_param_buffer, *p_inputs.material_bridge);
+			const RID set1 = custom_program->material_set(custom_param_buffer, *p_inputs.material_system);
 			if (set0.is_valid()) {
 				const ScopedGpuLabel label("VolumetricFog Setup (Custom)", Color(0.5, 0.8, 0.95));
 				const RD::ComputeListID list = rd->compute_list_begin();
@@ -957,4 +957,4 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

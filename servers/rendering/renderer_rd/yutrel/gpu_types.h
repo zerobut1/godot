@@ -32,7 +32,7 @@
 
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct FrameData {
 	// Matrices (384 bytes = 6 x 64-byte cachelines)
@@ -166,4 +166,4 @@ struct DrawIndexedIndirectCommand {
 
 static_assert(sizeof(DrawIndexedIndirectCommand) == 20);
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

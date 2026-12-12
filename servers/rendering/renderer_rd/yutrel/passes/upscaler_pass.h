@@ -34,9 +34,9 @@
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
 #include "core/math/vector2i.h"
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 
 namespace RendererRD {
 class FSR2Effect;
@@ -47,7 +47,7 @@ namespace YutrelDLSS {
 struct Context;
 } // namespace YutrelDLSS
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // All backends receive linear HDR, reverse-Z depth and backwards unjittered UV motion.
 class UpscalerPass {
@@ -104,8 +104,8 @@ public:
 	static uint32_t get_phase_count(Size2i p_render_size, Size2i p_display_size);
 	static Vector2 get_jitter(uint32_t p_index, uint32_t p_phases);
 	bool render(History &r_history, const SceneTextures &p_targets, const Camera &p_camera,
-			const YutrelEnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override = RID(),
+			const EnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override = RID(),
 			const RayReconstructionInputs &p_rr_inputs = {});
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

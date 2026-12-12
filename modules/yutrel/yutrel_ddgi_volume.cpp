@@ -35,8 +35,6 @@
 #include "scene/resources/3d/world_3d.h"
 #include "servers/rendering/rendering_server_default.h"
 
-using RendererSceneRenderImplementation::YutrelDDGISettings;
-
 YutrelDDGIVolume::YutrelDDGIVolume() {
 	set_notify_transform(true);
 }
@@ -59,14 +57,14 @@ void YutrelDDGIVolume::_publish() {
 	}
 	bool membership_changed;
 	if (is_visible_in_tree()) {
-		YutrelDDGISettings snapshot = settings;
+		yutrel::DDGISettings snapshot = settings;
 		const AABB bounds = get_world_bounds();
 		snapshot.origin = get_global_position() + center;
 		snapshot.size = bounds.size;
 		snapshot.owner = get_instance_id();
-		membership_changed = YutrelDDGISettings::publish(scenario, snapshot);
+		membership_changed = yutrel::DDGISettings::publish(scenario, snapshot);
 	} else {
-		membership_changed = YutrelDDGISettings::erase(scenario, get_instance_id());
+		membership_changed = yutrel::DDGISettings::erase(scenario, get_instance_id());
 	}
 	if (membership_changed) {
 		_update_warnings();
@@ -89,7 +87,7 @@ void YutrelDDGIVolume::_notification(int p_what) {
 			_publish();
 		} break;
 		case NOTIFICATION_EXIT_WORLD: {
-			YutrelDDGISettings::erase(scenario, get_instance_id());
+			yutrel::DDGISettings::erase(scenario, get_instance_id());
 			scenario = RID();
 #ifdef TOOLS_ENABLED
 			remove_from_group(SNAME("_yutrel_ddgi_volumes"));
@@ -102,7 +100,7 @@ void YutrelDDGIVolume::_notification(int p_what) {
 
 PackedStringArray YutrelDDGIVolume::get_configuration_warnings() const {
 	PackedStringArray warnings = Node3D::get_configuration_warnings();
-	if (is_visible_in_tree() && YutrelDDGISettings::has_multiple(scenario)) {
+	if (is_visible_in_tree() && yutrel::DDGISettings::has_multiple(scenario)) {
 		warnings.push_back(RTR("Multiple visible DDGI volumes share this World3D. Only the first visible volume is active."));
 	}
 	return warnings;

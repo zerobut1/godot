@@ -30,18 +30,18 @@
 
 #pragma once
 
-#include "../yutrel_geometry_pool.h"
+#include "../geometry_pool.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // Pre-Pass GPU Compute Skinning + Blend Shapes.
-// Reads rest-pose split-stream vertices from YutrelGeometryPool and writes:
-//   1. Ping-pong skinned vertices into YutrelGeometryPool (curr/prev for exact skinned motion vectors)
+// Reads rest-pose split-stream vertices from GeometryPool and writes:
+//   1. Ping-pong skinned vertices into GeometryPool (curr/prev for exact skinned motion vectors)
 //   2. Dynamic 64-byte RTVertex stream into a dedicated GPU vertex buffer for zero-readback BLAS Refit
 class SkinningPass {
 public:
@@ -148,7 +148,7 @@ private:
 	bool _is_rt_supported();
 	bool _ensure_rt_dummy_buffer();
 	bool _ensure_rt_vertex_pool(uint32_t p_min_vertices);
-	void _release_instance_slots(InstanceState &p_state, YutrelGeometryPool *p_pool);
+	void _release_instance_slots(InstanceState &p_state, GeometryPool *p_pool);
 
 public:
 	SkinningPass() = default;
@@ -163,17 +163,17 @@ public:
 	// Ensures ping-pong mega-buffer & dynamic RT slots for a skinned/blend-shaped instance and
 	// schedules compute skinning if the pose changed since its last evaluation.
 	// Returns nullptr for rigid instances (and frees stale state if skeleton was detached).
-	const InstanceState *ensure_instance(const RenderGeometryInstanceBase &p_instance, bool p_teleported, YutrelGeometryPool &p_pool);
+	const InstanceState *ensure_instance(const RenderGeometryInstanceBase &p_instance, bool p_teleported, GeometryPool &p_pool);
 
 	const InstanceState *get_instance_state(const RenderGeometryInstanceBase *p_instance) const;
 
 	bool has_pending() const { return !pending_dispatches.is_empty(); }
-	bool dispatch_pending(YutrelGeometryPool &p_pool);
+	bool dispatch_pending(GeometryPool &p_pool);
 
-	void notify_geometry_freed(const RenderGeometryInstanceBase *p_instance, YutrelGeometryPool &p_pool);
+	void notify_geometry_freed(const RenderGeometryInstanceBase *p_instance, GeometryPool &p_pool);
 
 	RID get_rt_vertex_buffer();
 	bool has_active_rt_pool() const { return rt_vertex_pool.is_valid(); }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

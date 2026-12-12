@@ -34,14 +34,12 @@
 #include "scene/resources/3d/world_3d.h"
 #include "servers/rendering/rendering_server_default.h"
 
-using RendererSceneRenderImplementation::YutrelFogVolumeSettings;
-
-static_assert(int(YutrelFogVolume::SHAPE_BOX) == int(YutrelFogVolumeSettings::SHAPE_BOX));
-static_assert(int(YutrelFogVolume::SHAPE_SPHERE) == int(YutrelFogVolumeSettings::SHAPE_SPHERE));
-static_assert(int(YutrelFogVolume::SHAPE_CYLINDER) == int(YutrelFogVolumeSettings::SHAPE_CYLINDER));
-static_assert(int(YutrelFogVolume::BLEND_ADD) == int(YutrelFogVolumeSettings::BLEND_ADD));
-static_assert(int(YutrelFogVolume::BLEND_MIX) == int(YutrelFogVolumeSettings::BLEND_MIX));
-static_assert(int(YutrelFogVolume::BLEND_MULTIPLY) == int(YutrelFogVolumeSettings::BLEND_MULTIPLY));
+static_assert(int(YutrelFogVolume::SHAPE_BOX) == int(yutrel::FogVolumeSettings::SHAPE_BOX));
+static_assert(int(YutrelFogVolume::SHAPE_SPHERE) == int(yutrel::FogVolumeSettings::SHAPE_SPHERE));
+static_assert(int(YutrelFogVolume::SHAPE_CYLINDER) == int(yutrel::FogVolumeSettings::SHAPE_CYLINDER));
+static_assert(int(YutrelFogVolume::BLEND_ADD) == int(yutrel::FogVolumeSettings::BLEND_ADD));
+static_assert(int(YutrelFogVolume::BLEND_MIX) == int(yutrel::FogVolumeSettings::BLEND_MIX));
+static_assert(int(YutrelFogVolume::BLEND_MULTIPLY) == int(yutrel::FogVolumeSettings::BLEND_MULTIPLY));
 
 YutrelFogVolume::YutrelFogVolume() {
 	set_notify_transform(true);
@@ -56,14 +54,14 @@ void YutrelFogVolume::_publish() {
 		xf.basis.scale_local(size.maxf(0.01f));
 		const real_t det = xf.basis.determinant();
 		if (!Math::is_finite(det) || Math::abs(det) < 1e-8f) {
-			YutrelFogVolumeSettings::erase(scenario, get_instance_id());
+			yutrel::FogVolumeSettings::erase(scenario, get_instance_id());
 		} else {
-			YutrelFogVolumeSettings snapshot;
+			yutrel::FogVolumeSettings snapshot;
 			snapshot.world_to_local = xf.affine_inverse();
 			snapshot.world_origin = xf.origin;
 			snapshot.size = size.maxf(0.01f);
-			snapshot.shape = YutrelFogVolumeSettings::Shape(shape);
-			snapshot.blend_mode = YutrelFogVolumeSettings::BlendMode(blend_mode);
+			snapshot.shape = yutrel::FogVolumeSettings::Shape(shape);
+			snapshot.blend_mode = yutrel::FogVolumeSettings::BlendMode(blend_mode);
 			snapshot.edge_fade = edge_fade;
 			snapshot.priority = priority;
 			snapshot.density = density;
@@ -78,10 +76,10 @@ void YutrelFogVolume::_publish() {
 			snapshot.light_function_weight = light_function_weight;
 			snapshot.noise_strength = noise_strength;
 			snapshot.owner = get_instance_id();
-			YutrelFogVolumeSettings::publish(scenario, snapshot);
+			yutrel::FogVolumeSettings::publish(scenario, snapshot);
 		}
 	} else {
-		YutrelFogVolumeSettings::erase(scenario, get_instance_id());
+		yutrel::FogVolumeSettings::erase(scenario, get_instance_id());
 	}
 	RenderingServerDefault::redraw_request();
 }
@@ -97,7 +95,7 @@ void YutrelFogVolume::_notification(int p_what) {
 			_publish();
 		} break;
 		case NOTIFICATION_EXIT_WORLD: {
-			YutrelFogVolumeSettings::erase(scenario, get_instance_id());
+			yutrel::FogVolumeSettings::erase(scenario, get_instance_id());
 			scenario = RID();
 			RenderingServerDefault::redraw_request();
 		} break;

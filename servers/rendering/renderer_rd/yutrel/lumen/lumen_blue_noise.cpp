@@ -35,7 +35,7 @@
 
 #include "servers/rendering/rendering_device.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -88,4 +88,4 @@ void LumenBlueNoise::clear() {
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

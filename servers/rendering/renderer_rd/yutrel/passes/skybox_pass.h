@@ -31,21 +31,21 @@
 #pragma once
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_shader_program.h"
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/shader_program.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct SceneTextures;
 
 class SkyboxPass {
-	YutrelShaderProgram shader;
+	ShaderProgram shader;
 	PipelineCacheRD pipeline;
 	PipelineCacheRD velocity_only;
 
 public:
 	void prepare();
-	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_source_cubemap, RID p_cube_sampler, const YutrelSkyParams &p_sky);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_source_cubemap, RID p_cube_sampler, const SkyParams &p_sky);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

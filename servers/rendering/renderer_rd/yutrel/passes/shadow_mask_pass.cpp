@@ -32,7 +32,7 @@
 
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 bool ShadowMaskPass::prepare() {
 	if (refresh_shader(shader, "shadow_mask.slang", false, {}, 0)) {
@@ -83,4 +83,4 @@ ShadowMaskPass::~ShadowMaskPass() {
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

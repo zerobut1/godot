@@ -37,7 +37,7 @@
 #include "core/io/file_access.h"
 #include "core/io/marshalls.h"
 #include "core/os/os.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
 #include <atomic>
 
@@ -49,7 +49,7 @@
 #include <unistd.h>
 #endif
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -410,4 +410,4 @@ bool LumenMeshCardsDiskCache::run_self_tests(String &r_report) {
 }
 #endif
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

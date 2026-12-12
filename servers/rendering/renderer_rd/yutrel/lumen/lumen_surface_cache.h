@@ -30,10 +30,10 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/offscreen_capture.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_offscreen_capture.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class LumenScene;
 struct IndirectLightingInputs;
@@ -84,8 +84,8 @@ private:
 	bool compress_requested = false;
 	bool compressed = false;
 	RID temp_compressed;
-	YutrelOffscreenCaptureBatch batch;
-	YutrelShaderProgram copy_shader, depth_copy_shader, resample_shader;
+	OffscreenCaptureBatch batch;
+	ShaderProgram copy_shader, depth_copy_shader, resample_shader;
 	PipelineCacheRD copy_pipeline, depth_copy_pipeline, resample_pipeline;
 	ComputePipeline compress_shader;
 	DynamicStorageBuffer rect_buffer, resample_buffer, lighting_resample_buffer, resample_tile_buffer;
@@ -112,4 +112,4 @@ public:
 	RID get_read_uniform_set(RID p_shader, const LumenScene &p_scene, uint32_t p_set = 2) const;
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

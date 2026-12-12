@@ -36,7 +36,7 @@
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 void SkyboxPass::prepare() {
 	if (refresh_shader(shader, "skybox.slang", false, {}, 0)) {
@@ -52,7 +52,7 @@ void SkyboxPass::prepare() {
 	}
 }
 
-void SkyboxPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_source_cubemap, RID p_cube_sampler, const YutrelSkyParams &p_sky) {
+void SkyboxPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_source_cubemap, RID p_cube_sampler, const SkyParams &p_sky) {
 	if (shader.get_shader().is_null()) {
 		return;
 	}
@@ -73,4 +73,4 @@ void SkyboxPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID 
 	draw_fullscreen_push("Yutrel SkyboxPass", Color(0.4, 0.5, 0.9), p_targets.region, framebuffer, draw_color ? pipeline : velocity_only, uniforms, &p_sky, sizeof(p_sky));
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

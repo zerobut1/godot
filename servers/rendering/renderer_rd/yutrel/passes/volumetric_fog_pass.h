@@ -36,22 +36,22 @@
 #include "indirect_lighting_provider.h"
 #include "light_function_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/fog_volume_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_fog_volume_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class CSMShadowPass;
 class IBLPass;
 class LocalLightPass;
 class SkyAtmospherePass;
-class YutrelMaterialBridge;
-class YutrelRayTracingScene;
+class MaterialSystem;
+class RayTracingScene;
 
 // Must match FogVolumeGPU in fog_common.slang (128 bytes, 8 x 16B).
 struct alignas(16) FogVolumeGPU {
@@ -79,7 +79,7 @@ class VolumetricFogPass {
 	ComputePipeline light_rt_shader;
 	ComputePipeline integrate_shader;
 
-	YutrelCustomProgramCache custom_programs;
+	CustomPipelineCache custom_programs;
 	HashMap<RID, CachedMaterialBuffer *> material_buffers;
 	DynamicStorageBuffer volume_buffer;
 	DynamicStorageBuffer csm_shadow_buffer;
@@ -108,7 +108,7 @@ class VolumetricFogPass {
 	bool packed_rgb_supported = false;
 
 	bool _initialize_dummies();
-	bool _prepare_custom_material(RID p_material_rid, YutrelMaterialBridge &p_bridge, YutrelCustomProgram *&r_program, RID &r_param_buffer);
+	bool _prepare_custom_material(RID p_material_rid, MaterialSystem &p_bridge, CustomShaderProgram *&r_program, RID &r_param_buffer);
 
 public:
 	static constexpr uint32_t RT_SAMPLED_IMAGES = 16; // Conservative count for RT descriptor budget when tracing shadows in compute.
@@ -146,18 +146,18 @@ public:
 		const SceneTextures &targets;
 		const FrameData &frame;
 		RID frame_buffer;
-		const YutrelEnvironmentSettings &environment;
-		const YutrelLightSnapshot &light_snapshot;
-		const YutrelSkyParams &sky_params;
+		const EnvironmentSettings &environment;
+		const LightSnapshot &light_snapshot;
+		const SkyParams &sky_params;
 		const IndirectLightingOutputs &indirect;
-		const LocalVector<YutrelFogVolumeSettings> &volumes;
+		const LocalVector<FogVolumeSettings> &volumes;
 		const SkyAtmospherePass *atmosphere_pass = nullptr;
 		const IBLPass *ibl_pass = nullptr;
 		const LocalLightPass *local_light_pass = nullptr;
 		const CSMShadowPass *csm_pass = nullptr;
-		YutrelRayTracingScene *rt_scene = nullptr;
+		RayTracingScene *rt_scene = nullptr;
 		LightFunctionPass *light_function_pass = nullptr;
-		YutrelMaterialBridge *material_bridge = nullptr;
+		MaterialSystem *material_system = nullptr;
 		RID blue_noise;
 		RID csm_comparison_sampler;
 		HZBPass::View hzb;
@@ -180,4 +180,4 @@ public:
 	bool prepare_and_render(const RenderInputs &p_inputs, History &r_history, FogPass &r_fog_pass);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

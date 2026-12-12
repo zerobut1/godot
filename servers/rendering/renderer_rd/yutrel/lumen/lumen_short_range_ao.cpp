@@ -6,7 +6,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -195,4 +195,4 @@ void LumenShortRangeAO::disable() {
 	downsample_factor = 1;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

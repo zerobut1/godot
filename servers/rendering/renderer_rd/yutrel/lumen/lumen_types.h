@@ -33,7 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // std430 storage buffer elements shared with lumen_common.slang.
 struct LumenDispatchIndirectArgs {
@@ -163,4 +163,4 @@ static_assert(sizeof(LumenSurfaceCacheFeedbackGPU) == 8);
 static_assert(offsetof(LumenSurfaceCacheFeedbackGPU, card_index_and_res) == 0);
 static_assert(offsetof(LumenSurfaceCacheFeedbackGPU, local_page_coord) == 4);
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

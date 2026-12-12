@@ -39,10 +39,10 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -112,19 +112,19 @@ void ForwardPass::clear() {
 	lights_uploaded = false;
 }
 
-void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelGpuScene &p_gpu_scene, SkinningPass *p_skinning_pass,
-		YutrelMaterialBridge &p_material_bridge, const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
+void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, GPUScene &p_gpu_scene, SkinningPass *p_skinning_pass,
+		MaterialSystem &p_material_system, const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
 		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, bool p_teleported) {
 	const auto &data = *p_instance.data;
 	if (data.base_type == RSE::INSTANCE_MESH) {
 		_add_mesh(p_instance, data.base, p_instance.transform, p_prev_transform, p_camera_mirrored, p_gpu_scene, p_skinning_pass, p_teleported,
-				p_material_bridge, p_camera_position, p_camera_forward, p_normal_basis, p_determinant, Color(1, 1, 1, 1), Color(0, 0, 0, 0));
+				p_material_system, p_camera_position, p_camera_forward, p_normal_basis, p_determinant, Color(1, 1, 1, 1), Color(0, 0, 0, 0));
 	} else if (data.base_type == RSE::INSTANCE_MULTIMESH) {
 		RendererRD::MeshStorage::MultiMeshCPUView mm_view;
 		if (!RendererRD::MeshStorage::get_singleton()->multimesh_get_cpu_view(data.base, mm_view) || mm_view.count == 0) {
 			return;
 		}
-		if (!_mesh_has_forward_material(p_instance, mm_view.mesh, p_material_bridge)) {
+		if (!_mesh_has_forward_material(p_instance, mm_view.mesh, p_material_system)) {
 			return;
 		}
 		const bool has_motion = (&p_prev_transform != &p_instance.transform) && (p_prev_transform != p_instance.transform);
@@ -133,12 +133,12 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 			const Transform3D world = p_instance.transform * local;
 			const Transform3D prev_world = has_motion ? (p_prev_transform * local) : world;
 			_add_mesh(p_instance, mm_view.mesh, world, prev_world, p_camera_mirrored, p_gpu_scene, nullptr, false,
-					p_material_bridge, p_camera_position, p_camera_forward, nullptr, nullptr, mm_view.get_color(i), mm_view.get_custom_data(i));
+					p_material_system, p_camera_position, p_camera_forward, nullptr, nullptr, mm_view.get_color(i), mm_view.get_custom_data(i));
 		}
 	}
 }
 
-ForwardPass::CachedForwardMaterial ForwardPass::_resolve_material(RID p_mat_rid, YutrelMaterialBridge &p_material_bridge) {
+ForwardPass::CachedForwardMaterial ForwardPass::_resolve_material(RID p_mat_rid, MaterialSystem &p_material_system) {
 	if (has_last_resolved && p_mat_rid == last_resolved_rid) {
 		return last_resolved_entry;
 	}
@@ -149,8 +149,8 @@ ForwardPass::CachedForwardMaterial ForwardPass::_resolve_material(RID p_mat_rid,
 		return *existing;
 	}
 	CachedForwardMaterial cached;
-	YutrelMaterialBridge::Material material;
-	if (p_material_bridge.get_material(p_mat_rid, material, true, false)) {
+	MaterialSystem::Material material;
+	if (p_material_system.get_material(p_mat_rid, material, true, false)) {
 		cached.valid = true;
 		cached.next_pass = material.next_pass;
 		if (material.is_forward()) {
@@ -166,8 +166,8 @@ ForwardPass::CachedForwardMaterial ForwardPass::_resolve_material(RID p_mat_rid,
 
 			// A forward pass can replace opaque depth after HZB construction or
 			// sample inline fog behind that depth. Preserve the full medium in either case.
-			const YutrelDepthCompare test = material.render_config.forward.depth_test;
-			if (cached.forward_enabled && (test == YutrelDepthCompare::ALWAYS || test == YutrelDepthCompare::GREATER || test == YutrelDepthCompare::GREATER_EQUAL)) {
+			const DepthCompare test = material.render_config.forward.depth_test;
+			if (cached.forward_enabled && (test == DepthCompare::ALWAYS || test == DepthCompare::GREATER || test == DepthCompare::GREATER_EQUAL)) {
 				needs_full_depth_fog = true;
 			}
 
@@ -184,12 +184,12 @@ ForwardPass::CachedForwardMaterial ForwardPass::_resolve_material(RID p_mat_rid,
 					if (tex.param_offset + sizeof(uint32_t) > param_size) {
 						continue;
 					}
-					const uint32_t packed = p_material_bridge.resolve_custom_texture(tex);
+					const uint32_t packed = p_material_system.resolve_custom_texture(tex);
 					memcpy(dst + tex.param_offset, &packed, sizeof(uint32_t));
 				}
 			}
 
-			YutrelRasterMaterialData raster_mat;
+			RasterMaterialData raster_mat;
 			raster_mat.param_index = param_index;
 			raster_mat.flags = material.data.flags;
 			raster_mat.alpha_scissor_threshold = material.data.alpha_scissor_threshold;
@@ -205,7 +205,7 @@ ForwardPass::CachedForwardMaterial ForwardPass::_resolve_material(RID p_mat_rid,
 	return cached;
 }
 
-bool ForwardPass::_mesh_has_forward_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, YutrelMaterialBridge &p_material_bridge) {
+bool ForwardPass::_mesh_has_forward_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, MaterialSystem &p_material_system) {
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	void *const *surfaces = nullptr;
 	uint32_t surface_count = 0;
@@ -222,7 +222,7 @@ bool ForwardPass::_mesh_has_forward_material(const RenderGeometryInstanceBase &p
 				meshes->mesh_surface_get_vertices_drawn_count(surface) == 0) {
 			continue;
 		}
-		RID mat_rid = YutrelMaterialBridge::get_surface_material_from_surface(p_instance, surface, int(surface_index));
+		RID mat_rid = MaterialSystem::get_surface_material_from_surface(p_instance, surface, int(surface_index));
 		RID visited[8];
 		int chain_depth = 0;
 		while (mat_rid.is_valid() && chain_depth < 8) {
@@ -237,7 +237,7 @@ bool ForwardPass::_mesh_has_forward_material(const RenderGeometryInstanceBase &p
 				break;
 			}
 			visited[chain_depth++] = mat_rid;
-			const CachedForwardMaterial cached = _resolve_material(mat_rid, p_material_bridge);
+			const CachedForwardMaterial cached = _resolve_material(mat_rid, p_material_system);
 			if (!cached.valid) {
 				break;
 			}
@@ -251,8 +251,8 @@ bool ForwardPass::_mesh_has_forward_material(const RenderGeometryInstanceBase &p
 }
 
 void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
-		const Transform3D &p_prev_transform, bool p_camera_mirrored, YutrelGpuScene &p_gpu_scene, SkinningPass *p_skinning_pass,
-		bool p_teleported, YutrelMaterialBridge &p_material_bridge,
+		const Transform3D &p_prev_transform, bool p_camera_mirrored, GPUScene &p_gpu_scene, SkinningPass *p_skinning_pass,
+		bool p_teleported, MaterialSystem &p_material_system,
 		const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
 		const Basis *p_normal_basis, const real_t *p_determinant,
 		const Color &p_instance_color, const Color &p_instance_custom) {
@@ -270,7 +270,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 	const bool mirrored = (determinant < 0) != p_camera_mirrored;
 	bool gpu_instance_ready = false;
 	InstanceData gpu_instance;
-	const YutrelGeometryPool::MeshEntry *pool_mesh = nullptr;
+	const GeometryPool::MeshEntry *pool_mesh = nullptr;
 	const SkinningPass::InstanceState *skin_state = nullptr;
 	bool pool_resolved = false;
 
@@ -286,7 +286,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 			continue;
 		}
 
-		RID mat_rid = YutrelMaterialBridge::get_surface_material_from_surface(p_instance, surface, int(surface_index));
+		RID mat_rid = MaterialSystem::get_surface_material_from_surface(p_instance, surface, int(surface_index));
 		RID visited[8];
 		int chain_depth = 0;
 		bool has_surface_aabb = false;
@@ -304,7 +304,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 			}
 			visited[chain_depth++] = mat_rid;
 
-			const CachedForwardMaterial cached = _resolve_material(mat_rid, p_material_bridge);
+			const CachedForwardMaterial cached = _resolve_material(mat_rid, p_material_system);
 			if (!cached.valid) {
 				break;
 			}
@@ -315,7 +315,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 			}
 
 			if (!pool_resolved) {
-				YutrelGeometryPool &pool = p_gpu_scene.get_geometry_pool();
+				GeometryPool &pool = p_gpu_scene.get_geometry_pool();
 				pool_mesh = pool.ensure_mesh(p_mesh_rid);
 				if (pool_mesh && p_skinning_pass) {
 					skin_state = p_skinning_pass->ensure_instance(p_instance, p_teleported, pool);
@@ -325,7 +325,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 			if (!pool_mesh || surface_index >= pool_mesh->surfaces.size() || !pool_mesh->surfaces[surface_index].valid) {
 				break;
 			}
-			const YutrelGeometryPool::SurfaceRange &sr = pool_mesh->surfaces[surface_index];
+			const GeometryPool::SurfaceRange &sr = pool_mesh->surfaces[surface_index];
 
 			if (!gpu_instance_ready) {
 				gpu_instance.set_transform(p_transform, p_normal_basis ? *p_normal_basis : p_transform.basis.inverse().transposed());
@@ -390,10 +390,10 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 				prepass_draws.push_back(item);
 			}
 			if (cached.forward_enabled) {
-				if (cached.forward_queue == YutrelForwardQueue::TRANSPARENT) {
+				if (cached.forward_queue == ForwardQueue::TRANSPARENT) {
 					transparent_draws.push_back(item);
 					transparent_needs_scene_color |= cached.uses_scene_color;
-				} else if (cached.forward_queue == YutrelForwardQueue::PRE_TRANSPARENT) {
+				} else if (cached.forward_queue == ForwardQueue::PRE_TRANSPARENT) {
 					pre_transparent_draws.push_back(item);
 					pre_transparent_needs_scene_color |= cached.uses_scene_color;
 				} else {
@@ -408,7 +408,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 	}
 }
 
-YutrelCustomProgram *ForwardPass::_get_program(RID p_shader_rid, RID p_material_rid, CustomPass p_pass) {
+CustomShaderProgram *ForwardPass::_get_program(RID p_shader_rid, RID p_material_rid, CustomPass p_pass) {
 	return custom_programs.get_or_compile(p_shader_rid, custom_materials[p_material_rid].custom_shader_version, p_pass);
 }
 
@@ -435,10 +435,10 @@ bool ForwardPass::_ensure_lights_uploaded(const LocalVector<DirectionalLightItem
 	if (lights_uploaded) {
 		return true;
 	}
-	LocalVector<YutrelForwardDirectionalLight> gpu;
+	LocalVector<ForwardDirectionalLight> gpu;
 	gpu.reserve(MAX(1u, p_lights.size()));
 	for (const DirectionalLightItem &light : p_lights) {
-		YutrelForwardDirectionalLight entry;
+		ForwardDirectionalLight entry;
 		memcpy(entry.direction, light.params.direction, sizeof(entry.direction));
 		entry.shadow_opacity = light.shadow_opacity;
 		memcpy(entry.radiance, light.params.radiance, sizeof(entry.radiance));
@@ -446,7 +446,7 @@ bool ForwardPass::_ensure_lights_uploaded(const LocalVector<DirectionalLightItem
 		gpu.push_back(entry);
 	}
 	if (gpu.is_empty()) {
-		gpu.push_back(YutrelForwardDirectionalLight{});
+		gpu.push_back(ForwardDirectionalLight{});
 	}
 	lights_uploaded = light_buffer.upload(gpu, "Yutrel Forward Directional Lights");
 	return lights_uploaded;
@@ -494,7 +494,7 @@ bool ForwardPass::_ensure_indirect_resources() {
 }
 
 void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::FramebufferFormatID p_fb_format, CustomPass p_pass, CustomPass p_rt_pass,
-		const LocalVector<RD::Uniform> &p_frame_uniforms, YutrelMaterialBridge &p_bridge, YutrelRayTracingScene *p_rt_scene,
+		const LocalVector<RD::Uniform> &p_frame_uniforms, MaterialSystem &p_bridge, RayTracingScene *p_rt_scene,
 		const LocalLightPass *p_local_lights, bool p_is_prepass, uint32_t p_color_attachments, bool p_transparent_reactive) {
 	struct CachedShaderState {
 		RID frame_set;
@@ -508,9 +508,9 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 	bool clustered_uniforms_ready = false;
 
 	for (DrawItem &item : r_draws) {
-		const YutrelShaderRenderConfig &cfg = custom_materials[item.material_rid].render_config;
+		const ShaderRenderConfig &cfg = custom_materials[item.material_rid].render_config;
 		const bool use_rt = rt_available && cfg.uses_rt_scene && !p_is_prepass;
-		YutrelCustomProgram *program = _get_program(item.custom_shader, item.material_rid, use_rt ? p_rt_pass : p_pass);
+		CustomShaderProgram *program = _get_program(item.custom_shader, item.material_rid, use_rt ? p_rt_pass : p_pass);
 		if (!program) {
 			item.pipeline = RID();
 			continue;
@@ -550,7 +550,7 @@ void ForwardPass::_resolve_draws(LocalVector<DrawItem> &r_draws, RD::Framebuffer
 			continue;
 		}
 
-		const YutrelPassRenderState &state = p_is_prepass ? cfg.prepass : cfg.forward;
+		const PassRenderState &state = p_is_prepass ? cfg.prepass : cfg.forward;
 		item.render_state = state;
 		item.pipeline = program->get_state_pipeline(RD::INVALID_FORMAT_ID, p_fb_format, state, p_color_attachments, p_transparent_reactive);
 	}
@@ -567,7 +567,7 @@ void ForwardPass::_submit_draws(RD *p_rd, RD::DrawListID p_list, const LocalVect
 	RID bound_material;
 	RID bound_rt;
 	RID bound_local_lights;
-	YutrelForwardDynamicStateTracker dynamic_state;
+	ForwardStateTracker dynamic_state;
 	for (const DrawItem &item : p_draws) {
 		if (item.pipeline.is_null()) {
 			continue;
@@ -580,7 +580,7 @@ void ForwardPass::_submit_draws(RD *p_rd, RD::DrawListID p_list, const LocalVect
 			bound_rt = RID();
 			bound_local_lights = RID();
 		}
-		YutrelCustomProgram::apply_forward_dynamic_state(p_list, item.render_state, item.mirrored, dynamic_state);
+		CustomShaderProgram::apply_forward_dynamic_state(p_list, item.render_state, item.mirrored, dynamic_state);
 		if (item.frame_set.is_valid() && item.frame_set != bound_frame) {
 			p_rd->draw_list_bind_uniform_set(p_list, item.frame_set, 0);
 			bound_frame = item.frame_set;
@@ -607,7 +607,7 @@ void ForwardPass::_submit_draws(RD *p_rd, RD::DrawListID p_list, const LocalVect
 	}
 }
 
-bool ForwardPass::render_prepass(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge,
+bool ForwardPass::render_prepass(const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene, MaterialSystem &p_bridge,
 		RenderingServerTypes::RenderInfo *p_render_info) {
 	if (prepass_draws.is_empty()) {
 		return true;
@@ -642,17 +642,17 @@ bool ForwardPass::render_prepass(const SceneTextures &p_targets, RID p_frame_buf
 	return true;
 }
 
-bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene,
-		const LocalVector<DirectionalLightItem> &p_lights, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky,
-		YutrelMaterialBridge &p_bridge, YutrelRayTracingScene *p_rt_scene, const LocalLightPass *p_local_lights,
+bool ForwardPass::_render_forward(ForwardQueue p_queue, const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene,
+		const LocalVector<DirectionalLightItem> &p_lights, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const SkyParams &p_sky,
+		MaterialSystem &p_bridge, RayTracingScene *p_rt_scene, const LocalLightPass *p_local_lights,
 		const ForwardIndirectOutputs *p_indirect, bool p_clear_reactive, const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info) {
-	LocalVector<DrawItem> &draws = p_queue == YutrelForwardQueue::TRANSPARENT
+	LocalVector<DrawItem> &draws = p_queue == ForwardQueue::TRANSPARENT
 			? transparent_draws
-			: (p_queue == YutrelForwardQueue::PRE_TRANSPARENT ? pre_transparent_draws : opaque_draws);
+			: (p_queue == ForwardQueue::PRE_TRANSPARENT ? pre_transparent_draws : opaque_draws);
 	if (draws.is_empty()) {
 		return true;
 	}
-	const bool is_transparent = p_queue != YutrelForwardQueue::OPAQUE;
+	const bool is_transparent = p_queue != ForwardQueue::OPAQUE;
 	ERR_FAIL_COND_V(!_ensure_geometry_uploaded() || !_ensure_lights_uploaded(p_lights) || !_ensure_indirect_resources(), false);
 	RD *rd = RD::get_singleton();
 	const RID sh_buf = p_has_ibl ? p_ibl.get_sh_buffer() : p_bridge.get_empty_sh_buffer();
@@ -768,7 +768,7 @@ bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const SceneTexture
 		uint32_t draw_id;
 		uint32_t light_count;
 		uint32_t has_ibl;
-		YutrelSkyParams sky;
+		SkyParams sky;
 		float prefilter_max_mip;
 		uint32_t has_primary_shadow;
 	} pc = {
@@ -781,16 +781,16 @@ bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const SceneTexture
 	};
 	static_assert(sizeof(pc) == 32);
 
-	const char *pass_name = p_queue == YutrelForwardQueue::TRANSPARENT
+	const char *pass_name = p_queue == ForwardQueue::TRANSPARENT
 			? "Yutrel Custom Forward Transparent"
-			: (p_queue == YutrelForwardQueue::PRE_TRANSPARENT ? "Yutrel Custom Forward Pre-Transparent" : "Yutrel Custom Forward");
-	const Color label_color = p_queue == YutrelForwardQueue::TRANSPARENT
+			: (p_queue == ForwardQueue::PRE_TRANSPARENT ? "Yutrel Custom Forward Pre-Transparent" : "Yutrel Custom Forward");
+	const Color label_color = p_queue == ForwardQueue::TRANSPARENT
 			? Color(0.95, 0.7, 0.35)
-			: (p_queue == YutrelForwardQueue::PRE_TRANSPARENT ? Color(0.25, 0.75, 0.95) : Color(0.95, 0.55, 0.25));
+			: (p_queue == ForwardQueue::PRE_TRANSPARENT ? Color(0.25, 0.75, 0.95) : Color(0.95, 0.55, 0.25));
 	RENDER_TIMESTAMP(pass_name);
-	const ScopedGpuLabel label(p_queue == YutrelForwardQueue::TRANSPARENT
+	const ScopedGpuLabel label(p_queue == ForwardQueue::TRANSPARENT
 					? Span<char>("Yutrel Custom Forward Transparent")
-					: (p_queue == YutrelForwardQueue::PRE_TRANSPARENT ? Span<char>("Yutrel Custom Forward Pre-Transparent") : Span<char>("Yutrel Custom Forward")),
+					: (p_queue == ForwardQueue::PRE_TRANSPARENT ? Span<char>("Yutrel Custom Forward Pre-Transparent") : Span<char>("Yutrel Custom Forward")),
 			label_color);
 	const bool clear_reactive = is_transparent && p_clear_reactive;
 	const BitField<RD::DrawFlags> flags = clear_reactive ? RD::DRAW_CLEAR_COLOR_1 : RD::DRAW_DEFAULT_ALL;
@@ -802,25 +802,25 @@ bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const SceneTexture
 	return true;
 }
 
-bool ForwardPass::render_opaque(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, const LocalVector<DirectionalLightItem> &p_lights,
-		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
-		YutrelRayTracingScene *p_rt_scene, const LocalLightPass *p_local_lights, const ForwardIndirectOutputs *p_indirect,
+bool ForwardPass::render_opaque(const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene, const LocalVector<DirectionalLightItem> &p_lights,
+		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const SkyParams &p_sky, MaterialSystem &p_bridge,
+		RayTracingScene *p_rt_scene, const LocalLightPass *p_local_lights, const ForwardIndirectOutputs *p_indirect,
 		const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info) {
-	return _render_forward(YutrelForwardQueue::OPAQUE, p_targets, p_frame_buffer, p_gpu_scene, p_lights, p_dfg_lut, p_ibl, p_has_ibl, p_sky, p_bridge, p_rt_scene, p_local_lights, p_indirect, false, p_fog, p_render_info);
+	return _render_forward(ForwardQueue::OPAQUE, p_targets, p_frame_buffer, p_gpu_scene, p_lights, p_dfg_lut, p_ibl, p_has_ibl, p_sky, p_bridge, p_rt_scene, p_local_lights, p_indirect, false, p_fog, p_render_info);
 }
 
-bool ForwardPass::render_pre_transparent(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, const LocalVector<DirectionalLightItem> &p_lights,
-		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
-		YutrelRayTracingScene *p_rt_scene, const LocalLightPass *p_local_lights, bool p_clear_reactive,
+bool ForwardPass::render_pre_transparent(const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene, const LocalVector<DirectionalLightItem> &p_lights,
+		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const SkyParams &p_sky, MaterialSystem &p_bridge,
+		RayTracingScene *p_rt_scene, const LocalLightPass *p_local_lights, bool p_clear_reactive,
 		const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info) {
-	return _render_forward(YutrelForwardQueue::PRE_TRANSPARENT, p_targets, p_frame_buffer, p_gpu_scene, p_lights, p_dfg_lut, p_ibl, p_has_ibl, p_sky, p_bridge, p_rt_scene, p_local_lights, nullptr, p_clear_reactive, p_fog, p_render_info);
+	return _render_forward(ForwardQueue::PRE_TRANSPARENT, p_targets, p_frame_buffer, p_gpu_scene, p_lights, p_dfg_lut, p_ibl, p_has_ibl, p_sky, p_bridge, p_rt_scene, p_local_lights, nullptr, p_clear_reactive, p_fog, p_render_info);
 }
 
-bool ForwardPass::render_transparent(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, const LocalVector<DirectionalLightItem> &p_lights,
-		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const YutrelSkyParams &p_sky, YutrelMaterialBridge &p_bridge,
-		YutrelRayTracingScene *p_rt_scene, const LocalLightPass *p_local_lights, bool p_clear_reactive,
+bool ForwardPass::render_transparent(const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene, const LocalVector<DirectionalLightItem> &p_lights,
+		RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl, const SkyParams &p_sky, MaterialSystem &p_bridge,
+		RayTracingScene *p_rt_scene, const LocalLightPass *p_local_lights, bool p_clear_reactive,
 		const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info) {
-	return _render_forward(YutrelForwardQueue::TRANSPARENT, p_targets, p_frame_buffer, p_gpu_scene, p_lights, p_dfg_lut, p_ibl, p_has_ibl, p_sky, p_bridge, p_rt_scene, p_local_lights, nullptr, p_clear_reactive, p_fog, p_render_info);
+	return _render_forward(ForwardQueue::TRANSPARENT, p_targets, p_frame_buffer, p_gpu_scene, p_lights, p_dfg_lut, p_ibl, p_has_ibl, p_sky, p_bridge, p_rt_scene, p_local_lights, nullptr, p_clear_reactive, p_fog, p_render_info);
 }
 
 #ifdef TOOLS_ENABLED
@@ -842,7 +842,7 @@ uint64_t ForwardPass::get_render_hash(uint64_t p_hash) const {
 		p_hash = forward_hash_bytes_u64(p_hash, instances.ptr(), instances.size() * sizeof(InstanceData));
 	}
 	if (!materials.is_empty()) {
-		p_hash = forward_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(YutrelRasterMaterialData));
+		p_hash = forward_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(RasterMaterialData));
 	}
 	for (const KeyValue<RID, ShaderParamPool> &kv : shader_param_pools) {
 		if (!kv.value.bytes.is_empty()) {
@@ -867,4 +867,4 @@ uint64_t ForwardPass::get_render_hash(uint64_t p_hash) const {
 }
 #endif
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

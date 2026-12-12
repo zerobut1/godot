@@ -34,12 +34,12 @@
 #include "lumen_surface_cache.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/light_function_pass.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -50,7 +50,7 @@ enum LightFlags : uint32_t {
 };
 
 struct alignas(16) PackedLight {
-	YutrelLocalLightData light;
+	LocalLightData light;
 	uint32_t light_type, flags;
 	float spot_sin_outer;
 	uint32_t padding;
@@ -219,7 +219,7 @@ bool LumenSceneLighting::prepare_shaders() {
 }
 
 bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, LocalVector<uint32_t> &r_shadow_slots, uint32_t &r_shadowed) {
-	const YutrelLightSnapshot &snapshot = p_inputs.light_snapshot;
+	const LightSnapshot &snapshot = p_inputs.light_snapshot;
 	LocalVector<PackedLight> lights;
 	LocalVector<InfluenceSphere> spheres;
 	lights.reserve(snapshot.get_directional_count() + snapshot.get_local_count());
@@ -231,8 +231,8 @@ bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, L
 		memcpy(light.light.radiance, sun.params.radiance, sizeof(light.light.radiance));
 		light.light.shadow_opacity = sun.shadow_opacity;
 		light.flags = STANDALONE;
-		const bool has_light_function = p_inputs.light_function_pass && p_inputs.material_bridge &&
-				p_inputs.light_function_pass->is_valid_light_function(sun.light_function_material, *p_inputs.material_bridge);
+		const bool has_light_function = p_inputs.light_function_pass && p_inputs.material_system &&
+				p_inputs.light_function_pass->is_valid_light_function(sun.light_function_material, *p_inputs.material_system);
 		if (sun.shadow_enabled || has_light_function) {
 			light.flags |= HAS_MASK;
 			if (sun.shadow_enabled) {
@@ -248,10 +248,10 @@ bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, L
 	for (const auto &local : snapshot.local_lights) {
 		PackedLight light = {};
 		light.light = local;
-		const bool spot = (local.flags & YutrelLocalLightData::IS_SPOT) != 0;
+		const bool spot = (local.flags & LocalLightData::IS_SPOT) != 0;
 		light.light_type = spot ? 2 : 1;
 		light.spot_sin_outer = spot ? Math::sqrt(MAX(0.0f, 1.0f - local.spot_cos_outer * local.spot_cos_outer)) : 0.0f;
-		if (local.flags & YutrelLocalLightData::HAS_SHADOW) {
+		if (local.flags & LocalLightData::HAS_SHADOW) {
 			light.flags = HAS_MASK | CAST_SHADOWS;
 			local_slots[light.light_type - 1] = true;
 			++r_shadowed;
@@ -407,7 +407,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	}
 	dispatch(SHADOW_ARGS, 1);
 	dispatch(SHADOW_HWRT, { trace_args, 0 }, &p_inputs.environment.lumen.max_trace_distance, sizeof(float));
-	if (p_inputs.light_function_pass && p_inputs.material_bridge) {
+	if (p_inputs.light_function_pass && p_inputs.material_system) {
 		const auto &dir_lights = p_inputs.light_snapshot.directional_lights;
 		for (uint32_t i = 0; i < dir_lights.size(); ++i) {
 			const DirectionalLightItem &sun = dir_lights[i];
@@ -433,7 +433,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 			lf.camera_pos = Vector3(p_inputs.frame.camera_position[0], p_inputs.frame.camera_position[1], p_inputs.frame.camera_position[2]);
 			lf.time = p_inputs.frame.time;
 			lf.frame_index = p_inputs.frame.frame_index;
-			p_inputs.light_function_pass->render_lumen(lf, sun.light_function_material, *p_inputs.material_bridge);
+			p_inputs.light_function_pass->render_lumen(lf, sun.light_function_material, *p_inputs.material_system);
 		}
 	}
 	const float direct_error[3] = { 1.0f / 1024, 1.0f / 1024, 1.0f / 1024 };
@@ -469,4 +469,4 @@ LumenSceneLighting::~LumenSceneLighting() {
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

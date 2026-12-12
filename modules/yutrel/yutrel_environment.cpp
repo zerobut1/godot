@@ -37,42 +37,39 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/main/viewport.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/viewport_settings.h"
 #include "servers/rendering/rendering_server_default.h"
 
-using RendererSceneRenderImplementation::ToneMappingMode;
-using RendererSceneRenderImplementation::YutrelEnvironmentSettings;
+static_assert(int(YutrelEnvironment::TONE_MAPPING_AGX) == int(yutrel::ToneMappingMode::AGX));
+static_assert(int(YutrelEnvironment::TONE_MAPPING_AGX_PUNCHY) == int(yutrel::ToneMappingMode::AGX_PUNCHY));
+static_assert(int(YutrelEnvironment::TONE_MAPPING_ACES) == int(yutrel::ToneMappingMode::ACES));
+static_assert(int(YutrelEnvironment::TONE_MAPPING_NONE) == int(yutrel::ToneMappingMode::NONE));
+static_assert(int(YutrelEnvironment::TONE_MAPPING_ACES_NARKOWICZ) == int(yutrel::ToneMappingMode::ACES_NARKOWICZ));
+static_assert(int(YutrelEnvironment::SKY_MODE_CONSTANT_COLOR) == int(yutrel::SkyMode::CONSTANT_COLOR));
+static_assert(int(YutrelEnvironment::SKY_MODE_HDRI) == int(yutrel::SkyMode::HDRI));
+static_assert(int(YutrelEnvironment::SKY_MODE_ATMOSPHERE) == int(yutrel::SkyMode::ATMOSPHERE));
+static_assert(int(YutrelEnvironment::SKY_MODE_CUSTOM_SHADER) == int(yutrel::SkyMode::CUSTOM_SHADER));
+static_assert(int(YutrelEnvironment::SKY_CUSTOM_IBL_UPDATE_ON_CHANGE) == int(yutrel::SkyCustomIBLUpdateMode::ON_CHANGE));
+static_assert(int(YutrelEnvironment::SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME) == int(yutrel::SkyCustomIBLUpdateMode::EVERY_FRAME));
 
-static_assert(int(YutrelEnvironment::TONE_MAPPING_AGX) == int(ToneMappingMode::AGX));
-static_assert(int(YutrelEnvironment::TONE_MAPPING_AGX_PUNCHY) == int(ToneMappingMode::AGX_PUNCHY));
-static_assert(int(YutrelEnvironment::TONE_MAPPING_ACES) == int(ToneMappingMode::ACES));
-static_assert(int(YutrelEnvironment::TONE_MAPPING_NONE) == int(ToneMappingMode::NONE));
-static_assert(int(YutrelEnvironment::TONE_MAPPING_ACES_NARKOWICZ) == int(ToneMappingMode::ACES_NARKOWICZ));
-static_assert(int(YutrelEnvironment::SKY_MODE_CONSTANT_COLOR) == int(RendererSceneRenderImplementation::SkyMode::CONSTANT_COLOR));
-static_assert(int(YutrelEnvironment::SKY_MODE_HDRI) == int(RendererSceneRenderImplementation::SkyMode::HDRI));
-static_assert(int(YutrelEnvironment::SKY_MODE_ATMOSPHERE) == int(RendererSceneRenderImplementation::SkyMode::ATMOSPHERE));
-static_assert(int(YutrelEnvironment::SKY_MODE_CUSTOM_SHADER) == int(RendererSceneRenderImplementation::SkyMode::CUSTOM_SHADER));
-static_assert(int(YutrelEnvironment::SKY_CUSTOM_IBL_UPDATE_ON_CHANGE) == int(RendererSceneRenderImplementation::SkyCustomIBLUpdateMode::ON_CHANGE));
-static_assert(int(YutrelEnvironment::SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME) == int(RendererSceneRenderImplementation::SkyCustomIBLUpdateMode::EVERY_FRAME));
+static_assert(int(YutrelEnvironment::GI_MODE_OFF) == int(yutrel::GIMode::OFF));
+static_assert(int(YutrelEnvironment::GI_MODE_DDGI) == int(yutrel::GIMode::DDGI));
+static_assert(int(YutrelEnvironment::GI_MODE_LUMEN) == int(yutrel::GIMode::LUMEN));
+static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_AUTO) == int(yutrel::ForwardRTReflectionRate::AUTO));
+static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_FULL) == int(yutrel::ForwardRTReflectionRate::FULL));
+static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_HALF) == int(yutrel::ForwardRTReflectionRate::HALF));
+static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_QUARTER) == int(yutrel::ForwardRTReflectionRate::QUARTER));
 
-static_assert(int(YutrelEnvironment::GI_MODE_OFF) == int(RendererSceneRenderImplementation::GIMode::OFF));
-static_assert(int(YutrelEnvironment::GI_MODE_DDGI) == int(RendererSceneRenderImplementation::GIMode::DDGI));
-static_assert(int(YutrelEnvironment::GI_MODE_LUMEN) == int(RendererSceneRenderImplementation::GIMode::LUMEN));
-static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_AUTO) == int(RendererSceneRenderImplementation::ForwardRTReflectionRate::AUTO));
-static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_FULL) == int(RendererSceneRenderImplementation::ForwardRTReflectionRate::FULL));
-static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_HALF) == int(RendererSceneRenderImplementation::ForwardRTReflectionRate::HALF));
-static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_QUARTER) == int(RendererSceneRenderImplementation::ForwardRTReflectionRate::QUARTER));
+static_assert(int(YutrelEnvironment::SHADOW_MODE_CSM) == int(yutrel::ShadowMode::CSM));
+static_assert(int(YutrelEnvironment::SHADOW_MODE_RAY_TRACED) == int(yutrel::ShadowMode::RAY_TRACED));
 
-static_assert(int(YutrelEnvironment::SHADOW_MODE_CSM) == int(RendererSceneRenderImplementation::ShadowMode::CSM));
-static_assert(int(YutrelEnvironment::SHADOW_MODE_RAY_TRACED) == int(RendererSceneRenderImplementation::ShadowMode::RAY_TRACED));
-
-static_assert(int(YutrelEnvironment::UPSCALER_MODE_OFF) == int(RendererSceneRenderImplementation::UpscalerMode::OFF));
-static_assert(int(YutrelEnvironment::UPSCALER_MODE_FSR2) == int(RendererSceneRenderImplementation::UpscalerMode::FSR2));
-static_assert(int(YutrelEnvironment::UPSCALER_MODE_DLSS) == int(RendererSceneRenderImplementation::UpscalerMode::DLSS));
-static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_NATIVE_AA) == int(RendererSceneRenderImplementation::UpscalerQuality::NATIVE_AA));
-static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_QUALITY) == int(RendererSceneRenderImplementation::UpscalerQuality::QUALITY));
-static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_BALANCED) == int(RendererSceneRenderImplementation::UpscalerQuality::BALANCED));
-static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_PERFORMANCE) == int(RendererSceneRenderImplementation::UpscalerQuality::PERFORMANCE));
+static_assert(int(YutrelEnvironment::UPSCALER_MODE_OFF) == int(yutrel::UpscalerMode::OFF));
+static_assert(int(YutrelEnvironment::UPSCALER_MODE_FSR2) == int(yutrel::UpscalerMode::FSR2));
+static_assert(int(YutrelEnvironment::UPSCALER_MODE_DLSS) == int(yutrel::UpscalerMode::DLSS));
+static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_NATIVE_AA) == int(yutrel::UpscalerQuality::NATIVE_AA));
+static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_QUALITY) == int(yutrel::UpscalerQuality::QUALITY));
+static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_BALANCED) == int(yutrel::UpscalerQuality::BALANCED));
+static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_PERFORMANCE) == int(yutrel::UpscalerQuality::PERFORMANCE));
 
 void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(UPSCALER_MODE_OFF);
@@ -584,7 +581,7 @@ void YutrelEnvironment::_notification(int p_what) {
 				return;
 			}
 			world->disconnect_changed(callable_mp(this, &YutrelEnvironment::_world_changed));
-			YutrelEnvironmentSettings::erase(internal_environment->get_rid());
+			yutrel::EnvironmentSettings::erase(internal_environment->get_rid());
 			if (world->get_environment() == internal_environment) {
 				world->set_environment(previous_environment);
 			}
@@ -1676,15 +1673,15 @@ void YutrelEnvironment::_grading_lut_changed() {
 
 void YutrelEnvironment::_publish_settings() {
 	if (world.is_valid()) {
-		YutrelEnvironmentSettings settings;
-		settings.tone_mapping = ToneMappingMode(tone_mapping);
+		yutrel::EnvironmentSettings settings;
+		settings.tone_mapping = yutrel::ToneMappingMode(tone_mapping);
 		settings.exposure = exposure;
-		settings.sky_mode = RendererSceneRenderImplementation::SkyMode(sky_mode);
+		settings.sky_mode = yutrel::SkyMode(sky_mode);
 		settings.linear_sky_color = sky_color.srgb_to_linear();
 		settings.sky_texture_rid = sky_texture.is_valid() ? sky_texture->get_rid() : RID();
 		settings.sky_texture_revision = sky_texture_revision;
 		settings.sky_material_rid = sky_material.is_valid() ? sky_material->get_rid() : RID();
-		settings.sky_custom_ibl_update = RendererSceneRenderImplementation::SkyCustomIBLUpdateMode(sky_custom_ibl_update);
+		settings.sky_custom_ibl_update = yutrel::SkyCustomIBLUpdateMode(sky_custom_ibl_update);
 		settings.sky_intensity = sky_intensity;
 		settings.sky_rotation_radians = Math::deg_to_rad(sky_rotation);
 		settings.atmosphere.planet_radius_km = atmosphere_planet_radius_km;
@@ -1752,11 +1749,11 @@ void YutrelEnvironment::_publish_settings() {
 		settings.fog.volumetric_heightmap_scale = fog_volumetric_heightmap_scale;
 		settings.fog.volumetric_heightmap_offset = fog_volumetric_heightmap_offset;
 		settings.fog.volumetric_material_rid = fog_volumetric_material.is_valid() ? fog_volumetric_material->get_rid() : RID();
-		settings.shadow_mode = RendererSceneRenderImplementation::ShadowMode(shadow_mode);
+		settings.shadow_mode = yutrel::ShadowMode(shadow_mode);
 		settings.shadow_resolution = shadow_resolution;
 		settings.shadow_rt_half_resolution = shadow_rt_half_resolution;
 		settings.shadow_rt_samples = shadow_rt_samples;
-		settings.gi_mode = RendererSceneRenderImplementation::GIMode(gi_mode);
+		settings.gi_mode = yutrel::GIMode(gi_mode);
 		settings.lumen = lumen;
 		settings.rtao_enabled = rtao_enabled;
 		settings.rtao_half_resolution = rtao_half_resolution;
@@ -1767,9 +1764,9 @@ void YutrelEnvironment::_publish_settings() {
 		settings.rt_reflection_half_resolution = rt_reflection_half_resolution;
 		settings.rt_reflection_max_roughness = rt_reflection_max_roughness;
 		settings.rt_reflection_samples = rt_reflection_samples;
-		settings.forward_rt_reflection_rate = RendererSceneRenderImplementation::ForwardRTReflectionRate(forward_rt_reflection_rate);
-		settings.upscaler_mode = RendererSceneRenderImplementation::UpscalerMode(upscaler_mode);
-		settings.upscaler_quality = RendererSceneRenderImplementation::UpscalerQuality(upscaler_quality);
+		settings.forward_rt_reflection_rate = yutrel::ForwardRTReflectionRate(forward_rt_reflection_rate);
+		settings.upscaler_mode = yutrel::UpscalerMode(upscaler_mode);
+		settings.upscaler_quality = yutrel::UpscalerQuality(upscaler_quality);
 		settings.upscaler_sharpness = upscaler_sharpness;
 		settings.dlss_ray_reconstruction = upscaler_dlss_ray_reconstruction;
 		settings.vignette_intensity = vignette_intensity;
@@ -1798,14 +1795,14 @@ void YutrelEnvironment::_publish_settings() {
 		settings.grading_lut_rid = grading_lut.is_valid() ? grading_lut->get_rid() : RID();
 		settings.grading_lut_revision = grading_lut_revision;
 		settings.grading_lut_intensity = grading_lut_intensity;
-		YutrelEnvironmentSettings::set(internal_environment->get_rid(), settings);
+		yutrel::EnvironmentSettings::set(internal_environment->get_rid(), settings);
 		RenderingServerDefault::redraw_request();
 	}
 }
 
 void YutrelEnvironment::_world_changed() {
 	const Ref<Environment> current = world->get_environment();
-	if (current.is_null() || !YutrelEnvironmentSettings::has(current->get_rid())) {
+	if (current.is_null() || !yutrel::EnvironmentSettings::has(current->get_rid())) {
 		previous_environment = current;
 		world->set_environment(internal_environment);
 	}
@@ -1837,9 +1834,9 @@ void YutrelEnvironment::set_viewport_debug_view(RID p_viewport, int p_mode) {
 	const RID target = rs->viewport_get_render_target(p_viewport);
 	ERR_FAIL_COND(!target.is_valid());
 	if (p_mode <= 0) {
-		RendererSceneRenderImplementation::YutrelViewportSettings::erase(target);
+		yutrel::ViewportSettings::erase(target);
 	} else {
-		RendererSceneRenderImplementation::YutrelViewportSettings::set(target, { RendererSceneRenderImplementation::DebugViewMode(p_mode) });
+		yutrel::ViewportSettings::set(target, { yutrel::DebugViewMode(p_mode) });
 	}
 	RenderingServerDefault::redraw_request();
 }
@@ -1856,7 +1853,7 @@ int YutrelEnvironment::get_viewport_debug_view(RID p_viewport) {
 	if (!target.is_valid()) {
 		return 0;
 	}
-	return int(RendererSceneRenderImplementation::YutrelViewportSettings::get(target).debug_view);
+	return int(yutrel::ViewportSettings::get(target).debug_view);
 }
 
 YutrelEnvironment::~YutrelEnvironment() {

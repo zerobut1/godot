@@ -30,15 +30,15 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class SkinningPass;
-class YutrelGpuScene;
+class GPUScene;
 
 // Deferred Mesh Decal pass.
 // Renders @domain(decal) surfaces after BasePass + ForwardPrepass and before Lighting / Lumen.
@@ -62,7 +62,7 @@ class DecalPass {
 		RID pipeline;
 		RID frame_set;
 		RID material_set;
-		YutrelDecalRenderState render_state;
+		DecalRenderState render_state;
 	};
 
 	struct DecalOrder {
@@ -102,37 +102,37 @@ class DecalPass {
 	LocalVector<DrawItem> draws;
 	LocalVector<InstanceData> instances;
 	LocalVector<DrawIndexedIndirectCommand> indirect_cmds;
-	LocalVector<YutrelRasterMaterialData> materials;
+	LocalVector<RasterMaterialData> materials;
 	HashMap<RID, ShaderParamPool> shader_param_pools;
 	HashMap<RID, CachedDecalMaterial> resolved_materials;
 	RID last_resolved_rid;
 	CachedDecalMaterial last_resolved_entry;
 	bool has_last_resolved = false;
-	HashMap<RID, YutrelCustomMaterialData> custom_materials;
-	YutrelCustomProgramCache custom_programs;
+	HashMap<RID, CustomMaterialData> custom_materials;
+	CustomPipelineCache custom_programs;
 	DynamicStorageBuffer instance_buffer;
 	DynamicStorageBuffer indirect_cmd_buffer;
 	DynamicStorageBuffer material_buffer;
 	bool geometry_uploaded = false;
 
-	YutrelCustomProgram *_get_program(RID p_shader_rid, RID p_material_rid);
+	CustomShaderProgram *_get_program(RID p_shader_rid, RID p_material_rid);
 	bool _ensure_geometry_uploaded();
-	CachedDecalMaterial _resolve_material(RID p_mat_rid, YutrelMaterialBridge &p_material_bridge);
-	bool _mesh_has_decal_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, YutrelMaterialBridge &p_material_bridge);
+	CachedDecalMaterial _resolve_material(RID p_mat_rid, MaterialSystem &p_material_system);
+	bool _mesh_has_decal_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, MaterialSystem &p_material_system);
 	void _add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
-			bool p_camera_mirrored, YutrelGpuScene &p_gpu_scene, SkinningPass *p_skinning_pass,
-			bool p_teleported, YutrelMaterialBridge &p_material_bridge,
+			bool p_camera_mirrored, GPUScene &p_gpu_scene, SkinningPass *p_skinning_pass,
+			bool p_teleported, MaterialSystem &p_material_system,
 			const Basis *p_normal_basis, const real_t *p_determinant,
 			const Color &p_instance_color, const Color &p_instance_custom);
 
 public:
 	void clear();
-	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelGpuScene &p_gpu_scene, SkinningPass *p_skinning_pass,
-			YutrelMaterialBridge &p_material_bridge, const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr, bool p_teleported = false);
+	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, GPUScene &p_gpu_scene, SkinningPass *p_skinning_pass,
+			MaterialSystem &p_material_system, const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr, bool p_teleported = false);
 
 	bool has_draws() const { return !draws.is_empty(); }
 
-	bool render(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge,
+	bool render(const SceneTextures &p_targets, RID p_frame_buffer, const GPUScene &p_gpu_scene, MaterialSystem &p_bridge,
 			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 
 #ifdef TOOLS_ENABLED
@@ -140,4 +140,4 @@ public:
 #endif
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

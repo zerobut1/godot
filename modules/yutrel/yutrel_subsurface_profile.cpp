@@ -31,10 +31,7 @@
 #include "yutrel_subsurface_profile.h"
 
 #include "core/object/class_db.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_subsurface_profile_settings.h"
-
-using RendererSceneRenderImplementation::YutrelSubsurfaceProfileGPU;
-using RendererSceneRenderImplementation::YutrelSubsurfaceProfileRegistry;
+#include "servers/rendering/renderer_rd/yutrel/subsurface_profile_registry.h"
 
 void YutrelSubsurfaceProfile::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_profile_id"), &YutrelSubsurfaceProfile::get_profile_id);
@@ -128,7 +125,7 @@ void YutrelSubsurfaceProfile::_publish() {
 	const Color mfp = mean_free_path_color.srgb_to_linear();
 	const Color scatter = scatter_tint.srgb_to_linear();
 	const Color transmission = transmission_tint.srgb_to_linear();
-	YutrelSubsurfaceProfileGPU data;
+	yutrel::SubsurfaceProfileGPU data;
 	for (int i = 0; i < 3; i++) {
 		data.mean_free_path_color[i] = mfp[i];
 		data.scatter_tint[i] = scatter[i];
@@ -137,14 +134,14 @@ void YutrelSubsurfaceProfile::_publish() {
 	data.mean_free_path_distance = mean_free_path_distance;
 	data.world_unit_scale = world_unit_scale;
 	data.transmission_strength = transmission_strength;
-	YutrelSubsurfaceProfileRegistry::update(profile_id, data);
+	yutrel::SubsurfaceProfileRegistry::update(profile_id, data);
 	emit_changed();
 }
 
 YutrelSubsurfaceProfile::YutrelSubsurfaceProfile() :
-		profile_id(YutrelSubsurfaceProfileRegistry::allocate()) {
+		profile_id(yutrel::SubsurfaceProfileRegistry::allocate()) {
 }
 
 YutrelSubsurfaceProfile::~YutrelSubsurfaceProfile() {
-	YutrelSubsurfaceProfileRegistry::free_slot(profile_id);
+	yutrel::SubsurfaceProfileRegistry::free_slot(profile_id);
 }

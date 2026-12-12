@@ -33,7 +33,7 @@
 #include "core/templates/hash_map.h"
 #include "core/variant/variant.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct LumenMeshCardsBuildData;
 
@@ -81,4 +81,4 @@ public:
 #endif
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

@@ -2,7 +2,7 @@
 
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct IndirectLightingInputs;
 class LumenScene;
@@ -13,7 +13,7 @@ class LumenReflections {
 	struct Pool;
 	Pool *pool = nullptr;
 	bool ready = false;
-	YutrelShaderProgram debug_shader;
+	ShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 
 public:
@@ -32,4 +32,4 @@ public:
 	void disable();
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

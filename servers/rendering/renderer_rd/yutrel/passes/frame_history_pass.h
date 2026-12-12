@@ -33,9 +33,9 @@
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
-struct YutrelFrameHistoryView {
+struct FrameHistoryView {
 	RID prev_scene_color;
 	RID prev_scene_depth;
 	Size2i size;
@@ -48,7 +48,7 @@ class FrameHistoryPass {
 public:
 	class History {
 		friend class FrameHistoryPass;
-		YutrelFrameHistoryView view;
+		FrameHistoryView view;
 
 		bool ensure_size(Size2i p_size);
 
@@ -57,10 +57,10 @@ public:
 		void clear();
 		void invalidate() { view.valid = false; }
 		bool has_valid_history(Size2i p_size) const { return view.valid && view.size == p_size; }
-		YutrelFrameHistoryView get_view(Size2i p_size) const { return has_valid_history(p_size) ? view : YutrelFrameHistoryView(); }
+		FrameHistoryView get_view(Size2i p_size) const { return has_valid_history(p_size) ? view : FrameHistoryView(); }
 	};
 
 	void capture(History &r_history, const SceneTextures &p_targets);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

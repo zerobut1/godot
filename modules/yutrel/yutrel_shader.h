@@ -34,14 +34,14 @@
 #include "core/io/resource_saver.h"
 
 #include "modules/slang/slang_compiler.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_material_bridge.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 
 class YutrelShader : public Resource {
 	GDCLASS(YutrelShader, Resource);
 
 public:
 	using Reflection = SlangCompilerService::SlangMaterialReflection;
-	using RenderConfig = RendererSceneRenderImplementation::YutrelShaderRenderConfig;
+	using RenderConfig = yutrel::ShaderRenderConfig;
 	struct ParamDef {
 		PropertyInfo property;
 		String group;

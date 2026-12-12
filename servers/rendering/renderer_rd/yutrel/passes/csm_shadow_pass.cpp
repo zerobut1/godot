@@ -37,7 +37,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 CSMShadowPass::~CSMShadowPass() {
 	if (depth_array.is_valid()) {
@@ -63,8 +63,8 @@ bool CSMShadowPass::prepare() {
 	return shadow_shader.get_shader().is_valid();
 }
 
-YutrelCustomProgram *CSMShadowPass::_get_program(RID p_shader_rid, uint64_t p_version) {
-	return programs.get_or_compile(p_shader_rid, p_version, CustomPass::SHADOW, [&](YutrelCustomProgram &r_program) {
+CustomShaderProgram *CSMShadowPass::_get_program(RID p_shader_rid, uint64_t p_version) {
+	return programs.get_or_compile(p_shader_rid, p_version, CustomPass::SHADOW, [&](CustomShaderProgram &r_program) {
 		setup_dynamic_cull_pipeline(r_program.pipelines[0], r_program.shader, depth_state, depth_blend);
 	});
 }
@@ -105,7 +105,7 @@ bool CSMShadowPass::_ensure_array(uint32_t p_resolution, uint32_t p_layers) {
 }
 
 bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLightItem> &r_lights, uint32_t p_resolution, uint32_t p_frame_index,
-		YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge, RID p_frame_buffer, ShadowInstanceSyncFn p_sync_fn) {
+		GPUScene &p_gpu_scene, MaterialSystem &p_bridge, RID p_frame_buffer, ShadowInstanceSyncFn p_sync_fn) {
 	ERR_FAIL_NULL_V(p_sync_fn, false);
 	auto *storage = RendererRD::LightStorage::get_singleton();
 	const uint64_t frame_num = RSG::rasterizer->get_frame_number();
@@ -115,7 +115,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 	forward_shadow_batch.clear();
 	forward_shadow_batch.set_gpu_scene(&p_gpu_scene);
 
-	LocalVector<YutrelGpuScene::ShadowCascadeView> cascades;
+	LocalVector<GPUScene::ShadowCascadeView> cascades;
 	LocalVector<uint32_t> fwd_draw_ends;
 	Projection correction;
 	correction.set_depth_correction(true, true, true);
@@ -251,7 +251,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 				const uint32_t cmd_base = layer * layer_cmd_stride;
 				const uint32_t cnt_base = layer * layer_cnt_stride;
 
-				for (const YutrelGpuScene::ActiveBucket &bucket : p_gpu_scene.get_active_shadow_buckets()) {
+				for (const GPUScene::ActiveBucket &bucket : p_gpu_scene.get_active_shadow_buckets()) {
 					bool push_needed = false;
 					if (!bucket.custom_shader.is_valid()) {
 						if (opaque_pipeline != bound_pipeline) {
@@ -265,7 +265,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 							push_needed = true;
 						}
 					} else {
-						YutrelCustomProgram *program = _get_program(bucket.custom_shader, bucket.shader_version);
+						CustomShaderProgram *program = _get_program(bucket.custom_shader, bucket.shader_version);
 						if (!program) {
 							continue;
 						}
@@ -306,7 +306,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 					}
 					apply_dynamic_cull(rd, list, bucket.cull_key, bound_cull, bound_face);
 					rd->draw_list_draw_indirect_count(list, true, indirect_buf, cmd_base + bucket.cmd_offset_bytes,
-							count_buf, cnt_base + bucket.count_offset_bytes, bucket.max_draw_count, YutrelGpuScene::INDIRECT_CMD_SIZE);
+							count_buf, cnt_base + bucket.count_offset_bytes, bucket.max_draw_count, GPUScene::INDIRECT_CMD_SIZE);
 					++gpu_draw_calls;
 				}
 			}
@@ -326,4 +326,4 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

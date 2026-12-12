@@ -32,7 +32,7 @@
 
 #include "servers/rendering/rendering_device.h"
 
-namespace RendererSceneRenderImplementation::ScreenSpaceCompute {
+namespace yutrel::ScreenSpaceCompute {
 
 inline RID create_image(Size2i p_size, RD::DataFormat p_format, const char *p_name, uint32_t p_mipmaps = 1) {
 	RD::TextureFormat format;
@@ -91,4 +91,4 @@ void dispatch_push(Span<char> p_label, RID p_pipeline, VectorView<RD::Uniform> p
 	}
 }
 
-} // namespace RendererSceneRenderImplementation::ScreenSpaceCompute
+} // namespace yutrel::ScreenSpaceCompute

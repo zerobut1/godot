@@ -36,7 +36,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 void BloomPass::History::clear() {
 	if (count == 0) {
@@ -79,7 +79,7 @@ bool BloomPass::History::allocate(Size2i p_size) {
 	return true;
 }
 
-RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, Size2i p_base_size, const YutrelEnvironmentSettings &p_environment) {
+RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, Size2i p_base_size, const EnvironmentSettings &p_environment) {
 	ERR_FAIL_COND_V(!prefilter.prepare("bloom_prefilter.slang", nullptr, 0) || !downsample.prepare("bloom_downsample.slang", nullptr, 0) || !upsample.prepare("bloom_upsample.slang", nullptr, 0), RID());
 	ERR_FAIL_COND_V(!h.allocate(p_base_size), RID());
 	RENDER_TIMESTAMP("Yutrel Bloom");
@@ -138,4 +138,4 @@ RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, Si
 	return coarser;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

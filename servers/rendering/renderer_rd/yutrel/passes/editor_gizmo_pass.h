@@ -36,12 +36,12 @@
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_shader_program.h"
+#include "servers/rendering/renderer_rd/yutrel/shader_program.h"
 
 class RenderGeometryInstanceBase;
 class RenderSceneDataRD;
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class EditorGizmoPass {
 	enum Primitive {
@@ -107,7 +107,7 @@ class EditorGizmoPass {
 		}
 	};
 
-	YutrelShaderProgram shader;
+	ShaderProgram shader;
 	PipelineCacheRD pipelines[PRIMITIVE_COUNT];
 	RID frame_buffer;
 	RID white_texture;
@@ -127,6 +127,6 @@ public:
 	void render(const SceneTextures &p_targets, const RenderSceneDataRD &p_scene, const FrameData &p_frame);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel
 
 #endif // TOOLS_ENABLED

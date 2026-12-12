@@ -40,7 +40,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -133,8 +133,8 @@ void DDGIPass::History::clear() {
 #endif
 }
 
-bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLightSnapshot &p_lights,
-		const IBLPass &p_ibl, const YutrelSkyParams &p_sky, YutrelRayTracingScene &p_scene, double p_time_step) {
+bool DDGIPass::update(History &h, const DDGISettings &v, const LightSnapshot &p_lights,
+		const IBLPass &p_ibl, const SkyParams &p_sky, RayTracingScene &p_scene, double p_time_step) {
 	const bool trace_ready = trace.prepare("ddgi_probe_trace.slang", nullptr, 0);
 	const bool irr_ready = blend_irradiance.prepare("ddgi_blend_irradiance.slang", nullptr, 0);
 	const bool dist_ready = blend_distance.prepare("ddgi_blend_distance.slang", nullptr, 0);
@@ -231,7 +231,7 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLight
 
 	struct TraceParams {
 		uint32_t lights, has_tlas;
-		YutrelSkyParams sky;
+		SkyParams sky;
 		uint32_t local_count;
 	} params = { p_lights.get_directional_count(), p_scene.has_tlas(), p_sky, p_lights.get_local_count() };
 	static_assert(sizeof(TraceParams) == 24);
@@ -280,7 +280,7 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLight
 	return true;
 }
 
-void DDGIPass::draw_probes(const SceneTextures &p_targets, RID p_frame_buffer, const History &p_history, const YutrelEnvironmentSettings &p_environment) {
+void DDGIPass::draw_probes(const SceneTextures &p_targets, RID p_frame_buffer, const History &p_history, const EnvironmentSettings &p_environment) {
 	if (refresh_shader(debug_shader, "ddgi_probe_debug.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
@@ -315,4 +315,4 @@ void DDGIPass::draw_probes(const SceneTextures &p_targets, RID p_frame_buffer, c
 	rd->draw_command_end_label();
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

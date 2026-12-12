@@ -31,12 +31,12 @@
 #pragma once
 
 #include "scene/3d/node_3d.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_ddgi_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/ddgi_settings.h"
 
 class YutrelDDGIVolume : public Node3D {
 	GDCLASS(YutrelDDGIVolume, Node3D);
 
-	RendererSceneRenderImplementation::YutrelDDGISettings settings;
+	yutrel::DDGISettings settings;
 	Vector3 center;
 	RID scenario;
 	void _publish();

@@ -33,7 +33,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -232,7 +232,7 @@ bool SkinningPass::_ensure_rt_vertex_pool(uint32_t p_min_vertices) {
 			const ScopedGpuLabel label("Yutrel Skinning Grow RT Vertex Pool");
 			rd->buffer_copy(rt_vertex_pool, new_pool, 0, 0, copy_verts * RT_VERTEX_STRIDE);
 		}
-		// Notify YutrelRayTracingScene BEFORE freeing the old pool so it cleans up dynamic BLASes
+		// Notify RayTracingScene BEFORE freeing the old pool so it cleans up dynamic BLASes
 		// cleanly instead of letting RD dependency cascade invalidate its cached RIDs.
 		if (on_rt_pool_will_reallocate) {
 			on_rt_pool_will_reallocate(reallocate_userdata);
@@ -259,7 +259,7 @@ void SkinningPass::begin_frame(uint64_t p_frame) {
 	}
 }
 
-void SkinningPass::_release_instance_slots(InstanceState &p_state, YutrelGeometryPool *p_pool) {
+void SkinningPass::_release_instance_slots(InstanceState &p_state, GeometryPool *p_pool) {
 	for (const SurfaceSlots &s : p_state.surfaces) {
 		if (!s.valid) {
 			continue;
@@ -277,7 +277,7 @@ void SkinningPass::_release_instance_slots(InstanceState &p_state, YutrelGeometr
 	p_state.has_valid_pose = false;
 }
 
-const SkinningPass::InstanceState *SkinningPass::ensure_instance(const RenderGeometryInstanceBase &p_instance, bool p_teleported, YutrelGeometryPool &p_pool) {
+const SkinningPass::InstanceState *SkinningPass::ensure_instance(const RenderGeometryInstanceBase &p_instance, bool p_teleported, GeometryPool &p_pool) {
 	if (!is_dynamic_skinned_instance(p_instance)) {
 		// If this instance previously had a skeleton that was detached, release its dynamic slots.
 		InstanceState **existing = instances.getptr(&p_instance);
@@ -301,7 +301,7 @@ const SkinningPass::InstanceState *SkinningPass::ensure_instance(const RenderGeo
 		storage->mesh_instance_flush_blend_weights(mesh_instance);
 	}
 
-	const YutrelGeometryPool::MeshEntry *pool_mesh = p_pool.ensure_mesh(mesh);
+	const GeometryPool::MeshEntry *pool_mesh = p_pool.ensure_mesh(mesh);
 	if (!pool_mesh || pool_mesh->surfaces.is_empty()) {
 		return nullptr;
 	}
@@ -336,7 +336,7 @@ const SkinningPass::InstanceState *SkinningPass::ensure_instance(const RenderGeo
 		state->surfaces.resize_initialized(pool_mesh->surfaces.size());
 
 		for (uint32_t s_idx = 0; s_idx < pool_mesh->surfaces.size(); ++s_idx) {
-			const YutrelGeometryPool::SurfaceRange &sr = pool_mesh->surfaces[s_idx];
+			const GeometryPool::SurfaceRange &sr = pool_mesh->surfaces[s_idx];
 			if (!sr.valid || sr.vertex_count == 0) {
 				continue;
 			}
@@ -478,7 +478,7 @@ const SkinningPass::InstanceState *SkinningPass::get_instance_state(const Render
 	return existing ? *existing : nullptr;
 }
 
-bool SkinningPass::dispatch_pending(YutrelGeometryPool &p_pool) {
+bool SkinningPass::dispatch_pending(GeometryPool &p_pool) {
 	if (pending_dispatches.is_empty()) {
 		return true;
 	}
@@ -531,7 +531,7 @@ bool SkinningPass::dispatch_pending(YutrelGeometryPool &p_pool) {
 	return true;
 }
 
-void SkinningPass::notify_geometry_freed(const RenderGeometryInstanceBase *p_instance, YutrelGeometryPool &p_pool) {
+void SkinningPass::notify_geometry_freed(const RenderGeometryInstanceBase *p_instance, GeometryPool &p_pool) {
 	InstanceState **existing = instances.getptr(p_instance);
 	if (existing && *existing) {
 		_release_instance_slots(**existing, &p_pool);
@@ -548,4 +548,4 @@ RID SkinningPass::get_rt_vertex_buffer() {
 	return rt_dummy_vertex_buffer;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

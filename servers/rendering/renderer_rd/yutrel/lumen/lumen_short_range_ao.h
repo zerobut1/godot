@@ -3,7 +3,7 @@
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct IndirectLightingInputs;
 
@@ -14,7 +14,7 @@ class LumenShortRangeAO {
 	RID raw_bent_normal;
 	bool ready = false;
 	ComputePipeline horizon_search;
-	YutrelShaderProgram debug_shader;
+	ShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 
 public:
@@ -28,4 +28,4 @@ public:
 	~LumenShortRangeAO() { disable(); }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

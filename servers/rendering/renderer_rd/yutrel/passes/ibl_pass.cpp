@@ -38,7 +38,7 @@
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -64,7 +64,7 @@ struct SHParams {
 };
 
 struct IBLParams {
-	YutrelSkyParams sky;
+	SkyParams sky;
 	float max_mip;
 	uint32_t indirect_only;
 	float fade_start, max_roughness;
@@ -174,8 +174,8 @@ bool IBLPass::_initialize_resources() {
 	return true;
 }
 
-bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere,
-		const CustomSkyPass *p_custom_sky, YutrelMaterialBridge *p_bridge) {
+bool IBLPass::prepare_environment(const EnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere,
+		const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge) {
 	// Poll all bake shaders independently, including imported Slang modules.
 	const bool equirect_ready = equirect.prepare("ibl_equirect_to_cube.slang", nullptr, 0);
 	const bool downsample_ready = downsample.prepare("ibl_downsample_cube.slang", nullptr, 0);
@@ -243,7 +243,7 @@ bool IBLPass::prepare_environment(const YutrelEnvironmentSettings &p_environment
 	return baked;
 }
 
-bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, YutrelMaterialBridge *p_bridge) {
+bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge) {
 	const Color label_color(0.35, 0.6, 0.85);
 	if (p_key.mode == SkyMode::ATMOSPHERE) {
 		if (!p_atmosphere || !p_atmosphere->bake_to_cubemap(source.faces, SOURCE_SIZE)) {
@@ -320,7 +320,7 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 			dispatch(convolve_sh.pipeline, sh_uniforms, SHParams{ 1, sh_size }, 9 * 8, 8);
 }
 
-void IBLPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only) {
+void IBLPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, const SkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only) {
 	if (!baked) {
 		return;
 	}
@@ -349,4 +349,4 @@ void IBLPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_d
 	draw_fullscreen_push("Yutrel IBLPass", Color(0.25, 0.7, 0.85), p_targets.region, p_targets.get_lighting_framebuffer(), lighting[split].pipeline, uniforms, &params, sizeof(params));
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

@@ -30,15 +30,15 @@
 
 #pragma once
 
-#include "rt_geometry_pass.h"
+#include "rt_geometry_history_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct DirectionalLightItem;
 
@@ -77,9 +77,9 @@ public:
 		~History() { clear(); }
 	};
 
-	bool render(History &r_history, const RTGeometryPass::View &p_geo, const DirectionalLightItem &p_light, const SceneTextures &p_targets,
-			RID p_frame_buffer, const FrameData &p_frame, const YutrelEnvironmentSettings &p_environment,
-			YutrelRayTracingScene &p_scene, double p_time_step);
+	bool render(History &r_history, const RTGeometryHistoryPass::View &p_geo, const DirectionalLightItem &p_light, const SceneTextures &p_targets,
+			RID p_frame_buffer, const FrameData &p_frame, const EnvironmentSettings &p_environment,
+			RayTracingScene &p_scene, double p_time_step);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

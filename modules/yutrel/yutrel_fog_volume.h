@@ -31,7 +31,7 @@
 #pragma once
 
 #include "scene/3d/node_3d.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_fog_volume_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/fog_volume_settings.h"
 
 class YutrelFogVolume : public Node3D {
 	GDCLASS(YutrelFogVolume, Node3D);

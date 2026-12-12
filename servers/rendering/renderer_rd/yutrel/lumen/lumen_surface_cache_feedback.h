@@ -34,7 +34,7 @@
 #include "core/os/mutex.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class LumenSurfaceCacheFeedback {
 public:
@@ -100,4 +100,4 @@ public:
 	RID get_last_used(bool p_hi_res) const { return last_used[p_hi_res]; }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

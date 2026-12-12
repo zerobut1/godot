@@ -35,7 +35,7 @@
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 
 // Bitmask flags matching FOG_FLAG_* in fog_common.slang.
@@ -92,10 +92,10 @@ struct alignas(16) FogUniformsGPU {
 static_assert(sizeof(FogUniformsGPU) == 512);
 
 class FogPass {
-	YutrelShaderProgram composite_shader;
+	ShaderProgram composite_shader;
 	PipelineCacheRD composite_pipeline;
 
-	YutrelShaderProgram dual_src_shader;
+	ShaderProgram dual_src_shader;
 	PipelineCacheRD dual_src_pipeline;
 
 	RID uniforms_buffer;
@@ -133,4 +133,4 @@ public:
 	RID get_dummy_transmittance_3d() const { return dummy_transmittance_3d; }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

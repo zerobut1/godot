@@ -32,26 +32,26 @@
 
 #include "directional_light_pass.h"
 
-#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_geometry_batch.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/geometry_batch.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // GPU-Driven Cascaded Shadow Map pass using Mega-Buffer Vertex Pulling, 5-plane
 // ortho GPU frustum culling, and vkCmdDrawIndexedIndirectCount per cascade layer.
 // Retains a lazy fallback batch exclusively for CustomPass::FORWARD_SHADOW casters.
 class CSMShadowPass {
-	class ForwardShadowBatch : private YutrelGeometryBatch {
+	class ForwardShadowBatch : private GeometryBatch {
 	public:
-		ForwardShadowBatch() : YutrelGeometryBatch(SHADOW) {}
-		using YutrelGeometryBatch::clear;
-		using YutrelGeometryBatch::has_draws;
-		using YutrelGeometryBatch::prepare;
+		ForwardShadowBatch() : GeometryBatch(SHADOW) {}
+		using GeometryBatch::clear;
+		using GeometryBatch::has_draws;
+		using GeometryBatch::prepare;
 
 		uint32_t get_draw_count() const { return draws.size(); }
-		void set_gpu_scene(YutrelGpuScene *p_gpu_scene) { shadow_gpu_scene = p_gpu_scene; }
-		void add(const RenderGeometryInstanceBase &p_instance, bool p_mirrored, YutrelMaterialBridge &p_bridge) {
+		void set_gpu_scene(GPUScene *p_gpu_scene) { shadow_gpu_scene = p_gpu_scene; }
+		void add(const RenderGeometryInstanceBase &p_instance, bool p_mirrored, MaterialSystem &p_bridge) {
 			add_geometry(p_instance, p_mirrored, p_bridge);
 		}
 		bool prepare_draw(RD::FramebufferFormatID p_fb_format, RID p_frame_buffer) {
@@ -78,32 +78,32 @@ class CSMShadowPass {
 		}
 	};
 
-	YutrelShaderProgram shadow_shader;
+	ShaderProgram shadow_shader;
 	PipelineCacheRD shadow_opaque_pipeline;
 	RD::PipelineDepthStencilState depth_state;
 	RD::PipelineColorBlendState depth_blend;
 	bool templates_ready = false;
 
-	YutrelCustomProgramCache programs;
+	CustomPipelineCache programs;
 	ForwardShadowBatch forward_shadow_batch;
 
 	RID depth_array;
 	LocalVector<RID> framebuffers;
 	uint32_t resolution = 0;
 
-	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version);
+	CustomShaderProgram *_get_program(RID p_shader_rid, uint64_t p_version);
 	bool _ensure_array(uint32_t p_resolution, uint32_t p_layers);
 
 public:
-	using ShadowInstanceSyncFn = bool (*)(const RenderGeometryInstanceBase &p_instance, uint64_t p_frame, YutrelGpuScene &r_gpu_scene, YutrelMaterialBridge &r_bridge);
+	using ShadowInstanceSyncFn = bool (*)(const RenderGeometryInstanceBase &p_instance, uint64_t p_frame, GPUScene &r_gpu_scene, MaterialSystem &r_bridge);
 
 	CSMShadowPass() = default;
 	~CSMShadowPass();
 
 	bool prepare();
 	bool render(const RenderDataRD &p_data, LocalVector<DirectionalLightItem> &r_lights, uint32_t p_resolution, uint32_t p_frame_index,
-			YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge, RID p_frame_buffer, ShadowInstanceSyncFn p_sync_fn);
+			GPUScene &p_gpu_scene, MaterialSystem &p_bridge, RID p_frame_buffer, ShadowInstanceSyncFn p_sync_fn);
 	RID get_depth_array() const { return depth_array; }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

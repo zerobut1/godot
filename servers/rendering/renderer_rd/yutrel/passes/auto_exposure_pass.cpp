@@ -35,7 +35,7 @@
 #include "core/object/callable_mp.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 void AutoExposurePass::ReadbackState::complete(const PackedByteArray &p_data, Ref<ReadbackState> p_state) {
 	if (p_state.is_null()) {
@@ -67,7 +67,7 @@ void AutoExposurePass::History::clear() {
 	initialized = false;
 }
 
-bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const YutrelEnvironmentSettings &p_environment, float p_time_step) {
+bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const EnvironmentSettings &p_environment, float p_time_step) {
 	ERR_FAIL_COND_V(!histogram.prepare("auto_exposure_histogram.slang", nullptr, 0) || !adapt.prepare("auto_exposure_adapt.slang", nullptr, 0), false);
 	RENDER_TIMESTAMP("Yutrel Auto Exposure");
 	RD *rd = RD::get_singleton();
@@ -128,7 +128,7 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 	return true;
 }
 
-void AutoExposurePass::draw_debug_overlay(const History &h, const SceneTextures &p_targets, const YutrelEnvironmentSettings &p_environment) {
+void AutoExposurePass::draw_debug_overlay(const History &h, const SceneTextures &p_targets, const EnvironmentSettings &p_environment) {
 	if (!h.initialized || h.histogram_buffer.is_null() || h.exposure_texture.is_null()) {
 		return;
 	}
@@ -186,4 +186,4 @@ void AutoExposurePass::draw_debug_overlay(const History &h, const SceneTextures 
 	draw_fullscreen_push("Yutrel AutoExposure Debug", Color(0.95, 0.8, 0.35), panel_rect, p_targets.output_framebuffer, debug_pipeline, debug_uniforms, &push, sizeof(push));
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

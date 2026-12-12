@@ -4,7 +4,7 @@
 #include "lumen_scene_lighting.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // The shader uses translated world space. Both sets of corners use this frame's camera origin.
 struct alignas(16) LumenRadianceCacheUniformsGPU {
@@ -45,7 +45,7 @@ class LumenRadianceCache {
 	struct Pool;
 	Pool *pool = nullptr;
 	ComputePipeline shaders[PASS_COUNT];
-	YutrelShaderProgram visualize_shader;
+	ShaderProgram visualize_shader;
 	PipelineCacheRD visualize_pipeline;
 	mutable RID inactive_uniforms, inactive_indirection, inactive_offsets, inactive_depth;
 	bool history_valid = false;
@@ -81,4 +81,4 @@ public:
 	~LumenRadianceCache();
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

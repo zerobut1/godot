@@ -35,9 +35,9 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -63,7 +63,7 @@ Projection page_projection(const LumenCardOBB &p_world, const Vector4 &p_uv) {
 	const Basis basis(p_world.axis_x, p_world.axis_y, p_world.axis_z);
 	const Transform3D camera(basis, p_world.origin + basis.xform(Vector3(cx, cy, e.z)));
 	const Vector2 half_extents(e.x * (p_uv.z - p_uv.x), e.y * (p_uv.w - p_uv.y));
-	return YutrelOffscreenCaptureBatch::build_ortho_view_projection(camera, half_extents, 0, 2 * e.z, true);
+	return OffscreenCaptureBatch::build_ortho_view_projection(camera, half_extents, 0, 2 * e.z, true);
 }
 
 } // namespace
@@ -169,7 +169,7 @@ bool LumenSurfaceCache::resample_cards(const LocalVector<ResampleRect> &p_rects,
 }
 
 bool LumenSurfaceCache::copy_material(uint32_t p_count) {
-	YutrelShaderProgram &copy = compressed ? depth_copy_shader : copy_shader;
+	ShaderProgram &copy = compressed ? depth_copy_shader : copy_shader;
 	PipelineCacheRD &cache = compressed ? depth_copy_pipeline : copy_pipeline;
 	if (refresh_shader(copy, compressed ? "lumen/lumen_card_copy_depth.slang" : "lumen/lumen_card_copy.slang", false, {}, 0)) {
 		cache.setup(copy.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled(compressed ? 1 : LAYER_COUNT));
@@ -473,7 +473,7 @@ bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, Lu
 		} else {
 			const LumenCard &card = r_scene.get_card(page.card_index);
 			const uint32_t view = batch.add_view(page_projection(card.world, page.card_uv_rect), src, false, capture.page_index, p_inputs.frame.frame_index);
-			batch.add_instance(view, instances[card.instance_slot], *p_inputs.material_bridge);
+			batch.add_instance(view, instances[card.instance_slot], *p_inputs.material_system);
 		}
 		if (capture.resample_last_lighting) {
 			lighting_resamples.push_back({ { src.position.x, src.position.y }, { src.size.x, src.size.y },
@@ -481,7 +481,7 @@ bool LumenSurfaceCache::capture_pages(const IndirectLightingInputs &p_inputs, Lu
 		}
 	}
 
-	YutrelOffscreenCaptureBatch::Config config;
+	OffscreenCaptureBatch::Config config;
 	config.pass_type = CustomPass::CARD;
 	if (batch.has_draws() && !batch.prepare(config)) {
 		return false;
@@ -573,4 +573,4 @@ LumenSurfaceCache::~LumenSurfaceCache() {
 	}
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

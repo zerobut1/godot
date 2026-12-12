@@ -12,10 +12,10 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 using namespace LumenConstants;
 
@@ -635,4 +635,4 @@ bool LumenScreenProbeGather::render_debug_view(const IndirectLightingInputs &p_i
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

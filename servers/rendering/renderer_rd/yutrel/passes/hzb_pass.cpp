@@ -34,7 +34,7 @@
 
 #include "core/math/math_funcs_binary.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 void HZBPass::History::clear() {
 	// RD frees dependent mip views and cached uniform sets with each parent texture.
@@ -130,4 +130,4 @@ void HZBPass::build(History &r_history, RID p_scene_depth, const Rect2i &p_regio
 	r_history.view_size = p_region.size;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

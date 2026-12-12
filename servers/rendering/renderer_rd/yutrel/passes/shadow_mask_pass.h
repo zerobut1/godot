@@ -35,10 +35,10 @@
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class ShadowMaskPass {
-	YutrelShaderProgram shader;
+	ShaderProgram shader;
 	PipelineCacheRD pipeline;
 	RID comparison_sampler;
 	MultiUmaBuffer<1, 16> shadow_buffer{ "Yutrel CSM Shadow UBO" };
@@ -50,4 +50,4 @@ public:
 	~ShadowMaskPass();
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

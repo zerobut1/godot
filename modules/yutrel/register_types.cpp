@@ -38,7 +38,7 @@
 #include "yutrel_subsurface_profile.h"
 
 #include "scene/main/scene_tree.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
 
 #ifdef TOOLS_ENABLED
 #include "yutrel_ddgi_gizmo.h"
@@ -62,12 +62,12 @@ void initialize_yutrel_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(YutrelShader);
 		GDREGISTER_CLASS(YutrelSubsurfaceProfile);
 		GDREGISTER_CLASS(YutrelMaterial);
-		RendererSceneRenderImplementation::YutrelShaderRegistry::set_standard_shader_provider(&YutrelShader::get_standard_shader_rid);
+		yutrel::ShaderRegistry::set_standard_shader_provider(&YutrelShader::get_standard_shader_rid);
 		shader_loader.instantiate();
 		shader_saver.instantiate();
 		ResourceLoader::add_resource_format_loader(shader_loader);
 		ResourceSaver::add_resource_format_saver(shader_saver);
-		SceneTree::add_idle_callback(RendererSceneRenderImplementation::YutrelShaderRegistry::poll);
+		SceneTree::add_idle_callback(yutrel::ShaderRegistry::poll);
 		GDREGISTER_CLASS(YutrelEnvironment);
 		GDREGISTER_CLASS(YutrelFogVolume);
 		GDREGISTER_CLASS(YutrelLightFunction);
@@ -88,7 +88,7 @@ void initialize_yutrel_module(ModuleInitializationLevel p_level) {
 
 void uninitialize_yutrel_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
-		RendererSceneRenderImplementation::YutrelShaderRegistry::set_standard_shader_provider(nullptr);
+		yutrel::ShaderRegistry::set_standard_shader_provider(nullptr);
 		YutrelShader::clear_standard_shader();
 		ResourceLoader::remove_resource_format_loader(shader_loader);
 		ResourceSaver::remove_resource_format_saver(shader_saver);

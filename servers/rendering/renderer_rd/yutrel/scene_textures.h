@@ -33,7 +33,7 @@
 #include "core/math/rect2i.h"
 #include "core/templates/rid.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct SceneTextures {
 	RID render_target;
@@ -70,4 +70,4 @@ struct SceneTextures {
 	RID get_lighting_framebuffer() const { return sss_lighting_framebuffer.is_valid() ? sss_lighting_framebuffer : lighting_framebuffer; }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

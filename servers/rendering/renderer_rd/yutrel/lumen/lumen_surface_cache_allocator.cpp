@@ -34,7 +34,7 @@
 
 #include <algorithm>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -209,4 +209,4 @@ LumenSurfaceCacheAllocator::Stats LumenSurfaceCacheAllocator::get_stats() const 
 	return stats;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

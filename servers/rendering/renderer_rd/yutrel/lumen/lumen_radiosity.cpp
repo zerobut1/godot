@@ -37,9 +37,9 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -50,7 +50,7 @@ constexpr uint32_t THREAD_PER_PROBE = 1;
 constexpr uint32_t GROUP_PER_CARD_TILE = 1;
 
 struct TraceParams {
-	YutrelSkyParams sky;
+	SkyParams sky;
 	float max_trace_distance;
 	float max_ray_intensity;
 };
@@ -235,4 +235,4 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 	return history_valid;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

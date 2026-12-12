@@ -33,7 +33,7 @@
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class LumenScene;
 class LumenSurfaceCache;
@@ -87,4 +87,4 @@ public:
 	~LumenSceneLighting();
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

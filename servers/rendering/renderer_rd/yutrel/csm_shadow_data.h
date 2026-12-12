@@ -32,7 +32,7 @@
 
 #include "core/typedefs.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // float4 rows and packed cascade vectors match csm.slang.
 struct CSMShadowData {
@@ -57,4 +57,4 @@ static_assert(sizeof(CSMShadowData) == 352);
 static_assert(offsetof(CSMShadowData, splits) == 256);
 static_assert(offsetof(CSMShadowData, first_layer) == 332);
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

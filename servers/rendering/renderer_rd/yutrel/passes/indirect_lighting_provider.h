@@ -32,26 +32,26 @@
 
 #include "frame_history_pass.h"
 #include "hzb_pass.h"
-#include "rt_geometry_pass.h"
+#include "rt_geometry_history_pass.h"
 
 #include "core/object/ref_counted.h"
+#include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
+#include "servers/rendering/renderer_rd/yutrel/viewport_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
 
 #include <memory>
 
 class RenderDataRD;
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class IBLPass;
 class LightFunctionPass;
-class YutrelMaterialBridge;
-struct YutrelLightSnapshot;
-class YutrelRayTracingScene;
+class MaterialSystem;
+struct LightSnapshot;
+class RayTracingScene;
 
 // Viewports share renderer resources while at least one history holds a strong reference.
 // The render thread owns the weak ID and only assigns instances of T to it.
@@ -74,17 +74,17 @@ struct IndirectLightingInputs {
 	const SceneTextures &targets;
 	RID frame_buffer;
 	const FrameData &frame;
-	const YutrelEnvironmentSettings &environment;
+	const EnvironmentSettings &environment;
 	DebugViewMode debug_view;
-	const YutrelLightSnapshot &light_snapshot;
+	const LightSnapshot &light_snapshot;
 	IBLPass &ibl_pass;
-	const YutrelSkyParams &sky_params;
-	YutrelRayTracingScene &rt_scene;
+	const SkyParams &sky_params;
+	RayTracingScene &rt_scene;
 	bool reset;
-	YutrelMaterialBridge *material_bridge = nullptr;
+	MaterialSystem *material_system = nullptr;
 	LightFunctionPass *light_function_pass = nullptr;
 
-	YutrelFrameHistoryView frame_history = {};
+	FrameHistoryView frame_history = {};
 	HZBPass::View hzb = {};
 	RID dfg_lut = RID();
 	RID blue_noise = RID();
@@ -102,8 +102,8 @@ struct IndirectLightingInputs {
 
 // Both views borrow the host's shared RT geometry for this frame.
 struct IndirectLightingGeometry {
-	const RTGeometryPass::View &ao_geo;
-	const RTGeometryPass::View &half_geo;
+	const RTGeometryHistoryPass::View &ao_geo;
+	const RTGeometryHistoryPass::View &half_geo;
 };
 
 struct IndirectGeometryPreparer {
@@ -184,4 +184,4 @@ public:
 	virtual void draw_debug_overlay(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) {}
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

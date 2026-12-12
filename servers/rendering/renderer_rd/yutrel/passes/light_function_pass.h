@@ -30,12 +30,12 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class LightFunctionPass {
 	struct CachedMaterialBuffer {
@@ -47,10 +47,10 @@ class LightFunctionPass {
 		uint64_t t3d_gen = 0;
 	};
 
-	YutrelCustomProgramCache programs;
+	CustomPipelineCache programs;
 	HashMap<RID, CachedMaterialBuffer *> material_buffers;
 
-	bool _prepare_material(RID p_material_rid, CustomPass p_pass, YutrelMaterialBridge &p_bridge, YutrelCustomProgram *&r_program, RID &r_param_buffer);
+	bool _prepare_material(RID p_material_rid, CustomPass p_pass, MaterialSystem &p_bridge, CustomShaderProgram *&r_program, RID &r_param_buffer);
 
 public:
 	struct LumenInputs {
@@ -87,13 +87,13 @@ public:
 	};
 
 	void begin_frame();
-	bool is_valid_light_function(RID p_material_rid, YutrelMaterialBridge &p_bridge) const;
+	bool is_valid_light_function(RID p_material_rid, MaterialSystem &p_bridge) const;
 	bool render_screen(const SceneTextures &p_targets, RID p_frame_buffer, const DirectionalLightItem &p_light,
-			bool p_has_existing_shadow, YutrelMaterialBridge &p_bridge);
-	bool render_lumen(const LumenInputs &p_lumen, RID p_material_rid, YutrelMaterialBridge &p_bridge);
-	bool render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, YutrelMaterialBridge &p_bridge);
+			bool p_has_existing_shadow, MaterialSystem &p_bridge);
+	bool render_lumen(const LumenInputs &p_lumen, RID p_material_rid, MaterialSystem &p_bridge);
+	bool render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, MaterialSystem &p_bridge);
 
 	~LightFunctionPass();
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

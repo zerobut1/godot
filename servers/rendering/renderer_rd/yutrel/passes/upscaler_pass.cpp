@@ -40,7 +40,7 @@
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 #ifdef VULKAN_ENABLED
 static YutrelDLSS::Quality to_dlss_quality(UpscalerQuality p_quality) {
@@ -174,7 +174,7 @@ UpscalerPass::~UpscalerPass() {
 }
 
 bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Camera &p_camera,
-		const YutrelEnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override,
+		const EnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override,
 		const RayReconstructionInputs &p_rr_inputs) {
 	const Size2i size = p_targets.region.size;
 	const Size2i display_size = p_targets.output_region.size;
@@ -330,4 +330,4 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

@@ -40,7 +40,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -91,7 +91,7 @@ SkyAtmospherePass::~SkyAtmospherePass() {
 bool SkyAtmospherePass::_initialize_resources() {
 	RD *rd = RD::get_singleton();
 	if (params_buffer.get_size(0) == 0) {
-		params_buffer.set_uniform_size(0, sizeof(SkyAtmosphereGPUParams));
+		params_buffer.set_uniform_size(0, sizeof(SkyAtmosphereParamsGPU));
 	}
 
 	auto create_2d_lut = [&](RID &r_tex, uint32_t p_w, uint32_t p_h, const char *p_name) -> bool {
@@ -191,9 +191,9 @@ bool SkyAtmospherePass::_prepare_shaders() {
 	return t_ok && ms_ok && sv_ok && cube_ok && ap_vol_ok && sky_shader.get_shader().is_valid() && ap_apply_shader.get_shader().is_valid();
 }
 
-SkyAtmosphereGPUParams SkyAtmospherePass::_build_params(const YutrelEnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, float p_camera_altitude_km) const {
-	const YutrelSkyAtmosphereSettings &a = p_env.atmosphere;
-	SkyAtmosphereGPUParams p;
+SkyAtmosphereParamsGPU SkyAtmospherePass::_build_params(const EnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, float p_camera_altitude_km) const {
+	const SkyAtmosphereSettings &a = p_env.atmosphere;
+	SkyAtmosphereParamsGPU p;
 
 	const float bottom_r = MAX(a.planet_radius_km, 100.0f);
 	const float height_km = MAX(a.atmosphere_height_km, 1.0f);
@@ -295,7 +295,7 @@ SkyAtmosphereGPUParams SkyAtmospherePass::_build_params(const YutrelEnvironmentS
 	return p;
 }
 
-uint64_t SkyAtmospherePass::_hash_medium(const YutrelSkyAtmosphereSettings &p_atmo) const {
+uint64_t SkyAtmospherePass::_hash_medium(const SkyAtmosphereSettings &p_atmo) const {
 	uint64_t h = 14695981039346656037ULL;
 	h = hash_float_bits(h, p_atmo.planet_radius_km);
 	h = hash_float_bits(h, p_atmo.atmosphere_height_km);
@@ -319,7 +319,7 @@ uint64_t SkyAtmospherePass::_hash_medium(const YutrelSkyAtmosphereSettings &p_at
 	return h;
 }
 
-uint64_t SkyAtmospherePass::_hash_skyview(uint64_t p_medium_hash, const YutrelSkyAtmosphereSettings &p_atmo, const AtmosphereSunLight &p_sun, float p_quantized_altitude_km) const {
+uint64_t SkyAtmospherePass::_hash_skyview(uint64_t p_medium_hash, const SkyAtmosphereSettings &p_atmo, const AtmosphereSunLight &p_sun, float p_quantized_altitude_km) const {
 	uint64_t h = p_medium_hash;
 	h = hash_color_bits(h, p_atmo.linear_sky_luminance_factor);
 	h = hash_float_bits(h, p_sun.direction.x);
@@ -331,7 +331,7 @@ uint64_t SkyAtmospherePass::_hash_skyview(uint64_t p_medium_hash, const YutrelSk
 	return h;
 }
 
-uint64_t SkyAtmospherePass::_hash_ap(uint64_t p_skyview_hash, const YutrelEnvironmentSettings &p_env, const FrameData &p_frame) const {
+uint64_t SkyAtmospherePass::_hash_ap(uint64_t p_skyview_hash, const EnvironmentSettings &p_env, const FrameData &p_frame) const {
 	uint64_t h = p_skyview_hash;
 	h = hash_float_bits(h, p_env.sky_intensity);
 	h = hash_float_bits(h, p_env.atmosphere.aerial_perspective_view_distance_scale);
@@ -346,7 +346,7 @@ uint64_t SkyAtmospherePass::_hash_ap(uint64_t p_skyview_hash, const YutrelEnviro
 	return h;
 }
 
-bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, const AtmosphereSunLight &p_sun, RID p_frame_buffer, const FrameData &p_frame, bool p_update_aerial_perspective) {
+bool SkyAtmospherePass::prepare(const EnvironmentSettings &p_environment, const AtmosphereSunLight &p_sun, RID p_frame_buffer, const FrameData &p_frame, bool p_update_aerial_perspective) {
 	ready = false;
 	if (!_prepare_shaders() || !_initialize_resources()) {
 		return false;
@@ -357,7 +357,7 @@ bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, 
 	const float raw_altitude_km = p_frame.camera_position[1] * 0.001f + p_environment.atmosphere.altitude_offset_km;
 	const float quantized_altitude_km = MAX(std::round(raw_altitude_km * 20.0f) * 0.05f, 0.001f);
 
-	const SkyAtmosphereGPUParams gpu_params = _build_params(p_environment, p_sun, quantized_altitude_km);
+	const SkyAtmosphereParamsGPU gpu_params = _build_params(p_environment, p_sun, quantized_altitude_km);
 	RD *rd = RD::get_singleton();
 	params_buffer.prepare_for_upload();
 	params_buffer.upload(0, &gpu_params, sizeof(gpu_params));
@@ -509,4 +509,4 @@ void SkyAtmospherePass::render_aerial_perspective(const SceneTextures &p_targets
 			ap_apply_pipeline, uniforms);
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

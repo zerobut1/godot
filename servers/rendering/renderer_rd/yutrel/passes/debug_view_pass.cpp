@@ -31,11 +31,11 @@
 #include "debug_view_pass.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 namespace {
 
@@ -81,7 +81,7 @@ void DebugViewPass::render(const SceneTextures &p_targets, DebugViewMode p_mode,
 	draw_fullscreen_push("Yutrel DebugViewPass", Color(0.6, 0.5, 0.9), p_targets.output_region, p_targets.output_framebuffer, debug_pipeline, debug_uniforms, &debug, sizeof(debug));
 }
 
-bool DebugViewPass::render_rt_surface(const SceneTextures &p_targets, RID p_frame_buffer, YutrelRayTracingScene &p_scene, DebugViewMode p_mode) {
+bool DebugViewPass::render_rt_surface(const SceneTextures &p_targets, RID p_frame_buffer, RayTracingScene &p_scene, DebugViewMode p_mode) {
 	if (refresh_shader(rt_debug_shader, "rt_debug_view.slang", false, {}, 0)) {
 		rt_debug_pipeline.setup(rt_debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
@@ -98,4 +98,4 @@ bool DebugViewPass::render_rt_surface(const SceneTextures &p_targets, RID p_fram
 	return true;
 }
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

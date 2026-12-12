@@ -35,7 +35,7 @@
 #include "core/math/rect2i.h"
 #include "core/templates/local_vector.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 struct LumenMipMapDesc {
 	Size2i res_level_xy;
@@ -96,4 +96,4 @@ public:
 	LumenSurfaceCacheAllocator() { reset(); }
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

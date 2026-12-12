@@ -32,7 +32,7 @@
 
 #include "core/templates/rid.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 // Owns the shared 128x128x64 Spatiotemporal Blue Noise (STBN) texture matching UE5 BlueNoise:
 // stacked 128x8192 R8G8B8A8_UNORM texture where .rg = Vec2 STBN and .b = Scalar STBN.
@@ -54,4 +54,4 @@ public:
 	void clear();
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

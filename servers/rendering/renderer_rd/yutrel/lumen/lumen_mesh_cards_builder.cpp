@@ -35,7 +35,7 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/rendering_server.h"
 
 #ifdef YUTREL_LUMEN_USE_EMBREE
@@ -46,7 +46,7 @@
 #include <cmath>
 #include <limits>
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 Vector3 LumenMeshCardsBuilder::axis_aligned_direction(uint32_t p_direction) {
 	ERR_FAIL_UNSIGNED_INDEX_V(p_direction, 6u, Vector3());
@@ -671,7 +671,7 @@ void LumenMeshCardsBuilder::build_card_lookup(const LumenMeshCardsBuildData &p_d
 namespace {
 
 constexpr uint16_t BINARY_VERSION = 1;
-using MeshGeometryView = YutrelRayTracingScene::MeshGeometryView;
+using MeshGeometryView = RayTracingScene::MeshGeometryView;
 
 enum class SurfaceMode : uint8_t {
 	SKIP,
@@ -682,7 +682,7 @@ enum class SurfaceMode : uint8_t {
 
 // Native Yutrel material edits can change culling without notifying the mesh.
 // Resolve just the card-relevant surface flags before reusing cached geometry.
-LocalVector<SurfaceMode> get_surface_modes(RID p_mesh, YutrelMaterialBridge &p_bridge, const RenderGeometryInstanceBase *p_geometry = nullptr) {
+LocalVector<SurfaceMode> get_surface_modes(RID p_mesh, MaterialSystem &p_bridge, const RenderGeometryInstanceBase *p_geometry = nullptr) {
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	LocalVector<SurfaceMode> modes;
 	modes.resize(uint32_t(storage->mesh_get_surface_count(p_mesh)));
@@ -696,7 +696,7 @@ LocalVector<SurfaceMode> get_surface_modes(RID p_mesh, YutrelMaterialBridge &p_b
 			continue;
 		}
 		const RID material_rid = p_geometry ? p_bridge.get_surface_material(*p_geometry, p_mesh, int(i)) : storage->mesh_surface_get_material(p_mesh, int(i));
-		YutrelMaterialBridge::Material material;
+		MaterialSystem::Material material;
 		if (!p_bridge.get_material(material_rid, material)) {
 			continue;
 		}
@@ -704,11 +704,11 @@ LocalVector<SurfaceMode> get_surface_modes(RID p_mesh, YutrelMaterialBridge &p_b
 			continue;
 		}
 		const uint32_t flags = material.data.flags;
-		if (flags & YutrelMaterialData::TRANSPARENT) {
+		if (flags & MaterialData::TRANSPARENT) {
 			continue;
 		}
-		modes[i] = (flags & YutrelMaterialData::CULL_FRONT) ? SurfaceMode::BACK : SurfaceMode::FRONT;
-		if (flags & YutrelMaterialData::DOUBLE_SIDED) {
+		modes[i] = (flags & MaterialData::CULL_FRONT) ? SurfaceMode::BACK : SurfaceMode::FRONT;
+		if (flags & MaterialData::DOUBLE_SIDED) {
 			modes[i] = SurfaceMode::TWO_SIDED;
 		}
 	}
@@ -716,7 +716,7 @@ LocalVector<SurfaceMode> get_surface_modes(RID p_mesh, YutrelMaterialBridge &p_b
 }
 
 LumenMeshCardsCacheKey mesh_cache_key(uint64_t p_settings_key, const LocalVector<SurfaceMode> &p_modes, Span<const MeshGeometryView::Surface> p_surfaces) {
-	YutrelRTGeometryHash hash;
+	RTGeometryHash hash;
 	uint8_t header[19];
 	encode_uint64(LumenMeshCardsBuilder::CACHE_ALGO_VERSION, header);
 	encode_uint16(BINARY_VERSION, header + 8);
@@ -778,7 +778,7 @@ bool extract_storage_triangles(RID p_mesh, const LocalVector<SurfaceMode> &p_mod
 		const PackedVector3Array positions = arrays[RSE::ARRAY_VERTEX];
 		const PackedInt32Array indices = arrays[RSE::ARRAY_INDEX];
 		ERR_FAIL_COND_V(positions.size() != sd.vertex_count || indices.size() != sd.index_count, false);
-		YutrelRTGeometryHash hash(count / 3);
+		RTGeometryHash hash(count / 3);
 		const uint32_t first_index = r_triangles.size() * 3;
 		// Match the RT vertex buffer's float positions even in a double-precision build.
 		const auto position = [&](uint32_t p_index) {
@@ -810,7 +810,7 @@ bool extract_storage_triangles(RID p_mesh, const LocalVector<SurfaceMode> &p_mod
 
 } // namespace
 
-LumenMeshCardsBuildData LumenMeshCardsBuilder::build_from_mesh(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings, const RenderGeometryInstanceBase *p_geometry) {
+LumenMeshCardsBuildData LumenMeshCardsBuilder::build_from_mesh(RID p_mesh, MaterialSystem &p_bridge, const LumenMeshCardsBuildSettings &p_settings, const RenderGeometryInstanceBase *p_geometry) {
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	LumenMeshCardsBuildData data;
 	ERR_FAIL_COND_V(!storage || !storage->owns_mesh(p_mesh), data);
@@ -894,7 +894,7 @@ struct LumenMeshCardsCache::AsyncBuildTask {
 	bool success = false;
 };
 
-LumenMeshCardsCache::QueryStatus LumenMeshCardsCache::request_or_get(RID p_mesh, YutrelMaterialBridge &p_bridge, const YutrelRayTracingScene *p_rt_scene,
+LumenMeshCardsCache::QueryStatus LumenMeshCardsCache::request_or_get(RID p_mesh, MaterialSystem &p_bridge, const RayTracingScene *p_rt_scene,
 		const LumenMeshCardsBuildData *&r_data, const LumenMeshCardsBuildSettings &p_settings, bool p_allow_async,
 		const RenderGeometryInstanceBase *p_geometry, uint64_t *r_version, uint64_t *r_variant_id) {
 	release_retired();
@@ -1021,7 +1021,7 @@ LumenMeshCardsCache::QueryStatus LumenMeshCardsCache::request_or_get(RID p_mesh,
 	return ready();
 }
 
-const LumenMeshCardsBuildData *LumenMeshCardsCache::get_or_build(RID p_mesh, YutrelMaterialBridge &p_bridge, const LumenMeshCardsBuildSettings &p_settings, const YutrelRayTracingScene *p_rt_scene, const RenderGeometryInstanceBase *p_geometry) {
+const LumenMeshCardsBuildData *LumenMeshCardsCache::get_or_build(RID p_mesh, MaterialSystem &p_bridge, const LumenMeshCardsBuildSettings &p_settings, const RayTracingScene *p_rt_scene, const RenderGeometryInstanceBase *p_geometry) {
 	const LumenMeshCardsBuildData *data = nullptr;
 	request_or_get(p_mesh, p_bridge, p_rt_scene, data, p_settings, false, p_geometry);
 	return data;
@@ -1113,11 +1113,11 @@ void LumenMeshCardsCache::finish_frame_telemetry() {
 	wave_disk_hits = 0;
 }
 
-bool LumenMeshCardsCache::is_ready(RID p_mesh, const RenderGeometryInstanceBase *p_geometry, YutrelMaterialBridge *p_bridge, const LumenMeshCardsBuildSettings &p_settings) const {
+bool LumenMeshCardsCache::is_ready(RID p_mesh, const RenderGeometryInstanceBase *p_geometry, MaterialSystem *p_bridge, const LumenMeshCardsBuildSettings &p_settings) const {
 	return get_version(p_mesh, p_geometry, p_bridge, p_settings) != 0;
 }
 
-uint64_t LumenMeshCardsCache::get_version(RID p_mesh, const RenderGeometryInstanceBase *p_geometry, YutrelMaterialBridge *p_bridge, const LumenMeshCardsBuildSettings &p_settings) const {
+uint64_t LumenMeshCardsCache::get_version(RID p_mesh, const RenderGeometryInstanceBase *p_geometry, MaterialSystem *p_bridge, const LumenMeshCardsBuildSettings &p_settings) const {
 	MeshEntry *const *mesh = entries.getptr(p_mesh);
 	if (!mesh) {
 		return 0;
@@ -1472,4 +1472,4 @@ bool LumenMeshCardsBuilder::run_self_tests(String &r_report) {
 }
 #endif
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel

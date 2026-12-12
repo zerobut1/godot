@@ -32,7 +32,7 @@
 
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
-namespace RendererSceneRenderImplementation {
+namespace yutrel {
 
 class HZBPass {
 	ComputePipeline shader;
@@ -75,4 +75,4 @@ public:
 	void build(History &r_history, RID p_scene_depth, const Rect2i &p_region);
 };
 
-} // namespace RendererSceneRenderImplementation
+} // namespace yutrel
