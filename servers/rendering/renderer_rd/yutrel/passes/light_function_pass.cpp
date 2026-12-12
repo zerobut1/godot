@@ -259,6 +259,7 @@ bool LightFunctionPass::render_volumetric(const VolumetricInputs &p_volumetric, 
 		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_volumetric.output_3d),
 		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, p_bridge.get_material_sampler()),
 		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, p_bridge.get_linear_clamp_sampler()),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_volumetric.furthest_hzb),
 	};
 	const RID set0 = program->uniform_set(0, set0_uniforms);
 	const RID set1 = program->material_set(param_buffer, p_bridge);

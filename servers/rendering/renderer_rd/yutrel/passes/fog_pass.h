@@ -87,7 +87,7 @@ struct alignas(16) FogUniformsGPU {
 	float heightmap_params[4] = {};
 	float ap_depth_params[4] = {};
 	uint32_t counts_and_ids[4] = {};
-	uint32_t hzb_params[4] = {}; // x = hzb_width, y = hzb_height, z = hzb_mip_count, w = unused
+	uint32_t hzb_params[4] = {}; // xy = HZB size, z = mip count, w = require full-depth medium for forward draws
 };
 static_assert(sizeof(FogUniformsGPU) == 512);
 

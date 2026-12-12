@@ -136,6 +136,7 @@ class ForwardPass {
 	bool pre_transparent_needs_scene_color = false;
 	bool transparent_needs_scene_color = false;
 	bool any_needs_rt_scene = false;
+	bool needs_full_depth_fog = false;
 	LocalVector<YutrelInstanceData> instances;
 	LocalVector<int32_t> prev_vertex_deltas;
 	LocalVector<YutrelDrawIndexedIndirectCommand> indirect_cmds;
@@ -199,6 +200,7 @@ public:
 	bool needs_scene_color_pre_transparent() const { return pre_transparent_needs_scene_color; }
 	bool needs_scene_color_transparent() const { return transparent_needs_scene_color; }
 	bool needs_rt_scene() const { return any_needs_rt_scene; }
+	bool requires_full_depth_fog() const { return needs_full_depth_fog; }
 
 	bool render_prepass(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge,
 			RenderingServerTypes::RenderInfo *p_render_info = nullptr);

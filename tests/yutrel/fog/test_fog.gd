@@ -467,6 +467,68 @@ VolumetricFogSample evaluate_volumetric_fog(VolumetricFogInput input, MaterialPa
 	print("CUSTOM_VOLFOG reloaded=%s" % str(m_px))
 	check(m_px.r > 0.2 and m_px.b > 0.2 and m_px.g < 0.05, "@domain(volumetric_fog) shader recompile evicts pipeline and updates fog")
 
+	# A depth-independent forward draw can see well behind the opaque HZB. Change
+	# the medium while occluded so a stale integrated slice cannot pass this check.
+	var wall := make_box(Vector3(0.0, 2.0, -3.0), Vector3(20.0, 20.0, 0.5), Color.BLACK, true)
+	var near_px := (await snapshot(2)).get_pixel(SIZE.x / 2, SIZE.y / 2)
+	check(near_px.r < m_px.r * 0.25, "Near opaque wall shortens the integrated fog path")
+
+	# Leave just the last column open to the sky. A reciprocal rounded below
+	# the integer viewport width must not drop this column from the HZB footprint.
+	backdrop.visible = false
+	view.size = Vector2i(241, 137)
+	wall.position.x = camera.project_position(Vector2(240.0, 68.0), 2.75).x - 10.0
+	var edge_img := await snapshot(3)
+	check(edge_img.get_pixel(239, 68).r < 1.0 and edge_img.get_pixel(240, 68).r > 4.0, "One-pixel sky edge retains the full fog column")
+	wall.position.x = 0.0
+	view.size = SIZE
+	backdrop.visible = true
+
+	var overlay_shader := YutrelShader.new()
+	overlay_shader.code = """// @domain(forward)
+// @queue(transparent)
+// @forward(depth_test=always, depth_write=false, blend=alpha)
+import yutrel_forward;
+struct MaterialParams {};
+float4 evaluate_forward(ForwardInput input, MaterialParams params)
+{
+	return float4(yutrel_apply_fog(float3(0.0), input.world_pos, input.frag_coord.xy), 1.0);
+}
+"""
+	var overlay_mat := YutrelMaterial.new()
+	overlay_mat.shader = overlay_shader
+	var overlay := make_box(Vector3(0.0, 2.0, -20.0), Vector3(8.0, 8.0, 0.5), Color.BLACK)
+	overlay.material_override = overlay_mat
+	sh.code = """// @domain(volumetric_fog)
+import yutrel_volumetric_fog;
+struct MaterialParams {};
+VolumetricFogSample evaluate_volumetric_fog(VolumetricFogInput input, MaterialParams params)
+{
+	VolumetricFogSample s = input.base_sample;
+	s.emissive = float3(0.0, 0.1, 0.0);
+	return s;
+}
+"""
+	var overlay_px := (await snapshot(3)).get_pixel(SIZE.x / 2, SIZE.y / 2)
+	check(overlay_px.g > 1.5 and overlay_px.r < 0.05, "Depth-independent transparency samples current fog behind opaque geometry")
+	overlay.free()
+	wall.free()
+
+	# T below 1e-4 can still transmit bright HDR emission behind an absorbing layer.
+	sh.code = """// @domain(volumetric_fog)
+import yutrel_volumetric_fog;
+struct MaterialParams {};
+VolumetricFogSample evaluate_volumetric_fog(VolumetricFogInput input, MaterialParams params)
+{
+	VolumetricFogSample s = input.base_sample;
+	s.absorption = float3(input.linear_depth < 10.0 ? 1.05 : 0.0);
+	s.emissive = float3(input.linear_depth > 15.0 ? 4096.0 : 0.0);
+	return s;
+}
+"""
+	var hdr_px := (await snapshot(3)).get_pixel(SIZE.x / 2, SIZE.y / 2)
+	check(hdr_px.r > 0.1, "Dense fog preserves transmitted HDR emission")
+
 	# Wrong-domain material fallback sanity.
 	env_node.fog_volumetric_material = YutrelMaterial.new()
 	check_image_finite(await snapshot(3), "custom_volfog_wrong_domain_fallback")

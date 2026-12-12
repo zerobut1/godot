@@ -77,6 +77,7 @@ public:
 		RID frame_buffer;
 		RID fog_uniforms;
 		RID blue_noise;
+		RID furthest_hzb;
 		RID output_3d;
 		uint32_t grid_w = 0;
 		uint32_t grid_h = 0;

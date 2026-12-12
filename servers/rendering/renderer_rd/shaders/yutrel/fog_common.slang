@@ -56,7 +56,7 @@ public struct FogUniforms
 	public float4 heightmap_params; // x = scale, y = offset, z = ap_start_depth_km, w = ap_view_distance_scale
 	public float4 ap_depth_params; // x = depth_res, y = depth_res_inv, z = slice_len_km, w = slice_len_inv
 	public uint4 counts_and_ids; // x = fog_volume_count, y = primary_csm_index (0xFFFFFFFF=none), z = asuint(shadow_opacity), w = frame_index
-	public uint4 hzb_params; // x = hzb_width, y = hzb_height, z = hzb_mip_count, w = unused
+	public uint4 hzb_params; // xy = HZB size, z = mip count, w = require full-depth medium for forward draws
 };
 
 // Must match FogVolumeGPU in passes/volumetric_fog_pass.h (128 bytes, 8 x 16B).
@@ -120,6 +120,71 @@ public float fog_depth_to_slice(float linear_depth, float4 froxel_depth_params)
 public float fog_linear_depth_to_device_z(float linear_depth, float4 depth_params)
 {
 	return (-depth_params.x * linear_depth + depth_params.y) / max(-depth_params.z * linear_depth + depth_params.w, 1e-20);
+}
+
+// The opaque HZB precedes pre-transparent depth writes, so water retains the depth of
+// the submerged surface. Cover the entire bilinear footprint plus one pixel of jitter.
+public float fog_froxel_max_opaque_depth(uint2 cell_xy, FrameData frame, FogUniforms fog, Texture2D<float> furthest_hzb)
+{
+	const float unbounded = asfloat(0x7f800000u);
+	if ((fog.grid_size_flags.w & FOG_FLAG_HAS_HZB) == 0u || fog.hzb_params.z == 0u || fog.hzb_params.w != 0u)
+		return unbounded;
+
+	// Recover integer dimensions before truncation. A reciprocal just below an
+	// odd width or height can otherwise exclude the last HZB texel.
+	float2 view_sz = round(float2(1.0) / max(frame.inv_viewport_size, float2(1e-6)));
+	float2 cell_min_uv = saturate((float2(cell_xy) - 0.5) * fog.inv_grid_size_dist_scale.xy);
+	float2 cell_max_uv = saturate((float2(cell_xy) + 1.5) * fog.inv_grid_size_dist_scale.xy);
+	float2 max_px_limit = max(view_sz - 1.0, float2(0.0, 0.0));
+	uint2 min_px = uint2(clamp(floor(cell_min_uv * view_sz - 1.0), float2(0.0, 0.0), max_px_limit));
+	uint2 max_px = uint2(clamp(ceil(cell_max_uv * view_sz + 1.0), float2(0.0, 0.0), max_px_limit));
+
+	uint2 min_t0 = min_px >> 1u;
+	uint2 max_t0 = max_px >> 1u;
+	uint max_span = max(max_t0.x - min_t0.x, max_t0.y - min_t0.y);
+	uint max_mip = fog.hzb_params.z - 1u;
+	uint mip = min(max_span == 0u ? 0u : firstbithigh(max_span), max_mip);
+	uint2 min_tm = min_t0 >> mip;
+	uint2 max_tm = max_t0 >> mip;
+	if (any((max_tm - min_tm) > 1u) && mip < max_mip)
+	{
+		mip += 1u;
+		min_tm = min_t0 >> mip;
+		max_tm = max_t0 >> mip;
+	}
+	uint2 mip_max = max(uint2(1u, 1u), fog.hzb_params.xy >> mip) - 1u;
+	min_tm = min(min_tm, mip_max);
+	max_tm = min(max_tm, mip_max);
+
+	float d00 = furthest_hzb.Load(int3(min_tm.x, min_tm.y, mip));
+	float d10 = furthest_hzb.Load(int3(max_tm.x, min_tm.y, mip));
+	float d01 = furthest_hzb.Load(int3(min_tm.x, max_tm.y, mip));
+	float d11 = furthest_hzb.Load(int3(max_tm.x, max_tm.y, mip));
+	float min_raw_d = min(min(d00, d10), min(d01, d11));
+	if (min_raw_d <= 0.0)
+		return unbounded; // Sky anywhere in the support keeps the whole column.
+
+	// Invert fog_linear_depth_to_device_z for both perspective and orthographic projections.
+	float4 p = fog.depth_params;
+	float denom = p.x - min_raw_d * p.z;
+	return denom > 0.0 ? (p.y - min_raw_d * p.w) / denom : unbounded;
+}
+
+// Keep two slices for trilinear filtering. All readers of the sparse medium must
+// make the same strict comparison, including when the surface is on a slice plane.
+public bool fog_slice_is_occluded(uint z, float max_opaque_depth, FogUniforms fog)
+{
+	if (z < 2u)
+		return false;
+	float guard_z = float(z - 2u) * fog.inv_grid_size_dist_scale.z;
+	return fog_slice_to_depth(guard_z, fog.froxel_depth_params) > max_opaque_depth;
+}
+
+public bool fog_froxel_is_occluded(uint3 cell, FrameData frame, FogUniforms fog, Texture2D<float> furthest_hzb)
+{
+	if (cell.z < 2u)
+		return false;
+	return fog_slice_is_occluded(cell.z, fog_froxel_max_opaque_depth(cell.xy, frame, fog, furthest_hzb), fog);
 }
 
 public float3 fog_froxel_jitter(uint3 cell, FogUniforms fog, Texture2D<float4> stbn)

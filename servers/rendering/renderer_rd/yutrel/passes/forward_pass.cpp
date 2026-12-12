@@ -88,6 +88,7 @@ void ForwardPass::clear() {
 	pre_transparent_needs_scene_color = false;
 	transparent_needs_scene_color = false;
 	any_needs_rt_scene = false;
+	needs_full_depth_fog = false;
 	instances.clear();
 	prev_vertex_deltas.clear();
 	indirect_cmds.clear();
@@ -151,6 +152,13 @@ ForwardPass::CachedForwardMaterial ForwardPass::_resolve_material(RID p_mat_rid,
 			cached.forward_queue = material.render_config.queue;
 			cached.uses_scene_color = material.render_config.uses_scene_color;
 			cached.uses_rt_scene = material.render_config.uses_rt_scene;
+
+			// A forward pass can replace opaque depth after HZB construction or
+			// sample inline fog behind that depth. Preserve the full medium in either case.
+			const YutrelDepthCompare test = material.render_config.forward.depth_test;
+			if (cached.forward_enabled && (test == YutrelDepthCompare::ALWAYS || test == YutrelDepthCompare::GREATER || test == YutrelDepthCompare::GREATER_EQUAL)) {
+				needs_full_depth_fog = true;
+			}
 
 			uint32_t param_index = 0;
 			const uint32_t param_size = uint32_t(material.custom_ubo_bytes.size());

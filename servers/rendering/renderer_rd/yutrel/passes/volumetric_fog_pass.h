@@ -158,6 +158,7 @@ public:
 		RID blue_noise;
 		RID csm_comparison_sampler;
 		HZBPass::View hzb;
+		bool require_full_depth_medium = false;
 		bool ibl_ready = false;
 		bool rt_ready = false;
 		bool has_csm = false;

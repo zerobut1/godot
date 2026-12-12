@@ -1097,6 +1097,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 			fog_volumetric_active ? fog_blue_noise.get_texture() : RID(),
 			shadow_mask_pass.get_comparison_sampler(),
 			custom->has_prev_hzb ? custom->hzb_history.get_view() : HZBPass::View{},
+			forward_pass.requires_full_depth_fog(),
 			ibl_ready,
 			rt_ready,
 			!want_rt_shadow && !rt_surface_debug,

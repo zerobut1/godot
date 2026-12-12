@@ -130,53 +130,11 @@ public void run_volumetric_fog_light<T : IVolFogShadowTracer>(uint3 cell, T trac
 
 	uint flags = fog.grid_size_flags.w;
 
-	// Conservative Reverse-Z HZB depth culling: skip froxels strictly behind the furthest opaque
-	// surface across this froxel's bilinear XY support (+-0.5 froxel + 1px TAA jitter guard) and
-	// a 2-slice Z safety guard. Sky pixels store 0.0 in furthest_hzb and are never culled.
-	// Writing lit_valid = 0.0 guarantees 1-frame zero-ghosting recovery on disocclusion.
-	if ((flags & FOG_FLAG_HAS_HZB) != 0u && cell.z >= 2u && fog.hzb_params.z > 0u)
+	if (fog_froxel_is_occluded(cell, frame, fog, furthest_hzb))
 	{
-		float2 view_sz = float2(1.0) / max(frame.inv_viewport_size, float2(1e-6));
-		float2 cell_min_uv = saturate((float2(cell.xy) - 0.5) * fog.inv_grid_size_dist_scale.xy);
-		float2 cell_max_uv = saturate((float2(cell.xy) + 1.5) * fog.inv_grid_size_dist_scale.xy);
-		float2 max_px_limit = max(view_sz - 1.0, float2(0.0, 0.0));
-		uint2 min_px = uint2(clamp(floor(cell_min_uv * view_sz - 1.0), float2(0.0, 0.0), max_px_limit));
-		uint2 max_px = uint2(clamp(ceil(cell_max_uv * view_sz + 1.0), float2(0.0, 0.0), max_px_limit));
-
-		uint2 min_t0 = min_px >> 1u;
-		uint2 max_t0 = max_px >> 1u;
-		uint max_span = max(max_t0.x - min_t0.x, max_t0.y - min_t0.y);
-		uint max_mip = fog.hzb_params.z - 1u;
-		uint mip = min(max_span == 0u ? 0u : firstbithigh(max_span), max_mip);
-		uint2 min_tm = min_t0 >> mip;
-		uint2 max_tm = max_t0 >> mip;
-		if (any((max_tm - min_tm) > 1u) && mip < max_mip)
-		{
-			mip += 1u;
-			min_tm = min_t0 >> mip;
-			max_tm = max_t0 >> mip;
-		}
-		uint2 mip_max = max(uint2(1u, 1u), fog.hzb_params.xy >> mip) - 1u;
-		min_tm = min(min_tm, mip_max);
-		max_tm = min(max_tm, mip_max);
-
-		float d00 = furthest_hzb.Load(int3(min_tm.x, min_tm.y, mip));
-		float d10 = furthest_hzb.Load(int3(max_tm.x, min_tm.y, mip));
-		float d01 = furthest_hzb.Load(int3(min_tm.x, max_tm.y, mip));
-		float d11 = furthest_hzb.Load(int3(max_tm.x, max_tm.y, mip));
-		float hzb_furthest = min(min(d00, d10), min(d01, d11));
-
-		if (hzb_furthest > 0.0)
-		{
-			float guard_norm_z = (float(cell.z) - 2.0) * fog.inv_grid_size_dist_scale.z;
-			float guard_linear_depth = fog_slice_to_depth(guard_norm_z, fog.froxel_depth_params);
-			float guard_dev_z = fog_linear_depth_to_device_z(guard_linear_depth, fog.depth_params);
-			if (guard_dev_z < hzb_furthest)
-			{
-				out_scatter[cell] = float4(0.0, 0.0, 0.0, 0.0);
-				return;
-			}
-		}
+		// Invalidate temporal history even though the medium was skipped.
+		out_scatter[cell] = float4(0.0);
+		return;
 	}
 
 	float4 vb_a = vbuffer_a.Load(int4(cell, 0));

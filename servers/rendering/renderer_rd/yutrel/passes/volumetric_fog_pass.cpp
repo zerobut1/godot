@@ -749,12 +749,13 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	}
 
 	const bool has_hzb = p_inputs.hzb.is_valid() && p_inputs.hzb.view_size == p_inputs.targets.region.size;
+	const RID furthest_hzb = has_hzb ? p_inputs.hzb.furthest_hzb : dummy_hzb_2d;
 	if (has_hzb) {
 		flags |= FOG_FLAG_HAS_HZB;
 		gpu.hzb_params[0] = uint32_t(p_inputs.hzb.hzb_size.x);
 		gpu.hzb_params[1] = uint32_t(p_inputs.hzb.hzb_size.y);
 		gpu.hzb_params[2] = p_inputs.hzb.mip_count;
-		gpu.hzb_params[3] = 0u;
+		gpu.hzb_params[3] = p_inputs.require_full_depth_medium ? 1u : 0u;
 	}
 
 	gpu.grid_size_flags[3] = flags;
@@ -773,6 +774,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 		lf_in.frame_buffer = p_inputs.frame_buffer;
 		lf_in.fog_uniforms = r_fog_pass.get_uniforms_buffer();
 		lf_in.blue_noise = p_inputs.blue_noise;
+		lf_in.furthest_hzb = furthest_hzb;
 		lf_in.output_3d = r_history.light_function_3d;
 		lf_in.grid_w = grid_w;
 		lf_in.grid_h = grid_h;
@@ -806,6 +808,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, r_history.vbuffer_emissive),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, p_inputs.material_bridge ? p_inputs.material_bridge->get_material_sampler() : linear_clamp_sampler),
 			Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, linear_clamp_sampler),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, furthest_hzb),
 		};
 
 		if (use_custom) {
@@ -879,7 +882,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, csm_arr));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_SAMPLER, 19, linear_clamp_sampler));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_SAMPLER, 20, cmp_smp));
-			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 21, has_hzb ? p_inputs.hzb.furthest_hzb : dummy_hzb_2d));
+			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 21, furthest_hzb));
 
 			const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, set0_uniforms);
 			RID set1;
@@ -930,6 +933,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, r_history.vbuffer_emissive),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 7, r_history.integrated_inscatter),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 8, out_trans),
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, furthest_hzb),
 		};
 		const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, integrate_uniforms);
 		if (set0.is_valid()) {

@@ -709,6 +709,7 @@ import fog_common;
 [[vk::binding(3, 0)]] [[vk::image_format("r16f")]] RWTexture3D<float> lf_volumetric_out;
 [[vk::binding(4, 0)]] SamplerState lf_linear_repeat;
 [[vk::binding(5, 0)]] SamplerState lf_linear_clamp;
+[[vk::binding(6, 0)]] Texture2D<float> lf_furthest_hzb;
 
 struct LightFunctionVolumetricParams
 {
@@ -721,6 +722,8 @@ struct LightFunctionVolumetricParams
 void compute_main(uint3 cell : SV_DispatchThreadID)
 {
 	if (any(cell >= lf_fog.grid_size_flags.xyz))
+		return;
+	if (fog_froxel_is_occluded(cell, lf_frame, lf_fog, lf_furthest_hzb))
 		return;
 	float3 jitter = fog_froxel_jitter(cell, lf_fog, lf_stbn);
 	float linear_depth;
@@ -765,6 +768,7 @@ String volumetric_fog_pass_source(CustomPass p_pass) {
 [[vk::binding(8, 0)]] RWTexture3D<float4> vf_vbuffer_emissive;
 [[vk::binding(9, 0)]] SamplerState vf_linear_repeat;
 [[vk::binding(10, 0)]] SamplerState vf_linear_clamp;
+[[vk::binding(11, 0)]] Texture2D<float> vf_furthest_hzb;
 
 [shader("compute")]
 [numthreads(4, 4, 4)]
@@ -772,6 +776,9 @@ void compute_main(uint3 cell : SV_DispatchThreadID)
 {
 	if (any(cell >= vf_fog.grid_size_flags.xyz))
 		return;
+	if (fog_froxel_is_occluded(cell, vf_frame, vf_fog, vf_furthest_hzb))
+		return;
+
 	// Match UE 5.8.4 MaterialSetupCS: evaluate custom medium & local volumes at unjittered
 	// cell centers so steep heightmaps and fog volumes stay temporally stable across thick far slices.
 	float3 center_offset = float3(0.5, 0.5, 0.5);

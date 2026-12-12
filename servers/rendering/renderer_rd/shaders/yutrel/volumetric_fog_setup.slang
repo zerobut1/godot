@@ -12,12 +12,15 @@ import fog_common;
 [[vk::binding(8, 0)]] RWTexture3D<float4> vf_vbuffer_emissive;
 [[vk::binding(9, 0)]] SamplerState vf_linear_repeat;
 [[vk::binding(10, 0)]] SamplerState vf_linear_clamp;
+[[vk::binding(11, 0)]] Texture2D<float> vf_furthest_hzb;
 
 [shader("compute")]
 [numthreads(4, 4, 4)]
 void compute_main(uint3 cell : SV_DispatchThreadID)
 {
 	if (any(cell >= vf_fog.grid_size_flags.xyz))
+		return;
+	if (fog_froxel_is_occluded(cell, vf_frame, vf_fog, vf_furthest_hzb))
 		return;
 
 	// Match UE 5.8.4 VolumetricFog MaterialSetupCS: evaluate medium density/volumes at
