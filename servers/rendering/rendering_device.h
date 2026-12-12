@@ -285,6 +285,7 @@ public:
 	enum CallbackResourceType {
 		CALLBACK_RESOURCE_TYPE_TEXTURE,
 		CALLBACK_RESOURCE_TYPE_BUFFER,
+		CALLBACK_RESOURCE_TYPE_ACCELERATION_STRUCTURE,
 	};
 
 	enum CallbackResourceUsage {
@@ -2017,6 +2018,10 @@ public:
 
 	void submit();
 	void sync();
+	// Drain pending main-device work before releasing externally owned resources.
+	Error flush_and_wait();
+	bool tlas_is_built(RID p_tlas);
+	uint64_t storage_buffer_get_size(RID p_buffer);
 
 	enum MemoryType {
 		MEMORY_TEXTURES,

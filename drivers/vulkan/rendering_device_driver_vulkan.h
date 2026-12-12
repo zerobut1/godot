@@ -58,6 +58,44 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	/**** GENERIC ****/
 	/*****************/
 
+public:
+	struct ExternalEnabledFeatures {
+		uint32_t api_version = 0;
+		uint32_t device_api_version = 0;
+		bool synchronization2 = false;
+		bool timeline_semaphore = false;
+		bool buffer_device_address = false;
+		bool ray_query = false;
+		bool acceleration_structure = false;
+		bool bindless_descriptor_indexing = false;
+		bool shader_float16 = false;
+		bool shader_int8 = false;
+		bool storage_buffer_8bit_access = false;
+		bool uniform_storage_buffer_8bit_access = false;
+		bool storage_buffer_16bit_access = false;
+		bool uniform_storage_buffer_16bit_access = false;
+		bool shader_int64 = false;
+		bool shader_float64 = false;
+		bool buffer_int64_atomics = false;
+		bool shared_int64_atomics = false;
+		bool subgroup_extended_types = false;
+		bool subgroup_size_control = false;
+		bool integer_dot_product = false;
+		bool vulkan_memory_model = false;
+		bool storage_image_read_without_format = false;
+		bool storage_image_write_without_format = false;
+		bool vulkan_memory_model_device_scope = false;
+	};
+
+	ExternalEnabledFeatures get_external_enabled_features() const { return external_enabled_features; }
+	void add_external_timeline_signal_semaphore(VkSemaphore p_semaphore, uint64_t p_value);
+	VkCommandBuffer get_command_buffer_vk_handle(CommandBufferID p_cmd_buffer) const { return get_vk_command_buffer(p_cmd_buffer); }
+
+private:
+	ExternalEnabledFeatures external_enabled_features;
+	BinaryMutex external_signals_mutex;
+	LocalVector<VkSemaphoreSubmitInfo> external_signals;
+
 	struct CommandQueue;
 	struct SwapChain;
 	struct CommandBufferInfo;
@@ -468,6 +506,7 @@ public:
 	// ----- QUEUE -----
 private:
 	struct CommandQueue {
+		bool is_main = false;
 		LocalVector<VkSemaphore> image_semaphores;
 		LocalVector<SwapChain *> image_semaphores_swap_chains;
 		LocalVector<uint32_t> pending_semaphores_for_execute;

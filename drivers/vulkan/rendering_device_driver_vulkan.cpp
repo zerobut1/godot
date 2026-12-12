@@ -2005,6 +2005,40 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan device (VkResult error %d).", err));
 	}
 
+	// Snapshot the creation chain. Querying the physical device later would
+	// also advertise features deliberately left disabled on this VkDevice.
+	ExternalEnabledFeatures &features = external_enabled_features;
+	features.api_version = context_driver->api_version_get();
+	features.device_api_version = device_api_version;
+	features.synchronization2 = vulkan_1_3_features.synchronization2 || sync_2_features.synchronization2;
+	features.timeline_semaphore = vulkan_1_2_features.timelineSemaphore;
+	features.buffer_device_address = vulkan_1_2_features.bufferDeviceAddress || buffer_device_address_features.bufferDeviceAddress;
+	features.ray_query = ray_query_features.rayQuery;
+	features.acceleration_structure = acceleration_structure_features.accelerationStructure;
+	features.bindless_descriptor_indexing = vulkan_1_2_features.descriptorIndexing &&
+			vulkan_1_2_features.shaderSampledImageArrayNonUniformIndexing &&
+			vulkan_1_2_features.shaderStorageBufferArrayNonUniformIndexing &&
+			vulkan_1_2_features.descriptorBindingSampledImageUpdateAfterBind &&
+			vulkan_1_2_features.descriptorBindingStorageBufferUpdateAfterBind &&
+			vulkan_1_2_features.descriptorBindingPartiallyBound && vulkan_1_2_features.runtimeDescriptorArray;
+	features.shader_float16 = vulkan_1_2_features.shaderFloat16 || shader_features.shaderFloat16;
+	features.shader_int8 = vulkan_1_2_features.shaderInt8 || shader_features.shaderInt8;
+	features.storage_buffer_8bit_access = vulkan_1_2_features.storageBuffer8BitAccess;
+	features.uniform_storage_buffer_8bit_access = vulkan_1_2_features.uniformAndStorageBuffer8BitAccess;
+	features.storage_buffer_16bit_access = vulkan_1_1_features.storageBuffer16BitAccess || storage_features.storageBuffer16BitAccess;
+	features.uniform_storage_buffer_16bit_access = vulkan_1_1_features.uniformAndStorageBuffer16BitAccess || storage_features.uniformAndStorageBuffer16BitAccess;
+	features.shader_int64 = requested_device_features.shaderInt64;
+	features.shader_float64 = requested_device_features.shaderFloat64;
+	features.buffer_int64_atomics = vulkan_1_2_features.shaderBufferInt64Atomics;
+	features.shared_int64_atomics = vulkan_1_2_features.shaderSharedInt64Atomics;
+	features.subgroup_extended_types = vulkan_1_2_features.shaderSubgroupExtendedTypes;
+	features.subgroup_size_control = vulkan_1_3_features.subgroupSizeControl;
+	features.integer_dot_product = vulkan_1_3_features.shaderIntegerDotProduct;
+	features.vulkan_memory_model = vulkan_1_2_features.vulkanMemoryModel || vulkan_memory_model_features.vulkanMemoryModel;
+	features.vulkan_memory_model_device_scope = vulkan_1_2_features.vulkanMemoryModelDeviceScope || vulkan_memory_model_features.vulkanMemoryModelDeviceScope;
+	features.storage_image_read_without_format = requested_device_features.shaderStorageImageReadWithoutFormat;
+	features.storage_image_write_without_format = requested_device_features.shaderStorageImageWriteWithoutFormat;
+
 	for (uint32_t i = 0; i < queue_families.size(); i++) {
 		for (uint32_t j = 0; j < queue_families[i].size(); j++) {
 			vkGetDeviceQueue(vk_device, i, j, &queue_families[i][j].queue);
@@ -4334,6 +4368,7 @@ RDD::CommandQueueID RenderingDeviceDriverVulkan::command_queue_create(CommandQue
 
 	// Create the virtual queue.
 	CommandQueue *command_queue = memnew(CommandQueue);
+	command_queue->is_main = p_identify_as_main_queue;
 	command_queue->queue_family = family_index;
 	command_queue->queue_index = picked_queue_index;
 	queue_family[picked_queue_index].virtual_count++;
@@ -4344,6 +4379,24 @@ RDD::CommandQueueID RenderingDeviceDriverVulkan::command_queue_create(CommandQue
 	}
 
 	return CommandQueueID(command_queue);
+}
+
+void RenderingDeviceDriverVulkan::add_external_timeline_signal_semaphore(VkSemaphore p_semaphore, uint64_t p_value) {
+	ERR_FAIL_COND(p_semaphore == VK_NULL_HANDLE || !device_functions.QueueSubmit2);
+	MutexLock lock(external_signals_mutex);
+	for (VkSemaphoreSubmitInfo &signal : external_signals) {
+		if (signal.semaphore == p_semaphore) {
+			// A timeline semaphore can only appear once in a submission's signals.
+			signal.value = MAX(signal.value, p_value);
+			return;
+		}
+	}
+	VkSemaphoreSubmitInfo info = {};
+	info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+	info.semaphore = p_semaphore;
+	info.value = p_value;
+	info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+	external_signals.push_back(info);
 }
 
 Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
@@ -4444,6 +4497,16 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 				info.semaphore = signal_semaphores[i];
 				info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 				signal_semaphore_infos.push_back(info);
+			}
+
+			// Transfer workers also submit fenced batches. Only the final main
+			// command buffer covers all inline work recorded in this frame.
+			if (command_queue->is_main && p_cmd_buffers.size() > 0 && vk_fence != VK_NULL_HANDLE) {
+				MutexLock lock(external_signals_mutex);
+				for (const VkSemaphoreSubmitInfo &signal : external_signals) {
+					signal_semaphore_infos.push_back(signal);
+				}
+				external_signals.clear();
 			}
 
 			VkSubmitInfo2 submit_info = {};
@@ -9316,6 +9379,10 @@ uint64_t RenderingDeviceDriverVulkan::get_resource_native_handle(DriverResource 
 			DEV_ASSERT(handle != 0 && handle != p_driver_id.id);
 #endif
 			return handle;
+		}
+		case DRIVER_RESOURCE_ACCELERATION_STRUCTURE: {
+			const AccelerationStructureInfo *accel = (const AccelerationStructureInfo *)p_driver_id.id;
+			return (uint64_t)accel->vk_acceleration_structure;
 		}
 		case DRIVER_RESOURCE_BUFFER: {
 			const BufferInfo *buf_info = (const BufferInfo *)p_driver_id.id;

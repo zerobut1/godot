@@ -1,0 +1,103 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import subprocess
+from pathlib import Path
+
+Import("env")
+Import("env_modules")
+
+root = Path(env.Dir("#thirdparty/luisa_compute").abspath)
+windows = env["platform"] == "windows"
+mode = "debug" if env.get("debug_crt", False) else "release"
+out = root / "bin" / mode
+shared = ["backend-vk", "core", "runtime", "tile"]
+runtime_files = [out / (f"luisa-{name}.dll" if windows else f"libluisa-{name}.so") for name in shared]
+libraries = [out / f"luisa-{name}.lib" for name in ("core", "runtime")] if windows else [
+    out / f"libluisa-{name}.so" for name in ("core", "runtime")
+]
+static_crt = windows and env["use_static_cpp"] and mode == "release"
+if not static_crt:
+    libraries.append(out / ("luisa-dsl.lib" if windows else "libluisa-dsl.a"))
+
+if env["luisa_rebuild"] or not all(path.is_file() for path in runtime_files + libraries):
+    config = ["xmake", "f", "-y", "-p", "windows" if windows else "linux", "-a", "x64" if windows else "x86_64", "-m", mode]
+    if windows:
+        config.append("--toolchain=msvc")
+    config += [
+        "--lc_vk_backend=true",
+        "--lc_enable_xir=true",
+        "--lc_vk_backend_use_xir_spirv=true",
+        "--lc_vk_backend_enable_dxc_compatibility=false",
+        "--lc_enable_dsl=true",
+        "--lc_dx_backend=false",
+        "--lc_cuda_backend=false",
+        "--lc_metal_backend=false",
+        "--lc_fallback_backend=false",
+        "--lc_enable_gui=false",
+        "--lc_enable_imgui=false",
+        "--lc_enable_py=false",
+        "--lc_enable_osl=false",
+        "--lc_enable_tests=false",
+        "--lc_enable_clangcxx=false",
+        "--lc_disable_win_message_box=true",
+        "--lc_cxx_standard=cxx20",
+        "--lc_enable_mimalloc=true",
+    ]
+    subprocess.run(config, cwd=root, check=True)
+    subprocess.run(["xmake", "build", "-y", "-j", str(GetOption("num_jobs"))], cwd=root, check=True)
+
+# The backend loads dynamically. Its private Volk dispatch must stay in the DLL.
+# Delay-load Luisa on MSVC so the engine binary still starts cleanly when the
+# optional runtime DLLs are omitted (matching DLSS's decoupled deployment).
+env.Append(LIBS=[env.File(str(path)) for path in libraries])
+if windows and env.msvc:
+    env.Append(LINKFLAGS=["delayimp.lib", "/DELAYLOAD:luisa-core.dll", "/DELAYLOAD:luisa-runtime.dll"])
+runtime_nodes = env.Install("#bin", [env.File(str(path)) for path in runtime_files])
+
+env_lc = env_modules.Clone()
+if env_lc.msvc:
+    env_lc["CXXFLAGS"] = [flag for flag in env_lc["CXXFLAGS"] if not flag.startswith("/std:")]
+    env_lc.AppendUnique(CXXFLAGS=["/std:c++20", "/Zc:preprocessor", "/wd4244", "/EHsc", "/bigobj"])
+    env_lc.AppendUnique(CPPDEFINES=["LUISA_PLATFORM_WINDOWS", "LUISA_DISABLE_WIN_MESSAGE_BOX", "_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR"])
+else:
+    env_lc.Append(CXXFLAGS=["-std=c++20"])
+    env_lc.Append(CPPDEFINES=["LUISA_PLATFORM_LINUX"])
+    env.Append(RPATH=[r"\$$ORIGIN"])
+
+includes = ["include", "src/ext/xxHash", "src/ext/magic_enum/include", "src/ext/half/include", "src/ext/marl/include",
+            "src/ext/EASTL/include", "src/ext/EASTL/packages/EABase/include/Common", "src/ext/spdlog/include"]
+env_lc.Prepend(CPPPATH=[str(root / path) for path in includes] + ["#thirdparty/vulkan/include", "#thirdparty/volk"])
+# Match the public defines of XMake's lc-dsl, including EASTL's allocator ABI.
+env_lc.AppendUnique(CPPDEFINES=[
+    "LUISA_COMPUTE_ENABLED", "LUISA_ENABLE_DSL", "LUISA_ENABLE_XIR", "LUISA_DSL_STATIC_LIB", "LUISA_VSTL_STATIC_LIB",
+    "NOMINMAX", "MARL_DLL", "EA_DLL", "EA_PRAGMA_ONCE_SUPPORTED", "EASTL_USER_DEFINED_ALLOCATOR",
+    "EASTL_STD_ITERATOR_CATEGORY_ENABLED", "EASTL_STD_TYPE_TRAITS_AVAILABLE", "EASTL_MOVE_SEMANTICS_ENABLED",
+    "EASTL_VARIADIC_TEMPLATES_ENABLED", "EASTL_VARIABLE_TEMPLATES_ENABLED", "EASTL_INLINE_VARIABLE_ENABLED",
+    "EASTL_HAVE_CPP11_TYPE_TRAITS", "EASTL_INLINE_NAMESPACES_ENABLED", "EASTL_ALLOCATOR_EXPLICIT_ENABLED",
+    "SPDLOG_NO_EXCEPTIONS", "SPDLOG_NO_THREAD_ID", "SPDLOG_DISABLE_DEFAULT_LOGGER", "SPDLOG_COMPILED_LIB",
+    ("FMT_USE_CONSTEVAL", 0), ("FMT_USE_CONSTEXPR", 1), ("FMT_UNICODE", 0), ("FMT_EXCEPTIONS", 0),
+    "EA_DEBUG" if mode == "debug" else "NDEBUG",
+] + ["EA_HAVE_CPP11_" + name for name in (
+    "CONTAINERS", "ATOMIC", "CONDITION_VARIABLE", "MUTEX", "THREAD", "FUTURE", "TYPE_TRAITS", "TUPLES", "REGEX",
+    "RANDOM", "CHRONO", "SCOPED_ALLOCATOR", "INITIALIZER_LIST", "SYSTEM_ERROR", "TYPEINDEX",
+)])
+if env["use_volk"]:
+    env_lc.AppendUnique(CPPDEFINES=["USE_VOLK", "VK_NO_PROTOTYPES"])
+
+# XMake's DSL is a static archive with /MD directives. Build the same frontend
+# against /MT for a static-CRT host. Only DLL import libraries cross this boundary.
+env_dsl = env_lc.Clone()
+env_dsl.disable_warnings()
+if static_crt:
+    env_dsl.add_source_files(env.modules_sources, [env.File(str(path)) for path in sorted((root / "src/dsl").rglob("*.cpp"))])
+
+# DSL diagnostics use compiled spdlog and its bundled fmt implementation.
+env_dsl.add_source_files(env.modules_sources, [
+    env.File(str(root / "src/ext/spdlog/src" / name)) for name in ("spdlog.cpp", "async.cpp", "bundled_fmtlib_format.cpp")
+])
+
+objects = []
+env_lc.add_source_files(objects, "*.cpp")
+env.Requires(objects, runtime_nodes)
+env.modules_sources += objects

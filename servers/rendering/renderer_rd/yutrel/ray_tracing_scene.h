@@ -244,6 +244,7 @@ public:
 	RID get_uniform_set(RID p_shader, uint32_t p_set_index = 1);
 	const SceneSnapshot &get_snapshot() const;
 	uint64_t get_scene_hash() const { return active_scenario ? active_scenario->snapshot.scene_hash : 0; }
+	RID get_tlas() const { return active_scenario ? active_scenario->tlas : RID(); }
 	bool has_tlas() const { return active_scenario && active_scenario->snapshot.has_tlas(); }
 };
 

@@ -1341,6 +1341,13 @@ Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void 
 					trackers[i] = buffer->draw_tracker;
 					usages[i] = (RDG::ResourceUsage)cr.usage;
 				} break;
+				case CALLBACK_RESOURCE_TYPE_ACCELERATION_STRUCTURE: {
+					AccelerationStructure *accel = acceleration_structure_owner.get_or_null(cr.rid);
+					ERR_FAIL_NULL_V(accel, ERR_INVALID_PARAMETER);
+					ERR_FAIL_COND_V(cr.usage != CALLBACK_RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ && cr.usage != CALLBACK_RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ_WRITE, ERR_INVALID_PARAMETER);
+					trackers[i] = accel->draw_tracker;
+					usages[i] = (RDG::ResourceUsage)cr.usage;
+				} break;
 				case CALLBACK_RESOURCE_TYPE_TEXTURE: {
 					Texture *texture = texture_owner.get_or_null(cr.rid);
 					if (!texture) {
@@ -9049,6 +9056,23 @@ void RenderingDevice::swap_buffers(bool p_present) {
 	_begin_frame(true);
 }
 
+Error RenderingDevice::flush_and_wait() {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+	ERR_FAIL_COND_V(!is_main_instance || draw_list.active || compute_list.active || raytracing_list.active, ERR_UNAVAILABLE);
+	_flush_and_stall_for_all_frames();
+	return OK;
+}
+
+bool RenderingDevice::tlas_is_built(RID p_tlas) {
+	const AccelerationStructure *accel = acceleration_structure_owner.get_or_null(p_tlas);
+	return accel && accel->type == RDD::ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL && accel->built && !accel->invalidated;
+}
+
+uint64_t RenderingDevice::storage_buffer_get_size(RID p_buffer) {
+	const Buffer *buffer = storage_buffer_owner.get_or_null(p_buffer);
+	return buffer ? buffer->size : 0;
+}
+
 void RenderingDevice::submit() {
 	ERR_RENDER_THREAD_GUARD();
 	ERR_FAIL_COND_MSG(is_main_instance, "Only local devices can submit and sync.");
@@ -9929,6 +9953,11 @@ uint64_t RenderingDevice::get_driver_resource(DriverResource p_resource, RID p_r
 
 			driver_id = uniform_set->driver_id.id;
 		} break;
+		case DRIVER_RESOURCE_ACCELERATION_STRUCTURE: {
+			AccelerationStructure *accel = acceleration_structure_owner.get_or_null(p_rid);
+			ERR_FAIL_NULL_V(accel, 0);
+			driver_id = accel->driver_id.id;
+		} break;
 		case DRIVER_RESOURCE_BUFFER: {
 			Buffer *buffer = nullptr;
 			if (vertex_buffer_owner.owns(p_rid)) {
@@ -10446,6 +10475,7 @@ void RenderingDevice::_bind_methods() {
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_SAMPLER);
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_UNIFORM_SET);
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_BUFFER);
+	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_ACCELERATION_STRUCTURE);
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_COMPUTE_PIPELINE);
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_RENDER_PIPELINE);
 #ifndef DISABLE_DEPRECATED
@@ -10460,6 +10490,7 @@ void RenderingDevice::_bind_methods() {
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_VULKAN_SAMPLER);
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_VULKAN_DESCRIPTOR_SET);
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_VULKAN_BUFFER);
+	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_VULKAN_ACCELERATION_STRUCTURE);
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_VULKAN_COMPUTE_PIPELINE);
 	BIND_ENUM_CONSTANT(DRIVER_RESOURCE_VULKAN_RENDER_PIPELINE);
 #endif
@@ -11484,4 +11515,6 @@ static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_ATTACHMENT_COLOR_READ_WRITE, RDG::RESOURCE_USAGE_ATTACHMENT_COLOR_READ_WRITE));
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_ATTACHMENT_DEPTH_STENCIL_READ_WRITE, RDG::RESOURCE_USAGE_ATTACHMENT_DEPTH_STENCIL_READ_WRITE));
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_GENERAL, RDG::RESOURCE_USAGE_GENERAL));
+static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ, RDG::RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ));
+static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ_WRITE, RDG::RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ_WRITE));
 static_assert(ENUM_MEMBERS_EQUAL(RD::CALLBACK_RESOURCE_USAGE_MAX, RDG::RESOURCE_USAGE_MAX));
