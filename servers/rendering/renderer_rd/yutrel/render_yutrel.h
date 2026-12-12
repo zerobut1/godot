@@ -36,6 +36,7 @@
 #include "passes/base_pass.h"
 #include "passes/bloom_pass.h"
 #include "passes/csm_shadow_pass.h"
+#include "passes/custom_sky_pass.h"
 #include "passes/debug_view_pass.h"
 #include "passes/decal_pass.h"
 #include "passes/directional_light_pass.h"
@@ -52,7 +53,6 @@
 #include "passes/rt_shadow_pass.h"
 #include "passes/shadow_mask_pass.h"
 #include "passes/skinning_pass.h"
-#include "passes/custom_sky_pass.h"
 #include "passes/sky_atmosphere_pass.h"
 #include "passes/skybox_pass.h"
 #include "passes/standard_indirect_provider.h"
@@ -60,6 +60,8 @@
 #include "passes/transparent_pass.h"
 #include "passes/upscaler_pass.h"
 #include "passes/volumetric_fog_pass.h"
+#include "rd_helpers.h"
+#include "scene_textures.h"
 #include "yutrel_material_bridge.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
@@ -70,6 +72,9 @@
 #endif
 
 namespace RendererSceneRenderImplementation {
+
+struct PipelineState;
+struct FrameTemporaries;
 
 class RenderYutrel : public RendererSceneRenderRD {
 	class GeometryInstanceYutrel : public RenderGeometryInstanceBase {
@@ -142,8 +147,8 @@ class RenderYutrel : public RendererSceneRenderRD {
 	UpscalerPass upscaler_pass;
 	YutrelShaderProgram depth_copy_shader;
 	PipelineCacheRD depth_copy_pipeline;
-	YutrelComputeShader scene_depth_copy_shader;
-	YutrelComputeShader scene_color_copy_shader;
+	ComputePipeline scene_depth_copy_shader;
+	ComputePipeline scene_color_copy_shader;
 	DebugViewPass debug_view_pass;
 	YutrelRayTracingScene rt_scene;
 	PathTracerPass path_tracer_pass;
@@ -156,13 +161,21 @@ class RenderYutrel : public RendererSceneRenderRD {
 	EditorGizmoPass editor_gizmos;
 #endif
 
+	bool _prepare_frame_and_inputs(PipelineState &r_state, FrameTemporaries &r_frame);
+	bool _upload_directional_lights(FrameTemporaries &r_frame);
+	void _render_path_tracer_path(const PipelineState &p_state, FrameTemporaries &r_frame, const Color &p_default_color);
+	bool _render_geometry_and_decals(PipelineState &r_state, FrameTemporaries &r_frame, IndirectLightingInputs &r_inputs, const Color &p_default_color);
+	bool _render_shadows_and_lighting(PipelineState &r_state, FrameTemporaries &r_frame, IndirectLightingInputs &r_inputs);
+	bool _render_atmosphere_and_translucency(const PipelineState &p_state, FrameTemporaries &r_frame, IndirectLightingInputs &r_inputs);
+	void _render_post_and_output(const PipelineState &p_state, FrameTemporaries &r_frame, const IndirectLightingInputs &p_inputs);
+
 	IndirectLightingProvider *_select_indirect_provider(YutrelEnvironmentSettings &r_environment);
 	bool _is_provider_debug_view(DebugViewMode p_mode) const;
-	void _copy_output_depth(const YutrelPipelineTargets &p_targets, Vector2 p_jitter_px);
-	bool _copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, YutrelPipelineTargets &r_targets);
-	bool _copy_scene_color(const Ref<RenderSceneBuffersRD> &p_buffers, YutrelPipelineTargets &r_targets);
+	void _copy_output_depth(const SceneTextures &p_targets, Vector2 p_jitter_px);
+	bool _copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets);
+	bool _copy_scene_color(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets);
 	void _collect_geometry(const RenderDataRD &p_data);
-	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction, YutrelPipelineTargets &r_targets) const;
+	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction, SceneTextures &r_targets) const;
 	bool _prepare_passes();
 	bool _is_runtime_path_tracing() const;
 	static void _on_rd_texture_replaced(RID p_old_texture, RID p_new_texture, void *p_userdata);

@@ -178,7 +178,7 @@ CustomSkyPass::SkyScreenPipelines *CustomSkyPass::_get_screen_pipelines(RID p_sh
 	return entry;
 }
 
-bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, const YutrelFrameData &p_frame,
+bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, const FrameData &p_frame,
 		YutrelMaterialBridge &p_bridge, bool p_need_screen) {
 	ready = false;
 	prepared_ibl_program = nullptr;
@@ -241,7 +241,7 @@ bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const Atmosp
 	gpu_params.frame_index = p_frame.frame_index;
 	gpu_params.has_sun = p_sun.from_scene_light ? 1u : 0u;
 
-	const YutrelScopedLabel upload_label("Yutrel Custom Sky Uniforms");
+	const ScopedGpuLabel upload_label("Yutrel Custom Sky Uniforms");
 	RD::get_singleton()->buffer_update(params_buffer, 0, sizeof(gpu_params), &gpu_params);
 
 	uint64_t hash = hash_djb2_one_64(p_env.sky_material_rid.get_id(), 0x534b59435553544duLL);
@@ -281,7 +281,7 @@ bool CustomSkyPass::bake_to_cubemap(const LocalVector<RID> &p_cube_faces, uint32
 	const RID set1 = prepared_ibl_program->material_set(prepared_param_buffer, p_bridge);
 	const uint32_t groups = (p_size + 7u) / 8u;
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel stage_label("IBL CustomSky to Cube", Color(0.35, 0.6, 0.85));
+	const ScopedGpuLabel stage_label("IBL CustomSky to Cube", Color(0.35, 0.6, 0.85));
 
 	for (uint32_t face = 0; face < 6; ++face) {
 		const LocalVector<RD::Uniform> set0_uniforms = {
@@ -310,7 +310,7 @@ bool CustomSkyPass::bake_to_cubemap(const LocalVector<RID> &p_cube_faces, uint32
 	return true;
 }
 
-void CustomSkyPass::render_sky(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_draw_color, YutrelMaterialBridge &p_bridge) {
+void CustomSkyPass::render_sky(const SceneTextures &p_targets, RID p_frame_buffer, bool p_draw_color, YutrelMaterialBridge &p_bridge) {
 	if (!ready || !prepared_screen_program || prepared_screen_program->shader.is_null() || params_buffer.is_null()) {
 		return;
 	}
@@ -333,7 +333,7 @@ void CustomSkyPass::render_sky(const YutrelPipelineTargets &p_targets, RID p_fra
 	const RID set0 = prepared_screen_program->uniform_set(0, set0_uniforms);
 	const RID set1 = prepared_screen_program->material_set(prepared_param_buffer, p_bridge);
 
-	const YutrelScopedLabel pass_label("Yutrel CustomSkyPass", Color(0.4, 0.55, 0.95));
+	const ScopedGpuLabel pass_label("Yutrel CustomSkyPass", Color(0.4, 0.55, 0.95));
 	const RD::DrawListID list = rd->draw_list_begin(framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, p_targets.region);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
 	if (set0.is_valid()) {

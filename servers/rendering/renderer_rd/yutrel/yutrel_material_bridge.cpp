@@ -30,9 +30,9 @@
 
 #include "yutrel_material_bridge.h"
 
+#include "rd_helpers.h"
 #include "yutrel_custom_material.h"
 #include "yutrel_material_settings.h"
-#include "yutrel_render_data.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -215,7 +215,7 @@ RID make_fallback(const Vector<uint8_t> &p_pixel, const char *p_name) {
 	format.width = 1;
 	format.height = 1;
 	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-	const YutrelScopedLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>("Yutrel Material Fallback"), Color(0.4, 0.7, 0.6));
+	const ScopedGpuLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>("Yutrel Material Fallback"), Color(0.4, 0.7, 0.6));
 	const RID texture = rd->texture_create(format, {}, Vector<Vector<uint8_t>>{ p_pixel });
 	if (texture.is_valid()) {
 		rd->set_resource_name(texture, p_name);
@@ -232,7 +232,7 @@ RID make_fallback_array(const Vector<uint8_t> &p_pixel, const char *p_name) {
 	format.height = 1;
 	format.array_layers = 1;
 	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-	const YutrelScopedLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>("Yutrel Material Fallback"), Color(0.4, 0.7, 0.6));
+	const ScopedGpuLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>("Yutrel Material Fallback"), Color(0.4, 0.7, 0.6));
 	const RID texture = rd->texture_create(format, {}, Vector<Vector<uint8_t>>{ p_pixel });
 	if (texture.is_valid()) {
 		rd->set_resource_name(texture, p_name);
@@ -249,7 +249,7 @@ RID make_fallback_3d(const Vector<uint8_t> &p_pixel, const char *p_name) {
 	format.height = 1;
 	format.depth = 1;
 	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-	const YutrelScopedLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>("Yutrel Material Fallback"), Color(0.4, 0.7, 0.6));
+	const ScopedGpuLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>("Yutrel Material Fallback"), Color(0.4, 0.7, 0.6));
 	const RID texture = rd->texture_create(format, {}, Vector<Vector<uint8_t>>{ p_pixel });
 	if (texture.is_valid()) {
 		rd->set_resource_name(texture, p_name);
@@ -449,7 +449,7 @@ RID YutrelMaterialBridge::get_empty_sh_buffer() {
 	if (empty_sh_buffer.is_null()) {
 		RD *rd = RD::get_singleton();
 		static constexpr float zeros[9 * 4] = {};
-		const YutrelScopedLabel upload_label("Yutrel Empty SH Upload", Color(0.4, 0.7, 0.6));
+		const ScopedGpuLabel upload_label("Yutrel Empty SH Upload", Color(0.4, 0.7, 0.6));
 		empty_sh_buffer = rd->storage_buffer_create(sizeof(zeros), { reinterpret_cast<const uint8_t *>(zeros), sizeof(zeros) });
 		if (empty_sh_buffer.is_valid()) {
 			rd->set_resource_name(empty_sh_buffer, "Yutrel Empty SH");

@@ -31,7 +31,7 @@
 #pragma once
 
 #include "servers/rendering/multi_uma_buffer.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -65,14 +65,14 @@ class LumenSceneLighting {
 		SPLICE_TILES, CARD_TILE_ARGS, DEPTH_RANGES, BUILD_LIGHT_TILES, LIGHT_OFFSETS,
 		LIGHT_ARGS, COMPACT_TILES, SHADOW_MASK, SHADOW_ARGS, SHADOW_HWRT, BATCH_DIRECT, COMBINE, PASS_COUNT
 	};
-	YutrelComputeShader shaders[PASS_COUNT];
+	ComputePipeline shaders[PASS_COUNT];
 	LumenCardUpdateContext direct_update_context, indirect_update_context;
 	LumenLightingBuffer histogram, max_bucket, tile_allocators;
 	LumenLightingBuffer card_count, card_tiles, card_args, depth_ranges;
 	LumenLightingBuffer light_count, light_tiles, slot_counts, slot_offsets, slot_args, light_args;
 	LumenLightingBuffer per_card_allocator, offset_num_per_tile, compact_counts, compact_tiles, lights_per_tile;
 	LumenLightingBuffer masks, trace_count, traces, trace_args;
-	YutrelStorageBuffer packed_lights, influence_spheres;
+	DynamicStorageBuffer packed_lights, influence_spheres;
 	RID black_indirect;
 	MultiUmaBuffer<1, 4> priority_uniform_buffer{ "Lumen Scene Lighting Priority UBO" };
 

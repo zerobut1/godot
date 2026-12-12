@@ -33,7 +33,9 @@
 #ifdef TOOLS_ENABLED
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_shader_program.h"
 
 class RenderGeometryInstanceBase;
@@ -50,7 +52,7 @@ class EditorGizmoPass {
 		PRIMITIVE_COUNT,
 	};
 
-	struct FrameData {
+	struct GizmoFrameGPU {
 		float view_projection[4][4];
 		float camera_x[4];
 		float camera_y[4];
@@ -60,12 +62,12 @@ class EditorGizmoPass {
 		float orthogonal_scale;
 		uint32_t convert_to_srgb;
 	};
-	static_assert(sizeof(FrameData) == 144);
-	static_assert(offsetof(FrameData, inverse_viewport_size) == 128);
-	static_assert(offsetof(FrameData, convert_to_srgb) == 140);
+	static_assert(sizeof(GizmoFrameGPU) == 144);
+	static_assert(offsetof(GizmoFrameGPU, inverse_viewport_size) == 128);
+	static_assert(offsetof(GizmoFrameGPU, convert_to_srgb) == 140);
 
 	struct GizmoData {
-		YutrelInstanceData instance;
+		InstanceData instance;
 		float albedo[4];
 		float modulation[4];
 		float uv_scale[2];
@@ -109,7 +111,7 @@ class EditorGizmoPass {
 	PipelineCacheRD pipelines[PRIMITIVE_COUNT];
 	RID frame_buffer;
 	RID white_texture;
-	YutrelStorageBuffer instance_buffer;
+	DynamicStorageBuffer instance_buffer;
 	LocalVector<DrawItem> draws;
 	LocalVector<GizmoData> instances;
 
@@ -122,7 +124,7 @@ public:
 	bool has_draws() const { return !draws.is_empty(); }
 	void clear() { draws.clear(); }
 	void add(const RenderGeometryInstanceBase &p_instance, const Transform3D &p_camera);
-	void render(const YutrelPipelineTargets &p_targets, const RenderSceneDataRD &p_scene, const YutrelFrameData &p_frame);
+	void render(const SceneTextures &p_targets, const RenderSceneDataRD &p_scene, const FrameData &p_frame);
 };
 
 } // namespace RendererSceneRenderImplementation

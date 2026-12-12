@@ -32,11 +32,11 @@
 
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 namespace RendererSceneRenderImplementation {
 
-struct YutrelPipelineTargets;
 
 // Bitmask flags matching FOG_FLAG_* in fog_common.slang.
 enum FogUniformFlags : uint32_t {
@@ -122,7 +122,7 @@ public:
 	void update_disabled();
 	void update_uniforms(const FogUniformsGPU &p_uniforms, RID p_inscatter_3d, RID p_transmittance_3d, RID p_ap_3d, bool p_colored_transmittance);
 
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer);
 
 	// Appends fog bindings at set 0 bindings 27..30 for TransparentPass & ForwardPass.
 	void append_inline_uniforms(LocalVector<RD::Uniform> &r_uniforms) const;

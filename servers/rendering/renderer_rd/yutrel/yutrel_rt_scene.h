@@ -30,8 +30,8 @@
 
 #pragma once
 
+#include "rd_helpers.h"
 #include "yutrel_material_bridge.h"
-#include "yutrel_render_data.h"
 #include "yutrel_scene_snapshot.h"
 
 class RenderDataRD;
@@ -173,7 +173,7 @@ class YutrelRayTracingScene {
 		LocalVector<Pair<RID, uint64_t>> arena_mesh_versions;
 		HashMap<RID, ArenaOffset> arena_offsets;
 		LocalVector<RID> textures;
-		YutrelStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;
+		DynamicStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;
 		RID last_dynamic_vertices_buffer;
 		RID tlas;
 		uint32_t capacity = 0;

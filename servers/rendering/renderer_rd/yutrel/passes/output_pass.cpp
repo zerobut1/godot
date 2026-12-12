@@ -31,6 +31,7 @@
 #include "output_pass.h"
 
 #include "core/string/print_string.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
 
@@ -85,7 +86,7 @@ bool OutputPass::prepare() {
 		uniform_buffer.set_uniform_size(0, sizeof(OutputUniforms));
 	}
 	if (black_fallback.is_null()) {
-		const YutrelScopedLabel init_label("Yutrel Output Fallback Init");
+		const ScopedGpuLabel init_label("Yutrel Output Fallback Init");
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
@@ -95,7 +96,7 @@ bool OutputPass::prepare() {
 	return output_shader.get_shader().is_valid() && black_fallback.is_valid();
 }
 
-void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &env, RID p_hdr,
+void OutputPass::render(const SceneTextures &p_targets, const YutrelEnvironmentSettings &env, RID p_hdr,
 		LutCache *p_full_post, RID p_exposure, RID p_bloom, RID p_alpha_source, Vector2 p_alpha_uv_offset) {
 	using Textures = RendererRD::TextureStorage;
 	using Uniform = RD::Uniform;
@@ -125,7 +126,7 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 		{ float(region.position.x), float(region.position.y) }, { 1.0f / region.size.x, 1.0f / region.size.y },
 		uint32_t(use_alpha_source), 0u, { float(p_alpha_uv_offset.x), float(p_alpha_uv_offset.y) }
 	};
-	const YutrelScopedLabel pass_label("Yutrel OutputPass", Color(0.7, 0.9, 0.2));
+	const ScopedGpuLabel pass_label("Yutrel OutputPass", Color(0.7, 0.9, 0.2));
 	uniform_buffer.prepare_for_upload();
 	uniform_buffer.upload(0, &params, sizeof(params));
 	const RID active_ubo = uniform_buffer._get(0);
@@ -154,7 +155,7 @@ void OutputPass::render(const YutrelPipelineTargets &p_targets, const YutrelEnvi
 			}
 			const Uniform bake_uniforms[] = { ubo, external, sampler, Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_full_post->texture) };
 			RENDER_TIMESTAMP("Yutrel Color Grading LUT");
-			const YutrelScopedLabel bake_label("Yutrel Color Grading LUT", Color(0.75, 0.55, 0.9));
+			const ScopedGpuLabel bake_label("Yutrel Color Grading LUT", Color(0.75, 0.55, 0.9));
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, bake.pipeline);
 			rd->compute_list_push_descriptors(list, bake_uniforms, 0);

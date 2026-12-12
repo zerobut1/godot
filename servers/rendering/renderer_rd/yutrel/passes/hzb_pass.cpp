@@ -108,7 +108,7 @@ void HZBPass::build(History &r_history, RID p_scene_depth, const Rect2i &p_regio
 	static_assert(offsetof(BuildParams, dest_size) == 16);
 	static_assert(offsetof(BuildParams, is_mip0) == 24);
 
-	const YutrelScopedLabel label("Yutrel Build HZB");
+	const ScopedGpuLabel label("Yutrel Build HZB");
 	using Uniform = RD::Uniform;
 	BuildParams params = { p_region, hzb_size, 1, 0 };
 	RID src_furthest = p_scene_depth;

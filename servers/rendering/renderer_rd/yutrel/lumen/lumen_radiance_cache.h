@@ -2,6 +2,7 @@
 
 #include "lumen_constants.h"
 #include "lumen_scene_lighting.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -43,7 +44,7 @@ class LumenRadianceCache {
 	};
 	struct Pool;
 	Pool *pool = nullptr;
-	YutrelComputeShader shaders[PASS_COUNT];
+	ComputePipeline shaders[PASS_COUNT];
 	YutrelShaderProgram visualize_shader;
 	PipelineCacheRD visualize_pipeline;
 	mutable RID inactive_uniforms, inactive_indirection, inactive_offsets, inactive_depth;

@@ -37,6 +37,7 @@
 #endif
 
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererSceneRenderImplementation {
@@ -90,7 +91,7 @@ WorldGIBindings DDGIPass::get_inactive_ddgi() {
 	if (inactive_ddgi.volume.is_valid() && inactive_ddgi.irradiance.is_valid()) {
 		return inactive_ddgi.get_world_bindings(false);
 	}
-	const YutrelScopedLabel init_label("Yutrel DDGI Fallback Init");
+	const ScopedGpuLabel init_label("Yutrel DDGI Fallback Init");
 	RD *rd = RD::get_singleton();
 	if (inactive_ddgi.volume.is_null()) {
 		Vector<uint8_t> zero;
@@ -204,7 +205,7 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLight
 	gpu.relocation_enabled = v.probe_relocation;
 	gpu.classification_enabled = v.probe_classification;
 	gpu.active = 1;
-	const YutrelScopedLabel pass_label("Yutrel DDGI", Color(0.3f, 0.75f, 0.55f));
+	const ScopedGpuLabel pass_label("Yutrel DDGI", Color(0.3f, 0.75f, 0.55f));
 	ERR_FAIL_COND_V(rd->buffer_update(h.bindings.volume, 0, sizeof(gpu), &gpu) != OK, false);
 
 	const Uniform ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, h.bindings.volume);
@@ -279,7 +280,7 @@ bool DDGIPass::update(History &h, const YutrelDDGISettings &v, const YutrelLight
 	return true;
 }
 
-void DDGIPass::draw_probes(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const History &p_history, const YutrelEnvironmentSettings &p_environment) {
+void DDGIPass::draw_probes(const SceneTextures &p_targets, RID p_frame_buffer, const History &p_history, const YutrelEnvironmentSettings &p_environment) {
 	if (refresh_shader(debug_shader, "ddgi_probe_debug.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;

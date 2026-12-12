@@ -1,6 +1,6 @@
 #pragma once
 
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace RendererSceneRenderImplementation {
 

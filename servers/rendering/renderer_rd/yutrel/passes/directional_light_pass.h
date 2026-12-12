@@ -30,8 +30,9 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 class RenderDataRD;
 
@@ -45,8 +46,8 @@ struct AtmosphereSunLight {
 };
 
 class DirectionalLightPass {
-	YutrelStorageBuffer directional_light_buffer;
-	YutrelLightingPipeline lighting[2];
+	DynamicStorageBuffer directional_light_buffer;
+	LightingPipeline lighting[2];
 	YutrelShaderProgram dfg_shader;
 	RID dfg_lut;
 	uint64_t dfg_baked_version = 0;
@@ -65,7 +66,7 @@ public:
 	static AtmosphereSunLight collect_atmosphere_sun(const RenderDataRD &p_data);
 	bool upload_lights(const LocalVector<DirectionalLightItem> &p_lights, uint64_t &r_hash);
 	RID get_buffer() const { return directional_light_buffer.get_buffer(); }
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightParams &p_light, RID p_mask, bool p_clear);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, const DirectionalLightParams &p_light, RID p_mask, bool p_clear);
 };
 
 } // namespace RendererSceneRenderImplementation

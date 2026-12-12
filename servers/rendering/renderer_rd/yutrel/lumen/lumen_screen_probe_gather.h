@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lumen_scene_lighting.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -125,7 +126,7 @@ private:
 	// Composite and SPG need an R32_UINT descriptor even when Short-Range AO is disabled.
 	RID inactive_short_range_ao;
 	bool ready = false, filter_ready = false, updated_radiance_cache = false;
-	YutrelComputeShader shaders[PASS_COUNT];
+	ComputePipeline shaders[PASS_COUNT];
 	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 

@@ -31,8 +31,10 @@
 #include "skybox_pass.h"
 
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -50,7 +52,7 @@ void SkyboxPass::prepare() {
 	}
 }
 
-void SkyboxPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_source_cubemap, RID p_cube_sampler, const YutrelSkyParams &p_sky) {
+void SkyboxPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_source_cubemap, RID p_cube_sampler, const YutrelSkyParams &p_sky) {
 	if (shader.get_shader().is_null()) {
 		return;
 	}

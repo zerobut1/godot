@@ -36,6 +36,7 @@
 #include "core/io/marshalls.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_geometry_instance.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_scene_cull.h"
@@ -107,21 +108,21 @@ void collect_instances(const RenderDataRD &p_data, RID p_scenario, LocalVector<S
 	result.clear();
 	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(p_scenario);
 	if (scenario) {
-		using InstanceData = RendererSceneCull::InstanceData;
+		using CullInstanceData = RendererSceneCull::InstanceData;
 		const uint32_t layers = p_data.scene_data->camera_visible_layers & SCENE_LAYER_MASK;
 		for (uint32_t i = 0; i < scenario->instance_data.size(); i++) {
-			const InstanceData &data = scenario->instance_data[i];
-			const uint32_t btype = data.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+			const CullInstanceData &data = scenario->instance_data[i];
+			const uint32_t btype = data.flags & CullInstanceData::FLAG_BASE_TYPE_MASK;
 			if ((btype != RSE::INSTANCE_MESH && btype != RSE::INSTANCE_MULTIMESH) || !(data.layer_mask & layers) || !data.instance->visible) {
 				continue;
 			}
-			const uint32_t visibility = data.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
-			if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
+			const uint32_t visibility = data.flags & (CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
+			if (visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
 				continue;
 			}
 			const auto *geom = static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry);
 			const bool double_sided_shadow = geom && geom->data && geom->data->cast_double_sided_shadows;
-			result.push_back({ geom, bool(data.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY), bool(data.flags & InstanceData::FLAG_CAST_SHADOWS), double_sided_shadow });
+			result.push_back({ geom, bool(data.flags & CullInstanceData::FLAG_CAST_SHADOWS_ONLY), bool(data.flags & CullInstanceData::FLAG_CAST_SHADOWS), double_sided_shadow });
 		}
 		return;
 	}
@@ -309,7 +310,7 @@ struct YutrelRayTracingScene::MeshEntry {
 		RD *rd = RD::get_singleton();
 		const BitField<RD::BufferCreationBits> usage = RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT | RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT;
 		{
-			const YutrelScopedLabel upload_label("Yutrel RT BLAS Index Upload", Color(0.45, 0.55, 0.75));
+			const ScopedGpuLabel upload_label("Yutrel RT BLAS Index Upload", Color(0.45, 0.55, 0.75));
 			index_buffer = rd->index_buffer_create(indices.size(), RD::INDEX_BUFFER_FORMAT_UINT32, { reinterpret_cast<const uint8_t *>(indices.ptr()), indices.size() * sizeof(uint32_t) }, false, usage);
 		}
 		ERR_FAIL_COND_V(index_buffer.is_null(), false);
@@ -337,7 +338,7 @@ struct YutrelRayTracingScene::MeshEntry {
 		const BitField<RD::BufferCreationBits> usage = RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT | RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT;
 		if (vertex_buffer.is_null()) {
 			const uint32_t vertex_bytes = vertices.size() * sizeof(YutrelRTVertex);
-			const YutrelScopedLabel upload_label("Yutrel RT BLAS Vertex Upload", Color(0.45, 0.55, 0.75));
+			const ScopedGpuLabel upload_label("Yutrel RT BLAS Vertex Upload", Color(0.45, 0.55, 0.75));
 			vertex_buffer = rd->vertex_buffer_create(vertex_bytes, { reinterpret_cast<const uint8_t *>(vertices.ptr()), vertex_bytes }, usage);
 			ERR_FAIL_COND_V(vertex_buffer.is_null(), false);
 			rd->set_resource_name(vertex_buffer, "Yutrel BLAS Vertices");
@@ -363,7 +364,7 @@ struct YutrelRayTracingScene::MeshEntry {
 		blas = rd->blas_create(geometries, RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT);
 		ERR_FAIL_COND_V(blas.is_null(), false);
 		rd->set_resource_name(blas, "Yutrel Mesh BLAS");
-		const YutrelScopedLabel blas_label("Yutrel RT BLAS Build", Color(0.45, 0.55, 0.75));
+		const ScopedGpuLabel blas_label("Yutrel RT BLAS Build", Color(0.45, 0.55, 0.75));
 		return rd->blas_build(blas) == OK;
 	}
 
@@ -568,7 +569,7 @@ bool YutrelRayTracingScene::_update_arena(ScenarioState &r_state, Span<RID> p_me
 		merged_indices.push_back(0);
 	}
 	{
-		const YutrelScopedLabel upload_label("Yutrel RT Arena Upload", Color(0.45, 0.55, 0.75));
+		const ScopedGpuLabel upload_label("Yutrel RT Arena Upload", Color(0.45, 0.55, 0.75));
 		if (!r_state.vertices.upload(merged_vertices, "Yutrel RT Vertices") || !r_state.indices.upload(merged_indices, "Yutrel RT Indices")) {
 			return false;
 		}
@@ -764,20 +765,20 @@ bool YutrelRayTracingScene::_collect_changes(const ScenarioState &p_state, RID p
 			return false;
 		}
 	}
-	using InstanceData = RendererSceneCull::InstanceData;
+	using CullInstanceData = RendererSceneCull::InstanceData;
 	uint32_t check_idx = 0;
 	const uint32_t check_count = p_state.fast_check.size();
 	const ScenarioState::FastCheckEntry *entries = p_state.fast_check.ptr();
 	const RID *surf_mats = p_state.fast_check_surface_materials.ptr();
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
-		const InstanceData &data = scenario->instance_data[i];
-		const uint32_t btype = data.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+		const CullInstanceData &data = scenario->instance_data[i];
+		const uint32_t btype = data.flags & CullInstanceData::FLAG_BASE_TYPE_MASK;
 		if ((btype != RSE::INSTANCE_MESH && btype != RSE::INSTANCE_MULTIMESH) || !(data.layer_mask & p_layer_mask) || !data.instance->visible) {
 			continue;
 		}
-		const uint32_t visibility = data.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
-		if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
+		const uint32_t visibility = data.flags & (CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
+		if (visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
 			continue;
 		}
 		if (check_idx >= check_count) {
@@ -786,7 +787,7 @@ bool YutrelRayTracingScene::_collect_changes(const ScenarioState &p_state, RID p
 		const ScenarioState::FastCheckEntry &expected = entries[check_idx++];
 		const auto *geom = static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry);
 		const auto &gdata = *geom->data;
-		const uint32_t flags = (data.flags & (InstanceData::FLAG_BASE_TYPE_MASK | InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS)) |
+		const uint32_t flags = (data.flags & (CullInstanceData::FLAG_BASE_TYPE_MASK | CullInstanceData::FLAG_CAST_SHADOWS_ONLY | CullInstanceData::FLAG_CAST_SHADOWS)) |
 				(gdata.use_baked_light ? (1u << 29) : 0u) |
 				(gdata.use_dynamic_gi ? (1u << 30) : 0u) |
 				(gdata.cast_double_sided_shadows ? (1u << 31) : 0u);
@@ -901,7 +902,7 @@ bool YutrelRayTracingScene::_update_changed(ScenarioState &r_state) {
 					RENDER_TIMESTAMP("Yutrel RT Dynamic BLAS Refit");
 					refitting = true;
 				}
-				const YutrelScopedLabel label("Yutrel RT Dynamic BLAS Refit", Color(0.65, 0.45, 0.85));
+				const ScopedGpuLabel label("Yutrel RT Dynamic BLAS Refit", Color(0.65, 0.45, 0.85));
 				ERR_FAIL_COND_V(rd->blas_update(blas.blas) != OK, false);
 				blas.built_pose_revision = change.pose_revision;
 			}
@@ -916,7 +917,7 @@ bool YutrelRayTracingScene::_update_changed(ScenarioState &r_state) {
 	}
 
 	if (!upload_slots.is_empty()) {
-		const YutrelScopedLabel label("Yutrel RT Instances", Color(0.4, 0.7, 0.6));
+		const ScopedGpuLabel label("Yutrel RT Instances", Color(0.4, 0.7, 0.6));
 		upload_slots.sort();
 		for (uint32_t i = 0; i < upload_slots.size();) {
 			const uint32_t first = upload_slots[i++];
@@ -933,11 +934,11 @@ bool YutrelRayTracingScene::_update_changed(ScenarioState &r_state) {
 	// Periodically restore the tree quality after repeated motion.
 	constexpr uint32_t TLAS_REBUILD_INTERVAL = 128;
 	if (r_state.tlas_updates + 1 >= TLAS_REBUILD_INTERVAL) {
-		const YutrelScopedLabel label("Yutrel RT TLAS Build", Color(0.45, 0.55, 0.75));
+		const ScopedGpuLabel label("Yutrel RT TLAS Build", Color(0.45, 0.55, 0.75));
 		ERR_FAIL_COND_V(rd->tlas_build(r_state.tlas, builds) != OK, false);
 		r_state.tlas_updates = 0;
 	} else {
-		const YutrelScopedLabel label("Yutrel RT TLAS Update", Color(0.45, 0.55, 0.75));
+		const ScopedGpuLabel label("Yutrel RT TLAS Update", Color(0.45, 0.55, 0.75));
 		ERR_FAIL_COND_V(rd->tlas_update(r_state.tlas, builds) != OK, false);
 		++r_state.tlas_updates;
 	}
@@ -985,19 +986,19 @@ void YutrelRayTracingScene::_record_fast_check(ScenarioState &r_state, RID p_sce
 	if (!scenario) {
 		return;
 	}
-	using InstanceData = RendererSceneCull::InstanceData;
+	using CullInstanceData = RendererSceneCull::InstanceData;
 	const uint32_t layers = r_state.last_layer_mask;
 	r_state.fast_check_scenario_size = scenario->instance_data.size();
 	r_state.fast_check.reserve(scenario->instance_data.size());
 	auto *storage = RendererRD::MeshStorage::get_singleton();
 	for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
-		const InstanceData &data = scenario->instance_data[i];
-		const uint32_t btype = data.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+		const CullInstanceData &data = scenario->instance_data[i];
+		const uint32_t btype = data.flags & CullInstanceData::FLAG_BASE_TYPE_MASK;
 		if ((btype != RSE::INSTANCE_MESH && btype != RSE::INSTANCE_MULTIMESH) || !(data.layer_mask & layers) || !data.instance->visible) {
 			continue;
 		}
-		const uint32_t visibility = data.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
-		if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
+		const uint32_t visibility = data.flags & (CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK | CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
+		if (visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
 			continue;
 		}
 		const auto *geom = static_cast<const RenderGeometryInstanceBase *>(data.instance_geometry);
@@ -1017,7 +1018,7 @@ void YutrelRayTracingScene::_record_fast_check(ScenarioState &r_state, RID p_sce
 			r_state.fast_check_surface_materials.push_back(gdata.surface_materials[k]);
 		}
 		entry.layer_mask = geom->layer_mask;
-		entry.flags = (data.flags & (InstanceData::FLAG_BASE_TYPE_MASK | InstanceData::FLAG_CAST_SHADOWS_ONLY | InstanceData::FLAG_CAST_SHADOWS)) |
+		entry.flags = (data.flags & (CullInstanceData::FLAG_BASE_TYPE_MASK | CullInstanceData::FLAG_CAST_SHADOWS_ONLY | CullInstanceData::FLAG_CAST_SHADOWS)) |
 				(gdata.use_baked_light ? (1u << 29) : 0u) |
 				(gdata.use_dynamic_gi ? (1u << 30) : 0u) |
 				(gdata.cast_double_sided_shadows ? (1u << 31) : 0u);
@@ -1386,12 +1387,12 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 				dblas.built = false;
 			}
 			if (!dblas.built) {
-				const YutrelScopedLabel build_label("Yutrel RT Dynamic BLAS Build", Color(0.65, 0.45, 0.85));
+				const ScopedGpuLabel build_label("Yutrel RT Dynamic BLAS Build", Color(0.65, 0.45, 0.85));
 				ERR_FAIL_COND_V(rd->blas_build(dblas.blas) != OK, false);
 				dblas.built = true;
 				dblas.built_pose_revision = work.pose_revision;
 			} else if (dblas.built_pose_revision != work.pose_revision) {
-				const YutrelScopedLabel refit_label("Yutrel RT Dynamic BLAS Refit", Color(0.65, 0.45, 0.85));
+				const ScopedGpuLabel refit_label("Yutrel RT Dynamic BLAS Refit", Color(0.65, 0.45, 0.85));
 				ERR_FAIL_COND_V(rd->blas_update(dblas.blas) != OK, false);
 				dblas.built_pose_revision = work.pose_revision;
 			}
@@ -1467,7 +1468,7 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		rd->set_resource_name(state.tlas, "Yutrel Scene TLAS");
 	}
 	{
-		const YutrelScopedLabel tlas_label("Yutrel RT TLAS Build", Color(0.45, 0.55, 0.75));
+		const ScopedGpuLabel tlas_label("Yutrel RT TLAS Build", Color(0.45, 0.55, 0.75));
 		ERR_FAIL_COND_V(rd->tlas_build(state.tlas, builds) != OK, false);
 		state.tlas_updates = 0;
 	}

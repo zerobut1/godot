@@ -32,12 +32,13 @@
 
 #include "lumen_binary_heap.h"
 #include "lumen_mesh_cards_builder.h"
-#include "lumen_surface_cache_feedback.h"
 #include "lumen_surface_cache_allocator.h"
+#include "lumen_surface_cache_feedback.h"
 #include "lumen_types.h"
 
 #include "core/templates/hash_set.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 #include <memory>
 
@@ -119,7 +120,7 @@ public:
 		float frustum_planes[5][4] = {};
 
 		ActiveView() = default;
-		explicit ActiveView(const YutrelFrameData &p_frame);
+		explicit ActiveView(const FrameData &p_frame);
 	};
 
 private:
@@ -174,8 +175,8 @@ private:
 	struct PersistentScatterBuffer {
 		RID buffer;
 		uint32_t capacity = 0;
-		YutrelStorageBuffer upload_indices;
-		YutrelStorageBuffer upload_data;
+		DynamicStorageBuffer upload_indices;
+		DynamicStorageBuffer upload_data;
 
 		void free_gpu();
 		bool ensure_capacity(uint32_t p_required, uint32_t p_stride, const char *p_name);
@@ -300,7 +301,7 @@ private:
 	SparseDirtyList dirty_gpu_cards;
 	SparseDirtyList dirty_gpu_pages;
 	SparseDirtyList dirty_gpu_instances;
-	YutrelComputeShader scatter_shader;
+	ComputePipeline scatter_shader;
 	PersistentScatterBuffer mesh_buffer, card_buffer, page_buffer, table_buffer, instance_buffer;
 	RID uniform_buffer, page_lighting_state_buffer;
 	uint32_t lighting_state_capacity = 0;

@@ -37,7 +37,8 @@
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -172,7 +173,7 @@ UpscalerPass::~UpscalerPass() {
 	}
 }
 
-bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, const Camera &p_camera,
+bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Camera &p_camera,
 		const YutrelEnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override,
 		const RayReconstructionInputs &p_rr_inputs) {
 	const Size2i size = p_targets.region.size;
@@ -187,7 +188,7 @@ bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, co
 		const bool use_rr = p_rr_inputs.enabled && p_rr_inputs.frame_buffer.is_valid() && p_rr_inputs.dfg_lut.is_valid() && is_dlss_ray_reconstruction_available();
 		YutrelDLSS::EvalParams params;
 		if (use_rr && rr_guides_shader.prepare("dlss_rr_guides.slang", nullptr, 0) && h.ensure_rr_guides(size)) {
-			const YutrelScopedLabel guides_label("Yutrel DLSS-RR Guides", Color(0.35, 0.8, 0.55));
+			const ScopedGpuLabel guides_label("Yutrel DLSS-RR Guides", Color(0.35, 0.8, 0.55));
 			RD *rd = RD::get_singleton();
 			const RID linear_sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 			const RID black = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
@@ -243,7 +244,7 @@ bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, co
 			h.clear_rr_guides();
 		}
 
-		const YutrelScopedLabel pass_label(params.use_ray_reconstruction ? Span<char>("Yutrel DLSS-RR Upscale") : Span<char>("Yutrel DLSS Upscale"), Color(0.45, 0.85, 0.25));
+		const ScopedGpuLabel pass_label(params.use_ray_reconstruction ? Span<char>("Yutrel DLSS-RR Upscale") : Span<char>("Yutrel DLSS Upscale"), Color(0.45, 0.85, 0.25));
 		params.color = p_targets.scene_color;
 		params.depth = p_targets.scene_depth;
 		params.velocity = p_targets.velocity;
@@ -285,7 +286,7 @@ bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, co
 		h.display_size = display_size;
 	}
 
-	const YutrelScopedLabel pass_label("Yutrel FSR 2 Upscale", Color(0.85, 0.45, 0.75));
+	const ScopedGpuLabel pass_label("Yutrel FSR 2 Upscale", Color(0.85, 0.45, 0.75));
 	const float exposure = MAX(p_environment.exposure, 1e-4f);
 	if (p_exposure_override.is_null() && h.exposure != exposure) {
 		Vector<uint8_t> data;

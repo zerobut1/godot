@@ -32,7 +32,7 @@
 
 #include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -82,7 +82,7 @@ private:
 	uint32_t page_capacity = 0;
 	RID allocator, feedback, keys, indices, counts, indirect_args, compacted;
 	RID last_used[2];
-	YutrelComputeShader build_args, build_hash, compact_hash;
+	ComputePipeline build_args, build_hash, compact_hash;
 
 public:
 	~LumenSurfaceCacheFeedback();

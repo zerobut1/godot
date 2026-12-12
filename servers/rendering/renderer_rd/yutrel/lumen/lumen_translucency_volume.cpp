@@ -6,6 +6,7 @@
 #include "lumen_surface_cache.h"
 
 #include "servers/rendering/multi_uma_buffer.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
@@ -75,10 +76,10 @@ RID furthest_hzb(const IndirectLightingInputs &p_inputs) {
 	return p_inputs.hzb.is_valid() ? p_inputs.hzb.furthest_hzb : p_inputs.targets.scene_depth;
 }
 
-bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform> &p_uniforms, Vector3i p_groups,
+bool dispatch(const ComputePipeline &p_shader, const LocalVector<RD::Uniform> &p_uniforms, Vector3i p_groups,
 		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel dispatch_label(p_shader.dispatch_label.span());
+	const ScopedGpuLabel dispatch_label(p_shader.dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, p_shader.pipeline);
 	rd->compute_list_push_descriptors(list, p_uniforms, 0);
@@ -99,10 +100,10 @@ bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform
 	return true;
 }
 
-bool dispatch_indirect(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform> &p_uniforms, RID p_indirect_args,
+bool dispatch_indirect(const ComputePipeline &p_shader, const LocalVector<RD::Uniform> &p_uniforms, RID p_indirect_args,
 		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel dispatch_label(p_shader.dispatch_label.span());
+	const ScopedGpuLabel dispatch_label(p_shader.dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, p_shader.pipeline);
 	rd->compute_list_push_descriptors(list, p_uniforms, 0);
@@ -132,7 +133,7 @@ struct LumenTranslucencyVolume::Pool {
 	RID active_uniform_buffer, sample_uniform_buffer, trace_radiance[2], sh_history0[2], sh_history1[2];
 	RID visible_count, visible_froxels, trace_indirect_args;
 	RID hzb_sampler;
-	YutrelComputeShader mark, build_visible, indirect_args, hwrt, filter, integrate;
+	ComputePipeline mark, build_visible, indirect_args, hwrt, filter, integrate;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	bool temporal_history_valid = false;
 	float prev_camera_forward[3] = {};
@@ -294,7 +295,7 @@ TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(c
 
 bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
 		const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) {
-	const YutrelScopedLabel label("Lumen Translucency GI Volume");
+	const ScopedGpuLabel label("Lumen Translucency GI Volume");
 	const RID hwrt_shader = pool->hwrt.shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
 	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, p_scene, p_cache.get_final_lighting());

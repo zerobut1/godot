@@ -63,7 +63,7 @@ bool FogPass::_initialize_resources() {
 	if (uniforms_buffer.is_valid() && dummy_inscatter_3d.is_valid() && dummy_transmittance_3d.is_valid() && dummy_ap_3d.is_valid() && linear_clamp_sampler.is_valid()) {
 		return true;
 	}
-	const YutrelScopedLabel init_label("Yutrel Fog Init");
+	const ScopedGpuLabel init_label("Yutrel Fog Init");
 	RD *rd = RD::get_singleton();
 	if (uniforms_buffer.is_null()) {
 		Vector<uint8_t> zero;
@@ -188,7 +188,7 @@ void FogPass::update_disabled() {
 	}
 	if (!is_disabled_state) {
 		FogUniformsGPU zero = {};
-		const YutrelScopedLabel upload_label("Yutrel Fog Reset Uniforms");
+		const ScopedGpuLabel upload_label("Yutrel Fog Reset Uniforms");
 		RD::get_singleton()->buffer_update(uniforms_buffer, 0, sizeof(zero), &zero);
 		is_disabled_state = true;
 	}
@@ -202,7 +202,7 @@ void FogPass::update_uniforms(const FogUniformsGPU &p_uniforms, RID p_inscatter_
 	if (!_initialize_resources()) {
 		return;
 	}
-	const YutrelScopedLabel upload_label("Yutrel Fog Uniforms");
+	const ScopedGpuLabel upload_label("Yutrel Fog Uniforms");
 	RD::get_singleton()->buffer_update(uniforms_buffer, 0, sizeof(p_uniforms), &p_uniforms);
 	active_inscatter_3d = p_inscatter_3d.is_valid() ? p_inscatter_3d : dummy_inscatter_3d;
 	active_transmittance_3d = p_transmittance_3d.is_valid() ? p_transmittance_3d : dummy_transmittance_3d;
@@ -211,7 +211,7 @@ void FogPass::update_uniforms(const FogUniformsGPU &p_uniforms, RID p_inscatter_
 	is_disabled_state = false;
 }
 
-void FogPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer) {
+void FogPass::render(const SceneTextures &p_targets, RID p_frame_buffer) {
 	if (!_initialize_resources() || !_prepare_shaders()) {
 		return;
 	}
@@ -236,7 +236,7 @@ void FogPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer)
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms);
 	ERR_FAIL_COND(set.is_null());
 
-	const YutrelScopedLabel pass_label(use_dual_src ? Span<char>("Yutrel FogPass (DualSrc RGB)") : Span<char>("Yutrel FogPass"), Color(0.55, 0.78, 0.92));
+	const ScopedGpuLabel pass_label(use_dual_src ? Span<char>("Yutrel FogPass (DualSrc RGB)") : Span<char>("Yutrel FogPass"), Color(0.55, 0.78, 0.92));
 	RD *rd = RD::get_singleton();
 	const RD::DrawListID list = rd->draw_list_begin(fb, RD::DRAW_DEFAULT_ALL, {}, 0.0f, 0, p_targets.region);
 	rd->draw_list_bind_render_pipeline(list, pipeline);

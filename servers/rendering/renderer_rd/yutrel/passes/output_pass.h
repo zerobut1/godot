@@ -31,15 +31,16 @@
 #pragma once
 
 #include "servers/rendering/multi_uma_buffer.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
 
 class OutputPass {
 	YutrelShaderProgram output_shader;
 	PipelineCacheRD output_pipeline;
-	YutrelComputeShader bake;
+	ComputePipeline bake;
 	MultiUmaBuffer<1, 8> uniform_buffer{ "Yutrel Output UBO" };
 	RID black_fallback;
 
@@ -53,7 +54,7 @@ public:
 
 	~OutputPass();
 	bool prepare();
-	void render(const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &p_environment, RID p_hdr,
+	void render(const SceneTextures &p_targets, const YutrelEnvironmentSettings &p_environment, RID p_hdr,
 			LutCache *p_full_post = nullptr, RID p_exposure = RID(), RID p_bloom = RID(),
 			RID p_alpha_source = RID(), Vector2 p_alpha_uv_offset = Vector2());
 };

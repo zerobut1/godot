@@ -182,7 +182,7 @@ bool YutrelGeometryPool::_ensure_buffers(uint32_t p_min_vertices, uint32_t p_min
 	RD *rd = RD::get_singleton();
 	if (dummy_buffer.is_null()) {
 		const uint32_t zeros[4] = {};
-		const YutrelScopedLabel init_label("Yutrel GeometryPool Init");
+		const ScopedGpuLabel init_label("Yutrel GeometryPool Init");
 		dummy_buffer = rd->storage_buffer_create(sizeof(zeros), { reinterpret_cast<const uint8_t *>(zeros), sizeof(zeros) });
 		ERR_FAIL_COND_V(dummy_buffer.is_null(), false);
 		rd->set_resource_name(dummy_buffer, "Yutrel GeometryPool Dummy");
@@ -201,7 +201,7 @@ bool YutrelGeometryPool::_ensure_buffers(uint32_t p_min_vertices, uint32_t p_min
 		if (mega_positions.is_valid()) {
 			const uint32_t copy_verts = MIN(vertex_capacity, vertex_allocator.get_used_end());
 			if (copy_verts > 0) {
-				const YutrelScopedLabel label("Yutrel Geometry Pool Grow Vertices");
+				const ScopedGpuLabel label("Yutrel Geometry Pool Grow Vertices");
 				rd->buffer_copy(mega_positions, new_pos, 0, 0, copy_verts * POSITION_STRIDE);
 				rd->buffer_copy(mega_attributes, new_att, 0, 0, copy_verts * ATTRIBUTE_STRIDE);
 			}
@@ -226,7 +226,7 @@ bool YutrelGeometryPool::_ensure_buffers(uint32_t p_min_vertices, uint32_t p_min
 		if (mega_indices.is_valid()) {
 			const uint32_t copy_idx = MIN(index_capacity, index_allocator.get_used_end());
 			if (copy_idx > 0) {
-				const YutrelScopedLabel label("Yutrel Geometry Pool Grow Indices");
+				const ScopedGpuLabel label("Yutrel Geometry Pool Grow Indices");
 				rd->buffer_copy(mega_indices, new_idx, 0, 0, copy_idx * sizeof(uint32_t));
 			}
 			rd->free_rid(mega_index_array);
@@ -443,7 +443,7 @@ bool YutrelGeometryPool::flush_packs() {
 	ERR_FAIL_COND_V(!_ensure_buffers(vertex_allocator.get_used_end(), index_allocator.get_used_end()), false);
 
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel label("Yutrel GeometryPool Pack", Color(0.45, 0.75, 0.55));
+	const ScopedGpuLabel label("Yutrel GeometryPool Pack", Color(0.45, 0.75, 0.55));
 	const RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, pack_shader.pipeline);
 	for (const PendingPack &p : pending_packs) {

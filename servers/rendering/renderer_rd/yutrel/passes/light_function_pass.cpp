@@ -146,7 +146,7 @@ bool LightFunctionPass::_prepare_material(RID p_material_rid, CustomPass p_pass,
 	return true;
 }
 
-bool LightFunctionPass::render_screen(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightItem &p_light,
+bool LightFunctionPass::render_screen(const SceneTextures &p_targets, RID p_frame_buffer, const DirectionalLightItem &p_light,
 		bool p_has_existing_shadow, YutrelMaterialBridge &p_bridge) {
 	YutrelCustomProgram *program = nullptr;
 	RID param_buffer;
@@ -175,7 +175,7 @@ bool LightFunctionPass::render_screen(const YutrelPipelineTargets &p_targets, RI
 	params.region_size[1] = p_targets.region.size.y;
 	params.has_existing_shadow = p_has_existing_shadow ? 1u : 0u;
 
-	const YutrelScopedLabel pass_label("Yutrel LightFunctionPass (Screen)", Color(0.95, 0.75, 0.25));
+	const ScopedGpuLabel pass_label("Yutrel LightFunctionPass (Screen)", Color(0.95, 0.75, 0.25));
 	RD *rd = RD::get_singleton();
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, program->get_compute_pipeline());
@@ -228,7 +228,7 @@ bool LightFunctionPass::render_lumen(const LumenInputs &p_lumen, RID p_material_
 	params.slot = p_lumen.slot;
 	params.frame_index = p_lumen.frame_index;
 
-	const YutrelScopedLabel pass_label("Yutrel LightFunctionPass (Lumen)", Color(0.95, 0.75, 0.25));
+	const ScopedGpuLabel pass_label("Yutrel LightFunctionPass (Lumen)", Color(0.95, 0.75, 0.25));
 	RD *rd = RD::get_singleton();
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, program->get_compute_pipeline());
@@ -270,7 +270,7 @@ bool LightFunctionPass::render_volumetric(const VolumetricInputs &p_volumetric, 
 	LightFunctionVolumetricParams params;
 	memcpy(params.light_dir, p_volumetric.light_dir, sizeof(params.light_dir));
 
-	const YutrelScopedLabel pass_label("Yutrel LightFunctionPass (Volumetric)", Color(0.95, 0.75, 0.25));
+	const ScopedGpuLabel pass_label("Yutrel LightFunctionPass (Volumetric)", Color(0.95, 0.75, 0.25));
 	RD *rd = RD::get_singleton();
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, program->get_compute_pipeline());

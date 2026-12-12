@@ -1,7 +1,7 @@
 #pragma once
 
 #include "servers/rendering/multi_uma_buffer.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -13,7 +13,7 @@ class LumenShortRangeAO {
 	MultiUmaBuffer<1, 4> uniform_buffer{ "Lumen Short Range AO Uniforms" };
 	RID raw_bent_normal;
 	bool ready = false;
-	YutrelComputeShader horizon_search;
+	ComputePipeline horizon_search;
 	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 

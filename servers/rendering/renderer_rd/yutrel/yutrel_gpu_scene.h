@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "gpu_types.h"
+#include "rd_helpers.h"
 #include "yutrel_geometry_pool.h"
 #include "yutrel_material_bridge.h"
 
@@ -125,7 +127,7 @@ private:
 		LocalVector<uint32_t> free_param_indices;
 		LocalVector<DeferredSlotFree> deferred_free_params;
 		LocalVector<uint8_t> param_bytes;
-		YutrelStorageBuffer param_buffer;
+		DynamicStorageBuffer param_buffer;
 		bool dirty = false;
 	};
 
@@ -235,8 +237,8 @@ private:
 
 	YutrelGeometryPool geometry_pool;
 	SkinningPass *skinning_pass = nullptr;
-	YutrelComputeShader scatter_shader;
-	YutrelComputeShader cull_shader;
+	ComputePipeline scatter_shader;
+	ComputePipeline cull_shader;
 
 	// Persistent scene GPU buffers.
 	RID gpu_instances;
@@ -249,7 +251,7 @@ private:
 	LocalVector<YutrelRasterMaterialData> cpu_materials;
 	LocalVector<uint32_t> free_material_ids;
 	LocalVector<DeferredSlotFree> deferred_free_material_ids;
-	YutrelStorageBuffer gpu_materials;
+	DynamicStorageBuffer gpu_materials;
 	bool materials_dirty = false;
 
 	LocalVector<ShaderEntry *> shaders;
@@ -263,13 +265,13 @@ private:
 
 	LocalVector<InstanceRecord *> all_records;
 	LocalVector<uint32_t> dirty_instance_indices;
-	LocalVector<YutrelInstanceData> dirty_instance_data;
+	LocalVector<InstanceData> dirty_instance_data;
 	LocalVector<uint32_t> dirty_draw_indices;
 	LocalVector<YutrelGpuDrawRecord> dirty_draw_data;
-	YutrelStorageBuffer scatter_inst_indices_buf;
-	YutrelStorageBuffer scatter_inst_data_buf;
-	YutrelStorageBuffer scatter_draw_indices_buf;
-	YutrelStorageBuffer scatter_draw_data_buf;
+	DynamicStorageBuffer scatter_inst_indices_buf;
+	DynamicStorageBuffer scatter_inst_data_buf;
+	DynamicStorageBuffer scatter_draw_indices_buf;
+	DynamicStorageBuffer scatter_draw_data_buf;
 
 	// Per-view frame culling & indirect buffers.
 	uint64_t current_frame = 0;
@@ -306,13 +308,13 @@ private:
 	uint64_t frame_render_hash = 0;
 #endif
 
-	YutrelStorageBuffer visible_slots_buf;
-	YutrelStorageBuffer instance_group_map_buf;
-	YutrelStorageBuffer depth_bucket_offsets_buf;
-	YutrelStorageBuffer base_bucket_offsets_buf;
-	YutrelStorageBuffer trans_sorted_slots_buf;
-	YutrelStorageBuffer shadow_slots_buf;
-	YutrelStorageBuffer shadow_bucket_offsets_buf;
+	DynamicStorageBuffer visible_slots_buf;
+	DynamicStorageBuffer instance_group_map_buf;
+	DynamicStorageBuffer depth_bucket_offsets_buf;
+	DynamicStorageBuffer base_bucket_offsets_buf;
+	DynamicStorageBuffer trans_sorted_slots_buf;
+	DynamicStorageBuffer shadow_slots_buf;
+	DynamicStorageBuffer shadow_bucket_offsets_buf;
 	RID depth_indirect_cmds_buf;
 	RID base_indirect_cmds_buf;
 	RID phase2_candidates_buf;

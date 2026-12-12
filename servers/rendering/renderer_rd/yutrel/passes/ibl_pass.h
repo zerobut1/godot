@@ -32,15 +32,15 @@
 
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 #include <array>
 
 namespace RendererSceneRenderImplementation {
 
-struct YutrelPipelineTargets;
 class CustomSkyPass;
 class SkyAtmospherePass;
 class YutrelMaterialBridge;
@@ -78,11 +78,11 @@ class IBLPass {
 		RID face(uint32_t p_mip, uint32_t p_face) const { return faces[p_mip * 6 + p_face]; }
 	};
 
-	YutrelLightingPipeline lighting[2];
-	YutrelComputeShader equirect;
-	YutrelComputeShader downsample;
-	YutrelComputeShader prefilter;
-	YutrelComputeShader convolve_sh;
+	LightingPipeline lighting[2];
+	ComputePipeline equirect;
+	ComputePipeline downsample;
+	ComputePipeline prefilter;
+	ComputePipeline convolve_sh;
 	Cube source;
 	Cube filtered;
 	RID panorama_sampler;
@@ -122,7 +122,7 @@ public:
 	static constexpr float get_prefilter_max_mip() { return PREFILTER_MIPS - 1.0f; }
 	RID get_cube_sampler() const { return cube_sampler; }
 
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only);
 };
 
 } // namespace RendererSceneRenderImplementation

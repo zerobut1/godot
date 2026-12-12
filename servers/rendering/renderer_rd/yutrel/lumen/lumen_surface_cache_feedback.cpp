@@ -122,7 +122,7 @@ bool LumenSurfaceCacheFeedback::ensure_resources(Size2i p_render_size, uint32_t 
 }
 
 bool LumenSurfaceCacheFeedback::begin(Size2i p_render_size, uint32_t p_pages) {
-	const YutrelScopedLabel label("Lumen Feedback Reset");
+	const ScopedGpuLabel label("Lumen Feedback Reset");
 	if (!ensure_resources(p_render_size, p_pages)) {
 		return false;
 	}
@@ -162,7 +162,7 @@ bool LumenSurfaceCacheFeedback::submit(uint64_t p_card_generation) {
 	if (pending == MAX_SLOTS) {
 		return true;
 	}
-	const YutrelScopedLabel label("Lumen Feedback Prepare");
+	const ScopedGpuLabel label("Lumen Feedback Prepare");
 	RD *rd = RD::get_singleton();
 	if (indirect_args.is_null()) {
 		indirect_args = rd->storage_buffer_create(sizeof(LumenDispatchIndirectArgs), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
@@ -184,9 +184,9 @@ bool LumenSurfaceCacheFeedback::submit(uint64_t p_card_generation) {
 		{ buffer(0, allocator), buffer(1, feedback), buffer(2, keys), buffer(3, indices), buffer(4, counts) },
 		{ buffer(0, feedback), buffer(1, indices), buffer(2, counts), buffer(3, compacted) },
 	};
-	const YutrelComputeShader *shaders[] = { &build_args, &build_hash, &compact_hash };
+	const ComputePipeline *shaders[] = { &build_args, &build_hash, &compact_hash };
 	for (uint32_t i = 0; i < std_size(shaders); ++i) {
-		const YutrelScopedLabel dispatch_label(shaders[i]->dispatch_label.span());
+		const ScopedGpuLabel dispatch_label(shaders[i]->dispatch_label.span());
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[i]->pipeline);
 		rd->compute_list_push_descriptors(list, uniforms[i], 0);
@@ -205,7 +205,7 @@ bool LumenSurfaceCacheFeedback::submit(uint64_t p_card_generation) {
 	state->result.card_generation = p_card_generation;
 	// The bound Ref keeps only the CPU mailbox alive across viewport/scene destruction.
 	const Callable callback = callable_mp_static(&ReadbackState::complete).bind(state);
-	const YutrelScopedLabel readback_label("Lumen Feedback Readback");
+	const ScopedGpuLabel readback_label("Lumen Feedback Readback");
 	if (rd->buffer_copy(compacted, slot.buffer, 0, 0, COMPACT_BYTES) != OK || rd->buffer_get_data_async(slot.buffer, callback) != OK) {
 		return false;
 	}

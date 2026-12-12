@@ -65,7 +65,7 @@ struct LumenScreenProbeGather::Pool {
 	bool srao_history_valid = false;
 	float prev_camera_forward[3] = {};
 
-	YutrelStorageBuffer previous_models;
+	DynamicStorageBuffer previous_models;
 	struct InstanceHistory {
 		const RenderGeometryInstanceBase *geometry = nullptr;
 		uint32_t sub_index = 0;
@@ -300,7 +300,7 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 bool LumenScreenProbeGather::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups,
 		RID p_args, uint32_t p_index, RID p_rt_set, const void *p_push, uint32_t p_push_size, RID p_cache_set, RID p_rc_set) {
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel dispatch_label(shaders[p_pass].dispatch_label.span());
+	const ScopedGpuLabel dispatch_label(shaders[p_pass].dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
 	rd->compute_list_push_descriptors(list, p_uniforms, 0);
@@ -351,7 +351,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 	if (!prepare(p_inputs, p_cache)) {
 		return false;
 	}
-	const YutrelScopedLabel label("Lumen Screen Probe Gather");
+	const ScopedGpuLabel label("Lumen Screen Probe Gather");
 	outputs.screen_probe_scene_depth = pool->probe_depth[pool->probe_slot];
 	outputs.screen_probe_world_position = pool->probe_position[pool->probe_slot];
 	Outputs &o = outputs;
@@ -499,7 +499,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 
 bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache) {
 	ERR_FAIL_COND_V(!ready || filter_ready, false);
-	const YutrelScopedLabel label("Lumen Screen Probe Filtering");
+	const ScopedGpuLabel label("Lumen Screen Probe Filtering");
 	if (!shaders[COMPOSITE_TRACES].prepare("lumen/lumen_spg_composite_traces.slang", nullptr, 0) ||
 			!shaders[CALCULATE_MOVING].prepare("lumen/lumen_spg_calculate_moving.slang", nullptr, 0) ||
 			!shaders[FILTER_TRACES].prepare("lumen/lumen_spg_filter_traces.slang", nullptr, 0) ||
@@ -544,7 +544,7 @@ bool LumenScreenProbeGather::filter(const IndirectLightingInputs &p_inputs, cons
 
 bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache, RID p_raw_short_range_ao, bool p_apply_during_integration, Size2i p_raw_srao_size, uint32_t p_raw_srao_downsample) {
 	ERR_FAIL_COND_V(!filter_ready || has_indirect_lighting(), false);
-	const YutrelScopedLabel label("Lumen Screen Probe Integration and Temporal Reprojection");
+	const ScopedGpuLabel label("Lumen Screen Probe Integration and Temporal Reprojection");
 	if (!shaders[INTEGRATE].prepare("lumen/lumen_spg_integrate.slang", nullptr, 0) ||
 			!shaders[TEMPORAL].prepare("lumen/lumen_spg_temporal.slang", nullptr, 0)) {
 		return false;

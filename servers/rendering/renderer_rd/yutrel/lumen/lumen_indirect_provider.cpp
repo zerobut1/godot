@@ -53,6 +53,7 @@
 #ifdef DEV_ENABLED
 #include "core/os/os.h"
 #include "core/string/print_string.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #endif
 
@@ -222,7 +223,7 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 	WorldUpdateKey last_world_update;
 	YutrelShaderProgram cache_view_shader;
 	PipelineCacheRD cache_view_pipeline;
-	YutrelLightingPipeline composite[2];
+	LightingPipeline composite[2];
 	WorldGIBindings inactive;
 
 	bool render_surface_cache_view(const IndirectLightingInputs &p_inputs) {
@@ -259,7 +260,7 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 		if (inactive.uniform_buffer.is_valid() && inactive.textures[0].is_valid()) {
 			return inactive;
 		}
-		const YutrelScopedLabel init_label("Lumen Fallback Init");
+		const ScopedGpuLabel init_label("Lumen Fallback Init");
 		RD *rd = RD::get_singleton();
 		if (inactive.uniform_buffer.is_null()) {
 			Vector<uint8_t> zero;
@@ -626,7 +627,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 	if (!use_spg && !p_inputs.ibl_ready) {
 		return;
 	}
-	const YutrelPipelineTargets &targets = p_inputs.targets;
+	const SceneTextures &targets = p_inputs.targets;
 	const bool split = targets.sss_lighting_framebuffer.is_valid();
 	const RID shader = resources.composite[split].prepare("lumen/lumen_composite.slang", split, nullptr, true, "vertex_main", 0);
 	ERR_FAIL_COND(shader.is_null());

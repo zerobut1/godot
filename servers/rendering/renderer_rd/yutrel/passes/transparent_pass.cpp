@@ -135,14 +135,14 @@ void TransparentPass::_build_csm_bindings(RID p_shadow_array, RID p_comparison_s
 	};
 }
 
-void TransparentPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge,
+void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge,
 		const YutrelGpuScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 		YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
 		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
 		const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info, bool p_clear_reactive) {
 	ERR_FAIL_COND(!prepare());
 	const bool use_extension = p_indirect_extension.is_valid();
-	const YutrelScopedLabel pass_label("Yutrel TransparentPass", Color(0.5, 0.7, 0.9));
+	const ScopedGpuLabel pass_label("Yutrel TransparentPass", Color(0.5, 0.7, 0.9));
 	ERR_FAIL_COND(!p_gpu_scene.cull_transparent(p_frame_buffer, p_opaque_hzb) || !_upload_lights(p_lights, p_rt_scene));
 
 	LocalVector<RD::Uniform> shadow_bindings;

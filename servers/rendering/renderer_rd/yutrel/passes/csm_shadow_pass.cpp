@@ -187,7 +187,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 		return true;
 	}
 	ERR_FAIL_COND_V(!_ensure_array(p_resolution, layers), false);
-	const YutrelScopedLabel pass_label("Yutrel CSMShadowPass", Color(0.3, 0.4, 0.7));
+	const ScopedGpuLabel pass_label("Yutrel CSMShadowPass", Color(0.3, 0.4, 0.7));
 	RD *rd = RD::get_singleton();
 	const RD::FramebufferFormatID fb_format = rd->framebuffer_get_format(framebuffers[0]);
 

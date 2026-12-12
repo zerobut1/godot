@@ -35,6 +35,8 @@
 #include "rt_geometry_pass.h"
 
 #include "core/object/ref_counted.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_viewport_settings.h"
@@ -69,9 +71,9 @@ Ref<T> acquire_indirect_resources(ObjectID &r_id) {
 // Host-owned frame resources. The host prepares the sky and updates the shared RT scene.
 struct IndirectLightingInputs {
 	const RenderDataRD &render_data;
-	const YutrelPipelineTargets &targets;
+	const SceneTextures &targets;
 	RID frame_buffer;
-	const YutrelFrameData &frame;
+	const FrameData &frame;
 	const YutrelEnvironmentSettings &environment;
 	DebugViewMode debug_view;
 	const YutrelLightSnapshot &light_snapshot;

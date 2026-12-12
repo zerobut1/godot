@@ -121,7 +121,7 @@ bool LumenRadiosity::prepare(const LumenSurfaceCache &p_cache, uint32_t p_atlas_
 		return true;
 	}
 	free_atlases();
-	const YutrelScopedLabel init_label("Lumen Radiosity Atlas Init");
+	const ScopedGpuLabel init_label("Lumen Radiosity Atlas Init");
 	const uint32_t probe_size = p_atlas_size / LumenConstants::RADIOSITY_PROBE_SPACING;
 	const uint32_t trace_size = probe_size * LumenConstants::RADIOSITY_HEMISPHERE_RESOLUTION;
 	const RD::DataFormat lighting_format = p_cache.uses_packed_lighting() ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
@@ -193,7 +193,7 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, p_scene, p_cache.get_final_lighting());
 	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null(), false);
 
-	const YutrelScopedLabel label("Lumen Card Radiosity");
+	const ScopedGpuLabel label("Lumen Card Radiosity");
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(rd->buffer_clear(card_count.rid, 0, 4) != OK || rd->buffer_clear(probe_count.rid, 0, 4) != OK, false);
 	const TraceParams trace_params = {
@@ -207,7 +207,7 @@ bool LumenRadiosity::render(const IndirectLightingInputs &p_inputs, const LumenS
 		0
 	};
 	auto dispatch = [&](Pass p_pass, RID p_args = RID(), uint32_t p_index = 0) {
-		const YutrelScopedLabel dispatch_label(shaders[p_pass].dispatch_label.span());
+		const ScopedGpuLabel dispatch_label(shaders[p_pass].dispatch_label.span());
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
 		rd->compute_list_push_descriptors(list, pass_uniforms[p_pass], 0);

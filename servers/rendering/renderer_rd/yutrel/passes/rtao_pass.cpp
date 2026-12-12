@@ -47,7 +47,7 @@ using Uniform = RD::Uniform;
 
 RID RTAOPass::get_fallback_ao() {
 	if (fallback_ao.is_null()) {
-		const YutrelScopedLabel label("Yutrel White AO Upload");
+		const ScopedGpuLabel label("Yutrel White AO Upload");
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R16_SFLOAT;
 		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
@@ -104,7 +104,7 @@ bool RTAOPass::History::ensure_size(Size2i p_full_size, Size2i p_work_size) {
 	return true;
 }
 
-bool RTAOPass::render(History &h, const RTGeometryPass::View &p_geo, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
+bool RTAOPass::render(History &h, const RTGeometryPass::View &p_geo, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
 		const YutrelEnvironmentSettings &p_environment, YutrelRayTracingScene &p_scene, double p_time_step) {
 	const bool half_res = p_environment.rtao_half_resolution;
 	const Size2i full_size = p_targets.region.size;
@@ -123,7 +123,7 @@ bool RTAOPass::render(History &h, const RTGeometryPass::View &p_geo, const Yutre
 	const uint32_t frame_index = reuse ? h.frame_index : 0;
 
 	const Color label_color(0.5, 0.6, 0.75);
-	const YutrelScopedLabel pass_label("Yutrel RTAO", label_color);
+	const ScopedGpuLabel pass_label("Yutrel RTAO", label_color);
 	const Uniform frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer);
 	const Uniform normal(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b);
 	const Uniform depth(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth);

@@ -32,6 +32,7 @@
 
 #include "screen_space_compute.h"
 
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
 
@@ -99,7 +100,7 @@ RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, Si
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_exposure.is_valid() ? p_exposure : fallback),
 	};
 	const Color label_color(1.0, 0.65, 0.35);
-	const YutrelScopedLabel pass_label("Yutrel Bloom", label_color);
+	const ScopedGpuLabel pass_label("Yutrel Bloom", label_color);
 	ScreenSpaceCompute::dispatch_push("Bloom Prefilter", prefilter.pipeline, first_uniforms, params, h.sizes[0], RID(), label_color);
 
 	static constexpr Span<char> down_labels[] = {

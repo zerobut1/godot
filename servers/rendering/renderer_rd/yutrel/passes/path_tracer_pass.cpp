@@ -40,7 +40,7 @@ bool PathTracerPass::is_supported() {
 	return YutrelRayTracingScene::is_supported(1);
 }
 
-bool PathTracerPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
+bool PathTracerPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
 		const YutrelLightSnapshot &p_lights, const YutrelEnvironmentSettings &p_environment,
 		const IBLPass &p_ibl, YutrelRayTracingScene &p_scene, uint64_t &r_state_hash, uint32_t &r_sample_count) {
 	RD *rd = RD::get_singleton();
@@ -68,7 +68,7 @@ bool PathTracerPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	if (r_sample_count >= MAX_SAMPLES) {
 		return true;
 	}
-	const YutrelScopedLabel pass_label("Yutrel PathTracerPass", Color(0.25, 0.8, 0.65));
+	const ScopedGpuLabel pass_label("Yutrel PathTracerPass", Color(0.25, 0.8, 0.65));
 
 	struct Push {
 		uint32_t origin[2], size[2];

@@ -32,14 +32,15 @@
 
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
 
 struct AtmosphereSunLight;
-struct YutrelPipelineTargets;
 
 // Must match CustomSkyUniforms in yutrel_custom_material.cpp (64 bytes, 4 x float4).
 struct CustomSkyGPUParams {
@@ -54,7 +55,7 @@ static_assert(sizeof(CustomSkyGPUParams) == 64);
 
 class CustomSkyPass {
 	struct CachedMaterialBuffer {
-		YutrelStorageBuffer buffer;
+		DynamicStorageBuffer buffer;
 		uint64_t revision = 0;
 		uint64_t shader_version = 0;
 		uint64_t tex_gen = 0;
@@ -89,12 +90,12 @@ public:
 	~CustomSkyPass();
 
 	void begin_frame();
-	bool prepare(const YutrelEnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, const YutrelFrameData &p_frame,
+	bool prepare(const YutrelEnvironmentSettings &p_env, const AtmosphereSunLight &p_sun, const FrameData &p_frame,
 			YutrelMaterialBridge &p_bridge, bool p_need_screen = true);
 	bool is_ready() const { return ready; }
 	uint64_t get_ibl_bake_hash() const { return ibl_bake_hash; }
 	bool bake_to_cubemap(const LocalVector<RID> &p_cube_faces, uint32_t p_size, YutrelMaterialBridge &p_bridge) const;
-	void render_sky(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_draw_color, YutrelMaterialBridge &p_bridge);
+	void render_sky(const SceneTextures &p_targets, RID p_frame_buffer, bool p_draw_color, YutrelMaterialBridge &p_bridge);
 };
 
 } // namespace RendererSceneRenderImplementation

@@ -158,7 +158,7 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, point_clamp),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 48, p_inputs.blue_noise),
 	};
-	const YutrelScopedLabel label("Lumen Short Range AO Horizon Search");
+	const ScopedGpuLabel label("Lumen Short Range AO Horizon Search");
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, horizon_search.pipeline);
 	rd->compute_list_push_descriptors(list, uniforms, 0);

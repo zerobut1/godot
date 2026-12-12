@@ -30,8 +30,9 @@
 
 #pragma once
 
+#include "gpu_types.h"
+#include "rd_helpers.h"
 #include "yutrel_custom_material.h"
-#include "yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -56,7 +57,7 @@ protected:
 
 	struct ShaderParamPool {
 		LocalVector<uint8_t> bytes;
-		YutrelStorageBuffer buffer;
+		DynamicStorageBuffer buffer;
 		uint32_t count = 0;
 	};
 
@@ -171,13 +172,13 @@ protected:
 	YutrelCustomProgram *get_program(const BatchMaterial &p_material, CustomPass p_pass, const PipelineTemplate &p_template);
 	void resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, const PipelineTemplate &p_template, const PassBindings &p_bindings, bool p_scissor = true);
 	PassBindings geometry_bindings(RID p_view_buffer = RID()) const;
-	YutrelStorageBuffer instance_buffer;
-	YutrelStorageBuffer material_buffer;
-	YutrelStorageBuffer shadow_indirect_buffer;
+	DynamicStorageBuffer instance_buffer;
+	DynamicStorageBuffer material_buffer;
+	DynamicStorageBuffer shadow_indirect_buffer;
 	YutrelGpuScene *shadow_gpu_scene = nullptr;
 	LocalVector<DrawItem> draws;
-	LocalVector<YutrelInstanceData> instances;
-	LocalVector<YutrelDrawIndexedIndirectCommand> shadow_indirect_cmds;
+	LocalVector<InstanceData> instances;
+	LocalVector<DrawIndexedIndirectCommand> shadow_indirect_cmds;
 	LocalVector<YutrelRasterMaterialData> materials;
 	HashMap<RID, BatchMaterial> material_indices;
 	RID last_material_rid;
@@ -222,7 +223,7 @@ protected:
 				r_constants.draw_id = item.instance_id;
 				rd->draw_list_set_push_constant(p_list, &r_constants, sizeof(ConstT));
 				if (pass == SHADOW) {
-					rd->draw_list_draw_indirect(p_list, true, shadow_indirect_buf, item.instance_id * sizeof(YutrelDrawIndexedIndirectCommand), 1, sizeof(YutrelDrawIndexedIndirectCommand));
+					rd->draw_list_draw_indirect(p_list, true, shadow_indirect_buf, item.instance_id * sizeof(DrawIndexedIndirectCommand), 1, sizeof(DrawIndexedIndirectCommand));
 				} else {
 					rd->draw_list_draw(p_list, item.index_array.is_valid());
 				}

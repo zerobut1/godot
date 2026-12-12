@@ -48,7 +48,7 @@ using Uniform = RD::Uniform;
 
 RID RTReflectionPass::get_fallback_reflection() {
 	if (fallback_reflection.is_null()) {
-		const YutrelScopedLabel label("Yutrel Empty RT Reflection Upload");
+		const ScopedGpuLabel label("Yutrel Empty RT Reflection Upload");
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
@@ -94,7 +94,7 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 	Vector<uint8_t> zero_flags;
 	zero_flags.resize_initialized(2 * sizeof(uint32_t));
 	{
-		const YutrelScopedLabel init_label("Yutrel RT Reflection History Init");
+		const ScopedGpuLabel init_label("Yutrel RT Reflection History Init");
 		mirror_flags = rd->storage_buffer_create(zero_flags.size(), zero_flags);
 	}
 	if (mirror_flags.is_valid()) {
@@ -137,7 +137,7 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 	return true;
 }
 
-bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame,
+bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
 		const YutrelEnvironmentSettings &p_environment, const YutrelLightSnapshot &p_lights, const IBLPass &p_ibl,
 		const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, YutrelRayTracingScene &p_scene, double p_time_step,
 		bool p_bypass_denoiser) {
@@ -146,7 +146,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	const Size2i work_size = half_res ? Size2i((full_size.x + 1) / 2, (full_size.y + 1) / 2) : full_size;
 	const uint32_t pixel_scale = half_res ? 2 : 1;
 	const Color label_color(0.5, 0.6, 0.75);
-	const YutrelScopedLabel pass_label("Yutrel RT Reflection", label_color);
+	const ScopedGpuLabel pass_label("Yutrel RT Reflection", label_color);
 	const bool classify_ready = classify.prepare("rt_reflection_classify.slang", nullptr, 0);
 	const bool trace_ready = trace.prepare("rt_reflection_trace.slang", nullptr, 0);
 	const bool temporal_ready = p_bypass_denoiser || temporal.prepare("rt_reflection_temporal.slang", nullptr, 0);
@@ -288,7 +288,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryPass::View *p_half_geo
 	dispatch_push("RT Reflection Classify", classify.pipeline, classify_uniforms, classify_params, work_size, RID(), label_color);
 	RENDER_TIMESTAMP("Yutrel RT Reflection Trace");
 	{
-		const YutrelScopedLabel trace_label("RT Reflection Trace", label_color);
+		const ScopedGpuLabel trace_label("RT Reflection Trace", label_color);
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, trace.pipeline);
 		rd->compute_list_push_descriptors(list, trace_uniforms, 0);

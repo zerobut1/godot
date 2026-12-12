@@ -35,6 +35,7 @@
 #include "yutrel_custom_material.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 
@@ -349,7 +350,7 @@ bool YutrelGpuScene::_ensure_slot_buffers(uint32_t p_min_slots) {
 		new_cap *= 2;
 	}
 	RD *rd = RD::get_singleton();
-	const RID new_inst = rd->storage_buffer_create(new_cap * sizeof(YutrelInstanceData));
+	const RID new_inst = rd->storage_buffer_create(new_cap * sizeof(InstanceData));
 	const RID new_draw = rd->storage_buffer_create(new_cap * sizeof(YutrelGpuDrawRecord));
 	ERR_FAIL_COND_V(new_inst.is_null() || new_draw.is_null(), false);
 	rd->set_resource_name(new_inst, "Yutrel GpuScene Instances");
@@ -357,8 +358,8 @@ bool YutrelGpuScene::_ensure_slot_buffers(uint32_t p_min_slots) {
 	if (gpu_instances.is_valid()) {
 		const uint32_t copy_slots = MIN(slot_capacity, next_slot);
 		if (copy_slots > 0) {
-			const YutrelScopedLabel label("Yutrel GPU Scene Grow Instance Buffers");
-			rd->buffer_copy(gpu_instances, new_inst, 0, 0, copy_slots * sizeof(YutrelInstanceData));
+			const ScopedGpuLabel label("Yutrel GPU Scene Grow Instance Buffers");
+			rd->buffer_copy(gpu_instances, new_inst, 0, 0, copy_slots * sizeof(InstanceData));
 			rd->buffer_copy(gpu_draws, new_draw, 0, 0, copy_slots * sizeof(YutrelGpuDrawRecord));
 		}
 		rd->free_rid(gpu_instances);
@@ -831,7 +832,7 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 		}
 		uint32_t cached_sub = UINT32_MAX;
 		Transform3D world_xform;
-		YutrelInstanceData inst;
+		InstanceData inst;
 		bool sub_mirrored = false;
 		bool any_mirrored_changed = false;
 #ifdef TOOLS_ENABLED
@@ -850,18 +851,18 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 					continue;
 				}
 				sub_mirrored = sub_det < 0;
-				inst = YutrelInstanceData();
+				inst = InstanceData();
 				inst.set_transform(world_xform, world_xform.basis.inverse().transposed());
 				inst.set_instance_data(mm_view.get_color(cached_sub), mm_view.get_custom_data(cached_sub));
 				if (sub_mirrored) {
-					inst.flags |= YutrelInstanceData::MIRRORED;
+					inst.flags |= InstanceData::MIRRORED;
 				}
 				if (has_motion) {
 					const Transform3D prev_world = p_prev_transform * local_xform;
 					RendererRD::MaterialStorage::store_transform_transposed_3x4(prev_world, &inst.prev_model[0][0]);
 				} else {
 					memcpy(inst.prev_model, inst.model, sizeof(inst.model));
-					inst.flags |= YutrelInstanceData::STATIC_TRANSFORM;
+					inst.flags |= InstanceData::STATIC_TRANSFORM;
 				}
 #ifdef TOOLS_ENABLED
 				h = hash_bytes_fnv64(h, &inst.model[0][0], sizeof(inst.model) + sizeof(inst.normal) + sizeof(inst.prev_model));
@@ -902,10 +903,10 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 	const bool mirrored_changed = new_mirrored != r_rec.mirrored;
 	r_rec.mirrored = new_mirrored;
 
-	YutrelInstanceData inst;
+	InstanceData inst;
 	inst.set_transform(p_instance.transform, p_normal_basis ? *p_normal_basis : p_instance.transform.basis.inverse().transposed());
 	if (new_mirrored) {
-		inst.flags |= YutrelInstanceData::MIRRORED;
+		inst.flags |= InstanceData::MIRRORED;
 	}
 	const bool has_motion = (&p_prev_transform != &p_instance.transform) && (p_prev_transform != p_instance.transform);
 	if (has_motion) {
@@ -914,7 +915,7 @@ void YutrelGpuScene::_update_record_transform(InstanceRecord &r_rec, const Rende
 		r_rec.motion_frame = current_frame;
 	} else {
 		memcpy(inst.prev_model, inst.model, sizeof(inst.model));
-		inst.flags |= YutrelInstanceData::STATIC_TRANSFORM;
+		inst.flags |= InstanceData::STATIC_TRANSFORM;
 		r_rec.has_motion_prev = false;
 	}
 
@@ -1147,18 +1148,18 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 		}
 		const bool sub_mirrored = sub_det < 0;
 
-		YutrelInstanceData inst;
+		InstanceData inst;
 		inst.set_transform(world_xform, (!is_multimesh && p_normal_basis) ? *p_normal_basis : world_xform.basis.inverse().transposed());
 		inst.set_instance_data(sub_color, sub_custom);
 		if (sub_mirrored) {
-			inst.flags |= YutrelInstanceData::MIRRORED;
+			inst.flags |= InstanceData::MIRRORED;
 		}
 		if (has_motion) {
 			const Transform3D prev_world = is_multimesh ? (p_prev_transform * local_xform) : p_prev_transform;
 			RendererRD::MaterialStorage::store_transform_transposed_3x4(prev_world, &inst.prev_model[0][0]);
 		} else {
 			memcpy(inst.prev_model, inst.model, sizeof(inst.model));
-			inst.flags |= YutrelInstanceData::STATIC_TRANSFORM;
+			inst.flags |= InstanceData::STATIC_TRANSFORM;
 		}
 #ifdef TOOLS_ENABLED
 		h = hash_bytes_fnv64(h, &inst.model[0][0], sizeof(inst.model) + sizeof(inst.normal) + sizeof(inst.prev_model));
@@ -1460,7 +1461,7 @@ void YutrelGpuScene::_scatter_updates() {
 	}
 
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel label("Yutrel GpuScene Scatter", Color(0.4, 0.7, 0.6));
+	const ScopedGpuLabel label("Yutrel GpuScene Scatter", Color(0.4, 0.7, 0.6));
 	const RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, scatter_shader.pipeline);
 	if (has_inst) {
@@ -1469,7 +1470,7 @@ void YutrelGpuScene::_scatter_updates() {
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, scatter_inst_data_buf.get_buffer()),
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu_instances),
 		};
-		constexpr uint32_t vec4_per_inst = sizeof(YutrelInstanceData) / 16u;
+		constexpr uint32_t vec4_per_inst = sizeof(InstanceData) / 16u;
 		const ScatterParams sp = { uint32_t(dirty_instance_indices.size()), vec4_per_inst, 0, 0 };
 		rd->compute_list_push_descriptors(cl, uniforms, 0);
 		rd->compute_list_set_push_constant(cl, &sp, sizeof(sp));
@@ -1579,7 +1580,7 @@ bool YutrelGpuScene::finalize_and_cull_phase1(RID p_frame_buffer, const CullHZBP
 	// 4. Clear indirect draw counters & run Phase 1 GPU frustum (+ prev-frame HZB) culling.
 	RD *rd = RD::get_singleton();
 	const bool use_hzb = p_prev_hzb.is_valid();
-	const YutrelScopedLabel label(use_hzb ? Span<char>("Yutrel GPU Cull Phase 1") : Span<char>("Yutrel GPU Cull"), Color(0.25, 0.8, 0.55));
+	const ScopedGpuLabel label(use_hzb ? Span<char>("Yutrel GPU Cull Phase 1") : Span<char>("Yutrel GPU Cull"), Color(0.25, 0.8, 0.55));
 	rd->buffer_clear(depth_draw_counts_buf, 0, depth_buckets * sizeof(uint32_t));
 	rd->buffer_clear(base_draw_counts_buf, 0, base_buckets * sizeof(uint32_t));
 	if (use_hzb || group_count != 0) {
@@ -1632,7 +1633,7 @@ bool YutrelGpuScene::cull_phase2(RID p_frame_buffer, const CullHZBParams &p_curr
 	const uint32_t base_buckets = base_bucket_max.size();
 
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel label("Yutrel GPU Cull Phase 2", Color(0.25, 0.75, 0.65));
+	const ScopedGpuLabel label("Yutrel GPU Cull Phase 2", Color(0.25, 0.75, 0.65));
 	// Reset only depth counts so Phase 2 Depth Prepass renders exclusively rescued draws,
 	// while BasePass counts retain Phase 1 draws and receive rescued Phase 2 appends.
 	rd->buffer_clear(depth_draw_counts_buf, 0, depth_buckets * sizeof(uint32_t));
@@ -1693,7 +1694,7 @@ bool YutrelGpuScene::cull_transparent(RID p_frame_buffer, const CullHZBParams &p
 	ERR_FAIL_COND_V(!trans_sorted_slots_buf.upload(trans_sorted_slots, "Yutrel Transparent Sorted Slots"), false);
 
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel label("Yutrel GPU Transparent Cull", Color(0.45, 0.75, 0.9));
+	const ScopedGpuLabel label("Yutrel GPU Transparent Cull", Color(0.45, 0.75, 0.9));
 	// Bind valid scene buffers for unused opaque bindings in the shared layout.
 	const RID sorted_buf = trans_sorted_slots_buf.get_buffer();
 	RD::Uniform uniforms[15];
@@ -1783,7 +1784,7 @@ bool YutrelGpuScene::cull_shadow_cascades(RID p_frame_buffer, const LocalVector<
 	ERR_FAIL_COND_V(!shadow_bucket_offsets_buf.upload(shadow_bucket_offsets, "Yutrel Shadow Bucket Offsets"), false);
 
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel label("Yutrel GPU Shadow Cull", Color(0.3, 0.45, 0.75));
+	const ScopedGpuLabel label("Yutrel GPU Shadow Cull", Color(0.3, 0.45, 0.75));
 	rd->buffer_clear(shadow_draw_counts_buf, 0, layer_count * shadow_layer_bucket_count * sizeof(uint32_t));
 
 	const RID shadow_offsets_buf = shadow_bucket_offsets_buf.get_buffer();

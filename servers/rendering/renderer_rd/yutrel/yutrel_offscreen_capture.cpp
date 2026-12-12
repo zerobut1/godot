@@ -171,7 +171,7 @@ bool YutrelOffscreenCaptureBatch::render(RID p_framebuffer, BitField<RD::DrawFla
 		draws.sort_custom<ByViewPipelineMaterial>();
 	}
 
-	const YutrelScopedLabel label(p_label, p_label_color);
+	const ScopedGpuLabel label(p_label, p_label_color);
 	const RD::DrawListID list = rd->draw_list_begin(p_framebuffer, p_clear_flags, p_clear_colors, p_clear_depth);
 	ERR_FAIL_COND_V(list == RD::INVALID_ID, false);
 	if (has_draws()) {

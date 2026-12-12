@@ -47,7 +47,7 @@ SubsurfacePass::~SubsurfacePass() {
 	}
 }
 
-void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
+void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
 		RID p_directional_buffer, uint32_t p_directional_count,
 		const LocalLightPass *p_local_lights, YutrelRayTracingScene *p_rt_scene) {
 	ERR_FAIL_COND(!classify.prepare("subsurface_classify.slang", nullptr, 0) || !burley.prepare("subsurface_burley.slang", nullptr, 0));
@@ -86,7 +86,7 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	if (uploaded_revision != YutrelSubsurfaceProfileRegistry::get_revision()) {
 		YutrelSubsurfaceProfileGPU profiles[YutrelSubsurfaceProfileRegistry::SLOT_COUNT];
 		const uint64_t revision = YutrelSubsurfaceProfileRegistry::copy_table(profiles);
-		const YutrelScopedLabel upload_label("Yutrel Subsurface Profile Upload");
+		const ScopedGpuLabel upload_label("Yutrel Subsurface Profile Upload");
 		ERR_FAIL_COND(rd->buffer_update(profile_table, 0, sizeof(profiles), profiles) != OK);
 		uploaded_revision = revision;
 	}
@@ -152,7 +152,7 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	const TransmissionParams trans_params = { region, p_directional_count };
 	const BurleyParams burley_params = { region, p_temporal_jitter };
 	const Color label_color(0.95f, 0.45f, 0.35f);
-	const YutrelScopedLabel pass_label("Yutrel Subsurface", label_color);
+	const ScopedGpuLabel pass_label("Yutrel Subsurface", label_color);
 	const bool multi_batch = tile_rows > rows_per_batch;
 	if (transmission_ready && multi_batch) {
 		// Complete transmission writes across all batches before Burley reads cross-batch neighbors.
@@ -164,7 +164,7 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 			ScreenSpaceCompute::dispatch_push("Subsurface Classify", classify.pipeline, classify_uniforms, classify_params, batch_size, RID(), label_color);
 
 			RENDER_TIMESTAMP("Yutrel SSS Transmission");
-			const YutrelScopedLabel trans_label("Subsurface Transmission", label_color);
+			const ScopedGpuLabel trans_label("Subsurface Transmission", label_color);
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, transmission.pipeline);
 			rd->compute_list_push_descriptors(list, trans_uniforms, 0);
@@ -185,7 +185,7 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 
 		if (transmission_ready && !multi_batch) {
 			RENDER_TIMESTAMP("Yutrel SSS Transmission");
-			const YutrelScopedLabel trans_label("Subsurface Transmission", label_color);
+			const ScopedGpuLabel trans_label("Subsurface Transmission", label_color);
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, transmission.pipeline);
 			rd->compute_list_push_descriptors(list, trans_uniforms, 0);
@@ -198,7 +198,7 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 
 		// Separate lists expose both the tile-list read and the indirect-command read to RD.
 		RENDER_TIMESTAMP("Yutrel SSS Burley");
-		const YutrelScopedLabel blur_label("Subsurface Burley", label_color);
+		const ScopedGpuLabel blur_label("Subsurface Burley", label_color);
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, burley.pipeline);
 		rd->compute_list_push_descriptors(list, burley_uniforms, 0);

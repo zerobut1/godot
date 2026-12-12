@@ -30,13 +30,15 @@
 
 #pragma once
 
+#include "core/object/ref_counted.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
 
 class AutoExposurePass {
-	YutrelComputeShader histogram, adapt;
+	ComputePipeline histogram, adapt;
 	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 
@@ -75,7 +77,7 @@ public:
 	};
 
 	bool render(History &r_history, RID p_color, Rect2i p_region, const YutrelEnvironmentSettings &p_environment, float p_time_step);
-	void draw_debug_overlay(const History &p_history, const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &p_environment);
+	void draw_debug_overlay(const History &p_history, const SceneTextures &p_targets, const YutrelEnvironmentSettings &p_environment);
 };
 
 } // namespace RendererSceneRenderImplementation

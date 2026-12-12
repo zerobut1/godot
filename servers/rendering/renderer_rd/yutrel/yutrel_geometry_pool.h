@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "yutrel_render_data.h"
+#include "rd_helpers.h"
 
 #include "core/math/aabb.h"
 #include "core/templates/hash_map.h"
@@ -113,7 +113,7 @@ private:
 		Vector4 uv_scale;
 	};
 
-	YutrelComputeShader pack_shader;
+	ComputePipeline pack_shader;
 	RID mega_positions;
 	RID mega_attributes;
 	RID mega_indices;

@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "rd_helpers.h"
 #include "yutrel_geometry_batch.h"
 
 #include "core/math/projection.h"
@@ -101,7 +102,7 @@ private:
 	bool prepared = false;
 	LocalVector<YutrelCaptureView> views;
 	LocalVector<ViewRegion> view_regions;
-	YutrelStorageBuffer view_buffer;
+	DynamicStorageBuffer view_buffer;
 
 	bool _validate_capture_views(RID p_framebuffer) const;
 };

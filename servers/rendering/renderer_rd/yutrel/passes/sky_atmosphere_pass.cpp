@@ -32,8 +32,10 @@
 
 #include "core/templates/hashfuncs.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/directional_light_pass.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 #include <cmath>
 #include <cstring>
@@ -329,7 +331,7 @@ uint64_t SkyAtmospherePass::_hash_skyview(uint64_t p_medium_hash, const YutrelSk
 	return h;
 }
 
-uint64_t SkyAtmospherePass::_hash_ap(uint64_t p_skyview_hash, const YutrelEnvironmentSettings &p_env, const YutrelFrameData &p_frame) const {
+uint64_t SkyAtmospherePass::_hash_ap(uint64_t p_skyview_hash, const YutrelEnvironmentSettings &p_env, const FrameData &p_frame) const {
 	uint64_t h = p_skyview_hash;
 	h = hash_float_bits(h, p_env.sky_intensity);
 	h = hash_float_bits(h, p_env.atmosphere.aerial_perspective_view_distance_scale);
@@ -344,7 +346,7 @@ uint64_t SkyAtmospherePass::_hash_ap(uint64_t p_skyview_hash, const YutrelEnviro
 	return h;
 }
 
-bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, const AtmosphereSunLight &p_sun, RID p_frame_buffer, const YutrelFrameData &p_frame, bool p_update_aerial_perspective) {
+bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, const AtmosphereSunLight &p_sun, RID p_frame_buffer, const FrameData &p_frame, bool p_update_aerial_perspective) {
 	ready = false;
 	if (!_prepare_shaders() || !_initialize_resources()) {
 		return false;
@@ -371,11 +373,11 @@ bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, 
 	const bool need_ap = p_update_aerial_perspective && (need_skyview || !ap_valid || ap_hash != cached_ap_hash);
 
 	if (need_medium || need_skyview || need_ap) {
-		const YutrelScopedLabel group_label("Yutrel SkyAtmosphere LUTs", Color(0.35, 0.65, 0.95));
+		const ScopedGpuLabel group_label("Yutrel SkyAtmosphere LUTs", Color(0.35, 0.65, 0.95));
 
 		if (need_medium) {
 			{
-				const YutrelScopedLabel stage("SkyAtmosphere Transmittance LUT", Color(0.35, 0.65, 0.95));
+				const ScopedGpuLabel stage("SkyAtmosphere Transmittance LUT", Color(0.35, 0.65, 0.95));
 				const Uniform uniforms[] = {
 					Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, active_params_buffer),
 					Uniform(RD::UNIFORM_TYPE_IMAGE, 1, transmittance_lut),
@@ -387,7 +389,7 @@ bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, 
 				rd->compute_list_end();
 			}
 			{
-				const YutrelScopedLabel stage("SkyAtmosphere MultiScatter LUT", Color(0.35, 0.65, 0.95));
+				const ScopedGpuLabel stage("SkyAtmosphere MultiScatter LUT", Color(0.35, 0.65, 0.95));
 				const Uniform uniforms[] = {
 					Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, active_params_buffer),
 					Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, transmittance_lut),
@@ -406,7 +408,7 @@ bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, 
 		}
 
 		if (need_skyview) {
-			const YutrelScopedLabel stage("SkyAtmosphere SkyView LUT", Color(0.35, 0.65, 0.95));
+			const ScopedGpuLabel stage("SkyAtmosphere SkyView LUT", Color(0.35, 0.65, 0.95));
 			const Uniform uniforms[] = {
 				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, active_params_buffer),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, transmittance_lut),
@@ -424,7 +426,7 @@ bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, 
 		}
 
 		if (need_ap && p_frame_buffer.is_valid()) {
-			const YutrelScopedLabel stage("SkyAtmosphere AerialPerspective Volume", Color(0.35, 0.65, 0.95));
+			const ScopedGpuLabel stage("SkyAtmosphere AerialPerspective Volume", Color(0.35, 0.65, 0.95));
 			const Uniform uniforms[] = {
 				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 				Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, active_params_buffer),
@@ -451,7 +453,7 @@ bool SkyAtmospherePass::prepare(const YutrelEnvironmentSettings &p_environment, 
 bool SkyAtmospherePass::bake_to_cubemap(const LocalVector<RID> &p_cube_faces, uint32_t p_size) const {
 	ERR_FAIL_COND_V(!ready || p_cube_faces.size() < 6 || to_cube_shader.pipeline.is_null() || active_params_buffer.is_null(), false);
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel stage_label("IBL Atmosphere to Cube", Color(0.35, 0.6, 0.85));
+	const ScopedGpuLabel stage_label("IBL Atmosphere to Cube", Color(0.35, 0.6, 0.85));
 	const uint32_t groups = (p_size + 7) / 8;
 	for (uint32_t face = 0; face < 6; face++) {
 		const Uniform uniforms[] = {
@@ -473,7 +475,7 @@ bool SkyAtmospherePass::bake_to_cubemap(const LocalVector<RID> &p_cube_faces, ui
 	return true;
 }
 
-void SkyAtmospherePass::render_sky(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_draw_color) {
+void SkyAtmospherePass::render_sky(const SceneTextures &p_targets, RID p_frame_buffer, bool p_draw_color) {
 	if (!ready || sky_shader.get_shader().is_null() || active_params_buffer.is_null()) {
 		return;
 	}
@@ -492,7 +494,7 @@ void SkyAtmospherePass::render_sky(const YutrelPipelineTargets &p_targets, RID p
 			p_draw_color ? sky_pipeline : sky_velocity_only, uniforms);
 }
 
-void SkyAtmospherePass::render_aerial_perspective(const YutrelPipelineTargets &p_targets, RID p_frame_buffer) {
+void SkyAtmospherePass::render_aerial_perspective(const SceneTextures &p_targets, RID p_frame_buffer) {
 	if (!ready || !ap_valid || ap_apply_shader.get_shader().is_null() || active_params_buffer.is_null()) {
 		return;
 	}

@@ -248,7 +248,7 @@ bool LumenScene::PersistentScatterBuffer::ensure_capacity(uint32_t p_required, u
 	const uint32_t next_cap = Math::next_power_of_2(target);
 	const RID next = rd->storage_buffer_create(next_cap * p_stride);
 	ERR_FAIL_COND_V(next.is_null(), false);
-	const YutrelScopedLabel grow_label("Lumen Scene Grow Scatter Buffer");
+	const ScopedGpuLabel grow_label("Lumen Scene Grow Scatter Buffer");
 	if (rd->buffer_clear(next, capacity * p_stride, (next_cap - capacity) * p_stride) != OK ||
 			(capacity > 0 && buffer.is_valid() && rd->buffer_copy(buffer, next, 0, 0, capacity * p_stride) != OK)) {
 		rd->free_rid(next);
@@ -1178,7 +1178,7 @@ void LumenScene::process_requests(const LocalVector<SurfaceCacheRequest> &p_sort
 	dirty_cards.clear();
 }
 
-LumenScene::ActiveView::ActiveView(const YutrelFrameData &p_frame) :
+LumenScene::ActiveView::ActiveView(const FrameData &p_frame) :
 		origin(p_frame.camera_position[0], p_frame.camera_position[1], p_frame.camera_position[2]),
 		ortho(p_frame.camera_forward[3] != 0) {
 	const auto &m = p_frame.unjittered_view_projection;
@@ -1766,7 +1766,7 @@ bool LumenScene::upload_tables() {
 			uint32_t pad1;
 		};
 		RD *rd = RD::get_singleton();
-		const YutrelScopedLabel label("Lumen Scene Scatter Upload", Color(0.35, 0.7, 0.75));
+		const ScopedGpuLabel label("Lumen Scene Scatter Upload", Color(0.35, 0.7, 0.75));
 		const RD::ComputeListID cl = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(cl, scatter_shader.pipeline);
 		auto dispatch_scatter = [&](RID p_indices, RID p_src, RID p_dst, uint32_t p_count, uint32_t p_stride_bytes) {
@@ -1810,7 +1810,7 @@ bool LumenScene::upload_lighting_state() {
 	if (required <= lighting_state_capacity && lighting_state_resets.is_empty()) {
 		return true;
 	}
-	const YutrelScopedLabel label("Lumen Page Lighting State Reset");
+	const ScopedGpuLabel label("Lumen Page Lighting State Reset");
 	constexpr uint32_t stride = sizeof(LumenPageLightingStateGPU);
 	if (required > lighting_state_capacity) {
 		const uint32_t capacity = Math::next_power_of_2(required);
@@ -1864,7 +1864,7 @@ bool LumenScene::upload() {
 		ERR_FAIL_COND_V(uniform_buffer.is_null(), false);
 		rd->set_resource_name(uniform_buffer, "Lumen Scene Uniforms");
 	}
-	const YutrelScopedLabel upload_label("Lumen Scene Uniforms");
+	const ScopedGpuLabel upload_label("Lumen Scene Uniforms");
 	return rd->buffer_update(uniform_buffer, 0, sizeof(uniforms), &uniforms) == OK;
 }
 

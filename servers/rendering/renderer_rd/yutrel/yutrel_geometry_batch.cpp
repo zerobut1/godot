@@ -190,11 +190,11 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 
 	const bool mirrored = (determinant < 0) != p_camera_mirrored;
 	bool gpu_instance_ready = false;
-	YutrelInstanceData gpu_instance;
+	InstanceData gpu_instance;
 	const YutrelGeometryPool::MeshEntry *pool_mesh = nullptr;
 	const SkinningPass::InstanceState *skin_state = nullptr;
 	bool pool_resolved = false;
-	auto init_transform = [&](YutrelInstanceData &r_inst) {
+	auto init_transform = [&](InstanceData &r_inst) {
 		r_inst.set_transform(p_transform, p_transform.basis.inverse().transposed());
 		r_inst.set_instance_data(p_instance_color, p_instance_custom);
 	};
@@ -257,7 +257,7 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 			instances.resize_uninitialized(instance_id + 1);
 			instances[instance_id] = gpu_instance;
 		}
-		YutrelInstanceData &surface_instance = instances[instance_id];
+		InstanceData &surface_instance = instances[instance_id];
 		surface_instance.material_id = entry.id;
 
 		if (pass != SHADOW && (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
@@ -269,15 +269,15 @@ void YutrelGeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_
 			surface_instance.uv_scale[3] = uv_scale.w;
 		}
 		if (!(format & RSE::ARRAY_FORMAT_NORMAL)) {
-			surface_instance.flags |= YutrelInstanceData::NO_NORMAL;
+			surface_instance.flags |= InstanceData::NO_NORMAL;
 		} else if (format & RSE::ARRAY_FORMAT_TANGENT) {
-			surface_instance.flags |= YutrelInstanceData::HAS_TANGENT;
+			surface_instance.flags |= InstanceData::HAS_TANGENT;
 		}
 		if (format & RSE::ARRAY_FORMAT_COLOR) {
-			surface_instance.flags |= YutrelInstanceData::HAS_COLOR;
+			surface_instance.flags |= InstanceData::HAS_COLOR;
 		}
 		if (format & RSE::ARRAY_FORMAT_TEX_UV2) {
-			surface_instance.flags |= YutrelInstanceData::HAS_UV2;
+			surface_instance.flags |= InstanceData::HAS_UV2;
 		}
 
 		if (pass == SHADOW) {

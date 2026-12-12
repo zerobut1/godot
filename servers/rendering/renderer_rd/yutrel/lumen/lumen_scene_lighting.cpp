@@ -88,7 +88,7 @@ static_assert(offsetof(PriorityUniformsGPU, max_tiles) == 784);
 static_assert(offsetof(PriorityUniformsGPU, indirect_history_valid) == 792);
 static_assert(offsetof(PriorityUniformsGPU, padding) == 796);
 
-PriorityUniformsGPU make_priority_params(const LumenScene &p_scene, const YutrelFrameData &p_frame, uint32_t p_feedback_capacity,
+PriorityUniformsGPU make_priority_params(const LumenScene &p_scene, const FrameData &p_frame, uint32_t p_feedback_capacity,
 		uint32_t p_direct_tiles, uint32_t p_indirect_tiles, bool p_indirect_history_valid) {
 	PriorityUniformsGPU params = {};
 	auto add_view = [&](const LumenScene::ActiveView &p_view) {
@@ -289,7 +289,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	}
 	RD *rd = RD::get_singleton();
 	if (black_indirect.is_null()) {
-		const YutrelScopedLabel init_label("Lumen Scene Lighting Fallback Init");
+		const ScopedGpuLabel init_label("Lumen Scene Lighting Fallback Init");
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 		format.width = format.height = 1;
@@ -364,7 +364,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 			buffer(12, masks.rid), buffer(13, state), buffer(14, history), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, p_cache.get_direct_lighting()) });
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[SHADOW_HWRT].shader.get_shader());
 	ERR_FAIL_COND_V(rt_set.is_null(), false);
-	const YutrelScopedLabel label("Lumen Scene Lighting");
+	const ScopedGpuLabel label("Lumen Scene Lighting");
 	for (const auto *allocator : { &card_count, &light_count, &per_card_allocator, &trace_count }) {
 		ERR_FAIL_COND_V(rd->buffer_clear(allocator->rid, 0, 4) != OK, false);
 	}
@@ -372,7 +372,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 
 	// Separate compute lists give RD the read/write/indirect dependencies for each stage.
 	auto dispatch = [&](Pass p_pass, Dispatch p_dispatch, const void *p_params = nullptr, uint32_t p_size = 0) {
-		const YutrelScopedLabel dispatch_label(shaders[p_pass].dispatch_label.span());
+		const ScopedGpuLabel dispatch_label(shaders[p_pass].dispatch_label.span());
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
 		rd->compute_list_push_descriptors(list, pass_uniforms[p_pass], 0);
@@ -452,7 +452,7 @@ bool LumenSceneLighting::combine_lighting(RID p_card_count, RID p_card_tiles, RI
 	};
 	const CombineParams params = combine_params(p_cache, p_frame_index);
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel dispatch_label(shaders[COMBINE].dispatch_label.span());
+	const ScopedGpuLabel dispatch_label(shaders[COMBINE].dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, shaders[COMBINE].pipeline);
 	rd->compute_list_push_descriptors(list, uniforms, 0);

@@ -67,9 +67,9 @@ YutrelCustomProgram *BasePass::_get_program(RID p_shader_rid, uint64_t p_version
 	});
 }
 
-bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear) {
+bool BasePass::_render_depth(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear) {
 	RENDER_TIMESTAMP(p_clear ? "Yutrel Depth Prepass" : "Yutrel Depth Prepass P2");
-	const YutrelScopedLabel pass_label(p_clear ? Span<char>("Yutrel Depth Prepass") : Span<char>("Yutrel Depth Prepass P2"), Color(0.3, 0.5, 0.8));
+	const ScopedGpuLabel pass_label(p_clear ? Span<char>("Yutrel Depth Prepass") : Span<char>("Yutrel Depth Prepass P2"), Color(0.3, 0.5, 0.8));
 	RD *rd = RD::get_singleton();
 	const RD::FramebufferFormatID fb_format = rd->framebuffer_get_format(p_targets.depth_framebuffer);
 	const RID depth_shader_rid = depth_shader.get_shader();
@@ -150,7 +150,7 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 	return true;
 }
 
-bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
+bool BasePass::render(const SceneTextures &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
 		YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info,
 		const TwoPhaseHZB *p_hzb) {
 	RD *rd = RD::get_singleton();
@@ -186,7 +186,7 @@ bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer
 	}
 
 	RENDER_TIMESTAMP("Yutrel BasePass");
-	const YutrelScopedLabel pass_label("Yutrel BasePass", Color(0.2, 0.7, 1.0));
+	const ScopedGpuLabel pass_label("Yutrel BasePass", Color(0.2, 0.7, 1.0));
 	BitField<RD::DrawFlags> clear = RD::DRAW_CLEAR_COLOR_ALL;
 	if (!has_draws) {
 		clear.set_flag(RD::DRAW_CLEAR_DEPTH);

@@ -30,15 +30,16 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
 
 class LightFunctionPass {
 	struct CachedMaterialBuffer {
-		YutrelStorageBuffer buffer;
+		DynamicStorageBuffer buffer;
 		uint64_t revision = 0;
 		uint64_t shader_version = 0;
 		uint64_t tex_gen = 0;
@@ -87,7 +88,7 @@ public:
 
 	void begin_frame();
 	bool is_valid_light_function(RID p_material_rid, YutrelMaterialBridge &p_bridge) const;
-	bool render_screen(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightItem &p_light,
+	bool render_screen(const SceneTextures &p_targets, RID p_frame_buffer, const DirectionalLightItem &p_light,
 			bool p_has_existing_shadow, YutrelMaterialBridge &p_bridge);
 	bool render_lumen(const LumenInputs &p_lumen, RID p_material_rid, YutrelMaterialBridge &p_bridge);
 	bool render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, YutrelMaterialBridge &p_bridge);

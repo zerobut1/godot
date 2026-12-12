@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_offscreen_capture.h"
 
 namespace RendererSceneRenderImplementation {
@@ -74,7 +75,7 @@ private:
 	bool r8_frames = false;
 	uint64_t lighting_generation = 0;
 	bool packed_lighting = false;
-	YutrelComputeShader history_resample, lighting_copy;
+	ComputePipeline history_resample, lighting_copy;
 	bool create_lighting();
 	void free_lighting();
 	bool resample_lighting(const LocalVector<ResampleRect> &p_rects, const LumenScene &p_scene);
@@ -86,8 +87,8 @@ private:
 	YutrelOffscreenCaptureBatch batch;
 	YutrelShaderProgram copy_shader, depth_copy_shader, resample_shader;
 	PipelineCacheRD copy_pipeline, depth_copy_pipeline, resample_pipeline;
-	YutrelComputeShader compress_shader;
-	YutrelStorageBuffer rect_buffer, resample_buffer, lighting_resample_buffer, resample_tile_buffer;
+	ComputePipeline compress_shader;
+	DynamicStorageBuffer rect_buffer, resample_buffer, lighting_resample_buffer, resample_tile_buffer;
 
 	bool copy_material(uint32_t p_count);
 	bool compress_material(const LocalVector<CardCopyRect> &p_rects, bool p_clear);

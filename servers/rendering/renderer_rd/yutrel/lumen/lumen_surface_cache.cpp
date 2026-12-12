@@ -87,7 +87,7 @@ void LumenSurfaceCache::Atlas::clear() {
 }
 
 bool LumenSurfaceCache::Atlas::create(int p_size, bool p_physical, bool p_compressed) {
-	const YutrelScopedLabel label("Lumen Surface Cache Atlas Init");
+	const ScopedGpuLabel label("Lumen Surface Cache Atlas Init");
 	clear();
 	constexpr RD::DataFormat material_formats[LAYER_COUNT] = { RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::DATA_FORMAT_R8G8_UNORM, RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32, RD::DATA_FORMAT_R16_UNORM };
 	constexpr RD::DataFormat capture_formats[LAYER_COUNT] = { RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::DATA_FORMAT_D32_SFLOAT };
@@ -158,7 +158,7 @@ bool LumenSurfaceCache::resample_cards(const LocalVector<ResampleRect> &p_rects,
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, physical.layers[DEPTH]),
 		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, sampler),
 	};
-	const YutrelScopedLabel label("Lumen Card Resample");
+	const ScopedGpuLabel label("Lumen Card Resample");
 	const RD::DrawListID list = rd->draw_list_begin(staging.framebuffer);
 	ERR_FAIL_COND_V(list == RD::INVALID_ID, false);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
@@ -187,7 +187,7 @@ bool LumenSurfaceCache::copy_material(uint32_t p_count) {
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, staging.layers[EMISSIVE]),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, staging.layers[DEPTH]),
 	};
-	const YutrelScopedLabel label(compressed ? Span<char>("Lumen Card Copy Depth") : Span<char>("Lumen Card Copy Material"));
+	const ScopedGpuLabel label(compressed ? Span<char>("Lumen Card Copy Depth") : Span<char>("Lumen Card Copy Material"));
 	const RD::DrawListID list = rd->draw_list_begin(framebuffer);
 	ERR_FAIL_COND_V(list == RD::INVALID_ID, false);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
@@ -280,7 +280,7 @@ bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rec
 	}
 
 	for (uint32_t layer = ALBEDO; layer <= EMISSIVE; ++layer) {
-		const YutrelScopedLabel label("Lumen Card Compress");
+		const ScopedGpuLabel label("Lumen Card Compress");
 		const uint32_t params[] = { layer, uint32_t(p_clear) };
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, compress_shader.pipeline);
@@ -289,7 +289,7 @@ bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rec
 		rd->compute_list_dispatch(list, (max_size.x + 31) / 32, (max_size.y + 31) / 32, p_rects.size());
 		rd->compute_list_end();
 
-		const YutrelScopedLabel copy_label(p_clear ? Span<char>("Lumen Card Clear BC Atlas") : Span<char>("Lumen Card Copy BC Blocks"));
+		const ScopedGpuLabel copy_label(p_clear ? Span<char>("Lumen Card Clear BC Atlas") : Span<char>("Lumen Card Copy BC Blocks"));
 		// VkImageCopy extent is in source texels. One UINT texel is one BC block.
 		for (const CopyBatch &copy_batch : copy_batches) {
 			if (rd->texture_copy_regions(temp_compressed, physical.layers[layer],
@@ -312,7 +312,7 @@ void LumenSurfaceCache::free_lighting() {
 }
 
 bool LumenSurfaceCache::create_lighting() {
-	const YutrelScopedLabel label("Lumen Surface Cache Lighting Init");
+	const ScopedGpuLabel label("Lumen Surface Cache Lighting Init");
 	free_lighting();
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V_MSG(!rd->has_feature(RD::SUPPORTS_STORAGE_IMAGE_READ_WRITE_WITHOUT_FORMAT), false,
@@ -363,7 +363,7 @@ bool LumenSurfaceCache::create_lighting() {
 }
 
 bool LumenSurfaceCache::clear_indirect_history() const {
-	const YutrelScopedLabel label("Lumen Surface Cache Clear Indirect History");
+	const ScopedGpuLabel label("Lumen Surface Cache Clear Indirect History");
 	RD *rd = RD::get_singleton();
 	for (RID atlas : { indirect_lighting, radiosity_num_frames }) {
 		if (atlas.is_valid() && rd->texture_clear(atlas, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK) {
@@ -407,7 +407,7 @@ bool LumenSurfaceCache::resample_lighting(const LocalVector<ResampleRect> &p_rec
 		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 12, capture_indirect),
 		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 13, capture_radiosity_frames),
 	};
-	const YutrelScopedLabel label("Lumen Card Resample Lighting");
+	const ScopedGpuLabel label("Lumen Card Resample Lighting");
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, history_resample.pipeline);
 	rd->compute_list_push_descriptors(list, uniforms, 0);
@@ -441,7 +441,7 @@ bool LumenSurfaceCache::copy_lighting(const LocalVector<CardCopyRect> &p_rects, 
 		size = size.max(Size2i(rect.size[0], rect.size[1]));
 	}
 	RD *rd = RD::get_singleton();
-	const YutrelScopedLabel label("Lumen Card Copy Lighting");
+	const ScopedGpuLabel label("Lumen Card Copy Lighting");
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, lighting_copy.pipeline);
 	rd->compute_list_push_descriptors(list, uniforms, 0);

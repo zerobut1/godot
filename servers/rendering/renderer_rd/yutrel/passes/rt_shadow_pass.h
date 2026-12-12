@@ -32,6 +32,9 @@
 
 #include "rt_geometry_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
@@ -40,7 +43,7 @@ namespace RendererSceneRenderImplementation {
 struct DirectionalLightItem;
 
 class RTShadowPass {
-	YutrelComputeShader trace, temporal, denoise, upsample;
+	ComputePipeline trace, temporal, denoise, upsample;
 
 	struct LightHistory {
 		RID visibility[2];
@@ -74,8 +77,8 @@ public:
 		~History() { clear(); }
 	};
 
-	bool render(History &r_history, const RTGeometryPass::View &p_geo, const DirectionalLightItem &p_light, const YutrelPipelineTargets &p_targets,
-			RID p_frame_buffer, const YutrelFrameData &p_frame, const YutrelEnvironmentSettings &p_environment,
+	bool render(History &r_history, const RTGeometryPass::View &p_geo, const DirectionalLightItem &p_light, const SceneTextures &p_targets,
+			RID p_frame_buffer, const FrameData &p_frame, const YutrelEnvironmentSettings &p_environment,
 			YutrelRayTracingScene &p_scene, double p_time_step);
 };
 

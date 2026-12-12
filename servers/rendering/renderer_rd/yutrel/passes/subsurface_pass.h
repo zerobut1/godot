@@ -30,7 +30,8 @@
 
 #pragma once
 
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -38,7 +39,7 @@ class LocalLightPass;
 class YutrelRayTracingScene;
 
 class SubsurfacePass {
-	YutrelComputeShader classify, transmission, burley;
+	ComputePipeline classify, transmission, burley;
 	RID tile_list, indirect_args, profile_table;
 	uint32_t tile_capacity = 0;
 	uint64_t uploaded_revision = 0;
@@ -46,7 +47,7 @@ class SubsurfacePass {
 public:
 	static constexpr uint32_t RT_SAMPLED_IMAGES = 5;
 
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
 			RID p_directional_buffer = RID(), uint32_t p_directional_count = 0,
 			const LocalLightPass *p_local_lights = nullptr, YutrelRayTracingScene *p_rt_scene = nullptr);
 	~SubsurfacePass();

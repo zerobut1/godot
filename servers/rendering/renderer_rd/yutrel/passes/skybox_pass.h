@@ -36,7 +36,7 @@
 
 namespace RendererSceneRenderImplementation {
 
-struct YutrelPipelineTargets;
+struct SceneTextures;
 
 class SkyboxPass {
 	YutrelShaderProgram shader;
@@ -45,7 +45,7 @@ class SkyboxPass {
 
 public:
 	void prepare();
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_source_cubemap, RID p_cube_sampler, const YutrelSkyParams &p_sky);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_source_cubemap, RID p_cube_sampler, const YutrelSkyParams &p_sky);
 };
 
 } // namespace RendererSceneRenderImplementation

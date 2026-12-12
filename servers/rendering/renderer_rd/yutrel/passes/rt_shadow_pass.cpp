@@ -154,8 +154,8 @@ void RTShadowPass::History::finish_frame() {
 	slot = 1 - slot;
 }
 
-bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const DirectionalLightItem &p_light, const YutrelPipelineTargets &p_targets,
-		RID p_frame_buffer, const YutrelFrameData &p_frame, const YutrelEnvironmentSettings &p_environment,
+bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const DirectionalLightItem &p_light, const SceneTextures &p_targets,
+		RID p_frame_buffer, const FrameData &p_frame, const YutrelEnvironmentSettings &p_environment,
 		YutrelRayTracingScene &p_scene, double p_time_step) {
 	const bool half_res = p_environment.shadow_rt_half_resolution;
 	const bool is_soft = p_light.params.direction[3] > 0;
@@ -188,7 +188,7 @@ bool RTShadowPass::render(History &h, const RTGeometryPass::View &p_geo, const D
 	TraceParams trace_params = { {}, grid, uint32_t(p_environment.shadow_rt_samples), 0, p_scene.has_tlas(), fade_start, max_distance };
 	memcpy(trace_params.direction, p_light.params.direction, sizeof(trace_params.direction));
 	const Color label_color(0.4, 0.5, 0.8);
-	const YutrelScopedLabel pass_label("Yutrel RT Shadow", label_color);
+	const ScopedGpuLabel pass_label("Yutrel RT Shadow", label_color);
 	if (is_soft) {
 		const uint32_t prev = h.slot, curr = 1 - prev;
 		LightHistory &light = h.lights[p_light.instance];

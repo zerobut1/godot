@@ -66,7 +66,7 @@ bool RTGeometryPass::Tier::ensure_size(Size2i p_full_size, bool p_half_res) {
 	if (p_half_res) {
 		velocity = create_image(work_size, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel Half-Res Velocity");
 	}
-	prev_frame_buffer.set_uniform_size(0, sizeof(YutrelFrameData));
+	prev_frame_buffer.set_uniform_size(0, sizeof(FrameData));
 	if (surface[0].is_null() || surface[1].is_null() || (p_half_res && velocity.is_null())) {
 		clear();
 		return false;
@@ -75,7 +75,7 @@ bool RTGeometryPass::Tier::ensure_size(Size2i p_full_size, bool p_half_res) {
 	return true;
 }
 
-void RTGeometryPass::Tier::finish_frame(const YutrelFrameData &p_frame) {
+void RTGeometryPass::Tier::finish_frame(const FrameData &p_frame) {
 	has_history = prepared;
 	if (prepared) {
 		prev_frame = p_frame;
@@ -84,7 +84,7 @@ void RTGeometryPass::Tier::finish_frame(const YutrelFrameData &p_frame) {
 	}
 }
 
-void RTGeometryPass::History::finish_frame(const YutrelFrameData &p_frame) {
+void RTGeometryPass::History::finish_frame(const FrameData &p_frame) {
 	half.finish_frame(p_frame);
 	if (!full.prepared && full.surface[0].is_valid()) {
 		full.clear();
@@ -111,14 +111,14 @@ RTGeometryPass::~RTGeometryPass() {
 	}
 }
 
-RTGeometryPass::View RTGeometryPass::prepare(History &r_history, bool p_half_res, const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelFrameData &p_frame) {
+RTGeometryPass::View RTGeometryPass::prepare(History &r_history, bool p_half_res, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame) {
 	Tier &tier = p_half_res ? r_history.half : r_history.full;
 	const Size2i full_size = p_targets.region.size;
 	const uint32_t pixel_scale = p_half_res ? 2 : 1;
 	if (!tier.prepared || tier.full_size != full_size) {
 		ERR_FAIL_COND_V(!shader.prepare("rt_geometry_prepare.slang", nullptr, 0), View());
 		const Color color(0.45, 0.6, 0.7);
-		const YutrelScopedLabel label(p_half_res ? Span<char>("Yutrel Half-Res Depth/Normal") : Span<char>("Yutrel Full-Res Depth/Normal"), color);
+		const ScopedGpuLabel label(p_half_res ? Span<char>("Yutrel Half-Res Depth/Normal") : Span<char>("Yutrel Full-Res Depth/Normal"), color);
 		RENDER_TIMESTAMP(p_half_res ? "Yutrel Half-Res Depth/Normal" : "Yutrel Full-Res Depth/Normal");
 		ERR_FAIL_COND_V(!tier.ensure_size(full_size, p_half_res), View());
 		if (!p_half_res && dummy_velocity.is_null()) {

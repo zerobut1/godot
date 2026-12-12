@@ -30,8 +30,9 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 class RenderDataRD;
 
@@ -40,10 +41,10 @@ namespace RendererSceneRenderImplementation {
 class YutrelRayTracingScene;
 
 class LocalLightPass {
-	YutrelStorageBuffer local_light_buffer;
+	DynamicStorageBuffer local_light_buffer;
 	LocalVector<YutrelLocalLightData> collected_lights;
-	YutrelComputeShader cluster_build, complex_classify;
-	YutrelLightingPipeline standard_lighting[2], complex_lighting[2], rt_standard_lighting[2], rt_complex_lighting[2];
+	ComputePipeline cluster_build, complex_classify;
+	LightingPipeline standard_lighting[2], complex_lighting[2], rt_standard_lighting[2], rt_complex_lighting[2];
 	RID grid, indices, params_buffer, complex_tile_list, complex_indirect_args;
 	uint32_t complex_tile_capacity = 0;
 	uint64_t light_hash = 0;
@@ -55,7 +56,7 @@ public:
 	~LocalLightPass();
 	bool collect(const RenderDataRD &p_data);
 	bool build_clusters(const RenderDataRD &p_data, const Rect2i &p_region, const Projection &p_projection);
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models);
 	LocalVector<RD::Uniform> get_clustered_uniforms() const;
 	RID get_clustered_set(RID p_shader, uint32_t p_set_index) const;
 	RD::Uniform light_uniform() const { return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, local_light_buffer.get_buffer()); }

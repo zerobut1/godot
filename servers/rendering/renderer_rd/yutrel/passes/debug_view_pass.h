@@ -36,7 +36,7 @@
 
 namespace RendererSceneRenderImplementation {
 
-struct YutrelPipelineTargets;
+struct SceneTextures;
 class YutrelRayTracingScene;
 
 class DebugViewPass {
@@ -47,8 +47,8 @@ class DebugViewPass {
 
 public:
 	bool prepare();
-	void render(const YutrelPipelineTargets &p_targets, DebugViewMode p_mode, bool p_has_primary_shadow);
-	bool render_rt_surface(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelRayTracingScene &p_scene, DebugViewMode p_mode);
+	void render(const SceneTextures &p_targets, DebugViewMode p_mode, bool p_has_primary_shadow);
+	bool render_rt_surface(const SceneTextures &p_targets, RID p_frame_buffer, YutrelRayTracingScene &p_scene, DebugViewMode p_mode);
 };
 
 } // namespace RendererSceneRenderImplementation

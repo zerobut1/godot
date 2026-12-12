@@ -32,7 +32,8 @@
 
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/yutrel/csm_shadow_data.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -45,7 +46,7 @@ class ShadowMaskPass {
 public:
 	RID get_comparison_sampler() const { return comparison_sampler; }
 	bool prepare();
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_depth_array, const CSMShadowData &p_shadow, bool p_show_cascades = false);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_depth_array, const CSMShadowData &p_shadow, bool p_show_cascades = false);
 	~ShadowMaskPass();
 };
 

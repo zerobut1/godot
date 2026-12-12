@@ -239,7 +239,7 @@ bool VolumetricFogPass::_initialize_dummies() {
 	if (linear_clamp_sampler.is_valid()) {
 		return true;
 	}
-	const YutrelScopedLabel init_label("Yutrel VolumetricFog Init");
+	const ScopedGpuLabel init_label("Yutrel VolumetricFog Init");
 	RD *rd = RD::get_singleton();
 	packed_rgb_supported = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32,
 			RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT);
@@ -761,7 +761,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	gpu.grid_size_flags[3] = flags;
 	r_fog_pass.update_uniforms(gpu, r_history.integrated_inscatter, colored ? r_history.integrated_transmittance : RID(), ap_3d, colored);
 
-	const YutrelScopedLabel total_label("Yutrel VolumetricFogPass", Color(0.45, 0.72, 0.90));
+	const ScopedGpuLabel total_label("Yutrel VolumetricFogPass", Color(0.45, 0.72, 0.90));
 	RD *rd = RD::get_singleton();
 	const uint32_t groups_x = (grid_w + 3u) / 4u;
 	const uint32_t groups_y = (grid_h + 3u) / 4u;
@@ -815,7 +815,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			const RID set0 = custom_program->uniform_set(0, setup_uniforms);
 			const RID set1 = custom_program->material_set(custom_param_buffer, *p_inputs.material_bridge);
 			if (set0.is_valid()) {
-				const YutrelScopedLabel label("VolumetricFog Setup (Custom)", Color(0.5, 0.8, 0.95));
+				const ScopedGpuLabel label("VolumetricFog Setup (Custom)", Color(0.5, 0.8, 0.95));
 				const RD::ComputeListID list = rd->compute_list_begin();
 				rd->compute_list_bind_compute_pipeline(list, custom_program->get_compute_pipeline());
 				rd->compute_list_bind_uniform_set(list, set0, 0);
@@ -828,7 +828,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 		} else if (builtin_setup_shader.prepare("volumetric_fog_setup.slang")) {
 			const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(builtin_setup_shader.shader.get_shader(), 0, setup_uniforms);
 			if (set0.is_valid()) {
-				const YutrelScopedLabel label("VolumetricFog Setup", Color(0.5, 0.8, 0.95));
+				const ScopedGpuLabel label("VolumetricFog Setup", Color(0.5, 0.8, 0.95));
 				const RD::ComputeListID list = rd->compute_list_begin();
 				rd->compute_list_bind_compute_pipeline(list, builtin_setup_shader.pipeline);
 				rd->compute_list_bind_uniform_set(list, set0, 0);
@@ -843,7 +843,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	const uint32_t curr_slot = r_history.ping;
 	const uint32_t prev_slot = curr_slot ^ 1u;
 	{
-		YutrelComputeShader &active_light_shader = use_rt_shadows ? light_rt_shader : light_shader;
+		ComputePipeline &active_light_shader = use_rt_shadows ? light_rt_shader : light_shader;
 		const char *shader_name = use_rt_shadows ? "volumetric_fog_light_rt.slang" : "volumetric_fog_light.slang";
 		if (active_light_shader.prepare(shader_name)) {
 			const RID shader = active_light_shader.shader.get_shader();
@@ -903,7 +903,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			}
 
 			if (set0.is_valid() && set1.is_valid() && (!use_rt_shadows || set2.is_valid())) {
-				const YutrelScopedLabel label(use_rt_shadows ? Span<char>("VolumetricFog Light (HWRT)") : Span<char>("VolumetricFog Light"), Color(0.55, 0.78, 0.98));
+				const ScopedGpuLabel label(use_rt_shadows ? Span<char>("VolumetricFog Light (HWRT)") : Span<char>("VolumetricFog Light"), Color(0.55, 0.78, 0.98));
 				const RD::ComputeListID list = rd->compute_list_begin();
 				rd->compute_list_bind_compute_pipeline(list, active_light_shader.pipeline);
 				rd->compute_list_bind_uniform_set(list, set0, 0);
@@ -937,7 +937,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 		};
 		const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, integrate_uniforms);
 		if (set0.is_valid()) {
-			const YutrelScopedLabel label("VolumetricFog Integrate", Color(0.4, 0.65, 0.88));
+			const ScopedGpuLabel label("VolumetricFog Integrate", Color(0.4, 0.65, 0.88));
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, integrate_shader.pipeline);
 			rd->compute_list_bind_uniform_set(list, set0, 0);

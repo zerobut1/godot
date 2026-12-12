@@ -32,6 +32,7 @@
 
 #include "hzb_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
 
@@ -50,7 +51,7 @@ class BasePass {
 	YutrelCustomProgramCache programs;
 
 	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
-	bool _render_depth(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear);
+	bool _render_depth(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge, bool p_clear);
 
 public:
 	struct TwoPhaseHZB {
@@ -62,7 +63,7 @@ public:
 	};
 
 	bool prepare();
-	bool render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
+	bool render(const SceneTextures &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene,
 			YutrelMaterialBridge &p_material_bridge, const Color &p_clear_color, RenderingServerTypes::RenderInfo *p_render_info = nullptr,
 			const TwoPhaseHZB *p_hzb = nullptr);
 };

@@ -6,6 +6,7 @@
 #include "lumen_surface_cache.h"
 
 #include "servers/rendering/multi_uma_buffer.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
@@ -105,12 +106,12 @@ enum DispatchSlot { DIRECT = -1,
 } // namespace
 
 struct LumenReflections::Pool {
-	YutrelComputeShader shaders[PASS_COUNT];
+	ComputePipeline shaders[PASS_COUNT];
 	LocalVector<RID> owned;
 	Size2i size, tile_grid_size;
 	bool packed = false, r8_frames = false, allocation_failed = false;
 	MultiUmaBuffer<1, 4> uniform_buffer{ "Lumen Reflection Uniforms" };
-	YutrelStorageBuffer light_grids;
+	DynamicStorageBuffer light_grids;
 	RID tile_indirect_args, active_tiles, clear_tiles, compact_count, compact_data;
 	RID ray_depth, ray_buffer, ray_trace_distance, trace_radiance, trace_hit;
 	RID resolved_radiance, resolved_hit_distance, final_specular;
@@ -222,7 +223,7 @@ struct LumenReflections::Pool {
 	bool dispatch(ReflectionPass p_pass, const LocalVector<RD::Uniform> &p_uniforms, DispatchSlot p_slot,
 			const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
 		RD *rd = RD::get_singleton();
-		const YutrelScopedLabel dispatch_label(shaders[p_pass].dispatch_label.span());
+		const ScopedGpuLabel dispatch_label(shaders[p_pass].dispatch_label.span());
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
 		rd->compute_list_push_descriptors(list, p_uniforms, 0);
@@ -294,7 +295,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		return false;
 	}
 
-	const YutrelScopedLabel label("Lumen Reflections");
+	const ScopedGpuLabel label("Lumen Reflections");
 	RD *rd = RD::get_singleton();
 	const auto &history = p_inputs.frame_history;
 	ReflectionUniformsGPU params = {};

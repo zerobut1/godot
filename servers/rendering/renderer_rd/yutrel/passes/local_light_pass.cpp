@@ -32,6 +32,7 @@
 
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_material_bridge.h"
@@ -114,12 +115,12 @@ bool LocalLightPass::collect(const RenderDataRD &p_data) {
 	const uint32_t layers = p_data.scene_data->camera_visible_layers;
 	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(YutrelRayTracingScene::get_scenario(p_data));
 	if (scenario) {
-		using InstanceData = RendererSceneCull::InstanceData;
+		using CullInstanceData = RendererSceneCull::InstanceData;
 		for (uint32_t i = 0; i < scenario->instance_data.size(); ++i) {
-			const InstanceData &data = scenario->instance_data[i];
-			if ((data.flags & InstanceData::FLAG_BASE_TYPE_MASK) == RSE::INSTANCE_LIGHT && (data.layer_mask & layers) && data.instance->visible) {
-				const uint32_t visibility = data.flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK;
-				if (visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
+			const CullInstanceData &data = scenario->instance_data[i];
+			if ((data.flags & CullInstanceData::FLAG_BASE_TYPE_MASK) == RSE::INSTANCE_LIGHT && (data.layer_mask & layers) && data.instance->visible) {
+				const uint32_t visibility = data.flags & CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK;
+				if (visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
 					continue;
 				}
 				append_light(RID::from_uint64(data.instance_data_rid), layers, collected_lights, shadowed);
@@ -131,7 +132,7 @@ bool LocalLightPass::collect(const RenderDataRD &p_data) {
 		}
 	}
 	light_hash = rt_hash_bytes(5381, collected_lights.ptr(), collected_lights.size() * sizeof(YutrelLocalLightData));
-	const YutrelScopedLabel upload_label("Yutrel Local Lights Upload", Color(0.95, 0.65, 0.25));
+	const ScopedGpuLabel upload_label("Yutrel Local Lights Upload", Color(0.95, 0.65, 0.25));
 	if (collected_lights.is_empty()) {
 		return local_light_buffer.upload<YutrelLocalLightData>({ {} }, "Yutrel Local Lights");
 	}
@@ -180,7 +181,7 @@ bool LocalLightPass::build_clusters(const RenderDataRD &p_data, const Rect2i &p_
 		params.viewport_origin[axis] = p_region.position[axis];
 		params.inv_viewport_size[axis] = 1.0f / p_region.size[axis];
 	}
-	const YutrelScopedLabel pass_label("Yutrel Local Light Cluster", Color(0.95, 0.65, 0.25));
+	const ScopedGpuLabel pass_label("Yutrel Local Light Cluster", Color(0.95, 0.65, 0.25));
 	ERR_FAIL_COND_V(rd->buffer_update(params_buffer, 0, sizeof(params), &params) != OK, false);
 	if (collected_lights.is_empty()) {
 		return true;
@@ -214,13 +215,13 @@ RID LocalLightPass::get_clustered_set(RID p_shader, uint32_t p_set_index) const 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, p_set_index, get_clustered_uniforms());
 }
 
-void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models) {
+void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, YutrelRayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models) {
 	const bool draw_standard = (p_visible_shading_models & YutrelMaterialBridge::shading_model_bit(YutrelMaterialBridge::SHADING_STANDARD)) != 0;
 	const bool draw_complex = (p_visible_shading_models & YutrelMaterialBridge::SHADING_COMPLEX_MODELS) != 0;
 	RD *rd = RD::get_singleton();
 	if (!draw_standard && !draw_complex) {
 		if (p_clear) {
-			const YutrelScopedLabel clear_label("Yutrel Local Lights Clear");
+			const ScopedGpuLabel clear_label("Yutrel Local Lights Clear");
 			rd->draw_list_begin(p_targets.get_lighting_framebuffer(), RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, 0) }, 0.0f, 0, p_targets.region);
 			rd->draw_list_end();
 		}
@@ -249,7 +250,7 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 				rd->set_resource_name(complex_indirect_args, "Yutrel Local Light Complex Draw Args");
 			}
 		}
-		const YutrelScopedLabel classify_label("Yutrel Local Lights Complex Classify", Color(1, 0.7, 0.3));
+		const ScopedGpuLabel classify_label("Yutrel Local Lights Complex Classify", Color(1, 0.7, 0.3));
 		if (complex_tile_list.is_valid() && complex_indirect_args.is_valid() &&
 				rd->buffer_update(complex_indirect_args, 0, sizeof(initial_args), initial_args) == OK) {
 			const RD::Uniform classify_uniforms[] = {
@@ -276,8 +277,8 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 				? (split ? "fragment_main_complex_sss" : "fragment_main_complex")
 				: (split ? "fragment_main_standard_sss" : "fragment_main_standard");
 		const bool write_sss = p_complex && split;
-		YutrelLightingPipeline &rt_pipe = p_complex ? rt_complex_lighting[split] : rt_standard_lighting[split];
-		YutrelLightingPipeline &base_pipe = p_complex ? complex_lighting[split] : standard_lighting[split];
+		LightingPipeline &rt_pipe = p_complex ? rt_complex_lighting[split] : rt_standard_lighting[split];
+		LightingPipeline &base_pipe = p_complex ? complex_lighting[split] : standard_lighting[split];
 		YutrelRayTracingScene *scene = p_scene;
 		RID active;
 		if (scene) {
@@ -313,7 +314,7 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 			const RID fb = p_targets.get_lighting_framebuffer();
 			const RID pipeline = pipe.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(fb));
 			ERR_FAIL_COND(pipeline.is_null());
-			const YutrelScopedLabel label("Yutrel Local Lights Complex", Color(1, 0.7, 0.3));
+			const ScopedGpuLabel label("Yutrel Local Lights Complex", Color(1, 0.7, 0.3));
 			const Vector<Color> clear_colors = p_clear_pass ? Vector<Color>{ Color(0, 0, 0, 0) } : Vector<Color>();
 			const RD::DrawListID list = rd->draw_list_begin(fb, p_clear_pass ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors, 0.0f, 0, p_targets.region);
 			rd->draw_list_bind_render_pipeline(list, pipeline);

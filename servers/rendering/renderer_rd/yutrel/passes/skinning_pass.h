@@ -31,7 +31,7 @@
 #pragma once
 
 #include "../yutrel_geometry_pool.h"
-#include "../yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
@@ -130,7 +130,7 @@ private:
 		uint32_t bs_nt_words = 0;
 	};
 
-	YutrelComputeShader skinning_shader;
+	ComputePipeline skinning_shader;
 	RID rt_vertex_pool;
 	RID rt_dummy_vertex_buffer;
 	uint32_t rt_vertex_capacity = 0;

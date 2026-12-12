@@ -197,7 +197,7 @@ bool SkinningPass::_ensure_rt_dummy_buffer() {
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_NULL_V(rd, false);
 	const uint8_t zeros[RT_VERTEX_STRIDE] = {};
-	const YutrelScopedLabel init_label("Yutrel Skinning Fallback Init");
+	const ScopedGpuLabel init_label("Yutrel Skinning Fallback Init");
 	rt_dummy_vertex_buffer = rd->storage_buffer_create(RT_VERTEX_STRIDE, { zeros, RT_VERTEX_STRIDE });
 	ERR_FAIL_COND_V(rt_dummy_vertex_buffer.is_null(), false);
 	rd->set_resource_name(rt_dummy_vertex_buffer, "Yutrel Dynamic RT Vertex Dummy");
@@ -229,7 +229,7 @@ bool SkinningPass::_ensure_rt_vertex_pool(uint32_t p_min_vertices) {
 	if (rt_vertex_pool.is_valid()) {
 		const uint32_t copy_verts = MIN(rt_vertex_capacity, rt_vertex_allocator.get_used_end());
 		if (copy_verts > 0) {
-			const YutrelScopedLabel label("Yutrel Skinning Grow RT Vertex Pool");
+			const ScopedGpuLabel label("Yutrel Skinning Grow RT Vertex Pool");
 			rd->buffer_copy(rt_vertex_pool, new_pool, 0, 0, copy_verts * RT_VERTEX_STRIDE);
 		}
 		// Notify YutrelRayTracingScene BEFORE freeing the old pool so it cleans up dynamic BLASes
@@ -494,7 +494,7 @@ bool SkinningPass::dispatch_pending(YutrelGeometryPool &p_pool) {
 	const RID dummy = p_pool.get_dummy_buffer();
 	const RID rt_dst = rt_vertex_pool.is_valid() ? rt_vertex_pool : rt_dummy_vertex_buffer;
 
-	const YutrelScopedLabel label("Yutrel SkinningPass", Color(0.75, 0.45, 0.85));
+	const ScopedGpuLabel label("Yutrel SkinningPass", Color(0.75, 0.45, 0.85));
 	RENDER_TIMESTAMP("Yutrel SkinningPass");
 
 	const RD::ComputeListID cl = rd->compute_list_begin();

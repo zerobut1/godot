@@ -205,7 +205,7 @@ bool DirectionalLightPass::upload_lights(const LocalVector<DirectionalLightItem>
 	return directional_light_buffer.upload(records, "Yutrel Directional Lights");
 }
 
-void DirectionalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const DirectionalLightParams &p_light, RID p_mask, bool p_clear) {
+void DirectionalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const DirectionalLightParams &p_light, RID p_mask, bool p_clear) {
 	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RD::Uniform light_uniforms[] = {

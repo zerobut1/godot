@@ -190,19 +190,19 @@ bool EditorGizmoPass::_prepare_shader() {
 	return shader.get_shader().is_valid();
 }
 
-void EditorGizmoPass::render(const YutrelPipelineTargets &p_targets, const RenderSceneDataRD &p_scene, const YutrelFrameData &p_frame) {
+void EditorGizmoPass::render(const SceneTextures &p_targets, const RenderSceneDataRD &p_scene, const FrameData &p_frame) {
 	if (draws.is_empty() || !_prepare_shader()) {
 		return;
 	}
 
 	RD *rd = RD::get_singleton();
 	if (frame_buffer.is_null()) {
-		frame_buffer = rd->uniform_buffer_create(sizeof(FrameData));
+		frame_buffer = rd->uniform_buffer_create(sizeof(GizmoFrameGPU));
 		ERR_FAIL_COND(frame_buffer.is_null());
 		rd->set_resource_name(frame_buffer, "Yutrel Editor Gizmo Frame UBO");
 	}
 	if (white_texture.is_null()) {
-		const YutrelScopedLabel init_label("Yutrel Editor Gizmo Init");
+		const ScopedGpuLabel init_label("Yutrel Editor Gizmo Init");
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 		format.width = 1;
@@ -212,7 +212,7 @@ void EditorGizmoPass::render(const YutrelPipelineTargets &p_targets, const Rende
 		ERR_FAIL_COND(white_texture.is_null());
 	}
 
-	FrameData frame = {};
+	GizmoFrameGPU frame = {};
 	memcpy(frame.view_projection, p_frame.unjittered_view_projection, sizeof(frame.view_projection));
 	for (int i = 0; i < 3; i++) {
 		frame.camera_x[i] = p_scene.cam_transform.basis.rows[i][0];
@@ -224,7 +224,7 @@ void EditorGizmoPass::render(const YutrelPipelineTargets &p_targets, const Rende
 	frame.inverse_viewport_size[1] = 1.0f / p_targets.output_region.size.y;
 	frame.orthogonal_scale = p_scene.cam_orthogonal ? Math::abs(1.0f / p_scene.cam_projection.columns[1].y) : 0.0f;
 	frame.convert_to_srgb = !p_targets.output_linear;
-	const YutrelScopedLabel pass_label("Yutrel EditorGizmoPass", Color(0.9, 0.6, 0.2));
+	const ScopedGpuLabel pass_label("Yutrel EditorGizmoPass", Color(0.9, 0.6, 0.2));
 	ERR_FAIL_COND(rd->buffer_update(frame_buffer, 0, sizeof(frame), &frame) != OK);
 
 	draws.sort();

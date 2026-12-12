@@ -30,8 +30,10 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -93,13 +95,13 @@ class DecalPass {
 
 	struct ShaderParamPool {
 		LocalVector<uint8_t> bytes;
-		YutrelStorageBuffer buffer;
+		DynamicStorageBuffer buffer;
 		uint32_t count = 0;
 	};
 
 	LocalVector<DrawItem> draws;
-	LocalVector<YutrelInstanceData> instances;
-	LocalVector<YutrelDrawIndexedIndirectCommand> indirect_cmds;
+	LocalVector<InstanceData> instances;
+	LocalVector<DrawIndexedIndirectCommand> indirect_cmds;
 	LocalVector<YutrelRasterMaterialData> materials;
 	HashMap<RID, ShaderParamPool> shader_param_pools;
 	HashMap<RID, CachedDecalMaterial> resolved_materials;
@@ -108,9 +110,9 @@ class DecalPass {
 	bool has_last_resolved = false;
 	HashMap<RID, YutrelCustomMaterialData> custom_materials;
 	YutrelCustomProgramCache custom_programs;
-	YutrelStorageBuffer instance_buffer;
-	YutrelStorageBuffer indirect_cmd_buffer;
-	YutrelStorageBuffer material_buffer;
+	DynamicStorageBuffer instance_buffer;
+	DynamicStorageBuffer indirect_cmd_buffer;
+	DynamicStorageBuffer material_buffer;
 	bool geometry_uploaded = false;
 
 	YutrelCustomProgram *_get_program(RID p_shader_rid, RID p_material_rid);
@@ -130,7 +132,7 @@ public:
 
 	bool has_draws() const { return !draws.is_empty(); }
 
-	bool render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge,
+	bool render(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge,
 			RenderingServerTypes::RenderInfo *p_render_info = nullptr);
 
 #ifdef TOOLS_ENABLED

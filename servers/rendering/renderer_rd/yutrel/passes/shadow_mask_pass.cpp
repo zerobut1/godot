@@ -53,8 +53,8 @@ bool ShadowMaskPass::prepare() {
 	return shader.get_shader().is_valid() && comparison_sampler.is_valid();
 }
 
-void ShadowMaskPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_depth_array, const CSMShadowData &p_shadow, bool p_show_cascades) {
-	const YutrelScopedLabel pass_label("Yutrel ShadowMaskPass", Color(0.4, 0.5, 0.8));
+void ShadowMaskPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_depth_array, const CSMShadowData &p_shadow, bool p_show_cascades) {
+	const ScopedGpuLabel pass_label("Yutrel ShadowMaskPass", Color(0.4, 0.5, 0.8));
 	shadow_buffer.prepare_for_upload();
 	shadow_buffer.upload(0, &p_shadow, sizeof(p_shadow));
 	const RID active_shadow_buffer = shadow_buffer._get(0);

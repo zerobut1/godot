@@ -31,10 +31,12 @@
 #include "ibl_pass.h"
 
 #include "core/string/print_string.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/custom_sky_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/sky_atmosphere_pass.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -255,7 +257,7 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 		const bool use_panorama = p_key.panorama.is_valid();
 		const RID panorama = use_panorama ? p_key.panorama : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		const Color color = p_key.color;
-		const YutrelScopedLabel stage_label("IBL Equirect to Cube", label_color);
+		const ScopedGpuLabel stage_label("IBL Equirect to Cube", label_color);
 		for (uint32_t face = 0; face < 6; face++) {
 			const Uniform uniforms[] = {
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, panorama),
@@ -270,7 +272,7 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 	}
 
 	{
-		const YutrelScopedLabel stage_label("IBL Downsample Cube", label_color);
+		const ScopedGpuLabel stage_label("IBL Downsample Cube", label_color);
 		for (uint32_t mip = 1; mip < SOURCE_MIPS; mip++) {
 			const uint32_t size = SOURCE_SIZE >> mip;
 			for (uint32_t face = 0; face < 6; face++) {
@@ -287,7 +289,7 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 
 	constexpr float texel_solid_angle = 4.0f * Math::PI / (6.0f * SOURCE_SIZE * SOURCE_SIZE);
 	{
-		const YutrelScopedLabel stage_label("IBL Prefilter Specular", label_color);
+		const ScopedGpuLabel stage_label("IBL Prefilter Specular", label_color);
 		for (uint32_t mip = 0; mip < PREFILTER_MIPS; mip++) {
 			const uint32_t size = PREFILTER_SIZE >> mip;
 			const float mip_fraction = float(mip) / (PREFILTER_MIPS - 1);
@@ -305,7 +307,7 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 		}
 	}
 
-	const YutrelScopedLabel stage_label("IBL Convolve SH", label_color);
+	const ScopedGpuLabel stage_label("IBL Convolve SH", label_color);
 	const RID point = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const Uniform sh_uniforms[] = {
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, sh_source_view),
@@ -318,7 +320,7 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 			dispatch(convolve_sh.pipeline, sh_uniforms, SHParams{ 1, sh_size }, 9 * 8, 8);
 }
 
-void IBLPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only) {
+void IBLPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only) {
 	if (!baked) {
 		return;
 	}

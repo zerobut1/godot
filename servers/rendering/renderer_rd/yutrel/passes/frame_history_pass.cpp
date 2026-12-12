@@ -59,7 +59,7 @@ bool FrameHistoryPass::History::ensure_size(Size2i p_size) {
 	return true;
 }
 
-void FrameHistoryPass::capture(History &r_history, const YutrelPipelineTargets &p_targets) {
+void FrameHistoryPass::capture(History &r_history, const SceneTextures &p_targets) {
 	r_history.invalidate();
 	ERR_FAIL_COND(!p_targets.region.has_area() || !shader.prepare("frame_history_capture.slang", nullptr, 0));
 	ERR_FAIL_COND(!r_history.ensure_size(p_targets.region.size));
@@ -73,7 +73,7 @@ void FrameHistoryPass::capture(History &r_history, const YutrelPipelineTargets &
 	};
 
 	static_assert(sizeof(Rect2i) == 16);
-	const YutrelScopedLabel label("Yutrel Frame History Capture");
+	const ScopedGpuLabel label("Yutrel Frame History Capture");
 	ScreenSpaceCompute::dispatch_push({}, shader.pipeline, uniforms, p_targets.region, p_targets.region.size);
 	r_history.view.valid = true;
 }

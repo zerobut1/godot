@@ -30,15 +30,15 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
 
 namespace RendererSceneRenderImplementation {
 
 class BloomPass {
 	static constexpr int MAX_MIPS = 8;
 	static constexpr int MIN_MIP_EXTENT = 16;
-	YutrelComputeShader prefilter, downsample, upsample;
+	ComputePipeline prefilter, downsample, upsample;
 
 public:
 	struct History {

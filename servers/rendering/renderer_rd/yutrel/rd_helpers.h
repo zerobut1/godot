@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  yutrel_render_data.h                                                 */
+/*  rd_helpers.h                                                          */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -33,203 +33,35 @@
 #include "yutrel_shader_program.h"
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 
 namespace RendererSceneRenderImplementation {
 
-struct YutrelFrameData {
-	// Matrices (384 bytes = 6 x 64-byte cachelines)
-	float view_projection[4][4] = {};
-	float inv_view_projection[4][4] = {};
-	float projection[4][4] = {};
-	float unjittered_view_projection[4][4] = {};
-	float prev_unjittered_view_projection[4][4] = {};
-	float prev_inv_view_projection[4][4] = {};
-	// Camera vectors (48 bytes)
-	float camera_position[4] = {};
-	float prev_camera_position[4] = {};
-	float camera_forward[4] = {};
-	// Viewport & TAA jitter pairs (32 bytes)
-	float viewport_origin[2] = {};
-	float inv_viewport_size[2] = {};
-	float jitter_uv[2] = {};
-	float prev_jitter_uv[2] = {};
-	// Scalars packed in 16-byte groups (48 bytes)
-	uint32_t frame_index = 0;
-	uint32_t history_valid = 0;
-	float z_near = 0.0f;
-	float z_far = 0.0f;
-	float pre_exposure = 1.0f;
-	float prev_pre_exposure = 1.0f;
-	float exposure = 1.0f;
-	float prev_exposure = 1.0f;
-	float time = 0.0f;
-	float delta_time = 0.0f;
-	float prev_time = 0.0f;
-	float _frame_pad1 = 0.0f;
-};
-
-static_assert(sizeof(YutrelFrameData) == 512);
-static_assert(offsetof(YutrelFrameData, view_projection) == 0);
-static_assert(offsetof(YutrelFrameData, inv_view_projection) == 64);
-static_assert(offsetof(YutrelFrameData, projection) == 128);
-static_assert(offsetof(YutrelFrameData, unjittered_view_projection) == 192);
-static_assert(offsetof(YutrelFrameData, prev_unjittered_view_projection) == 256);
-static_assert(offsetof(YutrelFrameData, prev_inv_view_projection) == 320);
-static_assert(offsetof(YutrelFrameData, camera_position) == 384);
-static_assert(offsetof(YutrelFrameData, prev_camera_position) == 400);
-static_assert(offsetof(YutrelFrameData, camera_forward) == 416);
-static_assert(offsetof(YutrelFrameData, viewport_origin) == 432);
-static_assert(offsetof(YutrelFrameData, inv_viewport_size) == 440);
-static_assert(offsetof(YutrelFrameData, jitter_uv) == 448);
-static_assert(offsetof(YutrelFrameData, prev_jitter_uv) == 456);
-static_assert(offsetof(YutrelFrameData, frame_index) == 464);
-static_assert(offsetof(YutrelFrameData, history_valid) == 468);
-static_assert(offsetof(YutrelFrameData, z_near) == 472);
-static_assert(offsetof(YutrelFrameData, z_far) == 476);
-static_assert(offsetof(YutrelFrameData, pre_exposure) == 480);
-static_assert(offsetof(YutrelFrameData, prev_pre_exposure) == 484);
-static_assert(offsetof(YutrelFrameData, exposure) == 488);
-static_assert(offsetof(YutrelFrameData, prev_exposure) == 492);
-static_assert(offsetof(YutrelFrameData, time) == 496);
-static_assert(offsetof(YutrelFrameData, delta_time) == 500);
-static_assert(offsetof(YutrelFrameData, prev_time) == 504);
-
-struct alignas(16) YutrelInstanceData {
-	enum Flags : uint32_t {
-		COMPRESSED = 1,
-		HAS_TANGENT = 2,
-		HAS_COLOR = 4,
-		HAS_UV2 = 8,
-		NO_NORMAL = 16,
-		MIRRORED = 32,
-		STATIC_TRANSFORM = 64,
-	};
-
-	float model[3][4] = {};
-	float normal[3][4] = {};
-	float prev_model[3][4] = {};
-	float aabb_position[3] = {};
-	uint32_t flags = 0;
-	float aabb_size[3] = {};
-	uint32_t material_id = 0;
-	float uv_scale[4] = {};
-	float instance_color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-	float instance_custom[4] = {};
-
-	void set_transform(const Transform3D &p_transform, const Basis &p_normal) {
-		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_transform, &model[0][0]);
-		for (int row = 0; row < 3; row++) {
-			for (int column = 0; column < 3; column++) {
-				normal[row][column] = p_normal.rows[row][column];
-			}
-		}
-	}
-
-	void set_instance_data(const Color &p_color, const Color &p_custom) {
-		instance_color[0] = p_color.r;
-		instance_color[1] = p_color.g;
-		instance_color[2] = p_color.b;
-		instance_color[3] = p_color.a;
-		instance_custom[0] = p_custom.r;
-		instance_custom[1] = p_custom.g;
-		instance_custom[2] = p_custom.b;
-		instance_custom[3] = p_custom.a;
-	}
-
-	void set_compressed_aabb(const AABB &p_aabb) {
-		flags |= COMPRESSED;
-		for (int axis = 0; axis < 3; axis++) {
-			aabb_position[axis] = p_aabb.position[axis];
-			aabb_size[axis] = p_aabb.size[axis];
-		}
-	}
-};
-
-static_assert(sizeof(YutrelInstanceData) == 224);
-static_assert(alignof(YutrelInstanceData) == 16);
-static_assert(offsetof(YutrelInstanceData, model) == 0);
-static_assert(offsetof(YutrelInstanceData, normal) == 48);
-static_assert(offsetof(YutrelInstanceData, prev_model) == 96);
-static_assert(offsetof(YutrelInstanceData, aabb_position) == 144);
-static_assert(offsetof(YutrelInstanceData, flags) == 156);
-static_assert(offsetof(YutrelInstanceData, aabb_size) == 160);
-static_assert(offsetof(YutrelInstanceData, material_id) == 172);
-static_assert(offsetof(YutrelInstanceData, uv_scale) == 176);
-static_assert(offsetof(YutrelInstanceData, instance_color) == 192);
-static_assert(offsetof(YutrelInstanceData, instance_custom) == 208);
-
-struct YutrelPipelineTargets {
-	RID render_target;
-	RID scene_color;
-	RID sss_diffuse;
-	RID scene_depth;
-	RID scene_depth_copy;
-	RID scene_color_copy;
-	RID path_tracer_accum;
-	RID gbuffer_a;
-	RID gbuffer_b;
-	RID gbuffer_c;
-	RID gbuffer_d;
-	RID shadow_mask;
-	RID primary_shadow_mask;
-	RID ao_texture;
-	RID rt_reflection_texture;
-	RID velocity;
-	RID reactive_mask;
-	RID upscaled_color;
-	RID output_depth;
-	RID output_color;
-	RID depth_framebuffer;
-	RID base_framebuffer;
-	RID decal_framebuffer;
-	RID forward_framebuffer;
-	RID lighting_framebuffer;
-	RID sss_lighting_framebuffer;
-	RID output_framebuffer;
-	Rect2i region;
-	Rect2i output_region;
-	bool output_linear = false;
-
-	RID get_lighting_framebuffer() const { return sss_lighting_framebuffer.is_valid() ? sss_lighting_framebuffer : lighting_framebuffer; }
-};
-
-struct YutrelDrawIndexedIndirectCommand {
-	uint32_t index_count = 0;
-	uint32_t instance_count = 1;
-	uint32_t first_index = 0;
-	int32_t vertex_offset = 0;
-	uint32_t first_instance = 0;
-};
-
-static_assert(sizeof(YutrelDrawIndexedIndirectCommand) == 20);
-
-struct YutrelScopedLabel {
+struct ScopedGpuLabel {
 	bool active = false;
 
-	YutrelScopedLabel(Span<char> p_label, const Color &p_color = Color(0.5, 0.7, 0.9)) {
+	ScopedGpuLabel(Span<char> p_label, const Color &p_color = Color(0.5, 0.7, 0.9)) {
 		if (!p_label.is_empty()) {
 			RD::get_singleton()->draw_command_begin_label(p_label, p_color);
 			active = true;
 		}
 	}
 
-	~YutrelScopedLabel() {
+	~ScopedGpuLabel() {
 		if (active) {
 			RD::get_singleton()->draw_command_end_label();
 		}
 	}
 
-	YutrelScopedLabel(const YutrelScopedLabel &) = delete;
-	YutrelScopedLabel &operator=(const YutrelScopedLabel &) = delete;
+	ScopedGpuLabel(const ScopedGpuLabel &) = delete;
+	ScopedGpuLabel &operator=(const ScopedGpuLabel &) = delete;
 };
 
-class YutrelStorageBuffer {
+class DynamicStorageBuffer {
 	RID buffer;
 	uint32_t capacity = 0;
 
 public:
-	~YutrelStorageBuffer() {
+	~DynamicStorageBuffer() {
 		if (buffer.is_valid()) {
 			RD::get_singleton()->free_rid(buffer);
 		}
@@ -264,7 +96,7 @@ public:
 			capacity = new_capacity;
 		}
 
-		const YutrelScopedLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>(), Color(0.4, 0.7, 0.6));
+		const ScopedGpuLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>(), Color(0.4, 0.7, 0.6));
 		return rd->buffer_update(buffer, 0, uint32_t(bytes), p_data.ptr()) == OK;
 	}
 };
@@ -279,7 +111,7 @@ inline bool refresh_shader(YutrelShaderProgram &p_shader, const char *p_path, bo
 }
 
 // Each opaque lighting pass lazily prepares the variant matching its active framebuffer.
-struct YutrelLightingPipeline {
+struct LightingPipeline {
 	YutrelShaderProgram shader;
 	PipelineCacheRD pipeline;
 
@@ -313,22 +145,22 @@ struct YutrelLightingPipeline {
 	}
 };
 
-struct YutrelComputeShader {
+struct ComputePipeline {
 	YutrelShaderProgram shader;
 	RID pipeline;
 	CharString dispatch_label;
 
-	~YutrelComputeShader();
+	~ComputePipeline();
 	bool prepare(const char *p_path, const char *p_entry_point = nullptr, int32_t p_push_descriptor_set = -1);
 };
 
-inline YutrelComputeShader::~YutrelComputeShader() {
+inline ComputePipeline::~ComputePipeline() {
 	if (pipeline.is_valid()) {
 		RD::get_singleton()->free_rid(pipeline);
 	}
 }
 
-inline bool YutrelComputeShader::prepare(const char *p_path, const char *p_entry_point, int32_t p_push_descriptor_set) {
+inline bool ComputePipeline::prepare(const char *p_path, const char *p_entry_point, int32_t p_push_descriptor_set) {
 	Vector<String> entries;
 	if (p_entry_point && p_entry_point[0] != '\0') {
 		entries.push_back(p_entry_point);
@@ -376,7 +208,7 @@ inline void draw_fullscreen_push(Span<char> p_label, const Color &p_color, const
 	const RID pipeline = p_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(p_framebuffer));
 	ERR_FAIL_COND(pipeline.is_null() || p_uniforms.size() == 0);
 
-	const YutrelScopedLabel label(p_label, p_color);
+	const ScopedGpuLabel label(p_label, p_color);
 	const Vector<Color> clear_colors = p_clear ? Vector<Color>{ Color(0, 0, 0, 0) } : Vector<Color>();
 	const RD::DrawListID list = rd->draw_list_begin(p_framebuffer, p_clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors, 0.0f, 0, p_region);
 	rd->draw_list_bind_render_pipeline(list, pipeline);

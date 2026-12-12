@@ -93,7 +93,7 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, h.histogram_buffer),
 		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, h.exposure_texture),
 	};
-	const YutrelScopedLabel pass_label("Yutrel Auto Exposure", Color(0.9, 0.75, 0.35));
+	const ScopedGpuLabel pass_label("Yutrel Auto Exposure", Color(0.9, 0.75, 0.35));
 	ERR_FAIL_COND_V(rd->buffer_clear(h.histogram_buffer, 0, histogram_bytes) != OK, false);
 	ScreenSpaceCompute::dispatch_push("Auto Exposure Histogram", histogram.pipeline, histogram_uniforms, p_region, p_region.size, RID(), Color(0.9, 0.75, 0.35));
 	struct AdaptParams {
@@ -116,7 +116,7 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 			should_submit = h.readback_state->pending < 4;
 		}
 		if (should_submit) {
-			const YutrelScopedLabel readback_label("Yutrel Auto Exposure Readback");
+			const ScopedGpuLabel readback_label("Yutrel Auto Exposure Readback");
 			const Callable callback = callable_mp_static(&ReadbackState::complete).bind(h.readback_state);
 			if (rd->texture_get_data_async(h.exposure_texture, 0, callback) == OK) {
 				MutexLock lock(h.readback_state->mutex);
@@ -128,7 +128,7 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 	return true;
 }
 
-void AutoExposurePass::draw_debug_overlay(const History &h, const YutrelPipelineTargets &p_targets, const YutrelEnvironmentSettings &p_environment) {
+void AutoExposurePass::draw_debug_overlay(const History &h, const SceneTextures &p_targets, const YutrelEnvironmentSettings &p_environment) {
 	if (!h.initialized || h.histogram_buffer.is_null() || h.exposure_texture.is_null()) {
 		return;
 	}

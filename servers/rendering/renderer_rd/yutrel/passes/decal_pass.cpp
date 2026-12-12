@@ -196,7 +196,7 @@ void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_me
 
 	const bool mirrored = (determinant < 0) != p_camera_mirrored;
 	bool gpu_instance_ready = false;
-	YutrelInstanceData gpu_instance;
+	InstanceData gpu_instance;
 	const YutrelGeometryPool::MeshEntry *pool_mesh = nullptr;
 	const SkinningPass::InstanceState *skin_state = nullptr;
 	bool pool_resolved = false;
@@ -266,19 +266,19 @@ void DecalPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_me
 
 			const uint32_t instance_id = instances.size();
 			instances.resize_uninitialized(instance_id + 1);
-			YutrelInstanceData &surface_instance = instances[instance_id];
+			InstanceData &surface_instance = instances[instance_id];
 			surface_instance = gpu_instance;
 			surface_instance.material_id = uint32_t(cached.mat_id);
 			if (!(format & RSE::ARRAY_FORMAT_NORMAL)) {
-				surface_instance.flags |= YutrelInstanceData::NO_NORMAL;
+				surface_instance.flags |= InstanceData::NO_NORMAL;
 			} else if (format & RSE::ARRAY_FORMAT_TANGENT) {
-				surface_instance.flags |= YutrelInstanceData::HAS_TANGENT;
+				surface_instance.flags |= InstanceData::HAS_TANGENT;
 			}
 			if (format & RSE::ARRAY_FORMAT_COLOR) {
-				surface_instance.flags |= YutrelInstanceData::HAS_COLOR;
+				surface_instance.flags |= InstanceData::HAS_COLOR;
 			}
 			if (format & RSE::ARRAY_FORMAT_TEX_UV2) {
-				surface_instance.flags |= YutrelInstanceData::HAS_UV2;
+				surface_instance.flags |= InstanceData::HAS_UV2;
 			}
 
 			indirect_cmds.push_back({ sr.index_count, 1u, sr.first_index, curr_voff, instance_id });
@@ -323,7 +323,7 @@ bool DecalPass::_ensure_geometry_uploaded() {
 	return true;
 }
 
-bool DecalPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge,
+bool DecalPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_bridge,
 		RenderingServerTypes::RenderInfo *p_render_info) {
 	if (draws.is_empty()) {
 		return true;
@@ -361,7 +361,7 @@ bool DecalPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffe
 	}
 	draws.sort_custom<DecalOrder>();
 
-	const YutrelScopedLabel label("Yutrel Deferred Decals", Color(0.85, 0.55, 0.25));
+	const ScopedGpuLabel label("Yutrel Deferred Decals", Color(0.85, 0.55, 0.25));
 	const RD::DrawListID list = rd->draw_list_begin(p_targets.decal_framebuffer, RD::DRAW_DEFAULT_ALL, {}, 0.0f, 0, p_targets.region, RDD::BreadcrumbMarker::OPAQUE_PASS);
 	rd->draw_list_bind_index_array(list, p_gpu_scene.get_index_array());
 
@@ -394,7 +394,7 @@ bool DecalPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffe
 		}
 		pc.draw_id = item.instance_id;
 		rd->draw_list_set_push_constant(list, &pc, sizeof(pc));
-		rd->draw_list_draw_indirect(list, true, indirect_cmd_buffer.get_buffer(), item.instance_id * sizeof(YutrelDrawIndexedIndirectCommand), 1, sizeof(YutrelDrawIndexedIndirectCommand));
+		rd->draw_list_draw_indirect(list, true, indirect_cmd_buffer.get_buffer(), item.instance_id * sizeof(DrawIndexedIndirectCommand), 1, sizeof(DrawIndexedIndirectCommand));
 		if (p_render_info) {
 			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
 			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += item.primitive_count;
@@ -420,7 +420,7 @@ static uint64_t decal_hash_bytes_u64(uint64_t p_hash, const void *p_data, size_t
 
 uint64_t DecalPass::get_render_hash(uint64_t p_hash) const {
 	if (!instances.is_empty()) {
-		p_hash = decal_hash_bytes_u64(p_hash, instances.ptr(), instances.size() * sizeof(YutrelInstanceData));
+		p_hash = decal_hash_bytes_u64(p_hash, instances.ptr(), instances.size() * sizeof(InstanceData));
 	}
 	if (!materials.is_empty()) {
 		p_hash = decal_hash_bytes_u64(p_hash, materials.ptr(), materials.size() * sizeof(YutrelRasterMaterialData));

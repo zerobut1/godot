@@ -34,6 +34,8 @@
 
 #include "core/math/random_pcg.h"
 #include "servers/rendering/renderer_rd/yutrel/ddgi_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_ddgi_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
@@ -41,11 +43,11 @@
 namespace RendererSceneRenderImplementation {
 
 class DDGIPass {
-	YutrelComputeShader trace;
-	YutrelComputeShader blend_irradiance;
-	YutrelComputeShader blend_distance;
-	YutrelComputeShader relocate;
-	YutrelComputeShader classify;
+	ComputePipeline trace;
+	ComputePipeline blend_irradiance;
+	ComputePipeline blend_distance;
+	ComputePipeline relocate;
+	ComputePipeline classify;
 	YutrelShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 	DDGIBindings inactive_ddgi;
@@ -75,7 +77,7 @@ public:
 	WorldGIBindings get_inactive_ddgi();
 	bool update(History &r_history, const YutrelDDGISettings &p_volume, const YutrelLightSnapshot &p_lights,
 			const IBLPass &p_ibl, const YutrelSkyParams &p_sky, YutrelRayTracingScene &p_scene, double p_time_step);
-	void draw_probes(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, const History &p_history, const YutrelEnvironmentSettings &p_environment);
+	void draw_probes(const SceneTextures &p_targets, RID p_frame_buffer, const History &p_history, const YutrelEnvironmentSettings &p_environment);
 };
 
 } // namespace RendererSceneRenderImplementation

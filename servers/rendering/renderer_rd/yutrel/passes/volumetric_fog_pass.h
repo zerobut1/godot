@@ -36,6 +36,9 @@
 #include "indirect_lighting_provider.h"
 #include "light_function_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_fog_volume_settings.h"
@@ -63,7 +66,7 @@ static_assert(sizeof(FogVolumeGPU) == 128);
 
 class VolumetricFogPass {
 	struct CachedMaterialBuffer {
-		YutrelStorageBuffer buffer;
+		DynamicStorageBuffer buffer;
 		uint64_t revision = 0;
 		uint64_t shader_version = 0;
 		uint64_t tex_gen = 0;
@@ -71,15 +74,15 @@ class VolumetricFogPass {
 		uint64_t t3d_gen = 0;
 	};
 
-	YutrelComputeShader builtin_setup_shader;
-	YutrelComputeShader light_shader;
-	YutrelComputeShader light_rt_shader;
-	YutrelComputeShader integrate_shader;
+	ComputePipeline builtin_setup_shader;
+	ComputePipeline light_shader;
+	ComputePipeline light_rt_shader;
+	ComputePipeline integrate_shader;
 
 	YutrelCustomProgramCache custom_programs;
 	HashMap<RID, CachedMaterialBuffer *> material_buffers;
-	YutrelStorageBuffer volume_buffer;
-	YutrelStorageBuffer csm_shadow_buffer;
+	DynamicStorageBuffer volume_buffer;
+	DynamicStorageBuffer csm_shadow_buffer;
 
 	// Fallback resources so every descriptor binding is valid even when optional subsystems are off.
 	RID dummy_heightmap_2d;
@@ -140,8 +143,8 @@ public:
 
 	struct RenderInputs {
 		const RenderDataRD &render_data;
-		const YutrelPipelineTargets &targets;
-		const YutrelFrameData &frame;
+		const SceneTextures &targets;
+		const FrameData &frame;
 		RID frame_buffer;
 		const YutrelEnvironmentSettings &environment;
 		const YutrelLightSnapshot &light_snapshot;

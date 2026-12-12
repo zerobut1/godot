@@ -36,6 +36,8 @@
 #include "indirect_lighting_provider.h"
 #include "local_light_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 #include "servers/rendering/renderer_rd/yutrel/world_gi.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/yutrel_gpu_scene.h"
@@ -54,8 +56,8 @@ class TransparentPass {
 	bool templates_ready = false;
 
 	YutrelCustomProgramCache programs;
-	YutrelStorageBuffer light_buffer;
-	YutrelStorageBuffer shadow_buffer;
+	DynamicStorageBuffer light_buffer;
+	DynamicStorageBuffer shadow_buffer;
 	RID fallback_depth;
 
 	YutrelCustomProgram *_get_program(RID p_shader_rid, uint64_t p_version, CustomPass p_pass);
@@ -73,7 +75,7 @@ public:
 	~TransparentPass();
 
 	bool prepare();
-	void render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge,
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, YutrelGpuScene &p_gpu_scene, YutrelMaterialBridge &p_material_bridge,
 			const YutrelGpuScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 			YutrelRayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
 			const YutrelSkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,

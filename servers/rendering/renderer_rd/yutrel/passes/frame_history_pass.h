@@ -30,7 +30,8 @@
 
 #pragma once
 
-#include "servers/rendering/renderer_rd/yutrel/yutrel_render_data.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
+#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -42,7 +43,7 @@ struct YutrelFrameHistoryView {
 };
 
 class FrameHistoryPass {
-	YutrelComputeShader shader;
+	ComputePipeline shader;
 
 public:
 	class History {
@@ -59,7 +60,7 @@ public:
 		YutrelFrameHistoryView get_view(Size2i p_size) const { return has_valid_history(p_size) ? view : YutrelFrameHistoryView(); }
 	};
 
-	void capture(History &r_history, const YutrelPipelineTargets &p_targets);
+	void capture(History &r_history, const SceneTextures &p_targets);
 };
 
 } // namespace RendererSceneRenderImplementation

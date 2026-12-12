@@ -31,12 +31,13 @@
 #pragma once
 
 #include "lumen_scene_lighting.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace RendererSceneRenderImplementation {
 
 class LumenRadiosity {
 	enum Pass { BUILD_TILES, INDIRECT_ARGS, HWRT, SPATIAL_FILTER, CONVERT_SH, INTEGRATE, PASS_COUNT };
-	YutrelComputeShader shaders[PASS_COUNT];
+	ComputePipeline shaders[PASS_COUNT];
 	LumenLightingBuffer card_count, card_tiles, card_args;
 	LumenLightingBuffer probe_count, probe_tiles, probe_args;
 	RID trace_radiance_atlas, filtered_trace_radiance_atlas;
