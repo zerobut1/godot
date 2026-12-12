@@ -346,6 +346,49 @@ void parse_decal_state_args(const String &p_args, YutrelDecalRenderState &r_stat
 		}
 	}
 }
+
+String strip_function_body(const String &p_code, const String &p_func_name) {
+	Ref<RegEx> re = RegEx::create_from_string(vformat(R"(\b%s\s*\()", p_func_name));
+	String result = p_code;
+	int search_from = 0;
+	while (search_from < result.length()) {
+		Ref<RegExMatch> m = re->search(result, search_from);
+		if (m.is_null()) {
+			break;
+		}
+		const int start = m->get_start(0);
+		int pos = m->get_end(0);
+		int paren_depth = 1;
+		while (pos < result.length() && paren_depth > 0) {
+			const char32_t c = result[pos++];
+			if (c == '(') {
+				++paren_depth;
+			} else if (c == ')') {
+				--paren_depth;
+			}
+		}
+		while (pos < result.length() && (result[pos] == ' ' || result[pos] == '\t' || result[pos] == '\r' || result[pos] == '\n')) {
+			++pos;
+		}
+		if (pos < result.length() && result[pos] == '{') {
+			int brace_depth = 1;
+			++pos;
+			while (pos < result.length() && brace_depth > 0) {
+				const char32_t c = result[pos++];
+				if (c == '{') {
+					++brace_depth;
+				} else if (c == '}') {
+					--brace_depth;
+				}
+			}
+			result = result.substr(0, start) + result.substr(pos);
+			search_from = start;
+		} else {
+			search_from = pos;
+		}
+	}
+	return result;
+}
 } // namespace
 
 YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_code) {
@@ -435,7 +478,8 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 	if (!cfg.has_emissive_output && RegEx::create_from_string(R"(\.emissive\s*[+\-*/]?=)")->search(stripped).is_valid()) {
 		cfg.has_emissive_output = true;
 	}
-	if (RegEx::create_from_string(R"(\b(?:world_pos|view_dir_ws|camera_position)\b)")->search(stripped).is_valid()) {
+	const String surface_code = cfg.has_custom_vertex ? strip_function_body(stripped, "evaluate_vertex") : stripped;
+	if (RegEx::create_from_string(R"(\b(?:world_pos|view_dir_ws|camera_position)\b)")->search(surface_code).is_valid()) {
 		cfg.uses_world_position = true;
 	}
 	if (RegEx::create_from_string(R"(\byutrel_(?:scene_color_copy|load_scene_color|sample_scene_color|pixel_to_scene_uv)\b)")->search(stripped).is_valid()) {

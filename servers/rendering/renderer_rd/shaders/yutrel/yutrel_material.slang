@@ -164,6 +164,48 @@ public struct SurfaceInput
 	public SamplerState sampler;
 };
 
+public struct MaterialVertexInput
+{
+	public float3 position_os;
+	public float3 prev_position_os;
+	public float3 normal_os;
+	public float3 tangent_os;
+	public float3 binormal_os;
+	public float tangent_sign;
+	public float2 uv0;
+	public float2 uv1;
+	public float4 vertex_color;
+	public InstanceData instance;
+	public FrameData frame;
+	public SamplerState sampler;
+};
+
+public struct MaterialVertexOutput
+{
+	public float3 world_pos;
+	public float3 prev_world_pos;
+	public float3 normal_ws;
+	public float3 tangent_ws;
+	public float3 binormal_ws;
+	public float2 uv0;
+	public float2 uv1;
+	public float4 vertex_color;
+};
+
+public MaterialVertexOutput default_material_vertex(MaterialVertexInput input)
+{
+	MaterialVertexOutput o = {};
+	o.world_pos = mul_3x4(input.instance.model, float4(input.position_os, 1.0));
+	o.prev_world_pos = mul_3x4(input.instance.prev_model, float4(input.prev_position_os, 1.0));
+	o.normal_ws = normalize_or(mul_normal_3x3(input.instance.normal, input.normal_os), float3(0.0, 1.0, 0.0));
+	o.tangent_ws = mul_normal_3x3(input.instance.model, input.tangent_os);
+	o.binormal_ws = mul_normal_3x3(input.instance.model, input.binormal_os);
+	o.uv0 = input.uv0;
+	o.uv1 = input.uv1;
+	o.vertex_color = input.vertex_color;
+	return o;
+}
+
 public interface ISurfaceOutput
 {
 	public SurfaceData to_surface_data();

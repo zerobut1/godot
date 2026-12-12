@@ -233,6 +233,13 @@ SUITES = {
         "expected_images": 1,
         "reload_deps": {},
     },
+    "deferred_wpo": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "DEFERRED_WPO PASS",
+        "image_pattern": r"^DEFERRED_WPO IMAGE ([0-9a-f]{64})$",
+        "expected_images": 1,
+        "reload_deps": {},
+    },
     "core_48_interop": {
         "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
         "pass_marker": "CORE_48_INTEROP PASS",

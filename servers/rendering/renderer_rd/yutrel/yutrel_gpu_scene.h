@@ -49,7 +49,7 @@ struct alignas(16) YutrelGpuDrawRecord {
 	uint32_t index_count = 0;
 	int32_t vertex_offset = 0;
 	uint32_t shader_index = 0;
-	uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor
+	uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided, bit 4 = custom_vertex
 	int32_t prev_vertex_offset = 0;
 };
 
@@ -136,7 +136,7 @@ private:
 		uint64_t revision = 0;
 		uint64_t shader_version = 0;
 		uint32_t possible_shading_models = 0;
-		uint32_t structural_flags = 0; // bit 0 = alpha_scissor, bit 1 = double_sided, bit 2 = cull_front
+		uint32_t structural_flags = 0; // bit 0 = alpha_scissor, bit 1 = double_sided, bit 2 = cull_front, bit 3 = custom_vertex
 		int32_t priority = 0;
 		uint8_t blend_mode = 0;
 		bool valid = false;
@@ -151,7 +151,7 @@ private:
 		uint32_t slot_id = 0;
 		uint32_t material_id = 0;
 		uint32_t shader_index = 0;
-		uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided
+		uint32_t flags = 0; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided, bit 4 = custom_vertex
 		uint32_t primitive_count = 0;
 		uint32_t surface_index = 0;
 		uint32_t sub_instance = 0;

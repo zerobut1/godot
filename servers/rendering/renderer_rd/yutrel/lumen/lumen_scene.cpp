@@ -116,7 +116,7 @@ bool allows_card_sharing(const YutrelSceneInstanceSnapshot &p_instance, YutrelMa
 		const RID material = p_bridge.get_surface_material(*p_instance.geometry, p_instance.mesh_rid, i);
 		YutrelMaterialBridge::Material resolved;
 		if (p_bridge.get_material(material, resolved) && !resolved.transparent && !resolved.is_decal() && resolved.custom_shader_rid.is_valid() &&
-				(resolved.render_config.uses_world_position || resolved.render_config.has_custom_vertex)) {
+				(resolved.render_config.uses_world_position || (resolved.is_forward() && resolved.render_config.has_custom_vertex))) {
 			return false;
 		}
 	}

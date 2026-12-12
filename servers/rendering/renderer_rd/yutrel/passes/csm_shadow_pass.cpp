@@ -209,6 +209,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 		opaque_uniforms[0] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_gpu_scene.get_instance_buffer());
 		opaque_uniforms[1] = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer());
 
+		masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer));
 		masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_gpu_scene.get_instance_buffer()));
 		masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_gpu_scene.get_material_buffer()));
 		masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_bridge.get_material_sampler()));
@@ -252,7 +253,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 
 				for (const YutrelGpuScene::ActiveBucket &bucket : p_gpu_scene.get_active_shadow_buckets()) {
 					bool push_needed = false;
-					if (!bucket.alpha_scissor) {
+					if (!bucket.custom_shader.is_valid()) {
 						if (opaque_pipeline != bound_pipeline) {
 							rd->draw_list_bind_render_pipeline(list, opaque_pipeline);
 							bound_pipeline = opaque_pipeline;
@@ -268,7 +269,7 @@ bool CSMShadowPass::render(const RenderDataRD &p_data, LocalVector<DirectionalLi
 						if (!program) {
 							continue;
 						}
-						const RID pipe = program->pipelines[0].get_render_pipeline(RD::INVALID_FORMAT_ID, fb_format, false, 0, true);
+						const RID pipe = program->pipelines[0].get_render_pipeline(RD::INVALID_FORMAT_ID, fb_format, false, 0, bucket.alpha_scissor);
 						if (pipe.is_null()) {
 							continue;
 						}

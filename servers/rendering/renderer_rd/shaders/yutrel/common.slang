@@ -24,7 +24,7 @@ public struct FrameData
 	public float prev_exposure;
 	public float time;
 	public float delta_time;
-	public float _frame_pad0;
+	public float prev_time;
 	public float _frame_pad1;
 };
 
@@ -95,7 +95,7 @@ public struct GpuDrawRecord
 	public uint index_count;
 	public int vertex_offset;
 	public uint shader_index;
-	public uint flags; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided
+	public uint flags; // bits 0..1 = base_cull_key, bit 2 = alpha_scissor, bit 3 = shadow_double_sided, bit 4 = custom_vertex
 	public int prev_vertex_offset;
 };
 

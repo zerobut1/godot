@@ -216,7 +216,8 @@ void YutrelGpuScene::_rebuild_record_slot_cache(InstanceRecord &r_rec) {
 			r_rec.shadow_slot_ids.push_back(s.slot_id);
 			const uint32_t base_cull = (s.flags & 2u) | ((s.flags & 8u) ? 1u : 0u);
 			const bool scissor = (s.flags & 4u) != 0;
-			const uint32_t s_bucket = scissor ? (4u + s.shader_index * 4u + base_cull) : base_cull;
+			const bool custom_vertex = (s.flags & 16u) != 0;
+			const uint32_t s_bucket = (scissor || custom_vertex) ? (4u + s.shader_index * 8u + (scissor ? 4u : 0u) + base_cull) : base_cull;
 			bool found_shadow = false;
 			for (CachedShadowBucket &sb : r_rec.shadow_bucket_counts) {
 				if (sb.bucket == s_bucket) {
@@ -237,7 +238,7 @@ void YutrelGpuScene::_rebuild_record_slot_cache(InstanceRecord &r_rec) {
 			continue;
 		}
 		r_rec.opaque_primitive_count += s.primitive_count;
-		const uint32_t opaque_flags = s.flags & 7u;
+		const uint32_t opaque_flags = s.flags & 23u; // bits 0..2 + bit 4 (custom_vertex)
 		const uint32_t surface = multimesh ? s.surface_index : 0u;
 		uint32_t bucket = 0;
 		for (; bucket < r_rec.opaque_bucket_counts.size(); ++bucket) {
@@ -583,7 +584,8 @@ const YutrelGpuScene::MaterialEntry &YutrelGpuScene::_resolve_material(RID p_mat
 			entry.structural_flags =
 					((mat.data.flags & YutrelMaterialData::ALPHA_SCISSOR) ? 1u : 0u) |
 					((mat.data.flags & YutrelMaterialData::DOUBLE_SIDED) ? 2u : 0u) |
-					((mat.data.flags & YutrelMaterialData::CULL_FRONT) ? 4u : 0u);
+					((mat.data.flags & YutrelMaterialData::CULL_FRONT) ? 4u : 0u) |
+					(mat.render_config.has_custom_vertex ? 8u : 0u);
 
 			ShaderEntry &se = *shaders[entry.shader_index];
 			uint32_t param_index = UINT32_MAX;
@@ -670,7 +672,8 @@ void YutrelGpuScene::_refresh_dirty_materials(YutrelMaterialBridge &p_bridge) {
 		const uint32_t new_struct_flags = new_gpu_scene
 				? (((mat.data.flags & YutrelMaterialData::ALPHA_SCISSOR) ? 1u : 0u) |
 						  ((mat.data.flags & YutrelMaterialData::DOUBLE_SIDED) ? 2u : 0u) |
-						  ((mat.data.flags & YutrelMaterialData::CULL_FRONT) ? 4u : 0u))
+						  ((mat.data.flags & YutrelMaterialData::CULL_FRONT) ? 4u : 0u) |
+						  (mat.render_config.has_custom_vertex ? 8u : 0u))
 				: (new_fwd_opaque_shadow
 								  ? (((mat.data.flags & YutrelMaterialData::DOUBLE_SIDED) ? 2u : 0u) |
 											((mat.data.flags & YutrelMaterialData::CULL_FRONT) ? 4u : 0u))
@@ -805,7 +808,7 @@ void YutrelGpuScene::begin_view(uint64_t p_frame, bool p_camera_mirrored, const 
 #endif
 
 	const uint32_t shader_count = MAX(1u, shaders.size());
-	const uint32_t depth_buckets = 4u + shader_count * 4u;
+	const uint32_t depth_buckets = 4u + shader_count * 8u;
 	const uint32_t base_buckets = shader_count * 8u;
 	depth_bucket_max.resize_initialized(depth_buckets);
 	base_bucket_max.resize_initialized(base_buckets);
@@ -1063,6 +1066,7 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 		const bool alpha_scissor = !shadow_only && (me.structural_flags & 1u) != 0;
 		const bool double_sided = (me.structural_flags & 2u) != 0;
 		const bool cull_front = (me.structural_flags & 4u) != 0;
+		const bool custom_vertex = !shadow_only && (me.structural_flags & 8u) != 0;
 		const bool shadow_ds = data.cast_double_sided_shadows || double_sided;
 
 		AABB local_aabb = sr.local_aabb;
@@ -1075,6 +1079,8 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 				local_aabb.merge_with(data.aabb);
 			}
 			local_aabb.grow_by(0.25f);
+		} else if (custom_vertex) {
+			local_aabb.grow_by(MAX(0.25f, local_aabb.get_longest_axis_size() * 0.05f));
 		}
 		const Vector3 aabb_center = local_aabb.position + local_aabb.size * 0.5f;
 		const Vector3 aabb_extent = local_aabb.size * 0.5f;
@@ -1085,7 +1091,7 @@ void YutrelGpuScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometry
 		rs.aabb_center = aabb_center;
 		rs.material_id = mat_id;
 		rs.shader_index = sh_idx;
-		rs.base_flags = (double_sided ? 1u : 0u) | (alpha_scissor ? 4u : 0u) | (shadow_ds ? 8u : 0u);
+		rs.base_flags = (double_sided ? 1u : 0u) | (alpha_scissor ? 4u : 0u) | (shadow_ds ? 8u : 0u) | (custom_vertex ? 16u : 0u);
 		rs.primitive_count = sr.index_count / 3u;
 		rs.surface_index = s_idx;
 		rs.priority = me.priority;
@@ -1261,7 +1267,7 @@ YutrelGpuScene::InstanceRecord *YutrelGpuScene::_sync_record(const RenderGeometr
 		rec->synced_mat_structural_version = mat_structural_version;
 		// New shaders may have been registered during rebuild; ensure bucket count vectors fit.
 		const uint32_t shader_count = MAX(1u, shaders.size());
-		const uint32_t depth_buckets = 4u + shader_count * 4u;
+		const uint32_t depth_buckets = 4u + shader_count * 8u;
 		const uint32_t base_buckets = shader_count * 8u;
 		if (depth_bucket_max.size() < depth_buckets) {
 			const uint32_t old = depth_bucket_max.size();
@@ -1349,7 +1355,8 @@ void YutrelGpuScene::add_instance(const RenderGeometryInstanceBase &p_instance, 
 			for (const CachedOpaqueBucket &ob : rec->opaque_bucket_counts) {
 				const uint32_t eff_cull = (ob.flags & 3u) ^ cam_flip;
 				const bool scissor = (ob.flags & 4u) != 0;
-				const uint32_t d_bucket = scissor ? (4u + ob.shader_index * 4u + eff_cull) : eff_cull;
+				const bool custom_vertex = (ob.flags & 16u) != 0;
+				const uint32_t d_bucket = (scissor || custom_vertex) ? (4u + ob.shader_index * 8u + (scissor ? 4u : 0u) + eff_cull) : eff_cull;
 				const uint32_t b_bucket = ob.shader_index * 8u + (scissor ? 4u : 0u) + eff_cull;
 				if (rec->multimesh_rid.is_valid() && ob.count > 1) {
 					// Zero denotes a singleton. The GPU compacts each group inside its input range.
@@ -1393,7 +1400,7 @@ void YutrelGpuScene::begin_shadow_pass() {
 	shadow_layer_cmd_stride = 0;
 	shadow_layer_bucket_count = 0;
 	const uint32_t shader_count = MAX(1u, shaders.size());
-	const uint32_t shadow_buckets = 4u + shader_count * 4u;
+	const uint32_t shadow_buckets = 4u + shader_count * 8u;
 	shadow_bucket_max.resize_initialized(shadow_buckets);
 	memset(shadow_bucket_max.ptr(), 0, shadow_buckets * sizeof(uint32_t));
 }
@@ -1517,10 +1524,10 @@ bool YutrelGpuScene::finalize_and_cull_phase1(RID p_frame_buffer, const CullHZBP
 			ab.cull_key = uint8_t(b);
 			ab.alpha_scissor = false;
 		} else {
-			const uint32_t masked_idx = b - 4u;
-			ab.shader_index = masked_idx / 4u;
-			ab.cull_key = uint8_t(masked_idx & 3u);
-			ab.alpha_scissor = true;
+			const uint32_t custom_idx = b - 4u;
+			ab.shader_index = custom_idx / 8u;
+			ab.alpha_scissor = ((custom_idx & 4u) != 0);
+			ab.cull_key = uint8_t(custom_idx & 3u);
 			const ShaderEntry &se = *shaders[ab.shader_index];
 			ab.custom_shader = se.shader_rid;
 			ab.shader_version = se.shader_version;
@@ -1752,10 +1759,10 @@ bool YutrelGpuScene::cull_shadow_cascades(RID p_frame_buffer, const LocalVector<
 			ab.cull_key = uint8_t(b);
 			ab.alpha_scissor = false;
 		} else {
-			const uint32_t masked_idx = b - 4u;
-			ab.shader_index = masked_idx / 4u;
-			ab.cull_key = uint8_t(masked_idx & 3u);
-			ab.alpha_scissor = true;
+			const uint32_t custom_idx = b - 4u;
+			ab.shader_index = custom_idx / 8u;
+			ab.alpha_scissor = ((custom_idx & 4u) != 0);
+			ab.cull_key = uint8_t(custom_idx & 3u);
 			const ShaderEntry &se = *shaders[ab.shader_index];
 			ab.custom_shader = se.shader_rid;
 			ab.shader_version = se.shader_version;

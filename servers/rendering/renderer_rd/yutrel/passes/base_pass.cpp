@@ -105,7 +105,7 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 	int8_t bound_face = -1;
 
 	for (const YutrelGpuScene::ActiveBucket &bucket : p_gpu_scene.get_active_depth_buckets()) {
-		if (!bucket.alpha_scissor) {
+		if (!bucket.custom_shader.is_valid()) {
 			if (opaque_pipeline != bound_pipeline) {
 				rd->draw_list_bind_render_pipeline(list, opaque_pipeline);
 				bound_pipeline = opaque_pipeline;
@@ -119,7 +119,7 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 			if (!program) {
 				continue;
 			}
-			const RID pipe = program->pipelines[0].get_render_pipeline(RD::INVALID_FORMAT_ID, fb_format, false, 0, true);
+			const RID pipe = program->pipelines[0].get_render_pipeline(RD::INVALID_FORMAT_ID, fb_format, false, 0, bucket.alpha_scissor);
 			if (pipe.is_null()) {
 				continue;
 			}

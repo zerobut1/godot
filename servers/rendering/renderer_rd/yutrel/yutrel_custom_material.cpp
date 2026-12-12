@@ -231,7 +231,9 @@ void YutrelShaderRegistry::poll() {
 
 #ifdef MODULE_SLANG_ENABLED
 namespace {
-constexpr char pulled_camera_pass[] = R"(
+String pulled_camera_pass_source(bool p_has_custom_vertex) {
+	if (!p_has_custom_vertex) {
+		return R"(
 [[vk::binding(4, 0)]] StructuredBuffer<GpuVertexPosition> mega_positions;
 [[vk::binding(5, 0)]] StructuredBuffer<GpuVertexAttributes> mega_attributes;
 [[vk::binding(6, 0)]] StructuredBuffer<GpuDrawRecord> draw_records;
@@ -271,8 +273,49 @@ SurfaceData camera_surface(VertexOutput v, bool front)
 			frame.frame_index, yutrel_material_sampler, g_material_params[mat.param_index], false, frame.camera_position.w != 0.0);
 }
 )";
+	}
+	return R"(
+import yutrel_material;
+[[vk::binding(4, 0)]] StructuredBuffer<GpuVertexPosition> mega_positions;
+[[vk::binding(5, 0)]] StructuredBuffer<GpuVertexAttributes> mega_attributes;
+[[vk::binding(6, 0)]] StructuredBuffer<GpuDrawRecord> draw_records;
 
-String transparent_pass(const char *p_shadow_import, const char *p_shadows, const char *p_indirect_import, const char *p_indirect) {
+VertexOutput pulled_camera_vertex(uint vertex_id, uint draw_id)
+{
+	InstanceData instance = instances[draw_id];
+	GpuVertexPosition pos = mega_positions[vertex_id];
+	GpuVertexAttributes attr = mega_attributes[vertex_id];
+	GpuDrawRecord draw_rec = draw_records[draw_id];
+	bool use_prev_stream = frame.history_valid != 0u && draw_rec.prev_vertex_offset != draw_rec.vertex_offset;
+	float3 prev_local_pos = pos.position;
+	[branch]
+	if (use_prev_stream)
+	{
+		int prev_vid = int(vertex_id) + (draw_rec.prev_vertex_offset - draw_rec.vertex_offset);
+		prev_local_pos = mega_positions[uint(prev_vid)].position;
+	}
+	MaterialVertexInput vin = make_material_vertex_input(pos, attr, prev_local_pos, instance, frame, yutrel_material_sampler);
+	RasterMaterialData mat = materials[instance.material_id];
+	MaterialVertexOutput vout = evaluate_vertex(vin, g_material_params[mat.param_index]);
+	VertexOutput output = pack_material_vertex_output(vout, instance);
+	output.position = mul_4x4(frame.view_projection, float4(vout.world_pos, 1.0));
+	output.curr_clip = mul_4x4(frame.unjittered_view_projection, float4(vout.world_pos, 1.0));
+	float3 prev_world_pos = frame.history_valid != 0u ? vout.prev_world_pos : vout.world_pos;
+	output.prev_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(prev_world_pos, 1.0));
+	return output;
+}
+
+SurfaceData camera_surface(VertexOutput v, bool front)
+{
+	RasterMaterialData mat = materials[v.material_id];
+	float3 view_dir = frame.camera_forward.w != 0 ? frame.camera_forward.xyz : frame.camera_position.xyz - v.world_pos;
+	return evaluate_custom_surface(v, front, mat, normalize_or(view_dir, float3(0, 0, 1)),
+			frame.frame_index, yutrel_material_sampler, g_material_params[mat.param_index], false, frame.camera_position.w != 0.0);
+}
+)";
+}
+
+String transparent_pass(const char *p_shadow_import, const char *p_shadows, const char *p_indirect_import, const char *p_indirect, bool p_has_custom_vertex) {
 	return vformat(R"(
 import surface;
 import transparent_lighting;
@@ -300,10 +343,10 @@ TransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	if (s.alpha <= 0.0 || ((mat.flags & ALPHA_SCISSOR) != 0 && s.alpha < mat.alpha_scissor_threshold)) discard;
 	return shade_transparent_surface(v, s, v.world_pos, shadows, %s);
 }
-)", p_shadow_import, p_indirect_import, pulled_camera_pass, p_shadows, p_indirect);
+)", p_shadow_import, p_indirect_import, pulled_camera_pass_source(p_has_custom_vertex), p_shadows, p_indirect);
 }
 
-String custom_pass_source(CustomPass p_pass) {
+String custom_pass_source(CustomPass p_pass, const YutrelShaderRenderConfig &p_cfg) {
 	constexpr char csm[] = "CascadeShadows shadows = { dot(frame.camera_position.xyz - v.world_pos, frame.camera_forward.xyz), floor(v.position.xy) };";
 	constexpr char rt[] = "RayTracedShadows shadows = make_transparent_rt_shadows(v, v.world_pos);";
 	constexpr char raster_bindings[] = R"(
@@ -314,7 +357,7 @@ String custom_pass_source(CustomPass p_pass) {
 [shader("fragment")]
 void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
-	if (camera_surface(v, front).alpha < materials[v.material_id].alpha_scissor_threshold) discard;
+	if (scissor && camera_surface(v, front).alpha < materials[v.material_id].alpha_scissor_threshold) discard;
 }
 )";
 	switch (p_pass) {
@@ -325,7 +368,7 @@ void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 				source += "import gbuffer;\n";
 			}
 			source += raster_bindings;
-			source += pulled_camera_pass;
+			source += pulled_camera_pass_source(p_cfg.has_custom_vertex);
 			source += R"(
 [[vk::binding(7, 0)]] StructuredBuffer<uint> visible_instance_slots;
 
@@ -345,8 +388,9 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 }
 )");
 		}
-		case CustomPass::SHADOW:
-			return String(raster_bindings) + R"(
+		case CustomPass::SHADOW: {
+			if (!p_cfg.has_custom_vertex) {
+				return String(raster_bindings) + R"(
 import surface_geometry;
 [[vk::binding(1, 0)]] StructuredBuffer<InstanceData> instances;
 [[vk::binding(2, 0)]] StructuredBuffer<RasterMaterialData> materials;
@@ -370,20 +414,63 @@ VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_S
 [shader("fragment")]
 void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
-	RasterMaterialData material = materials[v.material_id];
-	SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(draw.vp[2].xyz, float3(0, 0, 1)),
-			draw.frame_index, yutrel_material_sampler, g_material_params[material.param_index]);
-	if (s.alpha < material.alpha_scissor_threshold) discard;
+	if (scissor)
+	{
+		RasterMaterialData material = materials[v.material_id];
+		SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(draw.vp[2].xyz, float3(0, 0, 1)),
+				draw.frame_index, yutrel_material_sampler, g_material_params[material.param_index]);
+		if (s.alpha < material.alpha_scissor_threshold) discard;
+	}
 }
 )";
+			}
+			return String(raster_bindings) + R"(
+import surface_geometry;
+import yutrel_material;
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
+[[vk::binding(1, 0)]] StructuredBuffer<InstanceData> instances;
+[[vk::binding(2, 0)]] StructuredBuffer<RasterMaterialData> materials;
+[[vk::binding(4, 0)]] StructuredBuffer<GpuVertexPosition> mega_positions;
+[[vk::binding(5, 0)]] StructuredBuffer<GpuVertexAttributes> mega_attributes;
+struct ShadowDraw { float4 vp[4]; uint frame_index; uint _pad; };
+[[vk::push_constant]] ConstantBuffer<ShadowDraw> draw;
+
+[shader("vertex")]
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_StartInstanceLocation)
+{
+	InstanceData instance = instances[draw_id];
+	GpuVertexPosition pos = mega_positions[vertex_id];
+	GpuVertexAttributes attr = mega_attributes[vertex_id];
+	MaterialVertexInput vin = make_material_vertex_input(pos, attr, pos.position, instance, frame, yutrel_material_sampler);
+	RasterMaterialData mat = materials[instance.material_id];
+	MaterialVertexOutput vout = evaluate_vertex(vin, g_material_params[mat.param_index]);
+	VertexOutput v = pack_material_vertex_output(vout, instance);
+	v.position = mul_4x4(draw.vp, float4(v.world_pos, 1));
+	v.position.z = min(v.position.z, v.position.w);
+	return v;
+}
+
+[shader("fragment")]
+void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
+{
+	if (scissor)
+	{
+		RasterMaterialData material = materials[v.material_id];
+		SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(draw.vp[2].xyz, float3(0, 0, 1)),
+				draw.frame_index, yutrel_material_sampler, g_material_params[material.param_index]);
+		if (s.alpha < material.alpha_scissor_threshold) discard;
+	}
+}
+)";
+		}
 		case CustomPass::TRANSPARENT:
-			return transparent_pass("transparent_csm", csm, "transparent_standard_indirect", "StandardTransparentIndirect()");
+			return transparent_pass("transparent_csm", csm, "transparent_standard_indirect", "StandardTransparentIndirect()", p_cfg.has_custom_vertex);
 		case CustomPass::TRANSPARENT_RT:
-			return transparent_pass("transparent_rt_shadows", rt, "transparent_standard_indirect", "StandardTransparentIndirect()");
+			return transparent_pass("transparent_rt_shadows", rt, "transparent_standard_indirect", "StandardTransparentIndirect()", p_cfg.has_custom_vertex);
 		case CustomPass::TRANSPARENT_LUMEN:
-			return transparent_pass("transparent_csm", csm, "lumen_transparent_lighting", "LumenTransparentIndirect()");
+			return transparent_pass("transparent_csm", csm, "lumen_transparent_lighting", "LumenTransparentIndirect()", p_cfg.has_custom_vertex);
 		case CustomPass::TRANSPARENT_LUMEN_RT:
-			return transparent_pass("transparent_rt_shadows", rt, "lumen_transparent_lighting", "LumenTransparentIndirect()");
+			return transparent_pass("transparent_rt_shadows", rt, "lumen_transparent_lighting", "LumenTransparentIndirect()", p_cfg.has_custom_vertex);
 		case CustomPass::CAPTURE:
 		case CustomPass::CARD: {
 			const bool card = p_pass == CustomPass::CARD;
@@ -1248,7 +1335,7 @@ import yutrel_user_material;
 import custom_material_pass;
 [[vk::binding(0, 1)]] StructuredBuffer<MaterialParams> g_material_params;
 )";
-		files.insert(request.module_path, wrapper + custom_pass_source(p_pass));
+		files.insert(request.module_path, wrapper + custom_pass_source(p_pass, p_source.render_config));
 	}
 	return Service::compile_slang_to_spirv(request, r_result);
 #else

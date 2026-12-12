@@ -182,7 +182,8 @@ void emit_draw(uint first_instance, uint instance_count, GpuDrawRecord rec)
 {
 	uint eff_cull = (rec.flags & 3u) ^ (params.camera_mirrored != 0u ? 2u : 0u);
 	bool alpha_scissor = (rec.flags & 4u) != 0u;
-	uint depth_bucket = alpha_scissor ? (4u + rec.shader_index * 4u + eff_cull) : eff_cull;
+	bool custom_vertex = (rec.flags & 16u) != 0u;
+	uint depth_bucket = (alpha_scissor || custom_vertex) ? (4u + rec.shader_index * 8u + (alpha_scissor ? 4u : 0u) + eff_cull) : eff_cull;
 	uint base_bucket = rec.shader_index * 8u + (alpha_scissor ? 4u : 0u) + eff_cull;
 
 	DrawIndexedIndirectCommand cmd;
@@ -356,7 +357,8 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		bool shadow_ds = (rec.flags & 8u) != 0u;
 		uint eff_cull = ((rec.flags & 2u) ^ (params.camera_mirrored != 0u ? 2u : 0u)) | (shadow_ds ? 1u : 0u);
 		bool alpha_scissor = (rec.flags & 4u) != 0u;
-		uint shadow_bucket = alpha_scissor ? (4u + rec.shader_index * 4u + eff_cull) : eff_cull;
+		bool custom_vertex = (rec.flags & 16u) != 0u;
+		uint shadow_bucket = (alpha_scissor || custom_vertex) ? (4u + rec.shader_index * 8u + (alpha_scissor ? 4u : 0u) + eff_cull) : eff_cull;
 		if (shadow_bucket < params.depth_bucket_count)
 		{
 			DrawIndexedIndirectCommand cmd;

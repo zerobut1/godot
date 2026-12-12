@@ -96,6 +96,7 @@ public:
 	uint32_t prev_camera_layers = UINT32_MAX;
 	Vector3 prev_camera_pos;
 	float prev_exposure = 1.0f;
+	float prev_time = 0.0f;
 	uint32_t frame_index = 0;
 	Transform3D prev_cam_transform;
 	Projection prev_cam_projection;
@@ -143,6 +144,7 @@ public:
 		prev_render_size = Size2i();
 		jitter_index = 0;
 		frame_index = 0;
+		prev_time = 0.0f;
 		owner_viewport = RID();
 		prev_camera_layers = UINT32_MAX;
 		frame_history.clear();
@@ -225,6 +227,7 @@ static YutrelFrameData build_frame_data(const RenderSceneDataRD &scene, const Re
 	frame.prev_exposure = p_history_valid ? p_previous.prev_exposure : frame.exposure;
 	frame.time = scene.time;
 	frame.delta_time = scene.time_step;
+	frame.prev_time = p_history_valid ? p_previous.prev_time : frame.time;
 
 	return frame;
 }
@@ -636,6 +639,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 	custom->prev_camera_layers = camera_layers;
 	custom->prev_camera_pos = scene.cam_transform.origin;
 	custom->prev_exposure = frame.exposure;
+	custom->prev_time = frame.time;
 	++custom->frame_index;
 	custom->prev_jitter_uv = jitter_uv;
 	custom->prev_region = targets.region;

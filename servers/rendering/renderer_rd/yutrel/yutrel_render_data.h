@@ -65,7 +65,7 @@ struct YutrelFrameData {
 	float prev_exposure = 1.0f;
 	float time = 0.0f;
 	float delta_time = 0.0f;
-	float _frame_pad0 = 0.0f;
+	float prev_time = 0.0f;
 	float _frame_pad1 = 0.0f;
 };
 
@@ -93,6 +93,7 @@ static_assert(offsetof(YutrelFrameData, exposure) == 488);
 static_assert(offsetof(YutrelFrameData, prev_exposure) == 492);
 static_assert(offsetof(YutrelFrameData, time) == 496);
 static_assert(offsetof(YutrelFrameData, delta_time) == 500);
+static_assert(offsetof(YutrelFrameData, prev_time) == 504);
 
 struct alignas(16) YutrelInstanceData {
 	enum Flags : uint32_t {
