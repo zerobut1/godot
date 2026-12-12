@@ -16,6 +16,7 @@ public static const uint FOG_FLAG_HAS_DDGI = 1u << 11;
 public static const uint FOG_FLAG_HAS_IBL = 1u << 12;
 public static const uint FOG_FLAG_HAS_RT_SHADOWS = 1u << 13;
 public static const uint FOG_FLAG_HAS_CSM = 1u << 14;
+public static const uint FOG_FLAG_HAS_HZB = 1u << 15;
 
 public static const uint FOG_VOLUME_SHAPE_BOX = 0u;
 public static const uint FOG_VOLUME_SHAPE_SPHERE = 1u;
@@ -25,7 +26,7 @@ public static const uint FOG_VOLUME_BLEND_ADD = 0u;
 public static const uint FOG_VOLUME_BLEND_MIX = 1u;
 public static const uint FOG_VOLUME_BLEND_MULTIPLY = 2u;
 
-// Must match FogUniformsGPU in passes/fog_pass.h (496 bytes, 31 x 16B).
+// Must match FogUniformsGPU in passes/fog_pass.h (512 bytes, 32 x 16B).
 public struct FogUniforms
 {
 	public float4 unjittered_inv_view_projection[4];
@@ -55,6 +56,7 @@ public struct FogUniforms
 	public float4 heightmap_params; // x = scale, y = offset, z = ap_start_depth_km, w = ap_view_distance_scale
 	public float4 ap_depth_params; // x = depth_res, y = depth_res_inv, z = slice_len_km, w = slice_len_inv
 	public uint4 counts_and_ids; // x = fog_volume_count, y = primary_csm_index (0xFFFFFFFF=none), z = asuint(shadow_opacity), w = frame_index
+	public uint4 hzb_params; // x = hzb_width, y = hzb_height, z = hzb_mip_count, w = unused
 };
 
 // Must match FogVolumeGPU in passes/volumetric_fog_pass.h (128 bytes, 8 x 16B).

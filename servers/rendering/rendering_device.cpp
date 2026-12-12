@@ -3172,6 +3172,83 @@ Error RenderingDevice::texture_copy(RID p_from_texture, RID p_to_texture, const 
 	return OK;
 }
 
+Error RenderingDevice::texture_copy_regions(RID p_from_texture, RID p_to_texture, VectorView<RDD::TextureCopyRegion> p_regions) {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	if (p_regions.size() == 0) {
+		return OK;
+	}
+
+	Texture *src_tex = texture_owner.get_or_null(p_from_texture);
+	ERR_FAIL_NULL_V(src_tex, ERR_INVALID_PARAMETER);
+
+	ERR_FAIL_COND_V_MSG(src_tex->bound, ERR_INVALID_PARAMETER,
+			"Source texture can't be copied while a draw list that uses it as part of a framebuffer is being created. Ensure the draw list is finalized (and that the color/depth texture using it is not set to `RenderingDevice.FINAL_ACTION_CONTINUE`) to copy this texture.");
+	ERR_FAIL_COND_V_MSG(!(src_tex->usage_flags & TEXTURE_USAGE_CAN_COPY_FROM_BIT), ERR_INVALID_PARAMETER,
+			"Source texture requires the `RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT` to be set to be retrieved.");
+
+	Texture *dst_tex = texture_owner.get_or_null(p_to_texture);
+	ERR_FAIL_NULL_V(dst_tex, ERR_INVALID_PARAMETER);
+
+	ERR_FAIL_COND_V_MSG(dst_tex->bound, ERR_INVALID_PARAMETER,
+			"Destination texture can't be copied while a draw list that uses it as part of a framebuffer is being created. Ensure the draw list is finalized (and that the color/depth texture using it is not set to `RenderingDevice.FINAL_ACTION_CONTINUE`) to copy this texture.");
+	ERR_FAIL_COND_V_MSG(!(dst_tex->usage_flags & TEXTURE_USAGE_CAN_COPY_TO_BIT), ERR_INVALID_PARAMETER,
+			"Destination texture requires the `RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT` to be set to be retrieved.");
+
+	ERR_FAIL_COND_V_MSG(src_tex->read_aspect_flags != dst_tex->read_aspect_flags, ERR_INVALID_PARAMETER,
+			"Source and destination texture must be of the same type (color or depth).");
+
+	TightLocalVector<RDD::TextureCopyRegion> validated_regions;
+	validated_regions.resize(p_regions.size());
+
+	for (uint32_t i = 0; i < p_regions.size(); i++) {
+		RDD::TextureCopyRegion r = p_regions[i];
+		ERR_FAIL_COND_V(r.size.x <= 0 || r.size.y <= 0 || r.size.z <= 0, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(r.src_subresources.mipmap >= src_tex->mipmaps, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(r.src_subresources.layer_count == 0 || r.src_subresources.base_layer + r.src_subresources.layer_count > src_tex->layers, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(r.dst_subresources.mipmap >= dst_tex->mipmaps, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(r.dst_subresources.layer_count == 0 || r.dst_subresources.base_layer + r.dst_subresources.layer_count > dst_tex->layers, ERR_INVALID_PARAMETER);
+
+		uint32_t src_width, src_height, src_depth;
+		get_image_format_required_size(src_tex->format, src_tex->width, src_tex->height, src_tex->depth, r.src_subresources.mipmap + 1, &src_width, &src_height, &src_depth);
+		ERR_FAIL_COND_V(r.src_offset.x < 0 || uint32_t(r.src_offset.x) + r.size.x > src_width, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(r.src_offset.y < 0 || uint32_t(r.src_offset.y) + r.size.y > src_height, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(r.src_offset.z < 0 || uint32_t(r.src_offset.z) + r.size.z > src_depth, ERR_INVALID_PARAMETER);
+
+		uint32_t dst_width, dst_height, dst_depth;
+		get_image_format_required_size(dst_tex->format, dst_tex->width, dst_tex->height, dst_tex->depth, r.dst_subresources.mipmap + 1, &dst_width, &dst_height, &dst_depth);
+		ERR_FAIL_COND_V(r.dst_offset.x < 0 || uint32_t(r.dst_offset.x) + r.size.x > dst_width, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(r.dst_offset.y < 0 || uint32_t(r.dst_offset.y) + r.size.y > dst_height, ERR_INVALID_PARAMETER);
+		ERR_FAIL_COND_V(r.dst_offset.z < 0 || uint32_t(r.dst_offset.z) + r.size.z > dst_depth, ERR_INVALID_PARAMETER);
+
+		r.src_subresources.aspect = src_tex->read_aspect_flags;
+		r.dst_subresources.aspect = dst_tex->read_aspect_flags;
+		validated_regions[i] = r;
+	}
+
+	// Clear the textures if the driver requires it during its first use.
+	_texture_check_pending_clear(p_from_texture, src_tex);
+	_texture_check_pending_clear(p_to_texture, dst_tex);
+
+	_check_transfer_worker_texture(src_tex);
+	_check_transfer_worker_texture(dst_tex);
+
+	// Indicate the texture will get modified for the shared texture fallback.
+	_texture_update_shared_fallback(p_to_texture, dst_tex, true);
+
+	// The textures must be mutable to be used in the copy operation.
+	bool src_made_mutable = _texture_make_mutable(src_tex, p_from_texture);
+	bool dst_made_mutable = _texture_make_mutable(dst_tex, p_to_texture);
+	if (src_made_mutable || dst_made_mutable) {
+		draw_graph.add_synchronization();
+	}
+
+	draw_graph.add_texture_copy(src_tex->driver_id, src_tex->draw_tracker, dst_tex->driver_id, dst_tex->draw_tracker,
+			VectorView<RDD::TextureCopyRegion>(validated_regions.ptr(), validated_regions.size()));
+
+	return OK;
+}
+
 Error RenderingDevice::texture_resolve_multisample(RID p_from_texture, RID p_to_texture) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 

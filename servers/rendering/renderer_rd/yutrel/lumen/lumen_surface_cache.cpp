@@ -225,6 +225,60 @@ bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rec
 	for (const auto &rect : p_rects) {
 		max_size = max_size.max(Size2i(rect.size[0], rect.size[1]));
 	}
+	// Build non-overlapping destination copy batches once; all 3 BC layers share identical atlas rects.
+	// Submitting a single multi-region vkCmdCopyImage per layer collapses ~900 copies + ~882 RDG barriers down to 3.
+	struct CopyBatch {
+		LocalVector<RDD::TextureCopyRegion> regions;
+		LocalVector<Rect2i> dst_texel_rects;
+	};
+	LocalVector<CopyBatch> copy_batches;
+	auto append_region = [&](const Vector3i &p_src_offset, const Vector3i &p_dst_offset, const Vector3i &p_size, const Rect2i &p_dst_texel_rect) {
+		if (copy_batches.is_empty()) {
+			copy_batches.push_back({});
+		} else {
+			const LocalVector<Rect2i> &existing = copy_batches[copy_batches.size() - 1].dst_texel_rects;
+			bool overlaps = false;
+			for (const Rect2i &r : existing) {
+				if (r.intersects(p_dst_texel_rect)) {
+					overlaps = true;
+					break;
+				}
+			}
+			if (overlaps) {
+				copy_batches.push_back({});
+			}
+		}
+		RDD::TextureCopyRegion region;
+		region.src_subresources.mipmap = 0;
+		region.src_subresources.base_layer = 0;
+		region.src_subresources.layer_count = 1;
+		region.src_offset = p_src_offset;
+		region.dst_subresources.mipmap = 0;
+		region.dst_subresources.base_layer = 0;
+		region.dst_subresources.layer_count = 1;
+		region.dst_offset = p_dst_offset;
+		region.size = p_size;
+		CopyBatch &copy_batch = copy_batches[copy_batches.size() - 1];
+		copy_batch.regions.push_back(region);
+		copy_batch.dst_texel_rects.push_back(p_dst_texel_rect);
+	};
+	if (p_clear) {
+		for (int y = 0; y < atlas_size; y += CAPTURE_SIZE) {
+			for (int x = 0; x < atlas_size; x += CAPTURE_SIZE) {
+				const int w = MIN(CAPTURE_SIZE, atlas_size - x);
+				const int h = MIN(CAPTURE_SIZE, atlas_size - y);
+				append_region(Vector3i(0, 0, 0), Vector3i(x, y, 0), Vector3i(w / 4, h / 4, 1), Rect2i(x, y, w, h));
+			}
+		}
+	} else {
+		for (const auto &rect : p_rects) {
+			append_region(Vector3i(rect.src[0] / 4, rect.src[1] / 4, 0),
+					Vector3i(rect.dst[0], rect.dst[1], 0),
+					Vector3i(rect.size[0] / 4, rect.size[1] / 4, 1),
+					Rect2i(rect.dst[0], rect.dst[1], rect.size[0], rect.size[1]));
+		}
+	}
+
 	for (uint32_t layer = ALBEDO; layer <= EMISSIVE; ++layer) {
 		const YutrelScopedLabel label("Lumen Card Compress");
 		const uint32_t params[] = { layer, uint32_t(p_clear) };
@@ -237,21 +291,10 @@ bool LumenSurfaceCache::compress_material(const LocalVector<CardCopyRect> &p_rec
 
 		const YutrelScopedLabel copy_label(p_clear ? Span<char>("Lumen Card Clear BC Atlas") : Span<char>("Lumen Card Copy BC Blocks"));
 		// VkImageCopy extent is in source texels. One UINT texel is one BC block.
-		if (p_clear) {
-			for (int y = 0; y < atlas_size; y += CAPTURE_SIZE) {
-				for (int x = 0; x < atlas_size; x += CAPTURE_SIZE) {
-					const Vector3 size(MIN(CAPTURE_SIZE, atlas_size - x) / 4, MIN(CAPTURE_SIZE, atlas_size - y) / 4, 1);
-					if (rd->texture_copy(temp_compressed, physical.layers[layer], {}, Vector3(x, y, 0), size, 0, 0, 0, 0) != OK) {
-						return false;
-					}
-				}
-			}
-		} else {
-			for (const auto &rect : p_rects) {
-				if (rd->texture_copy(temp_compressed, physical.layers[layer], Vector3(rect.src[0] / 4, rect.src[1] / 4, 0),
-							Vector3(rect.dst[0], rect.dst[1], 0), Vector3(rect.size[0] / 4, rect.size[1] / 4, 1), 0, 0, 0, 0) != OK) {
-					return false;
-				}
+		for (const CopyBatch &copy_batch : copy_batches) {
+			if (rd->texture_copy_regions(temp_compressed, physical.layers[layer],
+						VectorView<RDD::TextureCopyRegion>(copy_batch.regions.ptr(), copy_batch.regions.size())) != OK) {
+				return false;
 			}
 		}
 	}

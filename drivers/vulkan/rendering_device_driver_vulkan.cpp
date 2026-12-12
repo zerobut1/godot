@@ -6346,7 +6346,14 @@ void RenderingDeviceDriverVulkan::command_copy_buffer(CommandBufferID p_cmd_buff
 }
 
 void RenderingDeviceDriverVulkan::command_copy_texture(CommandBufferID p_cmd_buffer, TextureID p_src_texture, TextureLayout p_src_texture_layout, TextureID p_dst_texture, TextureLayout p_dst_texture_layout, VectorView<TextureCopyRegion> p_regions) {
-	VkImageCopy *vk_copy_regions = ALLOCA_ARRAY(VkImageCopy, p_regions.size());
+	constexpr uint32_t STACK_REGION_LIMIT = 64;
+	VkImageCopy stack_regions[STACK_REGION_LIMIT];
+	TightLocalVector<VkImageCopy> heap_regions;
+	VkImageCopy *vk_copy_regions = stack_regions;
+	if (p_regions.size() > STACK_REGION_LIMIT) {
+		heap_regions.resize(p_regions.size());
+		vk_copy_regions = heap_regions.ptr();
+	}
 	for (uint32_t i = 0; i < p_regions.size(); i++) {
 		_texture_copy_region_to_vk(p_regions[i], &vk_copy_regions[i]);
 	}

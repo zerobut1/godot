@@ -32,6 +32,7 @@
 #pragma once
 
 #include "fog_pass.h"
+#include "hzb_pass.h"
 #include "indirect_lighting_provider.h"
 #include "light_function_pass.h"
 
@@ -82,6 +83,7 @@ class VolumetricFogPass {
 
 	// Fallback resources so every descriptor binding is valid even when optional subsystems are off.
 	RID dummy_heightmap_2d;
+	RID dummy_hzb_2d;
 	RID dummy_sampled_black_3d;
 	RID dummy_sampled_white_3d;
 	RID dummy_sampled_r16f_white_3d;
@@ -155,6 +157,7 @@ public:
 		YutrelMaterialBridge *material_bridge = nullptr;
 		RID blue_noise;
 		RID csm_comparison_sampler;
+		HZBPass::View hzb;
 		bool ibl_ready = false;
 		bool rt_ready = false;
 		bool has_csm = false;

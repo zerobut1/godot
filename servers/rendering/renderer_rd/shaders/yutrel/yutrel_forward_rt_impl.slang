@@ -36,7 +36,46 @@ public bool yutrel_rt_trace_reflection(ForwardInput fin, float3 origin, float3 d
 		return true;
 	}
 
-	// Analytical hardware RT hit shading (used for off-screen / occluded hits and border blending).
+	// Hybrid Screen-Space Cache: evaluate reprojection BEFORE analytical RT hit shading so hits
+	// fully covered by scene_color_copy (screen_w == 1.0) skip secondary RT shadow rays and IBL.
+	float screen_w = 0.0;
+	float3 screen_rad = float3(0.0);
+	float4 clip = mul_4x4(yutrel_frame.view_projection, float4(hit.world_pos, 1.0));
+	if (clip.w > 0.0)
+	{
+		float2 ndc = clip.xy / clip.w;
+		float2 vp_uv = ndc * 0.5 + 0.5;
+		if (all(vp_uv > float2(0.002)) && all(vp_uv < float2(0.998)))
+		{
+			float2 proj_px = yutrel_frame.viewport_origin + vp_uv / max(yutrel_frame.inv_viewport_size, float2(1e-6));
+			float scene_d = yutrel_load_scene_depth(int2(proj_px));
+			if (scene_d > 0.0)
+			{
+				float3 scene_w = reconstruct_world_position(proj_px, scene_d, yutrel_frame);
+				float world_err = length(scene_w - hit.world_pos);
+				float tol = max(0.30, hit.t * 0.04);
+				if (world_err < tol)
+				{
+					float2 edge = min(vp_uv, 1.0 - vp_uv);
+					float edge_w = smoothstep(0.002, 0.06, min(edge.x, edge.y));
+					float err_w = 1.0 - smoothstep(tol * 0.5, tol, world_err);
+					screen_w = edge_w * err_w;
+					if (screen_w > 0.0)
+					{
+						float2 tex_uv = yutrel_pixel_to_scene_uv(proj_px);
+						screen_rad = yutrel_sample_scene_color(tex_uv);
+						if (screen_w >= 0.9999)
+						{
+							out_radiance = screen_rad;
+							return true;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Analytical hardware RT hit shading (used only for off-screen / occluded hits and border blending).
 	float3 analytical = hit.surface.self_illumination();
 	if (hit.surface.shading_model_id != SHADING_UNLIT)
 	{
@@ -87,36 +126,6 @@ public bool yutrel_rt_trace_reflection(ForwardInput fin, float3 origin, float3 d
 		}
 	}
 
-	// Hybrid Screen-Space Cache: when the RT hit lies visibly on-screen in scene_color_copy,
-	// reuse the full deferred+Lumen+LightFunction+local-lights radiance cleanly with zero noise!
-	float4 clip = mul_4x4(yutrel_frame.view_projection, float4(hit.world_pos, 1.0));
-	if (clip.w > 0.0)
-	{
-		float2 ndc = clip.xy / clip.w;
-		float2 vp_uv = ndc * 0.5 + 0.5;
-		if (all(vp_uv > float2(0.002)) && all(vp_uv < float2(0.998)))
-		{
-			float2 proj_px = yutrel_frame.viewport_origin + vp_uv / max(yutrel_frame.inv_viewport_size, float2(1e-6));
-			float scene_d = yutrel_load_scene_depth(int2(proj_px));
-			if (scene_d > 0.0)
-			{
-				float3 scene_w = reconstruct_world_position(proj_px, scene_d, yutrel_frame);
-				float world_err = length(scene_w - hit.world_pos);
-				float tol = max(0.30, hit.t * 0.04);
-				if (world_err < tol)
-				{
-					float2 tex_uv = yutrel_pixel_to_scene_uv(proj_px);
-					float3 screen_rad = yutrel_sample_scene_color(tex_uv);
-					float2 edge = min(vp_uv, 1.0 - vp_uv);
-					float edge_w = smoothstep(0.002, 0.06, min(edge.x, edge.y));
-					float err_w = 1.0 - smoothstep(tol * 0.5, tol, world_err);
-					out_radiance = lerp(analytical, screen_rad, edge_w * err_w);
-					return true;
-				}
-			}
-		}
-	}
-
-	out_radiance = analytical;
+	out_radiance = screen_w > 0.0 ? lerp(analytical, screen_rad, screen_w) : analytical;
 	return true;
 }

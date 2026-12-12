@@ -55,9 +55,10 @@ enum FogUniformFlags : uint32_t {
 	FOG_FLAG_HAS_IBL = 1u << 12,
 	FOG_FLAG_HAS_RT_SHADOWS = 1u << 13,
 	FOG_FLAG_HAS_CSM = 1u << 14,
+	FOG_FLAG_HAS_HZB = 1u << 15,
 };
 
-// Must match FogUniforms in fog_common.slang (496 bytes, 31 x 16B).
+// Must match FogUniforms in fog_common.slang (512 bytes, 32 x 16B).
 struct alignas(16) FogUniformsGPU {
 	float unjittered_inv_view_projection[4][4] = {};
 	float prev_unjittered_view_projection[4][4] = {};
@@ -86,8 +87,9 @@ struct alignas(16) FogUniformsGPU {
 	float heightmap_params[4] = {};
 	float ap_depth_params[4] = {};
 	uint32_t counts_and_ids[4] = {};
+	uint32_t hzb_params[4] = {}; // x = hzb_width, y = hzb_height, z = hzb_mip_count, w = unused
 };
-static_assert(sizeof(FogUniformsGPU) == 496);
+static_assert(sizeof(FogUniformsGPU) == 512);
 
 class FogPass {
 	YutrelShaderProgram composite_shader;
