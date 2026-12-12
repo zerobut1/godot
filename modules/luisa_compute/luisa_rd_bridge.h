@@ -54,6 +54,8 @@ public:
 	template <typename T>
 	luisa::compute::Image<T> wrap_texture(RID p_texture, const RD::TextureFormat &p_format, luisa::compute::PixelStorage p_storage) const {
 		auto ptr = reinterpret_cast<void *>(rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_texture));
+		// Pass nullptr so LC uses the PixelFormat overload (its raw VkFormat
+		// overload tags bit 31 on _format, which fails LC's UAV capability check).
 		return native->create_native_image<T>(ptr, p_format.width, p_format.height, p_storage, p_format.mipmaps, nullptr);
 	}
 

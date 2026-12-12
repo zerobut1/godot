@@ -2035,6 +2035,9 @@ void DisplayServerWindows::show_window(DisplayServerEnums::WindowID p_id) {
 		_update_window_style(p_id);
 	}
 	wd.initialized = true;
+	if (hidden_window) {
+		return;
+	}
 
 	if (wd.maximized) {
 		ShowWindow(wd.hWnd, SW_SHOWMAXIMIZED);
@@ -2371,9 +2374,13 @@ void DisplayServerWindows::window_set_current_screen(int p_screen, DisplayServer
 		Size2 size = screen_get_size(p_screen);
 		Vector2i off = (wd.multiwindow_fs || (!wd.fullscreen && wd.borderless && wd.maximized)) ? _get_screen_expand_offset(p_screen) : Vector2i();
 
-		ShowWindow(wd.hWnd, SW_RESTORE);
-		MoveWindow(wd.hWnd, pos.x, pos.y, size.width + off.x, size.height + off.y, TRUE);
-		ShowWindow(wd.hWnd, SW_MAXIMIZE);
+		if (!hidden_window) {
+			ShowWindow(wd.hWnd, SW_RESTORE);
+		}
+		MoveWindow(wd.hWnd, pos.x, pos.y, size.width + off.x, size.height + off.y, !hidden_window);
+		if (!hidden_window) {
+			ShowWindow(wd.hWnd, SW_MAXIMIZE);
+		}
 	} else {
 		Rect2i srect = screen_get_usable_rect(p_screen);
 		Point2i wpos = window_get_position(p_window) - screen_get_position(window_get_current_screen(p_window));
@@ -2738,6 +2745,10 @@ void DisplayServerWindows::_update_window_style(DisplayServerEnums::WindowID p_w
 	DWORD style_ex = 0;
 
 	_get_window_style(p_window == DisplayServerEnums::MAIN_WINDOW_ID, wd.initialized, wd.fullscreen, wd.multiwindow_fs, wd.borderless, wd.resizable, wd.no_min_btn, wd.no_max_btn, wd.minimized, wd.maximized, wd.maximized_fs, wd.no_focus || wd.is_popup, wd.parent_hwnd, wd.no_redirection_bitmap, style, style_ex);
+	if (hidden_window) {
+		style &= ~WS_VISIBLE;
+		style_ex = (style_ex & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+	}
 
 	SetWindowLongPtr(wd.hWnd, GWL_STYLE, style);
 	SetWindowLongPtr(wd.hWnd, GWL_EXSTYLE, style_ex);
@@ -2767,9 +2778,9 @@ void DisplayServerWindows::_update_window_style(DisplayServerEnums::WindowID p_w
 		}
 	}
 
-	SetWindowPos(wd.hWnd, _is_always_on_top_recursive(p_window) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | ((wd.no_focus || wd.is_popup) ? SWP_NOACTIVATE : 0));
+	SetWindowPos(wd.hWnd, _is_always_on_top_recursive(p_window) ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | ((hidden_window || wd.no_focus || wd.is_popup) ? SWP_NOACTIVATE : 0) | (hidden_window ? SWP_NOZORDER : 0));
 
-	if (p_repaint) {
+	if (p_repaint && !hidden_window) {
 		RECT rect;
 		GetWindowRect(wd.hWnd, &rect);
 		Vector2i off = (wd.multiwindow_fs || (!wd.fullscreen && wd.borderless && wd.maximized)) ? _get_screen_expand_offset(window_get_current_screen(p_window)) : Vector2i();
@@ -2781,6 +2792,9 @@ void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode
 	_THREAD_SAFE_METHOD_
 
 	ERR_FAIL_COND(!windows.has(p_window));
+	if (hidden_window) {
+		return;
+	}
 	WindowData &wd = windows[p_window];
 
 	if (p_mode != DisplayServerEnums::WINDOW_MODE_WINDOWED && wd.parent_hwnd) {
@@ -2995,7 +3009,9 @@ void DisplayServerWindows::window_set_flag(DisplayServerEnums::WindowFlags p_fla
 			}
 			_update_window_mouse_passthrough(p_window);
 			_update_window_style(p_window);
-			ShowWindow(wd.hWnd, (wd.no_focus || wd.is_popup) ? SW_SHOWNOACTIVATE : SW_SHOW); // Show the window.
+			if (!hidden_window) {
+				ShowWindow(wd.hWnd, (wd.no_focus || wd.is_popup) ? SW_SHOWNOACTIVATE : SW_SHOW); // Show the window.
+			}
 		} break;
 		case DisplayServerEnums::WINDOW_FLAG_ALWAYS_ON_TOP: {
 			ERR_FAIL_COND_MSG(wd.transient_parent != DisplayServerEnums::INVALID_WINDOW_ID && p_enabled, "Transient windows can't become on top.");
@@ -3202,7 +3218,7 @@ void DisplayServerWindows::window_move_to_foreground(DisplayServerEnums::WindowI
 	ERR_FAIL_COND(!windows.has(p_window));
 	WindowData &wd = windows[p_window];
 
-	if (!wd.no_focus && !wd.is_popup) {
+	if (!hidden_window && !wd.no_focus && !wd.is_popup) {
 		SetForegroundWindow(wd.hWnd);
 	}
 }
@@ -7393,6 +7409,10 @@ Error DisplayServerWindows::_create_window(DisplayServerEnums::WindowID p_window
 	DWORD dwStyle;
 
 	_get_window_style(p_window_id == DisplayServerEnums::MAIN_WINDOW_ID, false, (p_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN), p_mode != DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN, p_flags & DisplayServerEnums::WINDOW_FLAG_BORDERLESS_BIT, !(p_flags & DisplayServerEnums::WINDOW_FLAG_RESIZE_DISABLED_BIT), p_flags & DisplayServerEnums::WINDOW_FLAG_MINIMIZE_DISABLED_BIT, p_flags & DisplayServerEnums::WINDOW_FLAG_MAXIMIZE_DISABLED_BIT, p_mode == DisplayServerEnums::WINDOW_MODE_MINIMIZED, p_mode == DisplayServerEnums::WINDOW_MODE_MAXIMIZED, false, (p_flags & DisplayServerEnums::WINDOW_FLAG_NO_FOCUS_BIT) | (p_flags & DisplayServerEnums::WINDOW_FLAG_POPUP_BIT), p_parent_hwnd, p_no_redirection_bitmap, dwStyle, dwExStyle);
+	if (hidden_window) {
+		dwStyle &= ~WS_VISIBLE;
+		dwExStyle = (dwExStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+	}
 
 	int rq_screen = get_screen_from_rect(p_rect);
 	if (rq_screen < 0) {
@@ -8126,6 +8146,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Dis
 	if (OS::get_singleton()->is_hidpi_allowed()) {
 		SetProcessDpiAwareness(PROCESS_SYSTEM_DPI_AWARE);
 	}
+	hidden_window = OS::get_singleton()->get_environment("YUTREL_HIDDEN_WINDOW") == "1";
 
 	HMODULE comctl32 = LoadLibraryW(L"comctl32.dll");
 	if (comctl32) {

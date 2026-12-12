@@ -780,6 +780,7 @@ def run_consolidated_godot(
         appdata.mkdir(parents=True, exist_ok=True)
 
     env = dict(os.environ, APPDATA=str(appdata), LOCALAPPDATA=str(appdata), VK_LOADER_DEBUG="layer")
+    env.setdefault("YUTREL_HIDDEN_WINDOW", "1")
     if "VULKAN_SDK" in env:
         env["VK_LAYER_PATH"] = str(Path(env["VULKAN_SDK"]) / "Bin")
     for k in list(env.keys()):
