@@ -243,7 +243,7 @@ bool UpscalerPass::render(History &h, const YutrelPipelineTargets &p_targets, co
 			h.clear_rr_guides();
 		}
 
-		const YutrelScopedLabel pass_label("Yutrel DLSS Upscale", Color(0.45, 0.85, 0.25));
+		const YutrelScopedLabel pass_label(params.use_ray_reconstruction ? Span<char>("Yutrel DLSS-RR Upscale") : Span<char>("Yutrel DLSS Upscale"), Color(0.45, 0.85, 0.25));
 		params.color = p_targets.scene_color;
 		params.depth = p_targets.scene_depth;
 		params.velocity = p_targets.velocity;

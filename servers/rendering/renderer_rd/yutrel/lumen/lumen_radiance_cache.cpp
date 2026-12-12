@@ -123,6 +123,7 @@ bool LumenRadianceCache::ensure_inactive() const {
 	if (inactive_uniforms.is_valid()) {
 		return true;
 	}
+	const YutrelScopedLabel init_label("Lumen Radiance Cache Fallback Init");
 	RD *rd = RD::get_singleton();
 	Vector<uint8_t> zero_ubo;
 	zero_ubo.resize(sizeof(LumenRadianceCacheUniformsGPU));
@@ -231,6 +232,7 @@ bool LumenRadianceCache::prepare(const LumenSurfaceCache &p_cache) {
 bool LumenRadianceCache::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x, uint32_t p_y, uint32_t p_z,
 		RID p_args, RID p_rt_set, RID p_cache_set, const Rect2i *p_viewport) {
 	RD *rd = RD::get_singleton();
+	const YutrelScopedLabel dispatch_label(shaders[p_pass].dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
 	rd->compute_list_push_descriptors(list, p_uniforms, 0);
@@ -326,6 +328,7 @@ bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, cons
 	memcpy(data.sky_params, &p_inputs.sky_params, sizeof(data.sky_params));
 	data.quantization_error[0] = data.quantization_error[1] = p.packed ? 1.0f / 64 : 1.0f / 1024;
 	data.quantization_error[2] = p.packed ? 1.0f / 32 : 1.0f / 1024;
+	const YutrelScopedLabel setup_label("Lumen Radiance Cache Setup");
 	ERR_FAIL_COND_V(rd->buffer_update(p.uniforms, 0, sizeof(data), &data) != OK, false);
 
 	if (!reuse_history) {

@@ -60,6 +60,10 @@ FogPass::~FogPass() {
 }
 
 bool FogPass::_initialize_resources() {
+	if (uniforms_buffer.is_valid() && dummy_inscatter_3d.is_valid() && dummy_transmittance_3d.is_valid() && dummy_ap_3d.is_valid() && linear_clamp_sampler.is_valid()) {
+		return true;
+	}
+	const YutrelScopedLabel init_label("Yutrel Fog Init");
 	RD *rd = RD::get_singleton();
 	if (uniforms_buffer.is_null()) {
 		Vector<uint8_t> zero;
@@ -184,6 +188,7 @@ void FogPass::update_disabled() {
 	}
 	if (!is_disabled_state) {
 		FogUniformsGPU zero = {};
+		const YutrelScopedLabel upload_label("Yutrel Fog Reset Uniforms");
 		RD::get_singleton()->buffer_update(uniforms_buffer, 0, sizeof(zero), &zero);
 		is_disabled_state = true;
 	}
@@ -197,6 +202,7 @@ void FogPass::update_uniforms(const FogUniformsGPU &p_uniforms, RID p_inscatter_
 	if (!_initialize_resources()) {
 		return;
 	}
+	const YutrelScopedLabel upload_label("Yutrel Fog Uniforms");
 	RD::get_singleton()->buffer_update(uniforms_buffer, 0, sizeof(p_uniforms), &p_uniforms);
 	active_inscatter_3d = p_inscatter_3d.is_valid() ? p_inscatter_3d : dummy_inscatter_3d;
 	active_transmittance_3d = p_transmittance_3d.is_valid() ? p_transmittance_3d : dummy_transmittance_3d;

@@ -202,6 +202,26 @@ struct YutrelDrawIndexedIndirectCommand {
 
 static_assert(sizeof(YutrelDrawIndexedIndirectCommand) == 20);
 
+struct YutrelScopedLabel {
+	bool active = false;
+
+	YutrelScopedLabel(Span<char> p_label, const Color &p_color = Color(0.5, 0.7, 0.9)) {
+		if (!p_label.is_empty()) {
+			RD::get_singleton()->draw_command_begin_label(p_label, p_color);
+			active = true;
+		}
+	}
+
+	~YutrelScopedLabel() {
+		if (active) {
+			RD::get_singleton()->draw_command_end_label();
+		}
+	}
+
+	YutrelScopedLabel(const YutrelScopedLabel &) = delete;
+	YutrelScopedLabel &operator=(const YutrelScopedLabel &) = delete;
+};
+
 class YutrelStorageBuffer {
 	RID buffer;
 	uint32_t capacity = 0;
@@ -242,6 +262,7 @@ public:
 			capacity = new_capacity;
 		}
 
+		const YutrelScopedLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>(), Color(0.4, 0.7, 0.6));
 		return rd->buffer_update(buffer, 0, uint32_t(bytes), p_data.ptr()) == OK;
 	}
 };
@@ -293,6 +314,7 @@ struct YutrelLightingPipeline {
 struct YutrelComputeShader {
 	YutrelShaderProgram shader;
 	RID pipeline;
+	CharString dispatch_label;
 
 	~YutrelComputeShader();
 	bool prepare(const char *p_path, const char *p_entry_point = nullptr, int32_t p_push_descriptor_set = -1);
@@ -314,30 +336,16 @@ inline bool YutrelComputeShader::prepare(const char *p_path, const char *p_entry
 		pipeline = RID();
 	}
 	if (pipeline.is_null() && shader.get_shader().is_valid()) {
+		// Use the module name (and optional entry point) for multi-stage passes without formatting per dispatch.
+		String label_name = String(p_path).get_file().get_basename();
+		if (p_entry_point && p_entry_point[0] != '\0') {
+			label_name += ":" + String(p_entry_point);
+		}
+		dispatch_label = label_name.utf8();
 		pipeline = RD::get_singleton()->compute_pipeline_create(shader.get_shader());
 	}
 	return pipeline.is_valid();
 }
-
-struct YutrelScopedLabel {
-	bool active = false;
-
-	YutrelScopedLabel(Span<char> p_label, const Color &p_color = Color(0.5, 0.7, 0.9)) {
-		if (!p_label.is_empty()) {
-			RD::get_singleton()->draw_command_begin_label(p_label, p_color);
-			active = true;
-		}
-	}
-
-	~YutrelScopedLabel() {
-		if (active) {
-			RD::get_singleton()->draw_command_end_label();
-		}
-	}
-
-	YutrelScopedLabel(const YutrelScopedLabel &) = delete;
-	YutrelScopedLabel &operator=(const YutrelScopedLabel &) = delete;
-};
 
 inline void setup_dynamic_cull_pipeline(PipelineCacheRD &r_pipeline, RID p_shader, const RD::PipelineDepthStencilState &p_depth, const RD::PipelineColorBlendState &p_blend) {
 	RD::PipelineRasterizationState raster;

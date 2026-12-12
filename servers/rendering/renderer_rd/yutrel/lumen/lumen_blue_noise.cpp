@@ -30,6 +30,7 @@
 
 #include "lumen_blue_noise.h"
 
+#include "../yutrel_render_data.h"
 #include "lumen_blue_noise_data.gen.h"
 
 #include "servers/rendering/rendering_device.h"
@@ -71,6 +72,7 @@ RID LumenBlueNoise::get_texture() {
 	format.width = TEXTURE_WIDTH;
 	format.height = TEXTURE_HEIGHT;
 	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+	const YutrelScopedLabel upload_label("Lumen Blue Noise Upload", Color(0.4, 0.7, 0.6));
 	texture = rd->texture_create(format, {}, { rgba });
 	ERR_FAIL_COND_V(texture.is_null(), RID());
 	rd->set_resource_name(texture, "Lumen STBN Blue Noise 128x128x64");

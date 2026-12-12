@@ -220,6 +220,7 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	RD *rd = RD::get_singleton();
 	if (!draw_standard && !draw_complex) {
 		if (p_clear) {
+			const YutrelScopedLabel clear_label("Yutrel Local Lights Clear");
 			rd->draw_list_begin(p_targets.get_lighting_framebuffer(), RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, 0) }, 0.0f, 0, p_targets.region);
 			rd->draw_list_end();
 		}
@@ -248,6 +249,7 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 				rd->set_resource_name(complex_indirect_args, "Yutrel Local Light Complex Draw Args");
 			}
 		}
+		const YutrelScopedLabel classify_label("Yutrel Local Lights Complex Classify", Color(1, 0.7, 0.3));
 		if (complex_tile_list.is_valid() && complex_indirect_args.is_valid() &&
 				rd->buffer_update(complex_indirect_args, 0, sizeof(initial_args), initial_args) == OK) {
 			const RD::Uniform classify_uniforms[] = {
@@ -256,7 +258,6 @@ void LocalLightPass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, complex_indirect_args),
 			};
 			const Rect2i region = p_targets.region;
-			const YutrelScopedLabel classify_label("Yutrel Local Lights Complex Classify", Color(1, 0.7, 0.3));
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, complex_classify.pipeline);
 			rd->compute_list_push_descriptors(list, classify_uniforms, 0);

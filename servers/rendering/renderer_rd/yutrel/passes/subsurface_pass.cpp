@@ -86,6 +86,7 @@ void SubsurfacePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_
 	if (uploaded_revision != YutrelSubsurfaceProfileRegistry::get_revision()) {
 		YutrelSubsurfaceProfileGPU profiles[YutrelSubsurfaceProfileRegistry::SLOT_COUNT];
 		const uint64_t revision = YutrelSubsurfaceProfileRegistry::copy_table(profiles);
+		const YutrelScopedLabel upload_label("Yutrel Subsurface Profile Upload");
 		ERR_FAIL_COND(rd->buffer_update(profile_table, 0, sizeof(profiles), profiles) != OK);
 		uploaded_revision = revision;
 	}

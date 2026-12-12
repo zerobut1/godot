@@ -85,6 +85,7 @@ bool OutputPass::prepare() {
 		uniform_buffer.set_uniform_size(0, sizeof(OutputUniforms));
 	}
 	if (black_fallback.is_null()) {
+		const YutrelScopedLabel init_label("Yutrel Output Fallback Init");
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;

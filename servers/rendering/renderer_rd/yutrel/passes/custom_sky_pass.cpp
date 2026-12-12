@@ -241,6 +241,7 @@ bool CustomSkyPass::prepare(const YutrelEnvironmentSettings &p_env, const Atmosp
 	gpu_params.frame_index = p_frame.frame_index;
 	gpu_params.has_sun = p_sun.from_scene_light ? 1u : 0u;
 
+	const YutrelScopedLabel upload_label("Yutrel Custom Sky Uniforms");
 	RD::get_singleton()->buffer_update(params_buffer, 0, sizeof(gpu_params), &gpu_params);
 
 	uint64_t hash = hash_djb2_one_64(p_env.sky_material_rid.get_id(), 0x534b59435553544duLL);

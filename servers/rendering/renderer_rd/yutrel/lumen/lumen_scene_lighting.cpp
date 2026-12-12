@@ -289,6 +289,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	}
 	RD *rd = RD::get_singleton();
 	if (black_indirect.is_null()) {
+		const YutrelScopedLabel init_label("Lumen Scene Lighting Fallback Init");
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 		format.width = format.height = 1;
@@ -371,6 +372,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 
 	// Separate compute lists give RD the read/write/indirect dependencies for each stage.
 	auto dispatch = [&](Pass p_pass, Dispatch p_dispatch, const void *p_params = nullptr, uint32_t p_size = 0) {
+		const YutrelScopedLabel dispatch_label(shaders[p_pass].dispatch_label.span());
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
 		rd->compute_list_push_descriptors(list, pass_uniforms[p_pass], 0);
@@ -450,6 +452,7 @@ bool LumenSceneLighting::combine_lighting(RID p_card_count, RID p_card_tiles, RI
 	};
 	const CombineParams params = combine_params(p_cache, p_frame_index);
 	RD *rd = RD::get_singleton();
+	const YutrelScopedLabel dispatch_label(shaders[COMBINE].dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, shaders[COMBINE].pipeline);
 	rd->compute_list_push_descriptors(list, uniforms, 0);

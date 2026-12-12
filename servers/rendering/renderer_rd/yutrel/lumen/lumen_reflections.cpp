@@ -178,6 +178,7 @@ struct LumenReflections::Pool {
 	bool dispatch(ReflectionPass p_pass, const LocalVector<RD::Uniform> &p_uniforms, DispatchSlot p_slot,
 			const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
 		RD *rd = RD::get_singleton();
+		const YutrelScopedLabel dispatch_label(shaders[p_pass].dispatch_label.span());
 		const auto list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
 		rd->compute_list_push_descriptors(list, p_uniforms, 0);

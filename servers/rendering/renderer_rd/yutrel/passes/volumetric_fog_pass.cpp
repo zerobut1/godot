@@ -238,6 +238,7 @@ bool VolumetricFogPass::_initialize_dummies() {
 	if (linear_clamp_sampler.is_valid()) {
 		return true;
 	}
+	const YutrelScopedLabel init_label("Yutrel VolumetricFog Init");
 	RD *rd = RD::get_singleton();
 	packed_rgb_supported = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32,
 			RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT);

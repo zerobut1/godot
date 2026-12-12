@@ -116,6 +116,7 @@ bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const Yu
 			should_submit = h.readback_state->pending < 4;
 		}
 		if (should_submit) {
+			const YutrelScopedLabel readback_label("Yutrel Auto Exposure Readback");
 			const Callable callback = callable_mp_static(&ReadbackState::complete).bind(h.readback_state);
 			if (rd->texture_get_data_async(h.exposure_texture, 0, callback) == OK) {
 				MutexLock lock(h.readback_state->mutex);

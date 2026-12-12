@@ -78,6 +78,7 @@ RID furthest_hzb(const IndirectLightingInputs &p_inputs) {
 bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform> &p_uniforms, Vector3i p_groups,
 		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
 	RD *rd = RD::get_singleton();
+	const YutrelScopedLabel dispatch_label(p_shader.dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, p_shader.pipeline);
 	rd->compute_list_push_descriptors(list, p_uniforms, 0);
@@ -101,6 +102,7 @@ bool dispatch(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform
 bool dispatch_indirect(const YutrelComputeShader &p_shader, const LocalVector<RD::Uniform> &p_uniforms, RID p_indirect_args,
 		const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
 	RD *rd = RD::get_singleton();
+	const YutrelScopedLabel dispatch_label(p_shader.dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, p_shader.pipeline);
 	rd->compute_list_push_descriptors(list, p_uniforms, 0);
@@ -267,7 +269,6 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 }
 
 bool LumenTranslucencyVolume::mark_radiance_probes(const IndirectLightingInputs &p_inputs, LumenRadianceCache &r_radiance_cache) {
-	const YutrelScopedLabel label("Lumen Translucency Mark Radiance Probes");
 	return dispatch(pool->mark, { ubo(0, pool->active_uniform_buffer), texture(2, furthest_hzb(p_inputs)), sampler(3, pool->hzb_sampler), ubo(30, r_radiance_cache.get_uniform_buffer()), image(31, r_radiance_cache.get_current_indirection()) }, pool->froxel_groups);
 }
 

@@ -329,6 +329,7 @@ bool YutrelGpuScene::_ensure_slot_buffers(uint32_t p_min_slots) {
 	if (gpu_instances.is_valid()) {
 		const uint32_t copy_slots = MIN(slot_capacity, next_slot);
 		if (copy_slots > 0) {
+			const YutrelScopedLabel label("Yutrel GPU Scene Grow Instance Buffers");
 			rd->buffer_copy(gpu_instances, new_inst, 0, 0, copy_slots * sizeof(YutrelInstanceData));
 			rd->buffer_copy(gpu_draws, new_draw, 0, 0, copy_slots * sizeof(YutrelGpuDrawRecord));
 		}

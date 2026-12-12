@@ -387,9 +387,9 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 	// Assign the next stages derived from the stages the command requires first.
 	r_command->next_stages = r_command->self_stages;
 
-	if (command_label_index >= 0) {
-		// If a label is active, tag the command with the label.
-		r_command->label_index = command_label_index;
+	if (!command_label_stack.is_empty()) {
+		// Commands may be reordered. Record the innermost scope, restoring its parent on end_label().
+		r_command->label_index = command_label_stack[command_label_stack.size() - 1];
 	}
 
 	if (r_command->type == RecordedCommand::TYPE_CAPTURE_TIMESTAMP) {
@@ -1398,7 +1398,7 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 }
 
 void RenderingDeviceGraph::_run_label_command_change(RDD::CommandBufferID p_command_buffer, int32_t p_new_label_index, int32_t p_new_level, bool p_ignore_previous_value, bool p_use_label_for_empty, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, int32_t &r_current_label_index, int32_t &r_current_label_level) {
-	if (command_label_count == 0) {
+	if (command_label_offsets.is_empty()) {
 		// Ignore any label operations if no labels were pushed.
 		return;
 	}
@@ -2027,11 +2027,10 @@ void RenderingDeviceGraph::begin() {
 	read_slice_list_nodes.clear();
 	write_slice_list_nodes.clear();
 	command_count = 0;
-	command_label_count = 0;
 	command_timestamp_index = -1;
 	command_synchronization_index = -1;
 	command_synchronization_pending = false;
-	command_label_index = -1;
+	command_label_stack.clear();
 	frames[frame].secondary_command_buffers_used = 0;
 	draw_instruction_list.index = 0;
 	compute_instruction_list.index = 0;
@@ -3031,12 +3030,13 @@ void RenderingDeviceGraph::begin_label(const Span<char> &p_label_name, const Col
 	command_label_chars[command_label_offset + command_label_size] = '\0';
 	command_label_colors.push_back(p_color);
 	command_label_offsets.push_back(command_label_offset);
-	command_label_index = command_label_count;
-	command_label_count++;
+	command_label_stack.push_back(command_label_offsets.size() - 1);
 }
 
 void RenderingDeviceGraph::end_label() {
-	command_label_index = -1;
+	if (!command_label_stack.is_empty()) {
+		command_label_stack.remove_at(command_label_stack.size() - 1);
+	}
 }
 
 void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool) {

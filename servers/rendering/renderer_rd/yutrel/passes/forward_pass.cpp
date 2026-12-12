@@ -434,6 +434,10 @@ bool ForwardPass::_ensure_lights_uploaded(const LocalVector<DirectionalLightItem
 }
 
 bool ForwardPass::_ensure_indirect_resources() {
+	if (indirect_params_buffer.is_valid() && inactive_indirect_params_buffer.is_valid() && fallback_uint_texture.is_valid()) {
+		return true;
+	}
+	const YutrelScopedLabel init_label("Yutrel Forward Fallback Init");
 	RD *rd = RD::get_singleton();
 	if (indirect_params_buffer.is_null()) {
 		Vector<uint8_t> zero;
@@ -681,6 +685,7 @@ bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const YutrelPipeli
 			indirect_params.flags |= FORWARD_INDIRECT_FLAG_RTAO;
 			indirect_ao = p_indirect->ao_texture;
 		}
+		const YutrelScopedLabel upload_label("Yutrel Forward Indirect Uniforms");
 		ERR_FAIL_COND_V(rd->buffer_update(indirect_params_buffer, 0, sizeof(indirect_params), &indirect_params) != OK, false);
 		indirect_ubo = indirect_params_buffer;
 	}

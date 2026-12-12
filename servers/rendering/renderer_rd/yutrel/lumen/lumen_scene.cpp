@@ -247,6 +247,7 @@ bool LumenScene::PersistentScatterBuffer::ensure_capacity(uint32_t p_required, u
 	const uint32_t next_cap = Math::next_power_of_2(target);
 	const RID next = rd->storage_buffer_create(next_cap * p_stride);
 	ERR_FAIL_COND_V(next.is_null(), false);
+	const YutrelScopedLabel grow_label("Lumen Scene Grow Scatter Buffer");
 	if (rd->buffer_clear(next, capacity * p_stride, (next_cap - capacity) * p_stride) != OK ||
 			(capacity > 0 && buffer.is_valid() && rd->buffer_copy(buffer, next, 0, 0, capacity * p_stride) != OK)) {
 		rd->free_rid(next);
@@ -1792,6 +1793,10 @@ bool LumenScene::upload_tables() {
 bool LumenScene::upload_lighting_state() {
 	RD *rd = RD::get_singleton();
 	const uint32_t required = MAX(1u, page_count());
+	if (required <= lighting_state_capacity && lighting_state_resets.is_empty()) {
+		return true;
+	}
+	const YutrelScopedLabel label("Lumen Page Lighting State Reset");
 	constexpr uint32_t stride = sizeof(LumenPageLightingStateGPU);
 	if (required > lighting_state_capacity) {
 		const uint32_t capacity = Math::next_power_of_2(required);
@@ -1845,6 +1850,7 @@ bool LumenScene::upload() {
 		ERR_FAIL_COND_V(uniform_buffer.is_null(), false);
 		rd->set_resource_name(uniform_buffer, "Lumen Scene Uniforms");
 	}
+	const YutrelScopedLabel upload_label("Lumen Scene Uniforms");
 	return rd->buffer_update(uniform_buffer, 0, sizeof(uniforms), &uniforms) == OK;
 }
 

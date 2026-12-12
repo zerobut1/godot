@@ -808,6 +808,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 		ERR_FAIL_COND(targets.sss_diffuse.is_null());
 		targets.sss_lighting_framebuffer = FramebufferCacheRD::get_singleton()->get_cache(targets.scene_color, targets.sss_diffuse);
 		ERR_FAIL_COND(targets.sss_lighting_framebuffer.is_null());
+		const YutrelScopedLabel clear_label("Yutrel Clear Subsurface Diffuse");
 		ERR_FAIL_COND(rd->texture_clear(targets.sss_diffuse, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK);
 	} else {
 		custom->release_sss_targets(p_render_data->render_buffers.ptr());
@@ -998,6 +999,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 						if (saved.is_valid()) {
 							const Vector3i pos(targets.region.position.x, targets.region.position.y, 0);
 							const Vector3i sz(targets.region.size.x, targets.region.size.y, 1);
+							const YutrelScopedLabel copy_label("Yutrel Save Primary Shadow Mask");
 							rd->texture_copy(targets.shadow_mask, saved, pos, pos, sz, 0, 0, 0, 0);
 							targets.primary_shadow_mask = saved;
 						} else {

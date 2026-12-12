@@ -256,6 +256,10 @@ struct LumenIndirectProvider::SharedResources : public RefCounted {
 	}
 
 	WorldGIBindings get_inactive_bindings() {
+		if (inactive.uniform_buffer.is_valid() && inactive.textures[0].is_valid()) {
+			return inactive;
+		}
+		const YutrelScopedLabel init_label("Lumen Fallback Init");
 		RD *rd = RD::get_singleton();
 		if (inactive.uniform_buffer.is_null()) {
 			Vector<uint8_t> zero;

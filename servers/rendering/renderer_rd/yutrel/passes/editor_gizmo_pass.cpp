@@ -202,6 +202,7 @@ void EditorGizmoPass::render(const YutrelPipelineTargets &p_targets, const Rende
 		rd->set_resource_name(frame_buffer, "Yutrel Editor Gizmo Frame UBO");
 	}
 	if (white_texture.is_null()) {
+		const YutrelScopedLabel init_label("Yutrel Editor Gizmo Init");
 		RD::TextureFormat format;
 		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 		format.width = 1;

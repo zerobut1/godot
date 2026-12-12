@@ -299,6 +299,7 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 bool LumenScreenProbeGather::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups,
 		RID p_args, uint32_t p_index, RID p_rt_set, const void *p_push, uint32_t p_push_size, RID p_cache_set, RID p_rc_set) {
 	RD *rd = RD::get_singleton();
+	const YutrelScopedLabel dispatch_label(shaders[p_pass].dispatch_label.span());
 	const auto list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
 	rd->compute_list_push_descriptors(list, p_uniforms, 0);

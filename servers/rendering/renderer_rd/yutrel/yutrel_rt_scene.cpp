@@ -283,7 +283,10 @@ struct YutrelRayTracingScene::MeshEntry {
 
 		RD *rd = RD::get_singleton();
 		const BitField<RD::BufferCreationBits> usage = RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT | RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT;
-		index_buffer = rd->index_buffer_create(indices.size(), RD::INDEX_BUFFER_FORMAT_UINT32, { reinterpret_cast<const uint8_t *>(indices.ptr()), indices.size() * sizeof(uint32_t) }, false, usage);
+		{
+			const YutrelScopedLabel upload_label("Yutrel RT BLAS Index Upload", Color(0.45, 0.55, 0.75));
+			index_buffer = rd->index_buffer_create(indices.size(), RD::INDEX_BUFFER_FORMAT_UINT32, { reinterpret_cast<const uint8_t *>(indices.ptr()), indices.size() * sizeof(uint32_t) }, false, usage);
+		}
 		ERR_FAIL_COND_V(index_buffer.is_null(), false);
 		rd->set_resource_name(index_buffer, "Yutrel BLAS Indices");
 		surface_default_opaque.clear();
@@ -309,6 +312,7 @@ struct YutrelRayTracingScene::MeshEntry {
 		const BitField<RD::BufferCreationBits> usage = RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT | RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT;
 		if (vertex_buffer.is_null()) {
 			const uint32_t vertex_bytes = vertices.size() * sizeof(YutrelRTVertex);
+			const YutrelScopedLabel upload_label("Yutrel RT BLAS Vertex Upload", Color(0.45, 0.55, 0.75));
 			vertex_buffer = rd->vertex_buffer_create(vertex_bytes, { reinterpret_cast<const uint8_t *>(vertices.ptr()), vertex_bytes }, usage);
 			ERR_FAIL_COND_V(vertex_buffer.is_null(), false);
 			rd->set_resource_name(vertex_buffer, "Yutrel BLAS Vertices");
@@ -1108,7 +1112,6 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 		if (any_blas_work) {
 			RENDER_TIMESTAMP("Yutrel RT Dynamic BLAS Refit");
 		}
-		const YutrelScopedLabel dyn_label("Yutrel RT Dynamic BLAS", Color(0.65, 0.45, 0.85));
 		for (const DynamicInstanceWork &work : dynamic_work) {
 			DynamicBLAS &dblas = dynamic_blases[work.geometry];
 			const MeshEntry &mesh = *meshes[work.mesh_rid];
@@ -1153,10 +1156,12 @@ bool YutrelRayTracingScene::update(const RenderDataRD &p_data, YutrelMaterialBri
 				dblas.built = false;
 			}
 			if (!dblas.built) {
+				const YutrelScopedLabel build_label("Yutrel RT Dynamic BLAS Build", Color(0.65, 0.45, 0.85));
 				ERR_FAIL_COND_V(rd->blas_build(dblas.blas) != OK, false);
 				dblas.built = true;
 				dblas.built_pose_revision = work.pose_revision;
 			} else if (dblas.built_pose_revision != work.pose_revision) {
+				const YutrelScopedLabel refit_label("Yutrel RT Dynamic BLAS Refit", Color(0.65, 0.45, 0.85));
 				ERR_FAIL_COND_V(rd->blas_update(dblas.blas) != OK, false);
 				dblas.built_pose_revision = work.pose_revision;
 			}

@@ -93,7 +93,10 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 	ERR_FAIL_COND_V(list_bytes > UINT32_MAX || p_work_size.x > 65536 || p_work_size.y > 65536, false);
 	Vector<uint8_t> zero_flags;
 	zero_flags.resize_initialized(2 * sizeof(uint32_t));
-	mirror_flags = rd->storage_buffer_create(zero_flags.size(), zero_flags);
+	{
+		const YutrelScopedLabel init_label("Yutrel RT Reflection History Init");
+		mirror_flags = rd->storage_buffer_create(zero_flags.size(), zero_flags);
+	}
 	if (mirror_flags.is_valid()) {
 		rd->set_resource_name(mirror_flags, "Yutrel RT Reflection Mirror Flags");
 	}

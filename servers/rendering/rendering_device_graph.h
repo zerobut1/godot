@@ -957,12 +957,11 @@ private:
 	LocalVector<char> command_label_chars;
 	LocalVector<Color> command_label_colors;
 	LocalVector<uint32_t> command_label_offsets;
-	int32_t command_label_index = -1;
+	LocalVector<int32_t> command_label_stack;
 	DrawInstructionList draw_instruction_list;
 	ComputeInstructionList compute_instruction_list;
 	RaytracingInstructionList raytracing_instruction_list;
 	uint32_t command_count = 0;
-	uint32_t command_label_count = 0;
 	LocalVector<RecordedCommandListNode> command_list_nodes;
 	LocalVector<RecordedSliceListNode> read_slice_list_nodes;
 	LocalVector<RecordedSliceListNode> write_slice_list_nodes;

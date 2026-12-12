@@ -87,6 +87,10 @@ DDGIPass::~DDGIPass() {
 }
 
 WorldGIBindings DDGIPass::get_inactive_ddgi() {
+	if (inactive_ddgi.volume.is_valid() && inactive_ddgi.irradiance.is_valid()) {
+		return inactive_ddgi.get_world_bindings(false);
+	}
+	const YutrelScopedLabel init_label("Yutrel DDGI Fallback Init");
 	RD *rd = RD::get_singleton();
 	if (inactive_ddgi.volume.is_null()) {
 		Vector<uint8_t> zero;
