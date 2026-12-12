@@ -101,6 +101,8 @@ struct YutrelRTGeometryHash {
 class YutrelRayTracingScene {
 	struct MeshEntry;
 	struct InstanceUpdate;
+	struct Scratch;
+	Scratch *scratch = nullptr; // Shared by all worlds on the render thread.
 	struct DynamicBLAS {
 		RID blas;
 		RID mesh_rid;
@@ -160,14 +162,17 @@ class YutrelRayTracingScene {
 		bool fast_check_valid = false;
 		LocalVector<FastCheckEntry> fast_check;
 		LocalVector<RID> fast_check_surface_materials;
+		LocalVector<RD::AccelerationStructureInstance> cached_builds;
+		LocalVector<YutrelRTInstance> cached_slot_records;
+		uint32_t tlas_updates = 0;
 		uint32_t reset_generation = 0;
 		bool initialized = false;
 		bool scene_invalidated = true;
 		RID scenario;
 		uint64_t last_seen_frame = 0;
-		Vector<Pair<RID, uint64_t>> arena_mesh_versions;
+		LocalVector<Pair<RID, uint64_t>> arena_mesh_versions;
 		HashMap<RID, ArenaOffset> arena_offsets;
-		Vector<RID> textures;
+		LocalVector<RID> textures;
 		YutrelStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;
 		RID last_dynamic_vertices_buffer;
 		RID tlas;
@@ -178,6 +183,7 @@ class YutrelRayTracingScene {
 		void free_sets();
 		~ScenarioState();
 	};
+
 public:
 	using WorldKey = Pair<uint64_t, uint32_t>;
 
@@ -188,9 +194,10 @@ private:
 	ScenarioState &_get_or_create_scenario(const WorldKey &p_key, RID p_scenario);
 	void _invalidate_all_scenarios();
 	void _mark_mesh_deleted(RID p_mesh);
-	bool _try_fast_unchanged(ScenarioState &r_state, RID p_scenario, uint32_t p_layer_mask, uint64_t p_material_revision) const;
+	bool _collect_changes(const ScenarioState &p_state, RID p_scenario, uint32_t p_layer_mask, uint64_t p_material_revision);
+	bool _update_changed(ScenarioState &r_state);
 	void _record_fast_check(ScenarioState &r_state, RID p_scenario, uint64_t p_material_revision) const;
-	bool _update_arena(ScenarioState &r_state, const Vector<RID> &p_meshes);
+	bool _update_arena(ScenarioState &r_state, Span<RID> p_meshes);
 	void _free_mesh(RID p_mesh);
 
 public:

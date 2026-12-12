@@ -494,6 +494,7 @@ RID RenderingDevice::tlas_create(uint32_t p_max_instance_count, BitField<Acceler
 	acceleration_structure.draw_tracker->usage = RDG::RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ_WRITE;
 
 	acceleration_structure.max_instance_count = p_max_instance_count;
+	acceleration_structure.flags = p_flags;
 
 	RID id = acceleration_structure_owner.make_rid(acceleration_structure);
 #ifdef DEV_ENABLED
@@ -547,6 +548,14 @@ Error RenderingDevice::blas_update(RID p_blas) {
 }
 
 Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances) {
+	return _tlas_build_internal(p_tlas, p_instances, false);
+}
+
+Error RenderingDevice::tlas_update(RID p_tlas, Span<AccelerationStructureInstance> p_instances) {
+	return _tlas_build_internal(p_tlas, p_instances, true);
+}
+
+Error RenderingDevice::_tlas_build_internal(RID p_tlas, Span<AccelerationStructureInstance> p_instances, bool p_update) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 
 	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Building TLAS is forbidden during creation of a draw list.");
@@ -555,6 +564,15 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 
 	AccelerationStructure *tlas = acceleration_structure_owner.get_or_null(p_tlas);
 	ERR_FAIL_NULL_V_MSG(tlas, ERR_INVALID_PARAMETER, "TLAS argument is not valid.");
+	ERR_FAIL_COND_V_MSG(tlas->type != RDD::ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL, ERR_INVALID_PARAMETER, "Acceleration structure argument is not a TLAS.");
+	if (p_update) {
+		ERR_FAIL_COND_V_MSG(!tlas->flags.has_flag(ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT), ERR_INVALID_PARAMETER, "TLAS update requires ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT.");
+		ERR_FAIL_COND_V_MSG(!tlas->built, ERR_INVALID_PARAMETER, "TLAS must be built before calling tlas_update().");
+		ERR_FAIL_COND_V_MSG(p_instances.size() != tlas->active_instances.size(), ERR_INVALID_PARAMETER, "TLAS update cannot change the instance count.");
+		for (uint32_t i = 0; i < p_instances.size(); ++i) {
+			ERR_FAIL_COND_V_MSG(p_instances[i].blas.is_valid() != bool(tlas->active_instances[i]), ERR_INVALID_PARAMETER, "TLAS update cannot activate or deactivate instances.");
+		}
+	}
 	ERR_FAIL_COND_V_MSG(p_instances.size() > tlas->max_instance_count, ERR_INVALID_PARAMETER, "Exceeded the maximum amount of instances allowed in the TLAS.");
 
 	Error err = _acceleration_structure_scratch_buffer_create(tlas);
@@ -607,7 +625,15 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 
 	AccelerationStructure::InstanceBuffer &instance_buffer = tlas->instance_buffers[instance_buffer_index];
 
+	tlas->invalidated = true;
+	tlas->built = false;
 	_tlas_remove_blas_dependencies(tlas, p_tlas);
+	if (!p_update && tlas->flags.has_flag(ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT)) {
+		tlas->active_instances.resize_uninitialized(p_instances.size());
+		for (uint32_t i = 0; i < p_instances.size(); ++i) {
+			tlas->active_instances[i] = p_instances[i].blas.is_valid();
+		}
+	}
 
 	thread_local LocalVector<RDG::ResourceTracker *> draw_trackers;
 	draw_trackers.clear();
@@ -644,8 +670,9 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 		driver->acceleration_structure_instance_write(instance_buffer.data_ptr + instance_buffer_offset + (instance_size * i), rdd_instance);
 	}
 
-	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer.driver_id, instance_buffer_offset, p_instances.size(), tlas->draw_tracker, draw_trackers);
+	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer.driver_id, instance_buffer_offset, p_instances.size(), tlas->draw_tracker, draw_trackers, p_update);
 
+	tlas->built = true;
 	tlas->invalidated = false;
 
 	return OK;

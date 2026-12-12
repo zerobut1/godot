@@ -46,6 +46,8 @@ struct YutrelSceneInstanceSnapshot {
 	uint32_t generation = 0;
 	const RenderGeometryInstanceBase *geometry = nullptr;
 	uint32_t sub_index = 0;
+	uint32_t build_index = 0; // Dense TLAS order, independent of the persistent slot.
+	uint64_t pose_revision = 0;
 	RID mesh_rid;
 	uint64_t mesh_version = 0;
 	Transform3D transform;

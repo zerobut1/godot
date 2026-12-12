@@ -1363,6 +1363,7 @@ private:
 
 		// --- Top Level ---
 		uint32_t max_instance_count = 0;
+		LocalVector<uint8_t> active_instances; // Vulkan forbids changing active/inactive state during a refit.
 
 		struct InstanceBuffer {
 			RDD::BufferID driver_id;
@@ -1411,8 +1412,11 @@ public:
 	Error blas_build(RID p_blas);
 	Error blas_update(RID p_blas);
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
+	Error tlas_update(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
 
 private:
+	Error _tlas_build_internal(RID p_tlas, Span<AccelerationStructureInstance> p_instances, bool p_update);
+
 	/**********************************/
 	/**** HIT SHADER BINDING TABLE ****/
 	/**********************************/

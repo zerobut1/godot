@@ -42,6 +42,7 @@
 #include "servers/rendering/renderer_rd/yutrel/yutrel_rt_scene.h"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 
 namespace RendererSceneRenderImplementation {
@@ -821,6 +822,21 @@ void LumenScene::sync_instance(uint32_t p_slot, const YutrelSceneInstanceSnapsho
 	dirty_gpu_meshes.add(p_slot);
 }
 
+// These passes stream contiguous arrays. Avoid waking the whole pool for a
+// short scan, and always reduce in packet order regardless of completion order.
+static void run_culling_packets(void (*p_func)(void *, uint32_t), void *p_context, uint32_t p_count, const char *p_name) {
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	const int workers = pool ? MIN(4, pool->get_thread_count()) : 0;
+	if (p_count >= 4 && workers > 1) {
+		const WorkerThreadPool::GroupID gid = pool->add_native_group_task(p_func, p_context, int(p_count), workers, true, p_name);
+		pool->wait_for_group_task_completion(gid);
+	} else {
+		for (uint32_t i = 0; i < p_count; ++i) {
+			p_func(p_context, i);
+		}
+	}
+}
+
 // Match UE 5.8.4 UpdateSurfaceCachePrimitives / FLumenSurfaceCacheCullPrimitivesTask:
 // cull instances in parallel, stream in closest visible MeshCards (up to 2 * CardCapturesPerFrame),
 // and retire distant/sub-min-resolution MeshCards (up to 512/frame).
@@ -830,21 +846,13 @@ void LumenScene::cull_primitives(const IndirectLightingInputs &p_inputs, LumenMe
 	if (total == 0 || active_views.is_empty()) {
 		return;
 	}
-	struct MeshCardsAdd {
-		uint32_t slot;
-		float dist_sq;
-	};
-	struct CullTaskOutput {
-		LocalVector<MeshCardsAdd> adds;
-		LocalVector<uint32_t> removes;
-	};
 	struct CullTaskContext {
 		const PrimitiveCullingInfo *infos = nullptr;
 		uint32_t total = 0;
 		uint32_t per_task = PRIMITIVES_PER_TASK;
 		const ActiveView *views = nullptr;
 		uint32_t view_count = 0;
-		LocalVector<CullTaskOutput> tasks;
+		CullTaskOutput *tasks = nullptr;
 	};
 
 	const uint32_t num_tasks = (total + PRIMITIVES_PER_TASK - 1u) / PRIMITIVES_PER_TASK;
@@ -854,11 +862,16 @@ void LumenScene::cull_primitives(const IndirectLightingInputs &p_inputs, LumenMe
 	ctx.per_task = PRIMITIVES_PER_TASK;
 	ctx.views = active_views.ptr();
 	ctx.view_count = active_views.size();
-	ctx.tasks.resize(num_tasks);
+	if (cull_tasks.size() < num_tasks) {
+		cull_tasks.resize(num_tasks);
+	}
+	ctx.tasks = cull_tasks.ptr();
 
 	auto run_packet = [](void *p_userdata, uint32_t p_task_idx) {
 		CullTaskContext &c = *static_cast<CullTaskContext *>(p_userdata);
 		CullTaskOutput &out = c.tasks[p_task_idx];
+		out.adds.clear();
+		out.removes.clear();
 		const uint32_t first = p_task_idx * c.per_task;
 		const uint32_t last = MIN(first + c.per_task, c.total);
 		for (uint32_t slot = first; slot < last; ++slot) {
@@ -887,31 +900,25 @@ void LumenScene::cull_primitives(const IndirectLightingInputs &p_inputs, LumenMe
 				if (!info.cards_active && info.valid_mesh_cards) {
 					out.adds.push_back({ slot, min_dist_sq });
 				}
-			} else if (info.cards_active && out.removes.size() < MAX_MESH_CARDS_REMOVES_PER_FRAME) {
+			} else if (info.cards_active && out.removes.size() <= MAX_MESH_CARDS_REMOVES_PER_FRAME) {
+				// One extra removal preserves the pending-work flag even in a single packet.
 				out.removes.push_back(slot);
 			}
 		}
 	};
 
-	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-	if (num_tasks > 1 && pool && pool->get_thread_count() > 1) {
-		const WorkerThreadPool::GroupID gid = pool->add_native_group_task(run_packet, &ctx, int(num_tasks), -1, true, "LumenCullPrimitives");
-		pool->wait_for_group_task_completion(gid);
-	} else {
-		for (uint32_t t = 0; t < num_tasks; ++t) {
-			run_packet(&ctx, t);
-		}
-	}
+	run_culling_packets(run_packet, &ctx, num_tasks, "LumenCullPrimitives");
 
+	const Span<CullTaskOutput> outputs(ctx.tasks, num_tasks);
 	uint32_t total_adds = 0;
 	uint32_t total_removes = 0;
-	for (const CullTaskOutput &out : ctx.tasks) {
+	for (const CullTaskOutput &out : outputs) {
 		total_adds += out.adds.size();
 		total_removes += out.removes.size();
 	}
 
 	uint32_t removed = 0;
-	for (const CullTaskOutput &out : ctx.tasks) {
+	for (const CullTaskOutput &out : outputs) {
 		for (uint32_t slot : out.removes) {
 			if (removed >= MAX_MESH_CARDS_REMOVES_PER_FRAME) {
 				break;
@@ -928,9 +935,9 @@ void LumenScene::cull_primitives(const IndirectLightingInputs &p_inputs, LumenMe
 	}
 
 	if (total_adds > 0) {
-		LocalVector<MeshCardsAdd> all_adds;
+		all_adds.clear();
 		all_adds.reserve(total_adds);
-		for (const CullTaskOutput &out : ctx.tasks) {
+		for (const CullTaskOutput &out : outputs) {
 			for (const MeshCardsAdd &add : out.adds) {
 				all_adds.push_back(add);
 			}
@@ -949,6 +956,19 @@ void LumenScene::cull_primitives(const IndirectLightingInputs &p_inputs, LumenMe
 		}
 	}
 }
+
+// The projected size is truncated and capped before power-of-two snapping.
+// Tabulate both visibility thresholds to avoid a shift search for every card.
+static constexpr auto card_resolution_levels = [] {
+	std::array<std::array<int8_t, CARD_MAX_RESOLUTION + 1>, 2> levels = {};
+	for (uint32_t i = 0; i <= CARD_MAX_RESOLUTION; ++i) {
+		const uint32_t snapped = Math::next_power_of_2(i);
+		const int level = CLAMP(Math::get_shift_from_power_of_2(MAX(snapped, MIN_CARD_RESOLUTION)), MIN_LEVEL, MAX_LEVEL);
+		levels[0][i] = snapped >= CARD_MIN_RESOLUTION ? level : -1;
+		levels[1][i] = snapped >= 1 ? level : -1;
+	}
+	return levels;
+}();
 
 static uint32_t get_mesh_card_distance_bin(float p_distance_m) {
 	const uint32_t offset = uint32_t(MAX(1.0f, p_distance_m * METERS_TO_UE - 1000.0f));
@@ -1355,11 +1375,6 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 
 	// Stage 2 (UE 5.8.4 UpdateSurfaceCacheMeshCards): evaluate active MeshCards in parallel using
 	// MeshCards-space view transforms and compact CardCullingInfo, then truncate by distance histogram.
-	struct UpdateMeshCardsOutput {
-		LocalVector<SurfaceCacheRequest> requests;
-		LocalVector<uint32_t> cards_to_hide;
-		uint32_t histogram[NUM_DISTANCE_BUCKETS] = {};
-	};
 	struct UpdateMeshCardsContext {
 		const uint32_t *active_slots = nullptr;
 		uint32_t active_count = 0;
@@ -1368,10 +1383,11 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		const CardCullingInfo *card_infos = nullptr;
 		const ActiveView *views = nullptr;
 		uint32_t view_count = 0;
-		LocalVector<UpdateMeshCardsOutput> tasks;
+		UpdateMeshCardsOutput *tasks = nullptr;
 	};
 
 	UpdateMeshCardsContext mc_ctx;
+	Span<UpdateMeshCardsOutput> mc_outputs;
 	uint32_t total_histogram[NUM_DISTANCE_BUCKETS] = {};
 	if (evaluated_locked_cards && !active_mesh_card_slots.is_empty() && !active_views.is_empty()) {
 		const uint32_t active_count = active_mesh_card_slots.size();
@@ -1383,14 +1399,21 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		mc_ctx.card_infos = card_culling_infos.ptr();
 		mc_ctx.views = active_views.ptr();
 		mc_ctx.view_count = active_views.size();
-		mc_ctx.tasks.resize(num_tasks);
+		if (mesh_card_tasks.size() < num_tasks) {
+			mesh_card_tasks.resize(num_tasks);
+		}
+		mc_ctx.tasks = mesh_card_tasks.ptr();
+		mc_outputs = Span<UpdateMeshCardsOutput>(mc_ctx.tasks, num_tasks);
 
 		auto run_mc_packet = [](void *p_userdata, uint32_t p_task_idx) {
 			UpdateMeshCardsContext &c = *static_cast<UpdateMeshCardsContext *>(p_userdata);
 			UpdateMeshCardsOutput &out = c.tasks[p_task_idx];
+			out.requests.clear();
+			out.cards_to_hide.clear();
+			memset(out.histogram, 0, sizeof(out.histogram));
 			const uint32_t first = p_task_idx * c.per_task;
 			const uint32_t last = MIN(first + c.per_task, c.active_count);
-			LocalVector<Vector3> local_views;
+			LocalVector<Vector3> &local_views = out.local_views;
 			local_views.resize(c.view_count);
 
 			for (uint32_t idx = first; idx < last; ++idx) {
@@ -1419,10 +1442,9 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 						const float dist = Math::sqrt(dx * dx + dy * dy + dz * dz);
 						const float clamped_dist = MAX(1.0f, dist);
 						const float projected = MIN(CARD_TEXEL_DENSITY_SCALE * info.max_card_extent / clamped_dist, CARD_MAX_TEXEL_DENSITY_M * info.max_card_extent);
-						const uint32_t snapped = Math::next_power_of_2(uint32_t(MIN(projected, float(CARD_MAX_RESOLUTION))));
-						const uint32_t min_res = (c.views[v].ortho || is_emissive_mesh) ? 1u : CARD_MIN_RESOLUTION;
-						if (clamped_dist < c.views[v].max_trace_distance && snapped >= min_res) {
-							const int view_level = CLAMP(Math::get_shift_from_power_of_2(MAX(snapped, MIN_CARD_RESOLUTION)), MIN_LEVEL, MAX_LEVEL);
+						if (clamped_dist < c.views[v].max_trace_distance) {
+							const uint32_t size_px = uint32_t(MIN(projected, float(CARD_MAX_RESOLUTION)));
+							const int view_level = card_resolution_levels[c.views[v].ortho || is_emissive_mesh][size_px];
 							level = MAX(level, view_level);
 						}
 						min_distance = MIN(min_distance, dist);
@@ -1448,17 +1470,9 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 			}
 		};
 
-		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-		if (num_tasks > 1 && pool && pool->get_thread_count() > 1) {
-			const WorkerThreadPool::GroupID gid = pool->add_native_group_task(run_mc_packet, &mc_ctx, int(num_tasks), -1, true, "LumenUpdateMeshCards");
-			pool->wait_for_group_task_completion(gid);
-		} else {
-			for (uint32_t t = 0; t < num_tasks; ++t) {
-				run_mc_packet(&mc_ctx, t);
-			}
-		}
+		run_culling_packets(run_mc_packet, &mc_ctx, num_tasks, "LumenUpdateMeshCards");
 
-		for (const UpdateMeshCardsOutput &out : mc_ctx.tasks) {
+		for (const UpdateMeshCardsOutput &out : mc_outputs) {
 			for (uint32_t b = 0; b < NUM_DISTANCE_BUCKETS; ++b) {
 				total_histogram[b] += out.histogram[b];
 			}
@@ -1486,7 +1500,8 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		}
 	}
 
-	Requests feedback_requests;
+	feedback_requests.entries.clear();
+	memset(feedback_requests.histogram, 0, sizeof(feedback_requests.histogram));
 	update_surface_cache_feedback(feedback_requests);
 	for (uint32_t b = 0; b < NUM_DISTANCE_BUCKETS; ++b) {
 		total_histogram[b] += feedback_requests.histogram[b];
@@ -1519,7 +1534,6 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 	for (uint32_t b = 1; b < NUM_DISTANCE_BUCKETS; ++b) {
 		offsets[b] = offsets[b - 1] + selected_histogram[b - 1];
 	}
-	LocalVector<SurfaceCacheRequest> selected_sorted;
 	selected_sorted.resize(selected_count);
 	bool had_truncated_locked = false;
 	auto accept_request = [&](const SurfaceCacheRequest &p_req) {
@@ -1540,7 +1554,7 @@ void LumenScene::update(const IndirectLightingInputs &p_inputs, LumenMeshCardsCa
 		}
 		selected_sorted[offsets[p_req.distance_bin]++] = p_req;
 	};
-	for (const UpdateMeshCardsOutput &out : mc_ctx.tasks) {
+	for (const UpdateMeshCardsOutput &out : mc_outputs) {
 		for (const SurfaceCacheRequest &req : out.requests) {
 			accept_request(req);
 		}

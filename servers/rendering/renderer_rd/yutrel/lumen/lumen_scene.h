@@ -230,6 +230,28 @@ private:
 		uint64_t transform_hash = 0;
 	};
 
+	struct MeshCardsAdd {
+		uint32_t slot;
+		float dist_sq;
+	};
+	struct CullTaskOutput {
+		LocalVector<MeshCardsAdd> adds;
+		LocalVector<uint32_t> removes;
+	};
+	struct UpdateMeshCardsOutput {
+		LocalVector<SurfaceCacheRequest> requests;
+		LocalVector<uint32_t> cards_to_hide;
+		LocalVector<Vector3> local_views;
+		uint32_t histogram[LumenConstants::NUM_DISTANCE_BUCKETS] = {};
+	};
+
+	// Keep packet storage at the high-water mark, consuming only this frame's prefix.
+	LocalVector<CullTaskOutput> cull_tasks;
+	LocalVector<UpdateMeshCardsOutput> mesh_card_tasks;
+	LocalVector<MeshCardsAdd> all_adds;
+	Requests feedback_requests;
+	LocalVector<SurfaceCacheRequest> selected_sorted;
+
 	LocalVector<MeshCards> meshes;
 	LocalVector<PrimitiveCullingInfo> primitive_culling_infos;
 	LocalVector<uint32_t> active_mesh_card_slots;
