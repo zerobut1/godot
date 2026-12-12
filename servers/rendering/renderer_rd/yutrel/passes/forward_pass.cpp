@@ -58,10 +58,11 @@ struct ForwardIndirectParamsGPU {
 	float reflection_fade_length = 0.1f;
 	float rt_reflection_fade_start = 0.0f;
 	float rt_reflection_max_roughness = 0.0f;
-	float _pad0 = 0.0f;
+	uint32_t forward_rt_reflection_rate = 0;
 	float _pad1 = 0.0f;
 };
 static_assert(sizeof(ForwardIndirectParamsGPU) == 32);
+static_assert(offsetof(ForwardIndirectParamsGPU, forward_rt_reflection_rate) == 24);
 
 } // namespace
 
@@ -71,6 +72,15 @@ ForwardPass::~ForwardPass() {
 		if (rid.is_valid()) {
 			rd->free_rid(rid);
 		}
+	}
+}
+
+void ForwardPass::set_forward_rt_reflection_rate(ForwardRTReflectionRate p_rate, int p_render_width) {
+	// The shader only sees resolved rates: full = 0, half = 1, quarter = 2.
+	if (p_rate == ForwardRTReflectionRate::AUTO) {
+		forward_rt_reflection_rate = p_render_width <= 1920 ? 0 : (p_render_width < 3200 ? 1 : 2);
+	} else {
+		forward_rt_reflection_rate = uint32_t(p_rate) - uint32_t(ForwardRTReflectionRate::FULL);
 	}
 }
 
@@ -668,6 +678,7 @@ bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const YutrelPipeli
 	RID indirect_ao = p_bridge.get_white_texture();
 	if (!is_transparent && p_indirect) {
 		ForwardIndirectParamsGPU indirect_params;
+		indirect_params.forward_rt_reflection_rate = forward_rt_reflection_rate;
 		if (p_indirect->use_lumen_diffuse && p_indirect->diffuse_indirect.is_valid() && p_indirect->rough_specular_indirect.is_valid()) {
 			indirect_params.flags |= FORWARD_INDIRECT_FLAG_LUMEN_DIFFUSE;
 			indirect_params.indirect_intensity = p_indirect->indirect_intensity;
@@ -696,6 +707,11 @@ bool ForwardPass::_render_forward(YutrelForwardQueue p_queue, const YutrelPipeli
 		const YutrelScopedLabel upload_label("Yutrel Forward Indirect Uniforms");
 		ERR_FAIL_COND_V(rd->buffer_update(indirect_params_buffer, 0, sizeof(indirect_params), &indirect_params) != OK, false);
 		indirect_ubo = indirect_params_buffer;
+	} else if (inactive_buffer_rate != forward_rt_reflection_rate) {
+		// Both transparent queues keep indirect lighting disabled but still support inline RT.
+		ERR_FAIL_COND_V(rd->buffer_update(inactive_indirect_params_buffer, offsetof(ForwardIndirectParamsGPU, forward_rt_reflection_rate),
+								sizeof(forward_rt_reflection_rate), &forward_rt_reflection_rate) != OK, false);
+		inactive_buffer_rate = forward_rt_reflection_rate;
 	}
 
 	using Uniform = RD::Uniform;

@@ -71,6 +71,13 @@ enum class GIMode : uint32_t {
 	LUMEN,
 };
 
+enum class ForwardRTReflectionRate : uint8_t {
+	AUTO = 0,
+	FULL = 1,
+	HALF = 2,
+	QUARTER = 3,
+};
+
 enum class UpscalerMode : uint32_t {
 	OFF,
 	FSR2,
@@ -232,6 +239,7 @@ struct YutrelEnvironmentSettings {
 	int rtao_samples = 1;
 	bool rt_reflection_enabled = true;
 	bool rt_reflection_half_resolution = true;
+	ForwardRTReflectionRate forward_rt_reflection_rate = ForwardRTReflectionRate::AUTO;
 	float rt_reflection_max_roughness = 0.6f;
 	int rt_reflection_samples = 1;
 	UpscalerMode upscaler_mode = UpscalerMode::OFF;

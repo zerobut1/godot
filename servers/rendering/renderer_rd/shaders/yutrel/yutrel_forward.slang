@@ -20,7 +20,7 @@ public struct ForwardIndirectParams
 	public float reflection_fade_length;
 	public float rt_reflection_fade_start;
 	public float rt_reflection_max_roughness;
-	public float _pad0;
+	public uint forward_rt_reflection_rate; // 0 = full, 1 = horizontal pairs, 2 = quads.
 	public float _pad1;
 };
 

@@ -92,6 +92,13 @@ public:
 		GI_MODE_LUMEN,
 	};
 
+	enum ForwardRTReflectionRate {
+		FORWARD_RT_REFLECTION_RATE_AUTO,
+		FORWARD_RT_REFLECTION_RATE_FULL,
+		FORWARD_RT_REFLECTION_RATE_HALF,
+		FORWARD_RT_REFLECTION_RATE_QUARTER,
+	};
+
 	enum ToneMapping {
 		TONE_MAPPING_AGX,
 		TONE_MAPPING_AGX_PUNCHY,
@@ -353,6 +360,9 @@ public:
 	void set_rt_reflection_samples(int p_samples);
 	int get_rt_reflection_samples() const { return rt_reflection_samples; }
 
+	void set_forward_rt_reflection_rate(ForwardRTReflectionRate p_rate);
+	ForwardRTReflectionRate get_forward_rt_reflection_rate() const { return forward_rt_reflection_rate; }
+
 	void set_vignette_intensity(float p_value);
 	float get_vignette_intensity() const { return vignette_intensity; }
 
@@ -534,6 +544,7 @@ private:
 	bool rt_reflection_half_resolution = true;
 	float rt_reflection_max_roughness = 0.6f;
 	int rt_reflection_samples = 1;
+	ForwardRTReflectionRate forward_rt_reflection_rate = FORWARD_RT_REFLECTION_RATE_AUTO;
 	float vignette_intensity = 0.0f;
 	float vignette_smoothness = 0.5f;
 	bool debanding_enabled = true;
@@ -576,3 +587,4 @@ VARIANT_ENUM_CAST(YutrelEnvironment::ToneMapping);
 VARIANT_ENUM_CAST(YutrelEnvironment::SkyMode);
 VARIANT_ENUM_CAST(YutrelEnvironment::SkyCustomIBLUpdate);
 VARIANT_ENUM_CAST(YutrelEnvironment::GIMode);
+VARIANT_ENUM_CAST(YutrelEnvironment::ForwardRTReflectionRate);

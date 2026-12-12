@@ -477,6 +477,31 @@ func test_clustered_local_lights() -> void:
 	var c_shadowed := (await snapshot(5)).get_pixelv(CENTER)
 	print("CUSTOM_FORWARD local_omni_shadowed=%s" % [c_shadowed])
 	check(c_shadowed.r < 0.05, "Forward local light RT shadow blocks occluded OmniLight3D")
+
+	# 3b. Verify Forward RT reflection & shadow subgroup rates (FULL / HALF / QUARTER) produce matching lit & reflected radiance.
+	var refl_mat := YutrelMaterial.new()
+	refl_mat.set_shader_parameter("base_color", Color(0.0, 0.0, 0.0))
+	refl_mat.set_shader_parameter("emissive_color", Color(0.1, 2.0, 0.1))
+	refl_mat.set_shader_parameter("emissive_strength", 2.0)
+	var refl_mi := make_quad(6.0, 6.0, Vector3(0.0, 0.0, 3.0), refl_mat)
+	refl_mi.rotation.y = PI # Face -Z toward fwd_mi (+Z ray hits front face behind camera)
+	fwd_mat.set_shader_parameter("mode", 2)
+	for rate in [
+		YutrelEnvironment.FORWARD_RT_REFLECTION_RATE_FULL,
+		YutrelEnvironment.FORWARD_RT_REFLECTION_RATE_HALF,
+		YutrelEnvironment.FORWARD_RT_REFLECTION_RATE_QUARTER,
+	]:
+		sky.forward_rt_reflection_rate = rate
+		var c_refl := (await snapshot(3)).get_pixelv(CENTER)
+		print("CUSTOM_FORWARD rt_refl rate=%d color=%s" % [rate, c_refl])
+		check(is_finite_color(c_refl) and c_refl.g > 0.5 and c_refl.g > c_refl.r * 2.0,
+				"Forward RT reflection rate=%d reflects emissive quad cleanly" % rate)
+	sky.forward_rt_reflection_rate = YutrelEnvironment.FORWARD_RT_REFLECTION_RATE_QUARTER
+	fwd_mat.set_shader_parameter("mode", 0)
+	var c_shadowed_q := (await snapshot(3)).get_pixelv(CENTER)
+	check(c_shadowed_q.r < 0.05, "Forward local light RT shadow at QUARTER rate blocks occluded OmniLight3D")
+	sky.forward_rt_reflection_rate = YutrelEnvironment.FORWARD_RT_REFLECTION_RATE_AUTO
+	refl_mi.queue_free()
 	occ_mi.queue_free()
 
 	# 4. SpotLight3D cone inside vs outside.

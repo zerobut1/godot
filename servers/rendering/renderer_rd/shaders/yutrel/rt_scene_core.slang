@@ -29,6 +29,16 @@ public struct RTMaterialTextures
 	public uint2 padding;
 };
 
+public struct RTGeometryHit
+{
+	public float t, double_area;
+	public float3 world_pos, geometric_normal;
+	public uint instance_id, geometry_index, primitive_index;
+	public float2 barycentrics;
+	public bool is_front_face, is_double_sided, transparent;
+	public uint blend_mode;
+};
+
 public struct RTHit
 {
 	public SurfaceData surface;
@@ -118,24 +128,41 @@ public struct RTScene
 	public Texture2D<float4> textures[2048];
 	public StructuredBuffer<RTVertex> dynamic_vertices;
 
-	public Triangle load_triangle(RTSurface s, uint primitive, float2 bary)
+	// Keep normal and tangent fields out of the optimized traversal, including alpha tests.
+	RTVertex load_vertex(StructuredBuffer<RTVertex> source, uint index, bool geometry_only, uint alpha_flags)
+	{
+		if (!geometry_only)
+			return source[index];
+		RTVertex v = {};
+		v.position = source[index].position;
+		if ((alpha_flags & HAS_ALBEDO_TEXTURE) != 0)
+		{
+			v.u = source[index].u;
+			v.v = source[index].v;
+		}
+		if ((alpha_flags & VERTEX_COLOR) != 0)
+			v.color.a = source[index].color.a;
+		return v;
+	}
+
+	public Triangle load_triangle(RTSurface s, uint primitive, float2 bary, bool geometry_only = false, uint alpha_flags = 0)
 	{
 		uint first = s.index_offset + 3 * primitive;
-		uint i0 = indices[first];
-		uint i1 = indices[first + 1];
-		uint i2 = indices[first + 2];
+		uint i0 = s.vertex_offset + indices[first];
+		uint i1 = s.vertex_offset + indices[first + 1];
+		uint i2 = s.vertex_offset + indices[first + 2];
 		Triangle tri;
 		if ((s.flags & 2u) != 0u)
 		{
-			tri.a = dynamic_vertices[s.vertex_offset + i0];
-			tri.b = dynamic_vertices[s.vertex_offset + i1];
-			tri.c = dynamic_vertices[s.vertex_offset + i2];
+			tri.a = load_vertex(dynamic_vertices, i0, geometry_only, alpha_flags);
+			tri.b = load_vertex(dynamic_vertices, i1, geometry_only, alpha_flags);
+			tri.c = load_vertex(dynamic_vertices, i2, geometry_only, alpha_flags);
 		}
 		else
 		{
-			tri.a = vertices[s.vertex_offset + i0];
-			tri.b = vertices[s.vertex_offset + i1];
-			tri.c = vertices[s.vertex_offset + i2];
+			tri.a = load_vertex(vertices, i0, geometry_only, alpha_flags);
+			tri.b = load_vertex(vertices, i1, geometry_only, alpha_flags);
+			tri.c = load_vertex(vertices, i2, geometry_only, alpha_flags);
 		}
 		tri.weights = float3(1.0 - bary.x - bary.y, bary);
 		return tri;
@@ -155,7 +182,7 @@ public struct RTScene
 			return true;
 		if (!check_side && (mat.flags & HAS_ALBEDO_TEXTURE) == 0 && (mat.flags & VERTEX_COLOR) == 0)
 			return mat.albedo.a >= mat.alpha_scissor_threshold;
-		Triangle tri = load_triangle(s, primitive, bary);
+		Triangle tri = load_triangle(s, primitive, bary, true, (mat.flags & ALPHA_SCISSOR) != 0 ? mat.flags : 0u);
 		float double_area;
 		if (check_side && ((dot(tri.face_normal(inst, double_area), dir) < 0) == ((mat.flags & CULL_FRONT) != 0)))
 			return false;
@@ -233,7 +260,7 @@ public struct RTScene
 		MaterialData mat = materials[s.material_id];
 		if ((mat.flags & DOUBLE_SIDED) != 0 || (mat.flags & CULL_FRONT) != 0)
 			return false;
-		Triangle tri = load_triangle(s, primitive, float2(0.0));
+		Triangle tri = load_triangle(s, primitive, float2(0.0), true);
 		float double_area;
 		return dot(tri.face_normal(inst, double_area), dir) >= 0.0;
 	}
@@ -341,8 +368,8 @@ public struct RTScene
 		return evaluate_surface(mat, maps, base, n, t, binormal, front_face);
 	}
 
-	public bool trace_surface(float3 origin, float3 dir, float t_min, float t_max, out RTHit hit, bool include_backfaces = false, bool distance_only = false,
-			float2 ray_cone = float2(0), bool skip_normal_map = false, bool include_transparent = false)
+	public bool trace_surface_geometry(float3 origin, float3 dir, float t_min, float t_max, out RTGeometryHit hit,
+			bool include_backfaces = false, bool include_transparent = false)
 	{
 		hit = {};
 		RayDesc ray = { origin, t_min, dir, t_max };
@@ -350,9 +377,8 @@ public struct RTScene
 		RTInstance inst;
 		RTSurface s;
 		Triangle tri;
-		MaterialData mat;
+		uint flags;
 		float3 face;
-		float double_area;
 		uint ray_flags = RAY_FLAG_NONE;
 		for (uint attempt = 0; attempt < 2; ++attempt)
 		{
@@ -366,29 +392,65 @@ public struct RTScene
 			}
 			if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 				return false;
-			inst = instances[q.CommittedInstanceID()];
-			s = surfaces[inst.first_surface + q.CommittedGeometryIndex()];
-			tri = load_triangle(s, q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics());
-			face = tri.face_normal(inst, double_area);
-			mat = materials[s.material_id];
-			if (include_backfaces || (mat.flags & DOUBLE_SIDED) != 0 || ((dot(face, dir) < 0) != ((mat.flags & CULL_FRONT) != 0)))
+			hit.instance_id = q.CommittedInstanceID();
+			hit.geometry_index = q.CommittedGeometryIndex();
+			hit.primitive_index = q.CommittedPrimitiveIndex();
+			hit.barycentrics = q.CommittedTriangleBarycentrics();
+			inst = instances[hit.instance_id];
+			s = surfaces[inst.first_surface + hit.geometry_index];
+			tri = load_triangle(s, hit.primitive_index, hit.barycentrics, true);
+			face = tri.face_normal(inst, hit.double_area);
+			flags = materials[s.material_id].flags;
+			if (include_backfaces || (flags & DOUBLE_SIDED) != 0 || ((dot(face, dir) < 0) != ((flags & CULL_FRONT) != 0)))
 				break;
 			ray_flags = RAY_FLAG_FORCE_NON_OPAQUE;
 		}
 		hit.t = q.CommittedRayT();
 		hit.is_front_face = dot(face, dir) < 0;
-		hit.is_double_sided = (mat.flags & DOUBLE_SIDED) != 0;
-		if (distance_only || (include_backfaces && !hit.is_front_face && !hit.is_double_sided))
-			return true;
-
+		hit.is_double_sided = (flags & DOUBLE_SIDED) != 0;
 		float3 w = tri.weights;
 		RTVertex a = tri.a, b = tri.b, c = tri.c;
 		float3 local = a.position + (b.position - a.position) * w.y + (c.position - a.position) * w.z;
 		hit.world_pos = mul_3x4(inst.model, float4(local, 1));
 		hit.geometric_normal = hit.is_front_face ? face : -face;
-		hit.transparent = (mat.flags & TRANSPARENT) != 0;
-		hit.blend_mode = mat.blend_mode;
-		hit.surface = evaluate_rt_surface(inst, s, tri, mat, face, double_area, dir, hit.t, ray_cone, hit.is_front_face, skip_normal_map);
+		hit.transparent = (flags & TRANSPARENT) != 0;
+		hit.blend_mode = materials[s.material_id].blend_mode;
+		return true;
+	}
+
+	public RTHit evaluate_surface_hit(RTGeometryHit geom, float3 ray_dir, float2 ray_cone, bool skip_normal_map = false)
+	{
+		RTInstance inst = instances[geom.instance_id];
+		RTSurface s = surfaces[inst.first_surface + geom.geometry_index];
+		Triangle tri = load_triangle(s, geom.primitive_index, geom.barycentrics);
+		float3 face = geom.is_front_face ? geom.geometric_normal : -geom.geometric_normal;
+		RTHit hit;
+		hit.t = geom.t;
+		hit.is_front_face = geom.is_front_face;
+		hit.is_double_sided = geom.is_double_sided;
+		hit.world_pos = geom.world_pos;
+		hit.geometric_normal = geom.geometric_normal;
+		hit.transparent = geom.transparent;
+		hit.blend_mode = geom.blend_mode;
+		hit.surface = evaluate_rt_surface(inst, s, tri, materials[s.material_id], face, geom.double_area, ray_dir, geom.t, ray_cone, geom.is_front_face, skip_normal_map);
+		return hit;
+	}
+
+	public bool trace_surface(float3 origin, float3 dir, float t_min, float t_max, out RTHit hit, bool include_backfaces = false, bool distance_only = false,
+			float2 ray_cone = float2(0), bool skip_normal_map = false, bool include_transparent = false)
+	{
+		hit = {};
+		RTGeometryHit geom;
+		if (!trace_surface_geometry(origin, dir, t_min, t_max, geom, include_backfaces, include_transparent))
+			return false;
+		if (distance_only || (include_backfaces && !geom.is_front_face && !geom.is_double_sided))
+		{
+			hit.t = geom.t;
+			hit.is_front_face = geom.is_front_face;
+			hit.is_double_sided = geom.is_double_sided;
+			return true;
+		}
+		hit = evaluate_surface_hit(geom, dir, ray_cone, skip_normal_map);
 		return true;
 	}
 };

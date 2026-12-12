@@ -58,6 +58,10 @@ static_assert(int(YutrelEnvironment::SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME) == int(R
 static_assert(int(YutrelEnvironment::GI_MODE_OFF) == int(RendererSceneRenderImplementation::GIMode::OFF));
 static_assert(int(YutrelEnvironment::GI_MODE_DDGI) == int(RendererSceneRenderImplementation::GIMode::DDGI));
 static_assert(int(YutrelEnvironment::GI_MODE_LUMEN) == int(RendererSceneRenderImplementation::GIMode::LUMEN));
+static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_AUTO) == int(RendererSceneRenderImplementation::ForwardRTReflectionRate::AUTO));
+static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_FULL) == int(RendererSceneRenderImplementation::ForwardRTReflectionRate::FULL));
+static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_HALF) == int(RendererSceneRenderImplementation::ForwardRTReflectionRate::HALF));
+static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_QUARTER) == int(RendererSceneRenderImplementation::ForwardRTReflectionRate::QUARTER));
 
 static_assert(int(YutrelEnvironment::SHADOW_MODE_CSM) == int(RendererSceneRenderImplementation::ShadowMode::CSM));
 static_assert(int(YutrelEnvironment::SHADOW_MODE_RAY_TRACED) == int(RendererSceneRenderImplementation::ShadowMode::RAY_TRACED));
@@ -126,6 +130,10 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(GI_MODE_OFF);
 	BIND_ENUM_CONSTANT(GI_MODE_DDGI);
 	BIND_ENUM_CONSTANT(GI_MODE_LUMEN);
+	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_AUTO);
+	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_FULL);
+	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_HALF);
+	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_QUARTER);
 
 	ClassDB::bind_method(D_METHOD("set_gi_mode", "mode"), &YutrelEnvironment::set_gi_mode);
 	ClassDB::bind_method(D_METHOD("get_gi_mode"), &YutrelEnvironment::get_gi_mode);
@@ -156,6 +164,8 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rt_reflection_max_roughness"), &YutrelEnvironment::get_rt_reflection_max_roughness);
 	ClassDB::bind_method(D_METHOD("set_rt_reflection_samples", "samples"), &YutrelEnvironment::set_rt_reflection_samples);
 	ClassDB::bind_method(D_METHOD("get_rt_reflection_samples"), &YutrelEnvironment::get_rt_reflection_samples);
+	ClassDB::bind_method(D_METHOD("set_forward_rt_reflection_rate", "rate"), &YutrelEnvironment::set_forward_rt_reflection_rate);
+	ClassDB::bind_method(D_METHOD("get_forward_rt_reflection_rate"), &YutrelEnvironment::get_forward_rt_reflection_rate);
 
 	ADD_GROUP("Sky", "sky_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "sky_mode", PROPERTY_HINT_ENUM, "Constant Color,HDRI Texture,Physical Atmosphere,Custom Shader"), "set_sky_mode", "get_sky_mode");
@@ -450,6 +460,9 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rt_reflection_half_resolution"), "set_rt_reflection_half_resolution", "get_rt_reflection_half_resolution");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rt_reflection_max_roughness", PROPERTY_HINT_RANGE, "0.1,1.0,0.05"), "set_rt_reflection_max_roughness", "get_rt_reflection_max_roughness");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "rt_reflection_samples", PROPERTY_HINT_RANGE, "1,4,1"), "set_rt_reflection_samples", "get_rt_reflection_samples");
+
+	ADD_GROUP("Forward Ray Tracing", "forward_rt_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "forward_rt_reflection_rate", PROPERTY_HINT_ENUM, "Auto,Full,Half,Quarter"), "set_forward_rt_reflection_rate", "get_forward_rt_reflection_rate");
 
 	ADD_GROUP("Upscaling", "upscaler_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_mode", PROPERTY_HINT_ENUM, "Off,FSR 2,DLSS"), "set_upscaler_mode", "get_upscaler_mode");
@@ -1438,6 +1451,15 @@ void YutrelEnvironment::set_rt_reflection_samples(int p_samples) {
 	_publish_settings();
 }
 
+void YutrelEnvironment::set_forward_rt_reflection_rate(ForwardRTReflectionRate p_rate) {
+	ERR_FAIL_COND(p_rate < FORWARD_RT_REFLECTION_RATE_AUTO || p_rate > FORWARD_RT_REFLECTION_RATE_QUARTER);
+	if (forward_rt_reflection_rate == p_rate) {
+		return;
+	}
+	forward_rt_reflection_rate = p_rate;
+	_publish_settings();
+}
+
 void YutrelEnvironment::set_vignette_intensity(float p_value) {
 	if (!Math::is_finite(p_value)) {
 		return;
@@ -1745,6 +1767,7 @@ void YutrelEnvironment::_publish_settings() {
 		settings.rt_reflection_half_resolution = rt_reflection_half_resolution;
 		settings.rt_reflection_max_roughness = rt_reflection_max_roughness;
 		settings.rt_reflection_samples = rt_reflection_samples;
+		settings.forward_rt_reflection_rate = RendererSceneRenderImplementation::ForwardRTReflectionRate(forward_rt_reflection_rate);
 		settings.upscaler_mode = RendererSceneRenderImplementation::UpscalerMode(upscaler_mode);
 		settings.upscaler_quality = RendererSceneRenderImplementation::UpscalerQuality(upscaler_quality);
 		settings.upscaler_sharpness = upscaler_sharpness;

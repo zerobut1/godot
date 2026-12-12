@@ -1039,6 +1039,7 @@ void RenderYutrel::_render_scene(RenderDataRD *p_render_data, const Color &p_def
 				&local_light_pass, sss_transmission_rt && rt_ready ? &rt_scene : nullptr);
 	}
 	YutrelRayTracingScene *forward_rt = forward_needs_rt && rt_ready ? &rt_scene : nullptr;
+	forward_pass.set_forward_rt_reflection_rate(environment.forward_rt_reflection_rate, render_size.x);
 	if (draw_forward_opaque) {
 		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
 		ERR_FAIL_COND(!_copy_scene_depth(p_render_data->render_buffers, targets));

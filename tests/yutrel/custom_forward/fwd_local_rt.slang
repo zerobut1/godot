@@ -21,6 +21,13 @@ public float4 evaluate_forward(ForwardInput input, MaterialParams p)
 	{
 		return float4(float(yutrel_local_light_count()) / 8.0, float(range.count) / 8.0, range.has_shadowed ? 1.0 : 0.0, 1.0);
 	}
+	if (p.mode == 2)
+	{
+		float3 rad = float3(0.0);
+		float hit_t = 0.0;
+		bool hit = yutrel_rt_trace_reflection(input, input.world_pos + n * 0.01, n, 0.002, 5.0, rad, hit_t);
+		return float4(hit ? rad : float3(0.0), 1.0);
+	}
 	float3 accum = float3(0.0);
 	float3 origin = input.world_pos + n * 0.004;
 	for (uint i = 0u; i < range.count; ++i)

@@ -155,6 +155,8 @@ class ForwardPass {
 	YutrelStorageBuffer light_buffer;
 	RID indirect_params_buffer;
 	RID inactive_indirect_params_buffer;
+	uint32_t forward_rt_reflection_rate = 0;
+	uint32_t inactive_buffer_rate = 0;
 	RID fallback_uint_texture;
 	bool geometry_uploaded = false;
 	bool lights_uploaded = false;
@@ -188,6 +190,7 @@ public:
 	~ForwardPass();
 
 	void clear();
+	void set_forward_rt_reflection_rate(ForwardRTReflectionRate p_rate, int p_render_width);
 	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, YutrelGpuScene &p_gpu_scene, SkinningPass *p_skinning_pass,
 			YutrelMaterialBridge &p_material_bridge, const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
 			const Transform3D &p_prev_transform, const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr, bool p_teleported = false);
