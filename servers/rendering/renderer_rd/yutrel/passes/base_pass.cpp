@@ -75,10 +75,11 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 	const RID depth_shader_rid = depth_shader.get_shader();
 	const RID opaque_pipeline = depth_opaque_pipeline.get_render_pipeline(RD::INVALID_FORMAT_ID, fb_format);
 	ERR_FAIL_COND_V(opaque_pipeline.is_null(), false);
-	const RD::Uniform opaque_uniforms[3] = {
+	const RD::Uniform opaque_uniforms[4] = {
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_gpu_scene.get_instance_buffer()),
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer()),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_gpu_scene.get_visible_instance_buffer()),
 	};
 
 	LocalVector<RD::Uniform> masked_frame;
@@ -89,6 +90,7 @@ bool BasePass::_render_depth(const YutrelPipelineTargets &p_targets, RID p_frame
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer()));
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_gpu_scene.get_attribute_buffer()));
 	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_gpu_scene.get_draw_buffer()));
+	masked_frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_gpu_scene.get_visible_instance_buffer()));
 
 	const RID indirect_buf = p_gpu_scene.get_depth_indirect_buffer();
 	const RID count_buf = p_gpu_scene.get_depth_count_buffer();
@@ -202,6 +204,7 @@ bool BasePass::render(const YutrelPipelineTargets &p_targets, RID p_frame_buffer
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_gpu_scene.get_position_buffer()));
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_gpu_scene.get_attribute_buffer()));
 		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_gpu_scene.get_draw_buffer()));
+		frame_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_gpu_scene.get_visible_instance_buffer()));
 
 		const RID indirect_buf = p_gpu_scene.get_base_indirect_buffer();
 		const RID count_buf = p_gpu_scene.get_base_count_buffer();

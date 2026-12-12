@@ -189,6 +189,7 @@ private:
 		uint32_t shader_index = 0;
 		uint32_t flags = 0;
 		uint32_t count = 0;
+		uint32_t surface_index = 0; // MultiMesh only, one resolved surface per winding.
 	};
 
 	struct CachedShadowBucket {
@@ -281,6 +282,8 @@ private:
 	uint32_t transparent_object_count = 0;
 	uint32_t transparent_primitive_count = 0;
 	LocalVector<uint32_t> visible_slots;
+	LocalVector<uint32_t> instance_group_starts;
+	LocalVector<uint32_t> instance_group_map;
 	LocalVector<uint32_t> depth_bucket_max;
 	LocalVector<uint32_t> base_bucket_max;
 	LocalVector<uint32_t> depth_bucket_offsets;
@@ -304,6 +307,7 @@ private:
 #endif
 
 	YutrelStorageBuffer visible_slots_buf;
+	YutrelStorageBuffer instance_group_map_buf;
 	YutrelStorageBuffer depth_bucket_offsets_buf;
 	YutrelStorageBuffer base_bucket_offsets_buf;
 	YutrelStorageBuffer trans_sorted_slots_buf;
@@ -312,6 +316,8 @@ private:
 	RID depth_indirect_cmds_buf;
 	RID base_indirect_cmds_buf;
 	RID phase2_candidates_buf;
+	RID visible_instance_slots_buf;
+	uint32_t cull_slot_capacity = 0;
 	uint32_t indirect_cmd_capacity = 0;
 	RID trans_indirect_cmds_buf;
 	uint32_t trans_indirect_capacity = 0;
@@ -319,7 +325,7 @@ private:
 	uint32_t shadow_indirect_capacity = 0;
 	RID depth_draw_counts_buf;
 	RID base_draw_counts_buf;
-	RID phase2_count_buf;
+	RID cull_counts_buf;
 	uint32_t draw_count_capacity = 0;
 	RID shadow_draw_counts_buf;
 	uint32_t shadow_draw_count_capacity = 0;
@@ -338,7 +344,7 @@ private:
 	void _free_param_index(uint32_t p_shader_index, uint32_t p_param_index);
 	void _release_material_slots(MaterialEntry &r_entry);
 	bool _ensure_slot_buffers(uint32_t p_min_slots);
-	bool _ensure_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts);
+	bool _ensure_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts, uint32_t p_min_slots = 1);
 	bool _ensure_transparent_indirect_buffer(uint32_t p_min_cmds);
 	bool _ensure_shadow_indirect_buffers(uint32_t p_min_cmds, uint32_t p_min_counts);
 	bool _sync_scene_buffers();
@@ -352,7 +358,7 @@ private:
 	void _update_record_transform(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance, const Transform3D &p_prev_transform,
 			const Basis *p_normal_basis, const real_t *p_determinant);
 	void _scatter_updates();
-	void _fill_cull_uniforms(RD::Uniform (&r_uniforms)[13], RID p_frame_buffer, RID p_slots, RID p_offsets_a, RID p_offsets_b,
+	void _fill_cull_uniforms(RD::Uniform (&r_uniforms)[15], RID p_frame_buffer, RID p_slots, RID p_offsets_a, RID p_offsets_b,
 			RID p_cmds_a, RID p_counts_a, RID p_hzb_tex) const;
 
 public:
@@ -398,6 +404,7 @@ public:
 
 	RID get_instance_buffer() const { return gpu_instances; }
 	RID get_draw_buffer() const { return gpu_draws; }
+	RID get_visible_instance_buffer() const { return visible_instance_slots_buf; }
 	RID get_material_buffer() const { return gpu_materials.get_buffer(); }
 	RID get_position_buffer() const { return geometry_pool.get_position_buffer(); }
 	RID get_attribute_buffer() const { return geometry_pool.get_attribute_buffer(); }

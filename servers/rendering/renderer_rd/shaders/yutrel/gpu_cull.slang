@@ -20,8 +20,11 @@ struct DrawIndexedIndirectCommand
 [[vk::binding(8, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> base_indirect_cmds;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> base_draw_counts;
 [[vk::binding(10, 0)]] RWStructuredBuffer<uint> phase2_candidates;
-[[vk::binding(11, 0)]] RWStructuredBuffer<uint> phase2_count;
+// Candidate count followed by separate P1 and P2 instance counts for each MultiMesh group.
+[[vk::binding(11, 0)]] RWStructuredBuffer<uint> cull_counts;
 [[vk::binding(12, 0)]] Texture2D<float> hzb_tex;
+[[vk::binding(13, 0)]] RWStructuredBuffer<uint> visible_instance_slots;
+[[vk::binding(14, 0)]] StructuredBuffer<uint> instance_group_map;
 
 struct CullParams
 {
@@ -30,10 +33,10 @@ struct CullParams
 	uint camera_mirrored;    // Phase 3: cascade_mirrored
 	uint depth_bucket_count; // Phase 3: shadow_bucket_count per cascade
 	uint base_bucket_count;  // Phase 3: cascade_cmd_base_offset
-	uint phase;              // 0 = Opaque P1, 1 = Opaque P2, 2 = Transparent, 3 = CSM Shadow
+	uint phase;              // 0/1 = Opaque P1/P2, 2 = Transparent, 3 = CSM Shadow, 4/5 = emit P1/P2 groups
 	uint use_hzb;            // Phase 0/1/2: enable HZB; Phase 3: cascade_count_base_offset
 	uint hzb_mip_count;
-	uint _pad0;
+	uint group_count;
 	uint view_width;
 	uint view_height;
 	uint hzb_width;
@@ -175,7 +178,7 @@ bool is_occluded_by_hzb(float3 local_center, float3 local_extent, float4 model[3
 	return max_ndc_z < hzb_furthest;
 }
 
-void emit_draw(uint slot_id, GpuDrawRecord rec)
+void emit_draw(uint first_instance, uint instance_count, GpuDrawRecord rec)
 {
 	uint eff_cull = (rec.flags & 3u) ^ (params.camera_mirrored != 0u ? 2u : 0u);
 	bool alpha_scissor = (rec.flags & 4u) != 0u;
@@ -184,10 +187,10 @@ void emit_draw(uint slot_id, GpuDrawRecord rec)
 
 	DrawIndexedIndirectCommand cmd;
 	cmd.index_count = rec.index_count;
-	cmd.instance_count = 1u;
+	cmd.instance_count = instance_count;
 	cmd.first_index = rec.first_index;
 	cmd.vertex_offset = rec.vertex_offset;
-	cmd.first_instance = slot_id;
+	cmd.first_instance = first_instance;
 
 	if (depth_bucket < params.depth_bucket_count)
 	{
@@ -201,6 +204,27 @@ void emit_draw(uint slot_id, GpuDrawRecord rec)
 		InterlockedAdd(base_draw_counts[base_bucket], 1u, b_local);
 		base_indirect_cmds[base_bucket_offsets[base_bucket] + b_local] = cmd;
 	}
+}
+
+// P2 appends to BasePass while redrawing only rescued depth. Keep P1 slots intact
+// until BasePass has consumed both slices, including the single-instance draws.
+void append_visible(uint input_index, uint slot_id, GpuDrawRecord rec)
+{
+	uint phase_base = params.phase * params.visible_count;
+	if (params.group_count != 0u)
+	{
+		uint group_id = instance_group_map[input_index];
+		if (group_id != 0u)
+		{
+			uint first = instance_group_map[params.visible_count + group_id - 1u];
+			uint local_index;
+			InterlockedAdd(cull_counts[params.phase * params.group_count + group_id], 1u, local_index);
+			visible_instance_slots[phase_base + first + local_index] = slot_id;
+			return;
+		}
+	}
+	visible_instance_slots[phase_base + input_index] = slot_id;
+	emit_draw(phase_base + input_index, 1u, rec);
 }
 
 [shader("compute")]
@@ -238,22 +262,23 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 			if (is_occluded_by_hzb(rec.local_aabb_center, rec.local_aabb_extent, inst.prev_model, params.hzb_vp, true))
 			{
 				uint p2_idx;
-				InterlockedAdd(phase2_count[0], 1u, p2_idx);
-				phase2_candidates[p2_idx] = slot_id;
+				InterlockedAdd(cull_counts[0], 1u, p2_idx);
+				phase2_candidates[p2_idx] = tid; // Preserve the original group and singleton index.
 				return;
 			}
 		}
 
-		emit_draw(slot_id, rec);
+		append_visible(tid, slot_id, rec);
 	}
 	else if (params.phase == 1u)
 	{
-		uint candidate_count = phase2_count[0];
+		uint candidate_count = cull_counts[0];
 		if (tid >= candidate_count)
 		{
 			return;
 		}
-		uint slot_id = phase2_candidates[tid];
+		uint input_index = phase2_candidates[tid];
+		uint slot_id = visible_slots[input_index];
 		GpuDrawRecord rec = draw_records[slot_id];
 		if (rec.index_count == 0u)
 		{
@@ -265,7 +290,7 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		{
 			return;
 		}
-		emit_draw(slot_id, rec);
+		append_visible(input_index, slot_id, rec);
 	}
 	else if (params.phase == 2u)
 	{
@@ -302,7 +327,7 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		}
 		depth_indirect_cmds[tid] = cmd;
 	}
-	else
+	else if (params.phase == 3u)
 	{
 		// Phase 3 (CSM Shadow): 5-plane ortho frustum cull (skip Near plane z <= w for depth pancaking)
 		// + per-cascade bucket compaction into sliced shadow indirect/count buffers.
@@ -344,6 +369,18 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 			uint s_local;
 			InterlockedAdd(depth_draw_counts[params.use_hzb + shadow_bucket], 1u, s_local);
 			depth_indirect_cmds[params.base_bucket_count + depth_bucket_offsets[shadow_bucket] + s_local] = cmd;
+		}
+	}
+	else if (tid < params.group_count)
+	{
+		// Separate dispatch after the cull barrier. No lane has to initialize a command
+		// while other workgroups are still incrementing its instance count.
+		uint phase = params.phase - 4u;
+		uint count = cull_counts[1u + phase * params.group_count + tid];
+		if (count != 0u)
+		{
+			uint first = instance_group_map[params.visible_count + tid];
+			emit_draw(phase * params.visible_count + first, count, draw_records[visible_slots[first]]);
 		}
 	}
 }

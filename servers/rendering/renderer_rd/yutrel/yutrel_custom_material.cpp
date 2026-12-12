@@ -236,8 +236,7 @@ constexpr char pulled_camera_pass[] = R"(
 [[vk::binding(5, 0)]] StructuredBuffer<GpuVertexAttributes> mega_attributes;
 [[vk::binding(6, 0)]] StructuredBuffer<GpuDrawRecord> draw_records;
 
-[shader("vertex")]
-VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_StartInstanceLocation)
+VertexOutput pulled_camera_vertex(uint vertex_id, uint draw_id)
 {
 	InstanceData instance = instances[draw_id];
 	GpuVertexPosition pos = mega_positions[vertex_id];
@@ -246,9 +245,21 @@ VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_S
 	output.position = clip_position_from_local(pos.position, instance, frame);
 	output.curr_clip = mul_4x4(frame.unjittered_view_projection, float4(output.world_pos, 1));
 	GpuDrawRecord draw_rec = draw_records[draw_id];
-	int prev_vid = (frame.history_valid != 0u) ? (int(vertex_id) + (draw_rec.prev_vertex_offset - draw_rec.vertex_offset)) : int(vertex_id);
-	float3 prev_local_pos = mega_positions[uint(prev_vid)].position;
-	output.prev_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(mul_3x4(instance.prev_model, float4(prev_local_pos, 1.0)), 1));
+	bool use_prev_stream = frame.history_valid != 0u && draw_rec.prev_vertex_offset != draw_rec.vertex_offset;
+	float3 prev_world_pos = output.world_pos;
+	[branch]
+	if (use_prev_stream || (instance.flags & INSTANCE_STATIC_TRANSFORM) == 0u)
+	{
+		float3 prev_local_pos = pos.position;
+		[branch]
+		if (use_prev_stream)
+		{
+			int prev_vid = int(vertex_id) + (draw_rec.prev_vertex_offset - draw_rec.vertex_offset);
+			prev_local_pos = mega_positions[uint(prev_vid)].position;
+		}
+		prev_world_pos = mul_3x4(instances[draw_id].prev_model, float4(prev_local_pos, 1.0));
+	}
+	output.prev_clip = mul_4x4(frame.prev_unjittered_view_projection, float4(prev_world_pos, 1));
 	return output;
 }
 
@@ -269,6 +280,12 @@ import %s;
 import %s;
 [[vk::binding(31, 0)]] SamplerState yutrel_material_sampler;
 %s
+[shader("vertex")]
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint draw_id : SV_StartInstanceLocation)
+{
+	return pulled_camera_vertex(vertex_id, draw_id);
+}
+
 [shader("fragment")]
 TransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
@@ -309,6 +326,15 @@ void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 			}
 			source += raster_bindings;
 			source += pulled_camera_pass;
+			source += R"(
+[[vk::binding(7, 0)]] StructuredBuffer<uint> visible_instance_slots;
+
+[shader("vertex")]
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint instance_id : SV_VulkanInstanceID)
+{
+	return pulled_camera_vertex(vertex_id, visible_instance_slots[instance_id]);
+}
+)";
 			return source + (p_pass == CustomPass::DEPTH ? depth_fragment : R"(
 [shader("fragment")]
 GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
