@@ -175,7 +175,7 @@ class SceneRenderer : public RendererSceneRenderRD {
 	bool _copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets);
 	bool _copy_scene_color(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets);
 	void _collect_geometry(const RenderDataRD &p_data);
-	bool _prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction, SceneTextures &r_targets) const;
+	bool _prepare_targets(FrameTemporaries &r_frame, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction) const;
 	bool _prepare_passes();
 	bool _is_runtime_path_tracing() const;
 	static void _on_rd_texture_replaced(RID p_old_texture, RID p_new_texture, void *p_userdata);

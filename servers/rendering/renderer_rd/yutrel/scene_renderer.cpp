@@ -313,94 +313,6 @@ void SceneRenderer::_collect_geometry(const RenderDataRD &p_data) {
 	}
 }
 
-bool SceneRenderer::_prepare_targets(const RenderDataRD &p_data, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction, SceneTextures &r_targets) const {
-	const Ref<RenderSceneBuffersRD> &buffers = p_data.render_buffers;
-	auto *textures = RendererRD::TextureStorage::get_singleton();
-	r_targets.render_target = buffers->get_render_target();
-	ERR_FAIL_COND_V(r_targets.render_target.is_null(), false);
-	const Size2i size = buffers->get_target_size();
-	if (size.x <= 0 || size.y <= 0) {
-		return false;
-	}
-	if (buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || textures->render_target_get_msaa(r_targets.render_target) != RSE::VIEWPORT_MSAA_DISABLED) {
-		WARN_PRINT_ONCE("Yutrel requires MSAA to be disabled.");
-		return false;
-	}
-	if (buffers->get_view_count() != 1 || p_data.scene_data->get_view_count() != 1 || buffers->get_use_taa()) {
-		WARN_PRINT_ONCE("Yutrel requires a single view with TAA disabled.");
-		return false;
-	}
-	if (buffers->get_internal_size() != size || textures->render_target_get_size(r_targets.render_target) != size) {
-		WARN_PRINT_ONCE("Yutrel requires equal internal and output sizes.");
-		return false;
-	}
-
-	const Rect2i full_region(Point2i(), size);
-	r_targets.output_region = p_data.render_region == Rect2i() ? full_region : p_data.render_region.intersection(full_region);
-	if (!r_targets.output_region.has_area()) {
-		return false;
-	}
-	const bool active = p_enable_upscaler && r_targets.output_region == full_region;
-	const Size2i render_size = active ? UpscalerPass::get_render_size(size, p_mode, p_quality, p_ray_reconstruction) : size;
-	r_targets.region = active ? Rect2i(Point2i(), render_size) : r_targets.output_region;
-	const Ref<YutrelRenderBufferData> custom = buffers->get_custom_data(SNAME("Yutrel"));
-	ERR_FAIL_COND_V(custom.is_null(), false);
-	const StringName &scope = SNAME("Yutrel");
-	if (custom->prev_render_size != render_size) {
-		buffers->clear_context(scope);
-		buffers->clear_context(SNAME("YutrelPathTracer"));
-		custom->release_sss_targets(buffers.ptr());
-		custom->path_tracer_accum = RID();
-		custom->pt_sample_count = 0;
-	}
-	constexpr uint32_t usage = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
-	const auto texture = [&](const StringName &p_name, RD::DataFormat p_format, uint32_t p_usage) {
-		return buffers->create_texture(scope, p_name, p_format, p_usage, RD::TEXTURE_SAMPLES_1, render_size);
-	};
-	r_targets.gbuffer_a = texture(SNAME("GBuffer_A"), RD::DATA_FORMAT_R8G8B8A8_SRGB, usage);
-	r_targets.gbuffer_b = texture(SNAME("GBuffer_B"), RD::DATA_FORMAT_R16G16B16A16_UNORM, usage);
-	r_targets.gbuffer_c = texture(SNAME("GBuffer_C"), RD::DATA_FORMAT_R8G8B8A8_UNORM, usage);
-	r_targets.gbuffer_d = texture(SNAME("GBuffer_D"), RD::DATA_FORMAT_R8G8B8A8_UNORM, usage);
-	r_targets.velocity = texture(SNAME("Velocity"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
-	r_targets.reactive_mask = texture(SNAME("ReactiveMask"), RD::DATA_FORMAT_R8_UNORM, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
-	r_targets.shadow_mask = texture(SNAME("ShadowMask"), RD::DATA_FORMAT_R16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT);
-	r_targets.output_depth = buffers->get_depth_texture();
-	r_targets.scene_depth = r_targets.output_depth;
-	r_targets.scene_color = buffers->get_internal_texture();
-	const auto has_stencil = [](RD::DataFormat p_fmt) {
-		return p_fmt == RD::DATA_FORMAT_D32_SFLOAT_S8_UINT || p_fmt == RD::DATA_FORMAT_D24_UNORM_S8_UINT || p_fmt == RD::DATA_FORMAT_D16_UNORM_S8_UINT;
-	};
-	const bool depth_missing_stencil = r_targets.scene_depth.is_valid() && !has_stencil(RD::get_singleton()->texture_get_format(r_targets.scene_depth).format);
-	if (size != render_size) {
-		r_targets.scene_color = texture(SNAME("SceneColor"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT);
-	}
-	if (size != render_size || depth_missing_stencil) {
-		constexpr uint32_t depth_usage = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
-		const RD::DataFormat depth_format = RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D32_SFLOAT_S8_UINT, depth_usage)
-				? RD::DATA_FORMAT_D32_SFLOAT_S8_UINT
-				: RD::DATA_FORMAT_D24_UNORM_S8_UINT;
-		r_targets.scene_depth = texture(SNAME("SceneDepth"), depth_format, depth_usage);
-	}
-	if (active) {
-		r_targets.upscaled_color = buffers->create_texture(SNAME("YutrelDisplay"), SNAME("UpscaledColor"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
-		ERR_FAIL_COND_V(r_targets.upscaled_color.is_null(), false);
-	} else if (custom->prev_upscaler_active) {
-		custom->upscaler_history.clear();
-		buffers->clear_context(SNAME("YutrelDisplay"));
-	}
-	r_targets.output_color = textures->render_target_get_rd_texture(r_targets.render_target);
-	ERR_FAIL_COND_V(r_targets.scene_color.is_null() || r_targets.scene_depth.is_null() || r_targets.output_color.is_null() ||
-					r_targets.gbuffer_a.is_null() || r_targets.gbuffer_b.is_null() || r_targets.gbuffer_c.is_null() || r_targets.gbuffer_d.is_null() ||
-					r_targets.velocity.is_null() || r_targets.reactive_mask.is_null() || r_targets.shadow_mask.is_null(),
-			false);
-	ERR_FAIL_COND_V(RD::get_singleton()->texture_get_format(r_targets.scene_color).format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT, false);
-	auto *framebuffers = FramebufferCacheRD::get_singleton();
-	r_targets.depth_framebuffer = framebuffers->get_cache(r_targets.scene_depth);
-	r_targets.output_framebuffer = framebuffers->get_cache(r_targets.output_color);
-	r_targets.output_linear = textures->render_target_is_using_hdr(r_targets.render_target);
-	return r_targets.depth_framebuffer.is_valid() && r_targets.output_framebuffer.is_valid();
-}
-
 RID SceneRenderer::_render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD> p_buffers) {
 	return p_buffers->has_texture(SNAME("Yutrel"), SNAME("Velocity")) ? p_buffers->get_texture(SNAME("Yutrel"), SNAME("Velocity")) : RID();
 }
@@ -651,6 +563,96 @@ void SceneRenderer::_render_scene(RenderDataRD *p_render_data, const Color &p_de
 	_render_post_and_output(state, temporaries, indirect_inputs);
 }
 
+bool SceneRenderer::_prepare_targets(FrameTemporaries &r_frame, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction) const {
+	const RenderDataRD &p_data = r_frame.render_data;
+	SceneTextures &r_targets = r_frame.targets;
+	const Ref<YutrelRenderBufferData> &custom = r_frame.custom;
+	ERR_FAIL_COND_V(custom.is_null(), false);
+	const Ref<RenderSceneBuffersRD> &buffers = p_data.render_buffers;
+	auto *textures = RendererRD::TextureStorage::get_singleton();
+	r_targets.render_target = buffers->get_render_target();
+	ERR_FAIL_COND_V(r_targets.render_target.is_null(), false);
+	const Size2i size = buffers->get_target_size();
+	if (size.x <= 0 || size.y <= 0) {
+		return false;
+	}
+	if (buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || textures->render_target_get_msaa(r_targets.render_target) != RSE::VIEWPORT_MSAA_DISABLED) {
+		WARN_PRINT_ONCE("Yutrel requires MSAA to be disabled.");
+		return false;
+	}
+	if (buffers->get_view_count() != 1 || p_data.scene_data->get_view_count() != 1 || buffers->get_use_taa()) {
+		WARN_PRINT_ONCE("Yutrel requires a single view with TAA disabled.");
+		return false;
+	}
+	if (buffers->get_internal_size() != size || textures->render_target_get_size(r_targets.render_target) != size) {
+		WARN_PRINT_ONCE("Yutrel requires equal internal and output sizes.");
+		return false;
+	}
+
+	const Rect2i full_region(Point2i(), size);
+	r_targets.output_region = p_data.render_region == Rect2i() ? full_region : p_data.render_region.intersection(full_region);
+	if (!r_targets.output_region.has_area()) {
+		return false;
+	}
+	const bool active = p_enable_upscaler && r_targets.output_region == full_region;
+	const Size2i render_size = active ? UpscalerPass::get_render_size(size, p_mode, p_quality, p_ray_reconstruction) : size;
+	r_targets.region = active ? Rect2i(Point2i(), render_size) : r_targets.output_region;
+	const StringName &scope = SNAME("Yutrel");
+	if (custom->prev_render_size != render_size) {
+		buffers->clear_context(scope);
+		buffers->clear_context(SNAME("YutrelPathTracer"));
+		custom->release_sss_targets(buffers.ptr());
+		custom->path_tracer_accum = RID();
+		custom->pt_sample_count = 0;
+	}
+	constexpr uint32_t usage = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	const auto texture = [&](const StringName &p_name, RD::DataFormat p_format, uint32_t p_usage) {
+		return buffers->create_texture(scope, p_name, p_format, p_usage, RD::TEXTURE_SAMPLES_1, render_size);
+	};
+	r_targets.gbuffer_a = texture(SNAME("GBuffer_A"), RD::DATA_FORMAT_R8G8B8A8_SRGB, usage);
+	r_targets.gbuffer_b = texture(SNAME("GBuffer_B"), RD::DATA_FORMAT_R16G16B16A16_UNORM, usage);
+	r_targets.gbuffer_c = texture(SNAME("GBuffer_C"), RD::DATA_FORMAT_R8G8B8A8_UNORM, usage);
+	r_targets.gbuffer_d = texture(SNAME("GBuffer_D"), RD::DATA_FORMAT_R8G8B8A8_UNORM, usage);
+	r_targets.velocity = texture(SNAME("Velocity"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage);
+	r_targets.reactive_mask = texture(SNAME("ReactiveMask"), RD::DATA_FORMAT_R8_UNORM, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
+	r_targets.shadow_mask = texture(SNAME("ShadowMask"), RD::DATA_FORMAT_R16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT);
+	r_targets.output_depth = buffers->get_depth_texture();
+	r_targets.scene_depth = r_targets.output_depth;
+	r_targets.scene_color = buffers->get_internal_texture();
+	const auto has_stencil = [](RD::DataFormat p_fmt) {
+		return p_fmt == RD::DATA_FORMAT_D32_SFLOAT_S8_UINT || p_fmt == RD::DATA_FORMAT_D24_UNORM_S8_UINT || p_fmt == RD::DATA_FORMAT_D16_UNORM_S8_UINT;
+	};
+	const bool depth_missing_stencil = r_targets.scene_depth.is_valid() && !has_stencil(RD::get_singleton()->texture_get_format(r_targets.scene_depth).format);
+	if (size != render_size) {
+		r_targets.scene_color = texture(SNAME("SceneColor"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT);
+	}
+	if (size != render_size || depth_missing_stencil) {
+		constexpr uint32_t depth_usage = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		const RD::DataFormat depth_format = RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D32_SFLOAT_S8_UINT, depth_usage)
+				? RD::DATA_FORMAT_D32_SFLOAT_S8_UINT
+				: RD::DATA_FORMAT_D24_UNORM_S8_UINT;
+		r_targets.scene_depth = texture(SNAME("SceneDepth"), depth_format, depth_usage);
+	}
+	if (active) {
+		r_targets.upscaled_color = buffers->create_texture(SNAME("YutrelDisplay"), SNAME("UpscaledColor"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT);
+		ERR_FAIL_COND_V(r_targets.upscaled_color.is_null(), false);
+	} else if (custom->prev_upscaler_active) {
+		custom->upscaler_history.clear();
+		buffers->clear_context(SNAME("YutrelDisplay"));
+	}
+	r_targets.output_color = textures->render_target_get_rd_texture(r_targets.render_target);
+	ERR_FAIL_COND_V(r_targets.scene_color.is_null() || r_targets.scene_depth.is_null() || r_targets.output_color.is_null() ||
+					r_targets.gbuffer_a.is_null() || r_targets.gbuffer_b.is_null() || r_targets.gbuffer_c.is_null() || r_targets.gbuffer_d.is_null() ||
+					r_targets.velocity.is_null() || r_targets.reactive_mask.is_null() || r_targets.shadow_mask.is_null(),
+			false);
+	ERR_FAIL_COND_V(RD::get_singleton()->texture_get_format(r_targets.scene_color).format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT, false);
+	auto *framebuffers = FramebufferCacheRD::get_singleton();
+	r_targets.depth_framebuffer = framebuffers->get_cache(r_targets.scene_depth);
+	r_targets.output_framebuffer = framebuffers->get_cache(r_targets.output_color);
+	r_targets.output_linear = textures->render_target_is_using_hdr(r_targets.render_target);
+	return r_targets.depth_framebuffer.is_valid() && r_targets.output_framebuffer.is_valid();
+}
+
 bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTemporaries &r_frame) {
 	RenderDataRD &render_data = r_frame.render_data;
 	RD *rd = r_frame.rd;
@@ -686,12 +688,13 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	}
 	r_state.active_provider = _select_indirect_provider(environment);
 	r_frame.custom = render_data.render_buffers->get_custom_data(SNAME("Yutrel"));
+	ERR_FAIL_COND_V(r_frame.custom.is_null(), false);
 	const Ref<YutrelRenderBufferData> &custom = r_frame.custom;
 	const RenderSceneDataRD &scene = *render_data.scene_data;
 	r_state.auto_exposure_debug = r_state.debug_view == DebugViewMode::AUTO_EXPOSURE;
 	const bool enable_upscaler = environment.upscaler_mode != UpscalerMode::OFF && (r_state.debug_view == DebugViewMode::FINAL || r_state.auto_exposure_debug) && !scene.cam_orthogonal;
 	const bool dlss_rr_want = enable_upscaler && environment.upscaler_mode == UpscalerMode::DLSS && environment.dlss_ray_reconstruction;
-	if (!_prepare_targets(render_data, enable_upscaler, environment.upscaler_mode, environment.upscaler_quality, dlss_rr_want, targets)) {
+	if (!_prepare_targets(r_frame, enable_upscaler, environment.upscaler_mode, environment.upscaler_quality, dlss_rr_want)) {
 		return false;
 	}
 	if (!environment.auto_exposure_enabled && !r_state.auto_exposure_debug) {
@@ -1154,17 +1157,21 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 			if (i == 0) {
 				if (light.params.has_shadow) {
 					if (lights.size() > 1) {
-						const Size2i mask_size = RD::get_singleton()->texture_get_format(targets.shadow_mask).width > 0
-								? Size2i(RD::get_singleton()->texture_get_format(targets.shadow_mask).width, RD::get_singleton()->texture_get_format(targets.shadow_mask).height)
-								: targets.region.size;
+						const RD::TextureFormat mask_fmt = rd->texture_get_format(targets.shadow_mask);
+						const Size2i mask_size = mask_fmt.width > 0 ? Size2i(mask_fmt.width, mask_fmt.height) : targets.region.size;
 						const RID saved = render_data.render_buffers->create_texture(SNAME("Yutrel"), SNAME("PrimaryShadowMask"),
 								RD::DATA_FORMAT_R16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, mask_size);
 						if (saved.is_valid()) {
 							const Vector3i pos(targets.region.position.x, targets.region.position.y, 0);
 							const Vector3i sz(targets.region.size.x, targets.region.size.y, 1);
 							const ScopedGpuLabel copy_label("Yutrel Save Primary Shadow Mask");
-							rd->texture_copy(targets.shadow_mask, saved, pos, pos, sz, 0, 0, 0, 0);
-							targets.primary_shadow_mask = saved;
+							const Error copy_err = rd->texture_copy(targets.shadow_mask, saved, pos, pos, sz, 0, 0, 0, 0);
+							if (copy_err == OK) {
+								targets.primary_shadow_mask = saved;
+							} else {
+								ERR_PRINT_ONCE("Yutrel: Failed to copy primary shadow mask; falling back to shared shadow mask.");
+								targets.primary_shadow_mask = targets.shadow_mask;
+							}
 						} else {
 							targets.primary_shadow_mask = targets.shadow_mask;
 						}
