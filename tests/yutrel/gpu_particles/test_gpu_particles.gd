@@ -507,6 +507,715 @@ func test_billboard_collider_lumen_and_lifecycle_churn() -> void:
 	await process_frame
 
 
+# Eight joints at 64 Hz over half a second sample history every four ticks.
+# At t = 0.5 the head is at y = 0.5 and the tail at y = -0.375. The
+# undeformed ribbon is deliberately much shorter than the expected trail.
+func make_ribbon(shape: RibbonTrailMesh.Shape = RibbonTrailMesh.SHAPE_FLAT) -> RibbonTrailMesh:
+	var mesh := RibbonTrailMesh.new()
+	mesh.shape = shape
+	mesh.sections = 7
+	mesh.section_segments = 2
+	mesh.section_length = 0.04
+	mesh.size = 0.28
+	mesh.material = make_unlit_mat(Color.WHITE, true)
+	return mesh
+
+
+func make_trail(mesh: Mesh, amount := 1, local := true) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	configure_deterministic_emitter(p, amount, local)
+	p.trail_enabled = true
+	p.trail_lifetime = 0.5
+	p.fixed_fps = 64
+	p.fract_delta = false
+	p.interpolate = false
+	p.speed_scale = 0.0
+	p.preprocess = 0.5
+	p.draw_pass_1 = mesh
+	p.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() {
+	TRANSFORM = EMISSION_TRANSFORM;
+	TRANSFORM[3].y -= 0.5;
+	CUSTOM = vec4(0.0, 1.0, 0.0, 0.0);
+}
+void process() {
+	CUSTOM.w += DELTA;
+	TRANSFORM[3].y += 2.0 * DELTA;
+	float t = clamp(2.0 * CUSTOM.w, 0.0, 1.0);
+	COLOR = vec4(t, 0.0, 1.0 - t, 1.0);
+}
+""")
+	return p
+
+
+func make_particle_material(code: String) -> YutrelMaterial:
+	var shader := YutrelShader.new()
+	shader.code = code
+	check(shader.get_last_error().is_empty(), "Particle material compile: " + shader.get_last_error())
+	var mat := YutrelMaterial.new()
+	mat.shader = shader
+	mat.cull_mode = YutrelMaterial.CULL_MODE_DISABLED
+	return mat
+
+
+func check_trail_gradient(img: Image, x: float, label: String) -> void:
+	var head := sample_world(img, Vector3(x, 0.35, 0))
+	var tail := sample_world(img, Vector3(x, -0.25, 0))
+	check(head.r > 0.7 and head.b < 0.3 and tail.b > 0.6 and tail.r < 0.4,
+			"%s skinned head/tail colors: %s, %s" % [label, head, tail])
+
+
+func test_trail_meshes_and_shared_world() -> void:
+	# A stale rest-mesh AABB for a global trail is well outside both frusta.
+	var origin := Vector3(128, 0, 0)
+	camera.position += origin
+	var flat := make_trail(make_ribbon(), 1, false)
+	flat.position = origin
+	flat.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD
+	view.add_child(flat)
+	var crossed := make_trail(make_ribbon(RibbonTrailMesh.SHAPE_CROSS))
+	crossed.position = origin + Vector3(-0.8, 0, 0)
+	crossed.scale = Vector3(-1.2, 1, 0.7)
+	view.add_child(crossed)
+	var tube_mesh := TubeTrailMesh.new()
+	tube_mesh.sections = 7
+	tube_mesh.section_length = 0.04
+	tube_mesh.radius = 0.12
+	tube_mesh.material = make_unlit_mat(Color.WHITE, true)
+	var tube := make_trail(tube_mesh)
+	tube.position = origin + Vector3(0.8, 0, 0)
+	view.add_child(tube)
+
+	var other := SubViewport.new()
+	other.size = SIZE
+	other.world_3d = view.find_world_3d()
+	other.use_hdr_2d = true
+	other.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(other)
+	RenderingServer.viewport_set_disable_2d(other.get_viewport_rid(), true)
+	var side := Camera3D.new()
+	side.fov = camera.fov
+	other.add_child(side)
+	side.look_at_from_position(origin + Vector3(2.2, 0, 0), origin)
+	side.make_current()
+	# Only the flat ribbon should be visible from the side.
+	crossed.layers = 2
+	tube.layers = 2
+	side.cull_mask = 1
+	var img := await snapshot(5)
+	check_all_finite(img, "Far, mirrored and billboard trails")
+	check_trail_gradient(img, flat.position.x, "Flat billboard")
+	check_trail_gradient(img, crossed.position.x, "Mirrored cross")
+	check_trail_gradient(img, tube.position.x, "Tube")
+	var side_img := other.get_texture().get_image()
+	for dx: int in [-5, 5]:
+		var px := Vector2i(side.unproject_position(origin + Vector3(0, 0.35, 0))) + Vector2i(dx, 0)
+		check(side_img.get_pixelv(px).r > 0.65, "Shared World3D billboard faces the side camera at x offset %d" % dx)
+	flat.position.y = 1.2
+	await snapshot(2)
+	flat.restart()
+	img = await snapshot(4)
+	check(sample_world(img, origin + Vector3(0, 0.95, 0)).b > 0.6, "A visible tail survives culling when the head is above the frustum")
+	other.queue_free()
+	flat.queue_free()
+	crossed.queue_free()
+	tube.queue_free()
+	camera.position -= origin
+	await process_frame
+
+
+func test_custom_trail_skin() -> void:
+	var skin := Skin.new()
+	var reflected := Basis(Vector3(-1, 0, 0.5), Vector3.UP, Vector3.BACK)
+	for x: float in [0.0, 0.2, 0.4, 0.8, -2.0]:
+		skin.add_bind(skin.get_bind_count(), Transform3D(reflected, Vector3(x, 0, 0)))
+	var frame_probe := make_particle_material("""// @domain(forward)
+// @queue(opaque)
+// @prepass(enabled=false)
+// @forward(depth_test=less_equal, depth_write=true, blend=opaque, cull=off)
+// @cast_shadow(false)
+import yutrel_forward;
+public struct MaterialParams {};
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) {
+	return float4(dot(input.normal_ws, normalize(float3(-0.5, 0, -1))),
+			dot(input.tangent_ws, normalize(float3(-1, 0, 0.5))), input.binormal_ws.y, 1.0);
+}
+""")
+	for eight: bool in [false, true]:
+		var arr := make_quad_mesh(0.1, 0.2).surface_get_arrays(0)
+		var ids := PackedInt32Array()
+		var weights := PackedFloat32Array()
+		var colors := PackedColorArray()
+		for _i in 4:
+			colors.append(Color(0.5, 1, 0))
+			for k in 4:
+				ids.append(k)
+				weights.append(0.125 if eight else 0.25)
+			if eight:
+				# The trail contract renormalizes just the first four influences.
+				ids.append_array(PackedInt32Array([4, 0, 0, 0]))
+				weights.append_array(PackedFloat32Array([0.5, 0, 0, 0]))
+		arr[Mesh.ARRAY_COLOR] = colors
+		arr[Mesh.ARRAY_BONES] = ids
+		arr[Mesh.ARRAY_WEIGHTS] = weights
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if eight else 0)
+		mesh.surface_set_material(0, make_unlit_mat(Color.WHITE, true))
+		var p := make_trail(mesh)
+		p.draw_skin = skin
+		p.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() { TRANSFORM = mat4(1.0); COLOR = vec4(0.5, 0.5, 1.0, 1.0); }
+void process() {}
+""")
+		view.add_child(p)
+		var img := await snapshot()
+		var c := sample_world(img, Vector3(0.35, 0, 0))
+		check(absf(c.r - 0.25) < 0.04 and absf(c.g - 0.5) < 0.04 and c.b < 0.04,
+				"draw_skin bind poses, normalized weights and rest color (8 weights=%s): %s" % [eight, c])
+		check(sample_world(img, Vector3.ZERO).v < 0.03, "draw_skin leaves rest location empty")
+		p.material_override = frame_probe
+		c = sample_world(await snapshot(3), Vector3(0.35, 0, 0))
+		check(c.r > 0.98 and c.g > 0.98 and c.b > 0.98, "Reflected cofactor normal, tangent and handedness: %s" % c)
+		p.queue_free()
+		await process_frame
+
+
+func test_trail_birth_partial_joints_and_expiration() -> void:
+	var p := make_trail(make_ribbon())
+	p.preprocess = 0.0
+	p.one_shot = true
+	p.lifetime = 0.75
+	p.position.x = 0.9
+	p.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() { CUSTOM = vec4(0.0); }
+void process() {
+	CUSTOM.w += DELTA;
+	TRANSFORM = mat4(1.0);
+	TRANSFORM[3].y = 2.0 * CUSTOM.w - 0.5;
+	if (CUSTOM.w >= 0.4375) {
+		TRANSFORM = mat4(0.0);
+		TRANSFORM[3] = vec4(-0.9, 0.0, 0.0, 1.0);
+	}
+	if (CUSTOM.w >= LIFETIME) { ACTIVE = false; }
+}
+""")
+	view.add_child(p)
+	p.request_particles_process(0.125)
+	var birth := await snapshot()
+	check(sample_world(birth, Vector3(0.9, -0.35, 0)).r > 0.8, "Zero-preprocess trail starts at emission")
+	check(sample_world(birth, Vector3(0.9, 0.1, 0)).r < 0.02, "New trail has not reached its full length")
+	p.request_particles_process(0.375)
+	var grown := await snapshot(2)
+	check_all_finite(grown, "Zero-scale head with live tail")
+	check(sample_world(grown, Vector3(0.9, 0.1, 0)).r > 0.8, "Trail grows and remains live with a collapsed head")
+	for y in range(-4, 20):
+		check(sample_world(grown, Vector3(0.45, float(y) / 64.0, 0)).r < 0.02, "Invalid joints never stretch to world origin")
+	p.request_particles_process(0.0, 0.375)
+	var dead := await snapshot(2)
+	check_all_finite(dead, "Expired trail")
+	check(sample_world(dead, Vector3(0.9, 0.1, 0)).r < 0.02, "Expired trail removes all segments")
+	p.restart()
+	p.request_particles_process(0.25)
+	check(sample_world(await snapshot(2), Vector3(0.9, -0.2, 0)).r > 0.8, "Restart revives a one-shot trail")
+	p.queue_free()
+	await process_frame
+
+
+func test_trail_draw_order_and_forward_soft_depth() -> void:
+	var ribbon := make_ribbon()
+	ribbon.material = make_unlit_mat(Color.WHITE, true, YutrelMaterial.ALPHA_MODE_BLEND)
+	var p := make_trail(ribbon, 2)
+	p.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() {
+	TRANSFORM = mat4(1.0);
+	TRANSFORM[3].y = -0.5;
+	COLOR = INDEX == 0u ? vec4(1.0, 0.0, 0.0, 0.5) : vec4(0.0, 0.0, 1.0, 0.5);
+}
+void process() { TRANSFORM[3].y += 2.0 * DELTA; }
+""")
+	view.add_child(p)
+	var forward := make_particle_material("""// @domain(forward)
+// @queue(transparent)
+// @prepass(enabled=false)
+// @forward(depth_test=less_equal, depth_write=false, blend=alpha, cull=off)
+// @cast_shadow(false)
+import yutrel_forward;
+public struct MaterialParams {};
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) { return input.vertex_color; }
+""")
+	# At phase 0.05 the lifetime split for two particles is 1.
+	for use_forward: bool in [false, true]:
+		p.material_override = forward if use_forward else null
+		for order: GPUParticles3D.DrawOrder in [GPUParticles3D.DRAW_ORDER_INDEX, GPUParticles3D.DRAW_ORDER_LIFETIME, GPUParticles3D.DRAW_ORDER_REVERSE_LIFETIME]:
+			p.draw_order = order
+			var c := sample_world(await snapshot(3), Vector3(0, -0.2, 0))
+			var red_last := order == GPUParticles3D.DRAW_ORDER_LIFETIME
+			check(absf(c.r - (0.5 if red_last else 0.25)) < 0.06 and absf(c.b - (0.25 if red_last else 0.5)) < 0.06,
+					"Transparent trail order %d forward=%s preserves both layers: %s" % [order, use_forward, c])
+	p.queue_free()
+	await process_frame
+
+	var soft := YutrelMaterial.new()
+	soft.shader = fwd_soft_shader
+	soft.set_shader_parameter("use_custom_channel", 1.0)
+	soft.set_shader_parameter("soft_fade_distance", 0.5)
+	var soft_trail := make_trail(make_ribbon())
+	soft_trail.draw_order = GPUParticles3D.DRAW_ORDER_VIEW_DEPTH
+	soft_trail.material_override = soft
+	soft_trail.position.z = 0.03
+	view.add_child(soft_trail)
+	var wall := MeshInstance3D.new()
+	wall.mesh = make_quad_mesh(0.3, 0.2)
+	wall.material_override = make_unlit_mat(Color.BLACK)
+	wall.position.y = -0.25
+	view.add_child(wall)
+	var img := await snapshot()
+	var far_col := sample_world(img, Vector3(0, 0.25, 0.03))
+	var near_col := sample_world(img, Vector3(0, -0.25, 0.03))
+	check(far_col.g > 0.9 and far_col.r < 0.05 and near_col.g < 0.15 and near_col.g > 0.01,
+			"Forward VIEW_DEPTH soft trail uses head custom data and fades into wall: %s, %s" % [far_col, near_col])
+	soft_trail.queue_free()
+	wall.queue_free()
+	await process_frame
+
+
+func test_trail_material_chains() -> void:
+	var p := make_trail(make_ribbon())
+	var red := make_unlit_mat(Color.RED)
+	p.material_override = red
+	var overlay := make_particle_material("""// @domain(forward)
+// @queue(pre_transparent)
+// @prepass(enabled=false)
+// @forward(depth_test=less_equal, depth_write=false, blend=opaque, cull=off)
+// @cast_shadow(false)
+import yutrel_forward;
+public struct MaterialParams {};
+public VertexTransformOutput evaluate_vertex(VertexTransformInput input, MaterialParams p) {
+	VertexTransformOutput o = default_vertex_transform(input);
+	o.world_pos.x += 0.6;
+	o.prev_world_pos.x += 0.6;
+	return o;
+}
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) {
+	float3 n = input.normal_ws;
+	float3 t = input.tangent_ws;
+	float frame_ok = abs(dot(cross(n, t), input.binormal_ws));
+	return float4(input.vertex_color.r, input.instance.instance_custom.w * frame_ok, input.vertex_color.b, 1.0);
+}
+""")
+	p.material_overlay = overlay
+	view.add_child(p)
+	var img := await snapshot()
+	check_trail_gradient(img, 0.6, "Pre-transparent forward overlay with vertex offset")
+	var shifted := sample_world(img, Vector3(0.6, -0.25, 0))
+	check(absf(shifted.g - 0.5) < 0.04, "Trail tail has head CUSTOM.w and orthonormal TBN: %s" % shifted)
+	var center := sample_world(img, Vector3.ZERO)
+	check(center.r > 0.9 and center.b < 0.03, "Material override replaces the surface color")
+	# Mutate next_pass without changing the emitter, mesh, or first material RID.
+	red.next_pass = make_unlit_mat(Color(0, 0, 1, 0.5), false, YutrelMaterial.ALPHA_MODE_BLEND)
+	center = sample_world(await snapshot(3), Vector3.ZERO)
+	check(absf(center.r - 0.5) < 0.06 and absf(center.b - 0.5) < 0.06, "Live transparent next_pass over override: %s" % center)
+	red.next_pass = null
+	p.material_overlay = null
+	img = await snapshot(3)
+	check(sample_world(img, Vector3(0.6, 0, 0)).v < 0.03 and sample_world(img, Vector3.ZERO).b < 0.03,
+			"Removed overlay and next_pass leave no stale draw")
+	red.next_pass = overlay
+	check_trail_gradient(await snapshot(3), 0.6, "Forward next_pass after deferred override")
+	p.queue_free()
+	await process_frame
+
+
+func test_trail_shadow_and_alpha_scissor() -> void:
+	sun.show()
+	sun.shadow_enabled = true
+	set_sun_dir(Vector3(0.6, 0, 0.8))
+	var wall := MeshInstance3D.new()
+	wall.mesh = make_quad_mesh(1.8, 1.2)
+	wall.position.z = -0.7
+	wall.material_override = make_lit_mat(Color.WHITE)
+	view.add_child(wall)
+	var p := make_trail(make_ribbon())
+	var mask := make_unlit_mat(Color.BLACK, true, YutrelMaterial.ALPHA_MODE_MASK)
+	mask.alpha_cutoff = 0.5
+	var alpha := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	alpha.fill(Color.WHITE)
+	alpha.fill_rect(Rect2i(0, 0, 8, 4), Color.TRANSPARENT)
+	mask.set_shader_parameter("base_color_texture", ImageTexture.create_from_image(alpha))
+	p.material_override = mask
+	view.add_child(p)
+	var shadow := Vector3(-0.525, -0.2, -0.7)
+	var hole := Vector3(-0.525, 0.3, -0.7)
+	var img := await snapshot(5)
+	var lit := sample_world(img, hole).r
+	check(lit > 0.3 and sample_world(img, shadow).r < lit * 0.35, "CSM follows the skinned alpha mask")
+	check(sample_world(img, Vector3(0, -0.2, 0)).r < 0.03 and sample_world(img, Vector3(0, 0.3, 0)).r > 0.3,
+			"Deferred alpha scissor clips the head and keeps the tail")
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	check(sample_world(await snapshot(3), shadow).r > lit * 0.75, "Disabling trail shadows removes the masked shadow")
+	p.material_override = make_particle_material("""// @domain(forward)
+// @queue(opaque)
+// @prepass(depth_test=less_equal, depth_write=true)
+// @forward(depth_test=equal, depth_write=false, blend=opaque, cull=off)
+// @cast_shadow(true)
+import yutrel_forward;
+public struct MaterialParams {};
+public VertexTransformOutput evaluate_vertex(VertexTransformInput input, MaterialParams p) {
+	VertexTransformOutput o = default_vertex_transform(input);
+	o.world_pos.x += 0.35;
+	o.prev_world_pos.x += 0.35;
+	return o;
+}
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) { return input.vertex_color; }
+""")
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	img = await snapshot(5)
+	check_trail_gradient(img, 0.35, "Forward opaque")
+	var shifted_shadow := hole + Vector3(0.35, 0, 0)
+	check(sample_world(img, shifted_shadow).r < lit * 0.35, "Forward CSM follows trail vertex offset")
+	var caster := (p.material_override as YutrelMaterial).shader
+	caster.code = caster.code.replace("@cast_shadow(true)", "@cast_shadow(false)")
+	img = await snapshot(4)
+	check_trail_gradient(img, 0.35, "Changing cast_shadow preserves visible trails")
+	check(sample_world(img, shifted_shadow).r > lit * 0.75, "Changing cast_shadow in place retires the forward shadow draw")
+	wall.queue_free()
+	p.queue_free()
+	sun.hide()
+	await process_frame
+
+
+func test_trail_motion_vectors() -> void:
+	var modes := [YutrelEnvironment.UPSCALER_MODE_FSR2]
+	if YutrelEnvironment.is_dlss_available():
+		modes.append(YutrelEnvironment.UPSCALER_MODE_DLSS)
+	sky.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_NATIVE_AA
+	var p := make_trail(make_ribbon(), 2)
+	p.draw_order = GPUParticles3D.DRAW_ORDER_INDEX
+	p.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() { CUSTOM = vec4(0.0); TRANSFORM = mat4(1.0); }
+void process() {
+	CUSTOM.w += DELTA;
+	float t = CUSTOM.w;
+	TRANSFORM[3].xy = vec2(2.0 * t * t - 0.9 + float(INDEX) * 1.25, 1.5 * t - 0.5);
+}
+""")
+	view.add_child(p)
+	for mode: YutrelEnvironment.UpscalerMode in modes:
+		sky.upscaler_mode = mode
+		for forward: bool in [false, true]:
+			p.material_override = null
+			if forward:
+				var mat := YutrelMaterial.new()
+				mat.shader = fwd_opaque_shader
+				p.material_override = mat
+			p.position.x = 0.0
+			# Exercise the active temporal upscaler first. Debug view bypasses
+			# upscaling and enables native particle double buffering on its own.
+			view.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+			p.restart()
+			await snapshot(4)
+			p.request_particles_process(0.0625)
+			check_all_finite(await snapshot(2), "Temporal upscale with deformed trails")
+			view.debug_draw = Viewport.DEBUG_DRAW_MOTION_VECTORS
+			p.restart()
+			await snapshot(4)
+			# Distinct x velocities along one trail rule out head-only motion.
+			const STEP := 0.0625
+			p.request_particles_process(STEP)
+			var moving := await snapshot(1)
+			check_all_finite(moving, "Moving trail vertices")
+			for age: float in [0.25, 0.5]:
+				var now := Vector3(2.0 * age * age + 0.35, 1.5 * age - 0.5, 0.0)
+				var prev := Vector3(2.0 * (age - STEP) * (age - STEP) + 0.35, 1.5 * (age - STEP) - 0.5, 0.0)
+				var pixel := camera.unproject_position(now)
+				var expected := camera.unproject_position(prev) - pixel
+				var actual := measure_motion(moving, Vector2i(pixel))
+				check(actual.distance_to(expected) < 1.5, "Trail vertex MV mode=%s forward=%s age=%s measured=%s expected=%s" % [mode, forward, age, actual, expected])
+			p.position.x = 0.125
+			var translated := await snapshot(1)
+			var before := Vector3(-0.4, 0.25, 0)
+			var current := camera.unproject_position(before + p.position)
+			var mv := measure_motion(translated, Vector2i(current))
+			check(mv.distance_to(camera.unproject_position(before) - current) < 1.5,
+					"Frozen trail on moving emitter mode=%s forward=%s measured=%s" % [mode, forward, mv])
+	view.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+	sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	p.queue_free()
+	await process_frame
+
+
+func heightfield_mesh(parent: Node, mesh: Mesh, x: float, y: float, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = Vector3(x, y, 0.25)
+	mi.material_override = mat
+	mi.layers = 2
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func check_heightfield(probes: GPUParticles3D, hit_rows: Array, label: String) -> void:
+	# Let the collider capture the edit before advancing the frozen simulation.
+	await snapshot(3)
+	probes.request_particles_process(0.125)
+	var img := await snapshot(3)
+	check_all_finite(img, label)
+	for col in 8:
+		for row in 4:
+			var pos := Vector3(-1.4 + 0.4 * col, -0.3 + 0.2 * row, 0.25)
+			var c := sample_world(img, pos)
+			var hit: bool = row < hit_rows[col]
+			check((c.g > 0.9 and c.r < 0.05) if hit else (c.r > 0.9 and c.g < 0.05),
+					"%s: collision at %s expected=%s measured=%s" % [label, pos, hit, c])
+
+
+func test_collision_heightfield() -> void:
+	# Layer 1 is the visible collision readout. Layer 2 contains only geometry
+	# captured by the heightfield, all of it with shadow casting disabled.
+	var old_mask := camera.cull_mask
+	camera.cull_mask = 1
+	var scene := Node3D.new()
+	view.add_child(scene)
+	var field := GPUParticlesCollisionHeightField3D.new()
+	field.size = Vector3(3.6, 2.0, 1.5)
+	field.heightfield_mask = 2
+	field.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_256
+	field.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_ALWAYS
+	scene.add_child(field)
+	var probes := GPUParticles3D.new()
+	configure_deterministic_emitter(probes, 32, false)
+	probes.speed_scale = 0.0
+	probes.preprocess = 0.0
+	probes.fixed_fps = 32
+	probes.collision_base_size = 0.01
+	probes.draw_pass_1 = make_quad_mesh(0.055, 0.055)
+	probes.material_override = make_unlit_mat(Color.WHITE, true)
+	probes.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() {
+	TRANSFORM = mat4(1.0);
+	TRANSFORM[3].xyz = vec3(-1.4 + 0.4 * float(INDEX % 8u), -0.3 + 0.2 * float(INDEX / 8u), 0.25);
+}
+void process() { COLOR = COLLIDED ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0); }
+""")
+	scene.add_child(probes)
+
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(0.34, 0.3)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = plane
+	mm.instance_count = 2
+	mm.set_instance_transform(0, Transform3D(Basis.IDENTITY, Vector3(-1.4, -0.2, 0.25)))
+	mm.set_instance_transform(1, Transform3D(Basis.IDENTITY, Vector3(-1.0, 0.2, 0.25)))
+	var multi := MultiMeshInstance3D.new()
+	multi.multimesh = mm
+	multi.layers = 2
+	multi.material_override = make_unlit_mat(Color.WHITE)
+	multi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scene.add_child(multi)
+
+	var wide := PlaneMesh.new()
+	wide.size = Vector2(0.72, 0.3)
+	var mask := make_unlit_mat(Color.WHITE, false, YutrelMaterial.ALPHA_MODE_MASK)
+	mask.alpha_cutoff = 0.5
+	var alpha := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	alpha.fill(Color.WHITE)
+	alpha.fill_rect(Rect2i(4, 0, 4, 8), Color.TRANSPARENT)
+	mask.set_shader_parameter("base_color_texture", ImageTexture.create_from_image(alpha))
+	var textured := heightfield_mesh(scene, wide, -0.4, 0.4, mask)
+
+	var colored := ArrayMesh.new()
+	var arr := wide.get_mesh_arrays()
+	var colors := PackedColorArray()
+	for v: Vector3 in arr[Mesh.ARRAY_VERTEX]:
+		colors.append(Color.WHITE if v.x > 0 else Color.TRANSPARENT)
+	arr[Mesh.ARRAY_COLOR] = colors
+	colored.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var vmask := make_unlit_mat(Color.WHITE, true, YutrelMaterial.ALPHA_MODE_MASK)
+	vmask.alpha_cutoff = 0.5
+	var painted := heightfield_mesh(scene, colored, 0.4, 0.2, vmask)
+
+	var skeleton := Skeleton3D.new()
+	skeleton.add_bone("lift")
+	skeleton.set_bone_rest(0, Transform3D.IDENTITY)
+	scene.add_child(skeleton)
+	var skinned := ArrayMesh.new()
+	arr = plane.get_mesh_arrays()
+	var bones := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	for _i in 4:
+		bones.append_array(PackedInt32Array([0, 0, 0, 0]))
+		weights.append_array(PackedFloat32Array([1, 0, 0, 0]))
+	arr[Mesh.ARRAY_BONES] = bones
+	arr[Mesh.ARRAY_WEIGHTS] = weights
+	skinned.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var puppet := heightfield_mesh(skeleton, skinned, 1.0, 0.0, make_unlit_mat(Color.WHITE))
+	puppet.skeleton = puppet.get_path_to(skeleton)
+	skeleton.set_bone_pose_position(0, Vector3(0, 0.2, 0))
+
+	var wpo := make_particle_material("""// @domain(deferred)
+import yutrel_material;
+public struct MaterialParams { public float lift = 0.4; };
+public MaterialVertexOutput evaluate_vertex(MaterialVertexInput input, MaterialParams p) {
+	MaterialVertexOutput o = default_material_vertex(input);
+	o.world_pos.y += p.lift;
+	o.prev_world_pos.y += p.lift;
+	return o;
+}
+public StandardSurface evaluate_material(SurfaceInput input, MaterialParams p) { return default_standard(input); }
+""")
+	var lifted := heightfield_mesh(scene, plane, 1.4, 0, wpo)
+	await check_heightfield(probes, [1, 3, 4, 0, 0, 3, 3, 4], "Reverse-Z MultiMesh, texture/vertex cutout, skin and WPO")
+	multi.layers = 4
+	textured.hide()
+	painted.material_override = make_unlit_mat(Color.WHITE, false, YutrelMaterial.ALPHA_MODE_BLEND)
+	skeleton.set_bone_pose_position(0, Vector3(0, -0.2, 0))
+	wpo.set_shader_parameter("lift", 1.25)
+	await check_heightfield(probes, [0, 0, 0, 0, 0, 0, 1, 0], "Layer, hidden, transparent, moving skin and above-top clipping")
+	painted.material_override = make_particle_material("""// @domain(decal)
+import yutrel_decal;
+public struct MaterialParams {};
+public DecalOutput evaluate_decal(DecalInput input, MaterialParams p) { return default_decal(input); }
+""")
+	puppet.hide()
+	var forward := make_particle_material("""// @domain(forward)
+// @queue(opaque)
+// @prepass(enabled=false)
+// @forward(depth_test=less_equal, depth_write=true, blend=opaque, cull=off)
+// @cast_shadow(false)
+import yutrel_forward;
+public struct MaterialParams { public float lift = -0.2; };
+public VertexTransformOutput evaluate_vertex(VertexTransformInput input, MaterialParams p) {
+	VertexTransformOutput o = default_vertex_transform(input);
+	o.world_pos.y += p.lift;
+	o.prev_world_pos.y += p.lift;
+	return o;
+}
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) { return float4(1.0); }
+""")
+	lifted.material_override = forward
+	await check_heightfield(probes, [0, 0, 0, 0, 0, 0, 0, 1], "Decal exclusion and forward WPO without shadows")
+	forward.set_shader_parameter("lift", 1.25)
+	await check_heightfield(probes, [0, 0, 0, 0, 0, 0, 0, 0], "Forward WPO beyond near plane is clipped")
+	field.heightfield_mask = 4
+	await check_heightfield(probes, [1, 3, 0, 0, 0, 0, 0, 0], "Changing heightfield_mask")
+	field.heightfield_mask = 8
+	await check_heightfield(probes, [0, 0, 0, 0, 0, 0, 0, 0], "Empty capture clears the previous heightfield")
+	scene.queue_free()
+	camera.cull_mask = old_mask
+	await process_frame
+
+
+func test_trail_simulation_and_churn() -> void:
+	var scene := Node3D.new()
+	view.add_child(scene)
+	var slice := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+	slice.fill(Color(1, 0.5, 0.5))
+	var volume := ImageTexture3D.new()
+	var slices: Array[Image] = [slice, slice, slice, slice]
+	check(volume.create(Image.FORMAT_RGBA8, 4, 4, 4, false, slices) == OK, "Create particle field volume")
+	var field := GPUParticlesAttractorVectorField3D.new()
+	field.texture = volume
+	var sdf := GPUParticlesCollisionSDF3D.new()
+	sdf.texture = volume
+	for item: Node3D in [field, sdf, GPUParticlesAttractorBox3D.new(), GPUParticlesAttractorSphere3D.new(),
+			GPUParticlesCollisionBox3D.new(), GPUParticlesCollisionSphere3D.new()]:
+		item.position = Vector3(0.2, 0, 0.1)
+		scene.add_child(item)
+
+	var child := GPUParticles3D.new()
+	configure_deterministic_emitter(child, 4, false)
+	child.emitting = false
+	child.fixed_fps = 0
+	child.preprocess = 0.0
+	child.draw_pass_1 = make_quad_mesh(0.1, 0.1)
+	child.material_override = make_unlit_mat(Color.WHITE, true)
+	child.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() {}
+void process() {}
+""")
+	scene.add_child(child)
+	var mesh := make_ribbon()
+	var p := make_trail(mesh, 4)
+	p.amount_ratio = 0.5
+	p.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() {
+	TRANSFORM = mat4(1.0);
+	TRANSFORM[3].xyz = vec3(float(INDEX) * 0.4 - 0.6, -0.5, 0.0);
+	ACTIVE = float(INDEX) < AMOUNT_RATIO * 4.0;
+}
+void process() {
+	TRANSFORM[3].y += 2.0 * DELTA;
+	COLOR = vec4(COLLIDED ? 1.0 : 0.0, length(ATTRACTOR_FORCE) > 0.001 ? 1.0 : 0.0, 0.0, 1.0);
+	if (INDEX == 0u) {
+		mat4 spawn = mat4(1.0);
+		spawn[3].x = 1.25;
+		emit_subparticle(spawn, vec3(0.0), vec4(0.0, 0.0, 1.0, 1.0), vec4(0.0), FLAG_EMIT_POSITION | FLAG_EMIT_COLOR);
+	}
+}
+""")
+	scene.add_child(p)
+	p.sub_emitter = p.get_path_to(child)
+	await snapshot()
+	p.restart()
+	var img := await snapshot(5)
+	var live := sample_world(img, Vector3(-0.2, 0, 0))
+	check(live.r > 0.85 and live.g > 0.85, "Trails receive native collisions and attractor forces: %s" % live)
+	check(sample_world(img, Vector3(0.2, 0, 0)).v < 0.03, "amount_ratio leaves inactive trail slots invisible")
+	check(sample_world(img, Vector3(1.25, 0, 0)).b > 0.85, "Native sub-emitter receives particle position and color")
+	p.sub_emitter = NodePath()
+	p.amount_ratio = 1.0
+	p.amount = 32
+	mesh.sections = 15
+	p.draw_pass_1 = mesh
+	p.restart()
+	view.size = SIZE + Vector2i(8, 4)
+	img = await snapshot(4)
+	check(sample_world(img, Vector3(0.2, 0, 0)).r > 0.85, "Changed sections, amount and viewport size rebuild trail draws")
+	check_all_finite(img, "Reallocated trail slots")
+	p.trail_enabled = false
+	p.draw_pass_1 = make_quad_mesh(0.1, 0.1)
+	p.material_override = make_unlit_mat(Color.WHITE)
+	p.amount = 1
+	p.restart()
+	view.size = SIZE
+	img = await snapshot(4)
+	check(sample_world(img, Vector3(-0.6, 0.5, 0)).r > 0.85 and sample_world(img, Vector3(-0.6, 0, 0)).v < 0.03,
+			"Disabling trails restores a single rigid head without stale geometry")
+	p.trail_enabled = true
+	p.draw_pass_1 = make_ribbon()
+	p.restart()
+	var wall := MeshInstance3D.new()
+	wall.mesh = make_quad_mesh(1.8, 1.2)
+	wall.material_override = make_lit_mat(Color.WHITE)
+	wall.position.z = -1.0
+	scene.add_child(wall)
+	sun.show()
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
+	for mode: YutrelEnvironment.GIMode in [YutrelEnvironment.GI_MODE_LUMEN, YutrelEnvironment.GI_MODE_DDGI, YutrelEnvironment.GI_MODE_OFF]:
+		sky.gi_mode = mode
+		check_all_finite(await snapshot(3), "Trail under GI mode %s and RT shadows" % mode)
+	var setting := "rendering/yutrel/path_tracer/enabled"
+	var previous: bool = ProjectSettings.get_setting(setting, false)
+	ProjectSettings.set_setting(setting, true)
+	check_all_finite(await snapshot(3), "Path tracer with active trails")
+	ProjectSettings.set_setting(setting, previous)
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+	sun.hide()
+	check(sample_world(await snapshot(4), Vector3(-0.6, 0, 0)).r > 0.85, "Restored trail after path tracer switch")
+	scene.queue_free()
+	await process_frame
+
+
 func emit_deterministic_image_hash() -> void:
 	sky.sky_intensity = 0.0
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
@@ -594,6 +1303,15 @@ func run_test() -> void:
 	await test_custom_forward_particles_soft_depth_and_opaque_compacted()
 	await test_motion_vectors()
 	await test_billboard_collider_lumen_and_lifecycle_churn()
+	await test_trail_meshes_and_shared_world()
+	await test_custom_trail_skin()
+	await test_trail_birth_partial_joints_and_expiration()
+	await test_trail_draw_order_and_forward_soft_depth()
+	await test_trail_material_chains()
+	await test_trail_shadow_and_alpha_scissor()
+	await test_trail_motion_vectors()
+	await test_collision_heightfield()
+	await test_trail_simulation_and_churn()
 	await emit_deterministic_image_hash()
 
 	if failures == 0:

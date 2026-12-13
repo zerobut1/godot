@@ -418,10 +418,11 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 void ForwardPass::_add_particles(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, GPUScene &p_gpu_scene,
 		MaterialSystem &p_material_system, const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
 		const Vector3 &p_camera_up, const Transform3D &p_prev_transform, const real_t *p_determinant) {
-	ParticlePass::ParticleInfo p_info;
-	if (!ParticlePass::resolve_particles(p_instance.data->base, p_camera_forward, p_camera_up, true, p_info)) {
+	const ParticlePass::ParticleInfo *info = particle_pass ? particle_pass->get_view_particles(p_instance) : nullptr;
+	if (!info) {
 		return;
 	}
+	const ParticlePass::ParticleInfo &p_info = *info;
 	auto *ps = RendererRD::ParticlesStorage::get_singleton();
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	if (!ps || !meshes) {
@@ -441,27 +442,14 @@ void ForwardPass::_add_particles(const RenderGeometryInstanceBase &p_instance, b
 	const Vector3 world_center = p_instance.transform.xform(local_center);
 	const float emitter_distance = (p_camera_position - world_center).dot(p_camera_forward);
 
-	ParticlePass::ExpandJob base_job;
-	RendererRD::MaterialStorage::store_transform_transposed_3x4(p_instance.transform, &base_job.emitter_model[0][0]);
-	RendererRD::MaterialStorage::store_transform_transposed_3x4(p_prev_transform, &base_job.prev_emitter_model[0][0]);
-	base_job.particle_count = p_info.count;
-	base_job.src_curr_offset = p_info.curr_offset;
-	base_job.src_prev_offset = p_info.prev_offset;
-	if (p_info.use_local_coords) {
-		base_job.job_flags |= ParticlePass::JOB_USE_LOCAL_COORDS;
-	}
-	if (p_info.curr_offset != p_info.prev_offset) {
-		base_job.job_flags |= ParticlePass::JOB_HAS_PREV_BUFFER;
-	}
-
 	for (int pass_idx = 0; pass_idx < draw_passes; ++pass_idx) {
 		const RID mesh_rid = ps->particles_get_draw_pass_mesh(p_instance.data->base, pass_idx);
-		if (mesh_rid.is_null() || !_mesh_has_forward_material(p_instance, mesh_rid, p_material_system)) {
+		if (mesh_rid.is_null()) {
 			continue;
 		}
 		void *const *surfaces = nullptr;
 		uint32_t surface_count = 0;
-		meshes->mesh_get_surfaces_if_rigid(mesh_rid, surfaces, surface_count);
+		meshes->mesh_get_surfaces(mesh_rid, surfaces, surface_count);
 		if (surface_count == 0) {
 			continue;
 		}
@@ -480,29 +468,9 @@ void ForwardPass::_add_particles(const RenderGeometryInstanceBase &p_instance, b
 				continue;
 			}
 
-			RID mat_rid = MaterialSystem::get_surface_material_from_surface(p_instance, surface, int(surface_index));
-			RID visited[8];
-			int chain_depth = 0;
-			while (mat_rid.is_valid() && chain_depth < 8) {
-				bool cycle = false;
-				for (int v = 0; v < chain_depth; ++v) {
-					if (visited[v] == mat_rid) {
-						cycle = true;
-						break;
-					}
-				}
-				if (cycle) {
-					break;
-				}
-				visited[chain_depth++] = mat_rid;
-
+			for (RID mat_rid : MaterialSystem::get_surface_passes(p_instance, surface, int(surface_index))) {
 				const CachedForwardMaterial cached = _resolve_material(mat_rid, p_material_system);
-				if (!cached.valid) {
-					break;
-				}
-				const RID next_rid = cached.next_pass;
-				if (cached.mat_id < 0) {
-					mat_rid = next_rid;
+				if (cached.mat_id < 0 || (!cached.prepass_enabled && !cached.forward_enabled)) {
 					continue;
 				}
 
@@ -515,6 +483,14 @@ void ForwardPass::_add_particles(const RenderGeometryInstanceBase &p_instance, b
 				}
 				const GeometryPool::SurfaceRange &sr = pool_mesh->surfaces[surface_index];
 
+				if (p_info.trail_divisor > 1) {
+					const uint64_t end = uint64_t(instances.size()) + pending_particle_instance_slots + p_info.count;
+					const uint64_t limit = MIN(RD::get_singleton()->limit_get(RD::LIMIT_MAX_STORAGE_BUFFER_SIZE), uint64_t(1) << 28);
+					if (end * sizeof(InstanceData) > limit) {
+						WARN_PRINT_ONCE("Yutrel: skipping particle trail pass exceeding the forward instance buffer limit.");
+						continue;
+					}
+				}
 				uint32_t base_flags = 0u;
 				if (!(format & RSE::ARRAY_FORMAT_NORMAL)) {
 					base_flags |= InstanceData::NO_NORMAL;
@@ -528,60 +504,65 @@ void ForwardPass::_add_particles(const RenderGeometryInstanceBase &p_instance, b
 					base_flags |= InstanceData::HAS_UV2;
 				}
 
-				const uint32_t cmd_id = indirect_cmds.size();
-				const uint32_t rel_base = pending_particle_instance_slots;
+				ParticlePass::DispatchItem dispatch = particle_pass->make_dispatch(p_instance, p_prev_transform, p_info, mesh_rid, surface_index, p_gpu_scene.get_geometry_pool());
+				ParticlePass::ExpandJob &job = dispatch.job;
+				if (job.job_flags & ParticlePass::JOB_DISABLED) {
+					continue;
+				}
+				job.dst_base = pending_particle_instance_slots;
+				job.material_id = uint32_t(cached.mat_id);
+				job.base_flags |= base_flags;
+				job.indirect_cmd_index = indirect_cmds.size();
 				pending_particle_instance_slots += p_info.count;
 
-				// Preserve exact ParticlesStorage ordering (VIEW_DEPTH / LIFETIME / REVERSE_LIFETIME) on transparent queues;
-				// compact live particles via atomic counter on opaque / pre_transparent / INDEX-ordered queues.
+				// Distinct base vertices require one command per trail. Keep these in
+				// storage order, including empty commands for particles that have died.
+				const bool skinned = job.vertex_count != 0;
 				const bool preserve_order = cached.forward_enabled && cached.forward_queue == ForwardQueue::TRANSPARENT &&
 						p_info.draw_order != RSE::PARTICLES_DRAW_ORDER_INDEX;
-				const bool compact = !preserve_order;
-
-				prev_vertex_deltas.push_back(0);
-				indirect_cmds.push_back({ sr.index_count, compact ? 0u : p_info.count, sr.first_index, int32_t(sr.first_vertex), rel_base });
-
-				ParticlePass::ExpandJob job = base_job;
-				job.dst_base = rel_base;
-				job.material_id = uint32_t(cached.mat_id);
-				job.base_flags = base_flags;
-				if (compact) {
+				const bool compact = !skinned && !preserve_order;
+				if (skinned) {
+					job.job_flags |= ParticlePass::JOB_PER_PARTICLE_INDIRECT;
+				} else if (compact) {
 					job.job_flags |= ParticlePass::JOB_COMPACT_INDIRECT;
 				}
-				job.indirect_cmd_index = cmd_id;
-				pending_particle_jobs.push_back({ p_info.instance_buffer, job });
+				pending_particle_jobs.push_back(dispatch);
+				const uint32_t command_count = skinned ? p_info.count : 1u;
+				for (uint32_t i = 0; i < command_count; ++i) {
+					const int32_t offset = int32_t(skinned ? job.curr_vertex + i * job.vertex_count : sr.first_vertex);
+					prev_vertex_deltas.push_back(int32_t(job.prev_vertex) - int32_t(job.curr_vertex));
+					indirect_cmds.push_back({ sr.index_count, (skinned || compact) ? 0u : p_info.count, sr.first_index, offset, job.dst_base + i });
 
-				DrawItem item;
-				item.material_rid = mat_rid;
-				item.custom_shader = cached.custom_shader;
-				item.revision = cached.revision;
-				item.priority = cached.priority;
-				item.instance_id = cmd_id;
-				item.primitive_count = (sr.index_count / 3u) * p_info.count;
-				item.first_index = sr.first_index;
-				item.vertex_offset = int32_t(sr.first_vertex);
-				item.pose_revision = p_info.frame_counter;
-				item.distance = emitter_distance;
-				item.mirrored = mirrored;
+					DrawItem item;
+					item.material_rid = mat_rid;
+					item.custom_shader = cached.custom_shader;
+					item.revision = cached.revision;
+					item.priority = cached.priority;
+					item.instance_id = job.indirect_cmd_index + i;
+					item.primitive_count = (sr.index_count / 3u) * (skinned ? 1u : p_info.count);
+					item.first_index = sr.first_index;
+					item.vertex_offset = offset;
+					item.pose_revision = p_info.frame_counter;
+					item.distance = emitter_distance;
+					item.mirrored = mirrored;
 
-				if (cached.prepass_enabled) {
-					prepass_draws.push_back(item);
-				}
-				if (cached.forward_enabled) {
-					if (cached.forward_queue == ForwardQueue::TRANSPARENT) {
-						transparent_draws.push_back(item);
-						transparent_needs_scene_color |= cached.uses_scene_color;
-					} else if (cached.forward_queue == ForwardQueue::PRE_TRANSPARENT) {
-						pre_transparent_draws.push_back(item);
-						pre_transparent_needs_scene_color |= cached.uses_scene_color;
-					} else {
-						opaque_draws.push_back(item);
-						opaque_needs_scene_color |= cached.uses_scene_color;
+					if (cached.prepass_enabled) {
+						prepass_draws.push_back(item);
 					}
-					any_needs_rt_scene |= cached.uses_rt_scene;
+					if (cached.forward_enabled) {
+						if (cached.forward_queue == ForwardQueue::TRANSPARENT) {
+							transparent_draws.push_back(item);
+							transparent_needs_scene_color |= cached.uses_scene_color;
+						} else if (cached.forward_queue == ForwardQueue::PRE_TRANSPARENT) {
+							pre_transparent_draws.push_back(item);
+							pre_transparent_needs_scene_color |= cached.uses_scene_color;
+						} else {
+							opaque_draws.push_back(item);
+							opaque_needs_scene_color |= cached.uses_scene_color;
+						}
+						any_needs_rt_scene |= cached.uses_rt_scene;
+					}
 				}
-
-				mat_rid = next_rid;
 			}
 		}
 	}
@@ -606,7 +587,10 @@ bool ForwardPass::_ensure_geometry_uploaded() {
 	}
 	for (ParticlePass::DispatchItem &pitem : pending_particle_jobs) {
 		pitem.job.dst_base += cpu_inst_count;
-		indirect_cmds[pitem.job.indirect_cmd_index].first_instance = pitem.job.dst_base;
+		const uint32_t commands = (pitem.job.job_flags & ParticlePass::JOB_PER_PARTICLE_INDIRECT) ? pitem.job.particle_count : 1u;
+		for (uint32_t i = 0; i < commands; ++i) {
+			indirect_cmds[pitem.job.indirect_cmd_index + i].first_instance = pitem.job.dst_base + i;
+		}
 	}
 	if (!prev_vertex_delta_buffer.upload(prev_vertex_deltas, "Yutrel Forward Prev Vertex Deltas SSBO") ||
 			!indirect_cmd_buffer.upload(indirect_cmds, "Yutrel Forward Indirect Cmds", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT) ||

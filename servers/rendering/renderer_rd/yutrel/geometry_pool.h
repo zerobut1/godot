@@ -86,7 +86,7 @@ private:
 		uint32_t used_end = 0;
 
 	public:
-		uint32_t allocate(uint32_t p_count);
+		uint32_t allocate(uint32_t p_count, uint32_t p_limit = UINT32_MAX);
 		void free_deferred(Range p_range, uint64_t p_frame);
 		void reclaim(uint64_t p_current_frame);
 		uint32_t get_used_end() const { return used_end; }
@@ -149,7 +149,8 @@ public:
 	RID get_index_array() const { return mega_index_array; }
 	RID get_dummy_buffer() const { return dummy_buffer; }
 
-	uint32_t allocate_dynamic_vertices(uint32_t p_count);
+	// Bounded requests return UINT32_MAX if even reusing a hole cannot fit the range.
+	uint32_t allocate_dynamic_vertices(uint32_t p_count, uint32_t p_limit = UINT32_MAX);
 	void free_dynamic_vertices(uint32_t p_offset, uint32_t p_count);
 	bool ensure_capacity();
 };

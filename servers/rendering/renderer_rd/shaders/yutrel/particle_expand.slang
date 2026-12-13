@@ -19,8 +19,12 @@ struct ParticleExpandJob
 	uint dst_base;
 	uint material_id;
 	uint base_flags;
-	uint job_flags; // bit 0 = use_local_coords, bit 1 = has_prev_buffer, bit 2 = compact_indirect, bit 3 = use_slot_map
+	uint job_flags;
 	uint indirect_cmd_index;
+	uint trail_divisor;
+	uint vertex_count;
+	uint curr_vertex;
+	uint prev_vertex;
 };
 
 struct ParticleExpandPush
@@ -36,6 +40,8 @@ struct ParticleExpandPush
 [[vk::binding(2, 0)]] StructuredBuffer<uint> dst_slot_indices;
 [[vk::binding(3, 0)]] RWStructuredBuffer<InstanceData> dst_instances;
 [[vk::binding(4, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> dst_indirect_cmds;
+[[vk::binding(5, 0)]] RWStructuredBuffer<GpuDrawRecord> dst_draws;
+[[vk::binding(6, 0)]] StructuredBuffer<float4> trail_bounds;
 
 [[vk::push_constant]] ConstantBuffer<ParticleExpandPush> push_params;
 
@@ -43,6 +49,8 @@ static const uint JOB_USE_LOCAL_COORDS = 1u << 0;
 static const uint JOB_HAS_PREV_BUFFER = 1u << 1;
 static const uint JOB_COMPACT_INDIRECT = 1u << 2;
 static const uint JOB_USE_SLOT_MAP = 1u << 3;
+static const uint JOB_PER_PARTICLE_INDIRECT = 1u << 4;
+static const uint JOB_DISABLED = 1u << 5;
 
 bool is_particle_transform_alive(float4 r0, float4 r1, float4 r2)
 {
@@ -95,6 +103,62 @@ void compute_normal_3x3(float4 m[3], out float4 out_n[3], out bool mirrored)
 	}
 }
 
+uint instance_slot(uint index, bool mapped)
+{
+	if (mapped)
+		return dst_slot_indices[index];
+	return index;
+}
+
+void expand_trail(ParticleExpandJob job, uint i, uint head)
+{
+	float4 lo = trail_bounds[2u * i];
+	float4 hi = trail_bounds[2u * i + 1u];
+	bool local = (job.job_flags & JOB_USE_LOCAL_COORDS) != 0u;
+	bool alive = lo.w > 0.0 && (!local || is_particle_transform_alive(job.emitter_model[0], job.emitter_model[1], job.emitter_model[2]));
+	bool mapped = (job.job_flags & JOB_USE_SLOT_MAP) != 0u;
+	uint dst = instance_slot(job.dst_base + i, mapped);
+	if (!mapped)
+		dst_indirect_cmds[job.indirect_cmd_index + i].instance_count = alive ? 1u : 0u;
+
+	InstanceData inst = {};
+	inst.material_id = job.material_id;
+	if (alive)
+	{
+		// Skinning already applied joint transforms, bind poses and segment color.
+		inst.model[0] = local ? job.emitter_model[0] : float4(1, 0, 0, 0);
+		inst.model[1] = local ? job.emitter_model[1] : float4(0, 1, 0, 0);
+		inst.model[2] = local ? job.emitter_model[2] : float4(0, 0, 1, 0);
+		bool history = local && hi.w > 0.0 && is_particle_transform_alive(job.prev_emitter_model[0], job.prev_emitter_model[1], job.prev_emitter_model[2]);
+		[unroll]
+		for (uint r = 0; r < 3; ++r)
+			inst.prev_model[r] = history ? job.prev_emitter_model[r] : inst.model[r];
+		bool mirrored;
+		compute_normal_3x3(inst.model, inst.normal, mirrored);
+		inst.flags = job.base_flags | (mirrored ? INSTANCE_MIRRORED : 0u);
+		inst.instance_color = float4(1.0);
+		float4 custom = src_particles[head + 4u];
+		inst.instance_custom = all(isfinite(custom)) ? custom : float4(0.0);
+
+		if (mapped)
+		{
+			GpuDrawRecord rec = dst_draws[dst];
+			rec.vertex_offset = int(job.curr_vertex + i * job.vertex_count);
+			rec.prev_vertex_offset = int(job.prev_vertex + i * job.vertex_count);
+			rec.local_aabb_center = lo.xyz * 0.5 + hi.xyz * 0.5;
+			rec.local_aabb_extent = max(hi.xyz - rec.local_aabb_center, rec.local_aabb_center - lo.xyz);
+			// Match GPUScene's displacement margin for materials with @vertex.
+			if ((rec.flags & 16u) != 0u)
+			{
+				float3 extent = rec.local_aabb_extent;
+				rec.local_aabb_extent += max(0.25, 0.1 * max(extent.x, max(extent.y, extent.z)));
+			}
+			dst_draws[dst] = rec;
+		}
+	}
+	dst_instances[dst] = inst;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void compute_main(uint3 tid_vec : SV_DispatchThreadID)
@@ -106,7 +170,20 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 	}
 
 	ParticleExpandJob job = jobs[push_params.job_index];
-	uint curr_base = (job.src_curr_offset + i) * 5u;
+	if ((job.job_flags & JOB_DISABLED) != 0u)
+	{
+		InstanceData dead = {};
+		dst_instances[dst_slot_indices[job.dst_base + i]] = dead;
+		return;
+	}
+	uint curr_base = (job.src_curr_offset + i * job.trail_divisor) * 5u;
+	if (job.vertex_count != 0u)
+	{
+		expand_trail(job, i, curr_base);
+		return;
+	}
+	if ((job.job_flags & JOB_PER_PARTICLE_INDIRECT) != 0u)
+		dst_indirect_cmds[job.indirect_cmd_index + i].instance_count = 0u;
 	float4 r0 = src_particles[curr_base + 0u];
 	float4 r1 = src_particles[curr_base + 1u];
 	float4 r2 = src_particles[curr_base + 2u];
@@ -123,7 +200,7 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		{
 			return;
 		}
-		uint dst_idx = use_slot_map ? dst_slot_indices[job.dst_base + i] : (job.dst_base + i);
+		uint dst_idx = instance_slot(job.dst_base + i, use_slot_map);
 		InstanceData dead_inst = {};
 		dead_inst.material_id = job.material_id;
 		dst_instances[dst_idx] = dead_inst;
@@ -150,7 +227,7 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		{
 			return;
 		}
-		uint dst_idx = use_slot_map ? dst_slot_indices[job.dst_base + i] : (job.dst_base + i);
+		uint dst_idx = instance_slot(job.dst_base + i, use_slot_map);
 		InstanceData dead_inst = {};
 		dead_inst.material_id = job.material_id;
 		dst_instances[dst_idx] = dead_inst;
@@ -161,7 +238,7 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 	bool has_prev_buf = (job.job_flags & JOB_HAS_PREV_BUFFER) != 0u;
 	if (has_prev_buf)
 	{
-		uint prev_base = (job.src_prev_offset + i) * 5u;
+		uint prev_base = (job.src_prev_offset + i * job.trail_divisor) * 5u;
 		float4 pr0 = src_particles[prev_base + 0u];
 		float4 pr1 = src_particles[prev_base + 1u];
 		float4 pr2 = src_particles[prev_base + 2u];
@@ -225,7 +302,9 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 	}
 	else
 	{
-		dst_idx = use_slot_map ? dst_slot_indices[job.dst_base + i] : (job.dst_base + i);
+		dst_idx = instance_slot(job.dst_base + i, use_slot_map);
 	}
+	if ((job.job_flags & JOB_PER_PARTICLE_INDIRECT) != 0u)
+		dst_indirect_cmds[job.indirect_cmd_index + i].instance_count = 1u;
 	dst_instances[dst_idx] = inst;
 }

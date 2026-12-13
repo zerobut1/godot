@@ -38,6 +38,7 @@
 
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/pair.h"
 
 class RenderGeometryInstanceBase;
 
@@ -148,6 +149,7 @@ private:
 		bool is_forward = false;
 		bool is_forward_opaque_shadow = false;
 		bool is_forward_custom_shadow = false;
+		bool cast_shadow = true;
 	};
 
 	struct SurfaceSlot {
@@ -162,6 +164,7 @@ private:
 		uint8_t blend_bucket = 0;
 		bool is_transparent = false;
 		bool is_shadow_only = false;
+		bool cast_shadow = true;
 		bool mirrored = false;
 		Vector3 world_aabb_center;
 		GPUDrawRecord draw_record;
@@ -202,6 +205,8 @@ private:
 	};
 
 	struct ParticleSurfaceGroup {
+		RID mesh;
+		uint32_t surface_index = 0;
 		uint32_t material_id = 0;
 		uint32_t instance_flags = 0;
 		LocalVector<uint32_t> slot_ids;
@@ -226,6 +231,7 @@ private:
 		uint32_t synced_curr_ping = 0;
 		uint32_t synced_prev_ping = 0;
 		uint32_t synced_particle_amount = 0;
+		uint32_t synced_particle_trail_divisor = 1;
 		uint32_t particle_sort_id = 0;
 		uint64_t particle_expanded_serial = 0;
 		bool synced_particle_local_coords = false;
@@ -234,6 +240,7 @@ private:
 		LocalVector<const GeometryPool::MeshEntry *> synced_particle_pool_meshes;
 		LocalVector<uint64_t> synced_particle_pool_versions;
 		LocalVector<uint64_t> synced_particle_mat_versions;
+		LocalVector<Pair<RID, RID>> synced_particle_passes;
 		LocalVector<ParticleSurfaceGroup> particle_groups;
 		AABB synced_dynamic_aabb;
 		bool is_dynamic_skinned = false;

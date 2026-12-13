@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 
 class RenderGeometryInstanceBase;
@@ -419,6 +420,7 @@ public:
 
 	static RID get_surface_material(const RenderGeometryInstanceBase &p_instance, RID p_mesh, int p_surface_index);
 	static RID get_surface_material_from_surface(const RenderGeometryInstanceBase &p_instance, void *p_surface, int p_surface_index);
+	static LocalVector<RID> get_surface_passes(const RenderGeometryInstanceBase &p_instance, void *p_surface, int p_surface_index);
 	uint64_t get_change_revision() const;
 	RID get_white_texture();
 	RID get_flat_normal_texture();

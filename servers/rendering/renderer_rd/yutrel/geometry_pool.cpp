@@ -65,12 +65,12 @@ static_assert(sizeof(PackParams) == 96);
 
 } // namespace
 
-uint32_t GeometryPool::RangeAllocator::allocate(uint32_t p_count) {
+uint32_t GeometryPool::RangeAllocator::allocate(uint32_t p_count, uint32_t p_limit) {
 	if (p_count == 0) {
 		return 0;
 	}
 	for (uint32_t i = 0; i < free_ranges.size(); ++i) {
-		if (free_ranges[i].count >= p_count) {
+		if (free_ranges[i].count >= p_count && uint64_t(free_ranges[i].offset) + p_count <= p_limit) {
 			const uint32_t offset = free_ranges[i].offset;
 			if (free_ranges[i].count == p_count) {
 				free_ranges.remove_at(i);
@@ -80,6 +80,9 @@ uint32_t GeometryPool::RangeAllocator::allocate(uint32_t p_count) {
 			}
 			return offset;
 		}
+	}
+	if (uint64_t(used_end) + p_count > p_limit) {
+		return UINT32_MAX;
 	}
 	const uint32_t offset = used_end;
 	used_end += p_count;
@@ -489,8 +492,8 @@ bool GeometryPool::flush_packs() {
 	return true;
 }
 
-uint32_t GeometryPool::allocate_dynamic_vertices(uint32_t p_count) {
-	return vertex_allocator.allocate(p_count);
+uint32_t GeometryPool::allocate_dynamic_vertices(uint32_t p_count, uint32_t p_limit) {
+	return vertex_allocator.allocate(p_count, p_limit);
 }
 
 void GeometryPool::free_dynamic_vertices(uint32_t p_offset, uint32_t p_count) {

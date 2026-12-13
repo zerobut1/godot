@@ -51,6 +51,7 @@
 #include "passes/light_function_pass.h"
 #include "passes/local_light_pass.h"
 #include "passes/motion_blur_pass.h"
+#include "passes/particle_heightfield_pass.h"
 #include "passes/particle_pass.h"
 #include "passes/path_tracer_pass.h"
 #include "passes/rt_geometry_history_pass.h"
@@ -127,6 +128,7 @@ class SceneRenderer : public RendererSceneRenderRD {
 	GPUScene gpu_scene;
 	SkinningPass skinning_pass;
 	ParticlePass particle_pass;
+	ParticleHeightfieldPass particle_heightfield_pass;
 	RID frame_buffer;
 	BasePass base_pass;
 	DecalPass decal_pass;
@@ -184,7 +186,7 @@ class SceneRenderer : public RendererSceneRenderRD {
 	void _copy_output_depth(const SceneTextures &p_targets, Vector2 p_jitter_px);
 	bool _copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets);
 	bool _copy_scene_color(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets);
-	void _collect_geometry(const RenderDataRD &p_data);
+	void _collect_geometry(const RenderDataRD &p_data, bool p_particle_motion = false);
 	bool _prepare_targets(FrameTemporaries &r_frame, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction) const;
 	bool _prepare_passes();
 	bool _is_runtime_path_tracing() const;
@@ -196,7 +198,7 @@ protected:
 	void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override {}
 	void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override {}
 	void _render_sdfgi(Ref<RenderSceneBuffersRD> p_render_buffers, const Vector3i &p_from, const Vector3i &p_size, const AABB &p_bounds, const PagedArray<RenderGeometryInstance *> &p_instances, const RID &p_albedo_texture, const RID &p_emission_texture, const RID &p_emission_aniso_texture, const RID &p_geom_facing_texture, float p_exposure_normalization) override {}
-	void _render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) override {}
+	void _render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) override;
 	RID _render_buffers_get_normal_texture(Ref<RenderSceneBuffersRD> p_render_buffers) override { return RID(); }
 	RID _render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 

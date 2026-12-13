@@ -267,7 +267,11 @@ void SceneRenderer::GeometryInstance::reset_motion_vectors() {
 	++gpu_sync.transform_version;
 }
 
-void SceneRenderer::_collect_geometry(const RenderDataRD &p_data) {
+void SceneRenderer::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) {
+	particle_heightfield_pass.render(p_fb, p_cam_transform, p_cam_projection, p_instances, gpu_scene, material_system, float(time), float(time_step));
+}
+
+void SceneRenderer::_collect_geometry(const RenderDataRD &p_data, bool p_particle_motion) {
 	forward_pass.clear();
 	decal_pass.clear();
 #ifdef TOOLS_ENABLED
@@ -281,6 +285,7 @@ void SceneRenderer::_collect_geometry(const RenderDataRD &p_data) {
 	const Vector3 camera_forward = camera.basis.get_column(2).normalized();
 	const Vector3 camera_up = camera.basis.get_column(1).normalized();
 	gpu_scene.begin_view(frame, camera_mirrored, camera.origin, camera_forward, material_system, camera_up);
+	particle_pass.begin_view(frame, gpu_scene.get_geometry_pool(), p_data.render_buffers->get_render_target(), p_particle_motion);
 	if (!p_data.instances) {
 		return;
 	}
@@ -963,7 +968,7 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 		return false;
 	}
 	RENDER_TIMESTAMP("Yutrel Collect Geometry");
-	_collect_geometry(render_data);
+	_collect_geometry(render_data, r_state.upscaler_active || r_state.debug_view == DebugViewMode::MOTION_VECTORS || environment.motion_blur.enabled);
 	r_state.fog_active = environment.fog.enabled && r_state.final_view && !r_state.rt_surface_debug;
 	r_state.fog_volumetric_active = r_state.fog_active && environment.fog.volumetric_enabled;
 	if (r_state.fog_volumetric_active) {

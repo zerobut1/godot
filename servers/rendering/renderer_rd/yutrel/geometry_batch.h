@@ -32,20 +32,23 @@
 
 #include "custom_material.h"
 #include "gpu_types.h"
+#include "passes/particle_pass.h"
 #include "rd_helpers.h"
 
 namespace yutrel {
 
 class GPUScene;
 
-// Lightweight legacy VertexInput batch used exclusively by:
+// Lightweight batch used by:
 // - OffscreenCaptureBatch (OFFSCREEN: Lumen Mesh Cards / offscreen captures)
 // - CSMShadowPass::ForwardShadowBatch (SHADOW: CustomPass::FORWARD_SHADOW casters)
+// - ParticleHeightfieldPass (same indexed depth draws, independent collision filtering)
 // Main real-time rasterization passes (Depth, BasePass, Transparent, CSM) run on GPUScene.
 class GeometryBatch {
 protected:
 	enum Pass {
 		SHADOW,
+		HEIGHTFIELD,
 		OFFSCREEN,
 	};
 	const Pass pass;
@@ -68,6 +71,7 @@ protected:
 		uint64_t shader_version = 0;
 		uint64_t revision = 0;
 		bool alpha_scissor = false;
+		bool forward = false;
 	};
 
 	struct DrawSets {
@@ -92,6 +96,12 @@ protected:
 		RID vertex_array;
 		RID index_array;
 		RID pipeline;
+	};
+
+	struct ParticleShadowRange {
+		uint32_t first_draw = 0;
+		uint32_t draw_count = 0;
+		bool camera_mirrored = false;
 	};
 
 	struct ByPipelineAndMaterial {
@@ -161,7 +171,7 @@ protected:
 		RD::VertexFormatID vertex_format = RD::INVALID_FORMAT_ID;
 		RID pipeline;
 		uint32_t generation = 0;
-		bool specialize = false;
+		uint32_t specializations = 0;
 	};
 
 	PipelineTemplate pipeline_template;
@@ -175,10 +185,13 @@ protected:
 	DynamicStorageBuffer instance_buffer;
 	DynamicStorageBuffer material_buffer;
 	DynamicStorageBuffer shadow_indirect_buffer;
+	DynamicStorageBuffer shadow_prev_vertex_delta_buffer;
 	GPUScene *shadow_gpu_scene = nullptr;
 	LocalVector<DrawItem> draws;
 	LocalVector<InstanceData> instances;
 	LocalVector<DrawIndexedIndirectCommand> shadow_indirect_cmds;
+	LocalVector<ParticlePass::DispatchItem> pending_particle_jobs;
+	HashMap<const RenderGeometryInstanceBase *, ParticleShadowRange> particle_shadow_ranges;
 	LocalVector<RasterMaterialData> materials;
 	HashMap<RID, BatchMaterial> material_indices;
 	RID last_material_rid;
@@ -194,8 +207,10 @@ protected:
 
 	explicit GeometryBatch(Pass p_pass) : pass(p_pass) {}
 	bool upload_geometry();
+	RID upload_shadow_vertex_deltas();
 	static PipelineTemplate make_pass_template(Pass p_pass);
 	BatchMaterial resolve_material(RID p_material, MaterialSystem &p_bridge, bool p_include_transparent);
+	void add_particle_shadows(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, MaterialSystem &p_bridge);
 	void add_mesh_geometry(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
 			bool p_camera_mirrored, MaterialSystem &p_bridge, bool p_include_transparent = false, uint32_t p_view_id = 0,
 			const Color &p_instance_color = Color(1, 1, 1, 1), const Color &p_instance_custom = Color(0, 0, 0, 0));
@@ -212,7 +227,7 @@ protected:
 		RID bound_vertex_array;
 		RID bound_index_array;
 		BoundDynamicCull bound_cull;
-		const RID shadow_indirect_buf = (pass == SHADOW) ? shadow_indirect_buffer.get_buffer() : RID();
+		const RID shadow_indirect_buf = (pass != OFFSCREEN) ? shadow_indirect_buffer.get_buffer() : RID();
 		int *info = p_render_info ? p_render_info->info[pass == SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : nullptr;
 		const DrawItem *draw_ptr = draws.ptr();
 		const KeyT *order_ptr = p_order.ptr();
@@ -220,9 +235,12 @@ protected:
 		for (uint32_t i = 0; i < count; i++) {
 			const DrawItem &item = draw_ptr[order_ptr[i].draw_index];
 			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_vertex_array, bound_index_array, bound_cull)) {
-				r_constants.draw_id = item.instance_id;
-				rd->draw_list_set_push_constant(p_list, &r_constants, sizeof(ConstT));
-				if (pass == SHADOW) {
+				if (pass != HEIGHTFIELD || item.material.forward) {
+					// Deferred heightfield depth gets its instance ID from the indirect command.
+					r_constants.draw_id = item.instance_id;
+					rd->draw_list_set_push_constant(p_list, &r_constants, sizeof(ConstT));
+				}
+				if (pass != OFFSCREEN) {
 					rd->draw_list_draw_indirect(p_list, true, shadow_indirect_buf, item.instance_id * sizeof(DrawIndexedIndirectCommand), 1, sizeof(DrawIndexedIndirectCommand));
 				} else {
 					rd->draw_list_draw(p_list, item.index_array.is_valid());

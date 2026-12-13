@@ -1125,13 +1125,14 @@ float4 fragment_main(VertexOutput v, bool front : SV_IsFrontFace) : SV_Target0
 			return vertex_helper + vformat(R"(
 struct CustomDraw { float4 vp[4]; uint draw_id; uint frame_index; };
 [[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
+[[vk::constant_id(1)]] const bool clip_heightfield = false;
 
 [shader("vertex")]
 VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID)
 {
 	VertexOutput v = forward_transform_vertex(vertex_id, draw.draw_id, draw.draw_id);
 	v.position = mul_4x4(draw.vp, float4(v.world_pos, 1.0));
-	v.position.z = min(v.position.z, v.position.w);
+	if (!clip_heightfield) v.position.z = min(v.position.z, v.position.w);
 	return v;
 }
 

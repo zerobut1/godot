@@ -35,6 +35,9 @@
 
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
+
+#include <algorithm>
 
 namespace yutrel {
 
@@ -43,7 +46,7 @@ GeometryBatch::PipelineTemplate GeometryBatch::make_pass_template(Pass p_pass) {
 	t.depth.enable_depth_test = true;
 	t.depth.enable_depth_write = true;
 	t.depth.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
-	t.blend = RD::PipelineColorBlendState::create_disabled(p_pass == SHADOW ? 0 : 3);
+	t.blend = RD::PipelineColorBlendState::create_disabled(p_pass != OFFSCREEN ? 0 : 3);
 	return t;
 }
 
@@ -66,6 +69,8 @@ void GeometryBatch::clear() {
 	draws.clear();
 	instances.clear();
 	shadow_indirect_cmds.clear();
+	pending_particle_jobs.clear();
+	particle_shadow_ranges.clear();
 	materials.clear();
 	material_indices.clear();
 	last_material_rid = RID();
@@ -100,14 +105,17 @@ GeometryBatch::BatchMaterial GeometryBatch::resolve_material(RID p_material, Mat
 				return entry;
 			}
 		} else {
-			if (material.is_forward() || material.is_decal()) {
+			if ((pass == OFFSCREEN && material.is_forward()) || material.is_decal()) {
 				material_indices.insert(p_material, entry);
 				last_material_rid = p_material;
 				last_material_entry = entry;
 				has_last_material = true;
 				return entry;
 			}
-			if (material.transparent && !p_include_transparent) {
+			const ForwardBlendMode blend = material.render_config.forward.blend;
+			const bool blended_forward = pass == HEIGHTFIELD && material.is_forward() &&
+					((material.data.flags & MaterialData::TRANSPARENT) || (blend != ForwardBlendMode::OPAQUE && blend != ForwardBlendMode::NONE));
+			if ((material.transparent || blended_forward) && !p_include_transparent) {
 				// A later capture view may explicitly include this material.
 				return entry;
 			}
@@ -126,7 +134,8 @@ GeometryBatch::BatchMaterial GeometryBatch::resolve_material(RID p_material, Mat
 		entry.revision = material.revision;
 		material_system = &p_bridge;
 		entry.id = materials.size();
-		entry.alpha_scissor = (pass == SHADOW) || (material.data.flags & MaterialData::ALPHA_SCISSOR) != 0;
+		entry.forward = material.is_forward();
+		entry.alpha_scissor = pass == SHADOW || (material.data.flags & MaterialData::ALPHA_SCISSOR) != 0;
 
 		uint32_t param_index = 0;
 		const uint32_t param_size = uint32_t(material.custom_ubo_bytes.size());
@@ -171,7 +180,7 @@ void GeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_instan
 		surfaces = last_mesh_surfaces;
 		surface_count = last_mesh_surface_count;
 	} else {
-		if (pass == SHADOW) {
+		if (pass != OFFSCREEN) {
 			meshes->mesh_get_surfaces(p_mesh_rid, surfaces, surface_count);
 		} else {
 			meshes->mesh_get_surfaces_if_rigid(p_mesh_rid, surfaces, surface_count);
@@ -203,7 +212,7 @@ void GeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_instan
 		void *surface = surfaces[surface_index];
 		const uint64_t format = meshes->mesh_surface_get_format(surface);
 		constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
-		const uint64_t unsupported = (pass == SHADOW)
+		const uint64_t unsupported = (pass != OFFSCREEN)
 				? uint64_t(RSE::ARRAY_FLAG_USE_2D_VERTICES)
 				: uint64_t(RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS);
 		const uint32_t vertices_drawn = meshes->mesh_surface_get_vertices_drawn_count(surface);
@@ -221,7 +230,7 @@ void GeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_instan
 
 		GeometryPool::SurfaceRange sr;
 		int32_t curr_voff = 0;
-		if (pass == SHADOW) {
+		if (pass != OFFSCREEN) {
 			if (!shadow_gpu_scene) {
 				continue;
 			}
@@ -260,7 +269,7 @@ void GeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_instan
 		InstanceData &surface_instance = instances[instance_id];
 		surface_instance.material_id = entry.id;
 
-		if (pass != SHADOW && (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
+		if (pass == OFFSCREEN && (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
 			surface_instance.set_compressed_aabb(meshes->mesh_surface_get_aabb(surface));
 			const Vector4 uv_scale = meshes->mesh_surface_get_uv_scale(surface);
 			surface_instance.uv_scale[0] = uv_scale.x;
@@ -280,7 +289,7 @@ void GeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_instan
 			surface_instance.flags |= InstanceData::HAS_UV2;
 		}
 
-		if (pass == SHADOW) {
+		if (pass != OFFSCREEN) {
 			shadow_indirect_cmds.push_back({ sr.index_count, 1u, sr.first_index, curr_voff, instance_id });
 		}
 
@@ -288,14 +297,109 @@ void GeometryBatch::add_mesh_geometry(const RenderGeometryInstanceBase &p_instan
 		draws.resize_initialized(draw_idx + 1);
 		DrawItem &item = draws[draw_idx];
 		item.surface = surface;
-		item.index_array = (pass == SHADOW) ? RID() : meshes->mesh_surface_get_index_array(surface, 0);
+		item.index_array = (pass != OFFSCREEN) ? RID() : meshes->mesh_surface_get_index_array(surface, 0);
 		item.instance_id = instance_id;
 		item.view_id = p_view_id;
-		item.primitive_count = (pass == SHADOW) ? (sr.index_count / 3) : (vertices_drawn / 3);
+		item.primitive_count = (pass != OFFSCREEN) ? (sr.index_count / 3) : (vertices_drawn / 3);
 		item.material = entry;
 		item.mirrored = mirrored != ((material.flags & MaterialData::CULL_FRONT) != 0);
 		item.double_sided = (pass == SHADOW && data.cast_double_sided_shadows) || (material.flags & MaterialData::DOUBLE_SIDED) != 0;
 	}
+}
+
+void GeometryBatch::add_particle_shadows(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, MaterialSystem &p_bridge) {
+	ParticlePass *particles = shadow_gpu_scene ? shadow_gpu_scene->get_particle_pass() : nullptr;
+	const ParticlePass::ParticleInfo *info = particles ? particles->get_view_particles(p_instance) : nullptr;
+	if (!info || !info->count) {
+		return;
+	}
+
+	// Reuse the expanded instances and commands when the emitter spans multiple cascades.
+	// Each cascade still gets its own draw slice and winding.
+	if (const ParticleShadowRange *range = particle_shadow_ranges.getptr(&p_instance)) {
+		draws.reserve(draws.size() + range->draw_count);
+		for (uint32_t i = 0; i < range->draw_count; ++i) {
+			DrawItem item = draws[range->first_draw + i];
+			item.mirrored = item.mirrored != (range->camera_mirrored != p_camera_mirrored);
+			draws.push_back(item);
+		}
+		return;
+	}
+
+	GeometryPool &pool = shadow_gpu_scene->get_geometry_pool();
+	auto *ps = RendererRD::ParticlesStorage::get_singleton();
+	auto *meshes = RendererRD::MeshStorage::get_singleton();
+	const auto &data = *p_instance.data;
+	const uint32_t first_draw = draws.size();
+	const uint64_t max_bytes = MIN(RD::get_singleton()->limit_get(RD::LIMIT_MAX_STORAGE_BUFFER_SIZE), uint64_t(1) << 30);
+	const bool mirrored = (info->use_local_coords && p_instance.transform.basis.determinant() < 0) != p_camera_mirrored;
+	const int pass_count = ps->particles_get_draw_passes(data.base);
+	for (int pass_idx = 0; pass_idx < pass_count; ++pass_idx) {
+		const RID mesh = ps->particles_get_draw_pass_mesh(data.base, pass_idx);
+		void *const *surfaces = nullptr;
+		uint32_t surface_count = 0;
+		if (mesh.is_null() || !meshes->mesh_get_surfaces(mesh, surfaces, surface_count)) {
+			continue;
+		}
+		const GeometryPool::MeshEntry *pool_mesh = pool.ensure_mesh(mesh);
+		if (!pool_mesh) {
+			continue;
+		}
+		for (uint32_t s = 0; s < surface_count && s < pool_mesh->surfaces.size(); ++s) {
+			const GeometryPool::SurfaceRange &sr = pool_mesh->surfaces[s];
+			if (!sr.valid) {
+				continue;
+			}
+			for (RID mat : MaterialSystem::get_surface_passes(p_instance, surfaces[s], int(s))) {
+				const BatchMaterial entry = resolve_material(mat, p_bridge, false);
+				if (entry.id < 0 || (uint64_t(instances.size()) + info->count) * sizeof(InstanceData) > max_bytes) {
+					continue;
+				}
+				ParticlePass::DispatchItem dispatch = particles->make_dispatch(p_instance, p_instance.transform, *info, mesh, s, pool);
+				ParticlePass::ExpandJob &job = dispatch.job;
+				if (job.job_flags & ParticlePass::JOB_DISABLED) {
+					continue;
+				}
+				job.job_flags |= ParticlePass::JOB_PER_PARTICLE_INDIRECT;
+				const uint64_t format = meshes->mesh_surface_get_format(surfaces[s]);
+				if (!(format & RSE::ARRAY_FORMAT_NORMAL)) {
+					job.base_flags |= InstanceData::NO_NORMAL;
+				} else if (format & RSE::ARRAY_FORMAT_TANGENT) {
+					job.base_flags |= InstanceData::HAS_TANGENT;
+				}
+				if (format & RSE::ARRAY_FORMAT_COLOR) {
+					job.base_flags |= InstanceData::HAS_COLOR;
+				}
+				if (format & RSE::ARRAY_FORMAT_TEX_UV2) {
+					job.base_flags |= InstanceData::HAS_UV2;
+				}
+				job.material_id = uint32_t(entry.id);
+				job.dst_base = instances.size();
+				job.indirect_cmd_index = shadow_indirect_cmds.size();
+				pending_particle_jobs.push_back(dispatch);
+
+				// FORWARD_SHADOW indexes instances by its draw push constant. Keep one
+				// draw per particle, with instance_count set by expansion for live particles.
+				const uint32_t flags = materials[entry.id].flags;
+				DrawItem item;
+				item.material = entry;
+				item.surface = surfaces[s];
+				item.primitive_count = sr.index_count / 3;
+				item.mirrored = mirrored != ((flags & MaterialData::CULL_FRONT) != 0);
+				item.double_sided = data.cast_double_sided_shadows || (flags & MaterialData::DOUBLE_SIDED) != 0;
+				instances.resize_initialized(job.dst_base + job.particle_count);
+				draws.reserve(draws.size() + job.particle_count);
+				shadow_indirect_cmds.reserve(job.indirect_cmd_index + job.particle_count);
+				for (uint32_t i = 0; i < job.particle_count; ++i) {
+					item.instance_id = job.dst_base + i;
+					const uint32_t vertex = job.vertex_count ? job.curr_vertex + i * job.vertex_count : sr.first_vertex;
+					shadow_indirect_cmds.push_back({ sr.index_count, 0u, sr.first_index, int32_t(vertex), item.instance_id });
+					draws.push_back(item);
+				}
+			}
+		}
+	}
+	particle_shadow_ranges.insert(&p_instance, { first_draw, draws.size() - first_draw, p_camera_mirrored });
 }
 
 void GeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, MaterialSystem &p_bridge,
@@ -306,6 +410,8 @@ void GeometryBatch::add_geometry(const RenderGeometryInstanceBase &p_instance, b
 	}
 	if (data.base_type == RSE::INSTANCE_MESH) {
 		add_mesh_geometry(p_instance, data.base, p_instance.transform, p_camera_mirrored, p_bridge, p_include_transparent, p_view_id);
+	} else if (data.base_type == RSE::INSTANCE_PARTICLES && pass == SHADOW) {
+		add_particle_shadows(p_instance, p_camera_mirrored, p_bridge);
 	} else if (data.base_type == RSE::INSTANCE_MULTIMESH) {
 		RendererRD::MeshStorage::MultiMeshCPUView mm_view;
 		if (!RendererRD::MeshStorage::get_singleton()->multimesh_get_cpu_view(data.base, mm_view)) {
@@ -322,9 +428,13 @@ bool GeometryBatch::upload_geometry() {
 	if (!instance_buffer.upload(instances, "Yutrel Instances") || !material_buffer.upload(materials, "Yutrel Materials")) {
 		return false;
 	}
-	if (pass == SHADOW && !shadow_indirect_cmds.is_empty()) {
+	if (pass != OFFSCREEN && !shadow_indirect_cmds.is_empty()) {
 		if (!shadow_indirect_buffer.upload(shadow_indirect_cmds, "Yutrel Forward Shadow Indirect Cmds", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT)) {
 			return false;
+		}
+		if (!pending_particle_jobs.is_empty()) {
+			ParticlePass *particles = shadow_gpu_scene->get_particle_pass();
+			ERR_FAIL_COND_V(!particles->expand(instance_buffer.get_buffer(), RID(), shadow_indirect_buffer.get_buffer(), pending_particle_jobs), false);
 		}
 	}
 	for (KeyValue<RID, ShaderParamPool> &pool : shader_param_pools) {
@@ -351,6 +461,17 @@ GeometryBatch::PassBindings GeometryBatch::geometry_bindings(RID p_view_buffer) 
 	return bindings;
 }
 
+RID GeometryBatch::upload_shadow_vertex_deltas() {
+	LocalVector<int32_t> deltas;
+	deltas.resize_initialized(shadow_indirect_cmds.size());
+	for (const ParticlePass::DispatchItem &dispatch : pending_particle_jobs) {
+		const ParticlePass::ExpandJob &job = dispatch.job;
+		std::fill_n(deltas.ptr() + job.indirect_cmd_index, job.particle_count, int32_t(job.prev_vertex) - int32_t(job.curr_vertex));
+	}
+	ERR_FAIL_COND_V(!shadow_prev_vertex_delta_buffer.upload(deltas, "Yutrel Shadow Previous Vertex Deltas"), RID());
+	return shadow_prev_vertex_delta_buffer.get_buffer();
+}
+
 void GeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, const PipelineTemplate &p_template, const PassBindings &p_bindings, bool p_scissor) {
 	auto *meshes = RendererRD::MeshStorage::get_singleton();
 	RD *rd = RD::get_singleton();
@@ -375,14 +496,16 @@ void GeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_
 		uint64_t vertex_mask = 0;
 	};
 	HashMap<RID, ResolvedShaderSets> shader_sets;
-	const CustomPass effective_pass = (pass == SHADOW) ? CustomPass::FORWARD_SHADOW : p_pass;
+	RID prev_deltas;
 	RID last_custom_shader;
 	uint64_t last_shader_version = 0;
 	CustomShaderProgram *last_program = nullptr;
 	const ResolvedShaderSets *last_sets = nullptr;
 
 	for (DrawItem &item : draws) {
+		const CustomPass effective_pass = item.material.forward ? CustomPass::FORWARD_SHADOW : p_pass;
 		const bool specialize = p_scissor && item.material.alpha_scissor;
+		const uint32_t specializations = uint32_t(specialize) | ((pass == HEIGHTFIELD && item.material.forward) ? (1u << 1) : 0u);
 		CustomShaderProgram *program = nullptr;
 		const ResolvedShaderSets *sets = nullptr;
 		if (last_program && item.material.custom_shader == last_custom_shader && item.material.shader_version == last_shader_version) {
@@ -407,10 +530,15 @@ void GeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_
 					if (shadow_gpu_scene) {
 						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 18, shadow_gpu_scene->get_position_buffer()));
 						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 19, shadow_gpu_scene->get_attribute_buffer()));
-						const RID draw_buf = shadow_gpu_scene->get_draw_buffer().is_valid()
-								? shadow_gpu_scene->get_draw_buffer()
-								: shadow_gpu_scene->get_position_buffer();
-						frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 20, draw_buf));
+						// Standard shadow vertices omit motion. Only supply the per-draw
+						// stream when a custom forward vertex actually references it.
+						if (program->reflection.uses(0, 20)) {
+							if (prev_deltas.is_null()) {
+								prev_deltas = upload_shadow_vertex_deltas();
+								ERR_FAIL_COND(prev_deltas.is_null());
+							}
+							frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 20, prev_deltas));
+						}
 					}
 				} else {
 					frame.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, material_system->get_material_sampler()));
@@ -443,7 +571,7 @@ void GeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_
 		}
 
 		RD::VertexFormatID vertex_format = RD::INVALID_FORMAT_ID;
-		if (pass == SHADOW) {
+		if (pass != OFFSCREEN) {
 			item.vertex_array = RID();
 			item.index_array = shadow_gpu_scene ? shadow_gpu_scene->get_index_array() : RID();
 		} else {
@@ -464,15 +592,15 @@ void GeometryBatch::resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_
 		}
 
 		PipelineCacheRD *pipeline_cache = &program->pipelines[0];
-		const uint32_t pslot = (uint32_t(uintptr_t(pipeline_cache) >> 5) ^ uint32_t(uint64_t(vertex_format) * 2654435761u) ^ uint32_t(specialize)) & (LOCAL_PIPELINE_CACHE_SIZE - 1);
+		const uint32_t pslot = (uint32_t(uintptr_t(pipeline_cache) >> 5) ^ uint32_t(uint64_t(vertex_format) * 2654435761u) ^ specializations) & (LOCAL_PIPELINE_CACHE_SIZE - 1);
 		LocalPipelineCacheEntry &pe = pipeline_cache_entries[pslot];
-		if (pe.generation == cache_gen && pe.cache == pipeline_cache && pe.vertex_format == vertex_format && pe.specialize == specialize) {
+		if (pe.generation == cache_gen && pe.cache == pipeline_cache && pe.vertex_format == vertex_format && pe.specializations == specializations) {
 			item.pipeline = pe.pipeline;
 		} else {
-			item.pipeline = pipeline_cache->get_render_pipeline(vertex_format, p_format, false, 0, specialize);
+			item.pipeline = pipeline_cache->get_render_pipeline(vertex_format, p_format, false, 0, specializations);
 			pe.cache = pipeline_cache;
 			pe.vertex_format = vertex_format;
-			pe.specialize = specialize;
+			pe.specializations = specializations;
 			pe.pipeline = item.pipeline;
 			pe.generation = cache_gen;
 		}
@@ -498,7 +626,7 @@ void GeometryBatch::sort_pipeline_range(uint32_t p_begin, uint32_t p_end, LocalV
 }
 
 bool GeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array, BoundDynamicCull &r_bound_cull) {
-	if (p_item.pipeline.is_null() || p_item.sets.frame.is_null() || (pass != SHADOW && p_item.vertex_array.is_null()) || (pass == SHADOW && p_item.index_array.is_null())) {
+	if (p_item.pipeline.is_null() || p_item.sets.frame.is_null() || (pass == OFFSCREEN && p_item.vertex_array.is_null()) || (pass != OFFSCREEN && p_item.index_array.is_null())) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -520,7 +648,7 @@ bool GeometryBatch::bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID
 		rd->draw_list_bind_uniform_set(p_list, sets.material, 1);
 		r_bound.material = sets.material;
 	}
-	if (pass != SHADOW && p_item.vertex_array != r_bound_vertex_array) {
+	if (pass == OFFSCREEN && p_item.vertex_array != r_bound_vertex_array) {
 		rd->draw_list_bind_vertex_array(p_list, p_item.vertex_array);
 		r_bound_vertex_array = p_item.vertex_array;
 	}

@@ -388,6 +388,24 @@ RID MaterialSystem::get_surface_material_from_surface(const RenderGeometryInstan
 	return RendererRD::MeshStorage::get_singleton()->mesh_surface_get_material(p_surface);
 }
 
+LocalVector<RID> MaterialSystem::get_surface_passes(const RenderGeometryInstanceBase &p_instance, void *p_surface, int p_surface_index) {
+	LocalVector<RID> passes;
+	auto append_chain = [&](RID p_material) {
+		const uint32_t start = passes.size();
+		// A null base selects the default material. Check cycles within each chain
+		// independently so the overlay can intentionally reuse a base material.
+		do {
+			passes.push_back(p_material);
+			p_material = p_material.is_valid() ? MaterialStorage::get_singleton()->material_get_next_pass(p_material) : RID();
+		} while (p_material.is_valid() && passes.find(p_material, start) < 0);
+	};
+	append_chain(get_surface_material_from_surface(p_instance, p_surface, p_surface_index));
+	if (p_instance.data->material_overlay.is_valid()) {
+		append_chain(p_instance.data->material_overlay);
+	}
+	return passes;
+}
+
 uint64_t MaterialSystem::get_change_revision() const {
 	return g_bridge_material_revision.load(std::memory_order_relaxed) + MaterialSettings::get_change_revision();
 }
