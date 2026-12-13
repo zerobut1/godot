@@ -931,6 +931,11 @@ void RenderingDeviceDriverVulkan::_check_driver_workarounds(const VkPhysicalDevi
 	// Workaround for a bug in NVIDIA drivers where submitting a render pass with no bound pipeline and an attachment using the "Don't Care" store operation causes a crash.
 	driver_workarounds.avoid_store_op_dont_care_in_draw_list_with_no_bound_pipeline = (p_device_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_NVIDIA);
 
+	// Workaround for an NVIDIA driver concurrency defect (observed on Blackwell / RTX 5070 Ti driver 621.47)
+	// where vkCmdBuildAccelerationStructuresKHR(MODE_BUILD_KHR) executing concurrently with an unrelated
+	// compute dispatch batched into the same render-graph level corrupts TLAS traversal offsets.
+	workaround_nvidia_isolate_as_build_from_compute = (p_device_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_NVIDIA);
+
 	// Workaround for shader compilers ("libufwriter.so") in PowerVR Rogue GPUs (and some B-Series BXM-8-256) where creating shader modules or pipelines concurrently causes a crash.
 	if (p_device_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_IMGTEC && (strstr(p_device_properties.deviceName, "Rogue") != nullptr || strstr(p_device_properties.deviceName, "BXM-8-256") != nullptr)) {
 		powervr_rogue_shader_crash_workaround_mutex = memnew(BinaryMutex); // Non-null mutex pointer enables the workaround.
@@ -1114,6 +1119,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		VkPhysicalDeviceFragmentShadingRateFeaturesKHR fsr_features = {};
 		VkPhysicalDeviceFragmentDensityMapFeaturesEXT fdm_features = {};
 		VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM fdmo_features_qcom = {};
+		VkPhysicalDeviceFaultFeaturesEXT device_fault_features = {};
 		VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure_features = {};
 		VkPhysicalDeviceRayTracingPipelineFeaturesKHR raytracing_pipeline_features = {};
 		VkPhysicalDeviceRayTracingValidationFeaturesNV raytracing_validation_features = {};
@@ -1195,6 +1201,12 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			fdmo_features_qcom.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_DENSITY_MAP_OFFSET_FEATURES_QCOM;
 			fdmo_features_qcom.pNext = next_features;
 			next_features = &fdmo_features_qcom;
+		}
+
+		if (enabled_device_extension_names.has(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+			device_fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+			device_fault_features.pNext = next_features;
+			next_features = &device_fault_features;
 		}
 
 		if (enabled_device_extension_names.has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)) {
@@ -1329,9 +1341,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		// choose one at creation time and only report one of them as available.
 		_choose_vrs_capabilities();
 
-		if (enabled_device_extension_names.has(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
-			device_fault_support = true;
-		}
+		device_fault_support = device_fault_features.deviceFault;
 #if defined(VK_TRACK_DEVICE_MEMORY)
 		if (enabled_device_extension_names.has(VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME)) {
 			device_memory_report_support = true;
@@ -1931,6 +1941,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	VkPhysicalDeviceFaultFeaturesEXT device_fault_features = {};
 	if (device_fault_support) {
 		device_fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+		device_fault_features.deviceFault = VK_TRUE;
 		device_fault_features.pNext = create_info_next;
 		create_info_next = &device_fault_features;
 	}
@@ -3965,8 +3976,12 @@ void RenderingDeviceDriverVulkan::command_pipeline_barrier(
 			for (uint32_t i = 0; i < p_memory_barriers.size(); i++) {
 				BitField<BarrierAccessBits> rd_src_access = p_memory_barriers[i].src_access;
 				BitField<BarrierAccessBits> rd_dst_access = p_memory_barriers[i].dst_access;
-				rd_src_access.clear_flag(BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT);
-				rd_dst_access.clear_flag(BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT);
+				// The per-AS buffer barriers do not cover scratch storage or BLASes
+				// reached through a TLAS. Keep the graph's global read dependency.
+				if (!ray_query_support) {
+					rd_src_access.clear_flag(BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT);
+					rd_dst_access.clear_flag(BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT);
+				}
 
 				VkAccessFlags2 src_access = _rd_to_vk_access_flags2(rd_src_access);
 				VkAccessFlags2 dst_access = _rd_to_vk_access_flags2(rd_dst_access);
@@ -4111,8 +4126,12 @@ void RenderingDeviceDriverVulkan::command_pipeline_barrier(
 	for (uint32_t i = 0; i < p_memory_barriers.size(); i++) {
 		vk_memory_barriers[i] = {};
 		vk_memory_barriers[i].sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-		vk_memory_barriers[i].srcAccessMask = _rd_to_vk_access_flags(p_memory_barriers[i].src_access) & ~VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
-		vk_memory_barriers[i].dstAccessMask = _rd_to_vk_access_flags(p_memory_barriers[i].dst_access) & ~VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+		vk_memory_barriers[i].srcAccessMask = _rd_to_vk_access_flags(p_memory_barriers[i].src_access);
+		vk_memory_barriers[i].dstAccessMask = _rd_to_vk_access_flags(p_memory_barriers[i].dst_access);
+		if (!ray_query_support) {
+			vk_memory_barriers[i].srcAccessMask &= ~VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+			vk_memory_barriers[i].dstAccessMask &= ~VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+		}
 	}
 
 	VkBufferMemoryBarrier *vk_buffer_barriers = ALLOCA_ARRAY(VkBufferMemoryBarrier, p_buffer_barriers.size());
@@ -4249,9 +4268,12 @@ Error RenderingDeviceDriverVulkan::fence_wait(FenceID p_fence) {
 	Fence *fence = (Fence *)(p_fence.id);
 	VkResult fence_status = vkGetFenceStatus(vk_device, fence->vk_fence);
 	if (fence_status == VK_NOT_READY) {
-		VkResult err = vkWaitForFences(vk_device, 1, &fence->vk_fence, VK_TRUE, UINT64_MAX);
-		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't wait for Vulkan fence (VkResult error %d).", err));
+		fence_status = vkWaitForFences(vk_device, 1, &fence->vk_fence, VK_TRUE, UINT64_MAX);
 	}
+	if (fence_status == VK_ERROR_DEVICE_LOST) {
+		on_device_lost();
+	}
+	ERR_FAIL_COND_V_MSG(fence_status != VK_SUCCESS, FAILED, vformat("Couldn't wait for Vulkan fence (VkResult error %d).", fence_status));
 
 	VkResult err = vkResetFences(vk_device, 1, &fence->vk_fence);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't reset Vulkan fence (VkResult error %d).", err));
@@ -4538,7 +4560,11 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		}
 
 		if (err == VK_ERROR_DEVICE_LOST) {
-			print_lost_device_info();
+#if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
+			if (breadcrumb_buffer != BufferID()) {
+				print_lost_device_info();
+			}
+#endif
 			CRASH_NOW_MSG("Vulkan device was lost. This could be due to a driver issue, a hardware issue, or the driver resetting itself because it was unresponsive for too long (TDR).");
 		}
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't submit to Vulkan queue (VkResult error %d).", err));
@@ -8506,6 +8532,31 @@ VkStridedDeviceAddressRegionKHR RenderingDeviceDriverVulkan::_sbt_to_vk_strided_
 
 // ----- COMMANDS -----
 
+#if VULKAN_RAYTRACING_ENABLED
+void RenderingDeviceDriverVulkan::_emit_nvidia_as_build_compute_barrier(VkCommandBuffer p_cmd_buffer, bool p_before) const {
+	if (!workaround_nvidia_isolate_as_build_from_compute) {
+		return;
+	}
+	const VkPipelineStageFlags2 src_stage = p_before ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+	const VkPipelineStageFlags2 dst_stage = p_before ? VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+	if (device_functions.CmdPipelineBarrier2 != nullptr) {
+		VkMemoryBarrier2 mb = {};
+		mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+		mb.srcStageMask = src_stage;
+		mb.srcAccessMask = VK_ACCESS_2_NONE;
+		mb.dstStageMask = dst_stage;
+		mb.dstAccessMask = VK_ACCESS_2_NONE;
+		VkDependencyInfo dep = {};
+		dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dep.memoryBarrierCount = 1;
+		dep.pMemoryBarriers = &mb;
+		device_functions.CmdPipelineBarrier2(p_cmd_buffer, &dep);
+	} else {
+		vkCmdPipelineBarrier(p_cmd_buffer, VkPipelineStageFlags(src_stage), VkPipelineStageFlags(dst_stage), 0, 0, nullptr, 0, nullptr, 0, nullptr);
+	}
+}
+#endif
+
 void RenderingDeviceDriverVulkan::command_build_blas(CommandBufferID p_cmd_buffer, AccelerationStructureID p_acceleration_structure, BufferID p_scratch_buffer, bool p_update) {
 #if VULKAN_RAYTRACING_ENABLED
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
@@ -8525,7 +8576,13 @@ void RenderingDeviceDriverVulkan::command_build_blas(CommandBufferID p_cmd_buffe
 
 	const VkAccelerationStructureBuildRangeInfoKHR *range_infos = accel_info->range_infos.ptr();
 
+	if (!p_update) {
+		_emit_nvidia_as_build_compute_barrier(command_buffer->vk_command_buffer, true);
+	}
 	device_functions.CmdBuildAccelerationStructuresKHR(command_buffer->vk_command_buffer, 1, &build_info, &range_infos);
+	if (!p_update) {
+		_emit_nvidia_as_build_compute_barrier(command_buffer->vk_command_buffer, false);
+	}
 #endif
 }
 
@@ -8548,7 +8605,13 @@ void RenderingDeviceDriverVulkan::command_build_tlas(CommandBufferID p_cmd_buffe
 		build_info.srcAccelerationStructure = build_info.dstAccelerationStructure;
 	}
 	build_info.scratchData.deviceAddress = _align_up_address(buffer_get_device_address(p_scratch_buffer), accel_info->scratch_alignment);
+	if (!p_update) {
+		_emit_nvidia_as_build_compute_barrier(command_buffer->vk_command_buffer, true);
+	}
 	device_functions.CmdBuildAccelerationStructuresKHR(command_buffer->vk_command_buffer, 1, &build_info, &range_info);
+	if (!p_update) {
+		_emit_nvidia_as_build_compute_barrier(command_buffer->vk_command_buffer, false);
+	}
 #endif
 }
 
@@ -9057,7 +9120,13 @@ void RenderingDeviceDriverVulkan::command_insert_breadcrumb(CommandBufferID p_cm
 #endif
 }
 
-void RenderingDeviceDriverVulkan::on_device_lost() const {
+void RenderingDeviceDriverVulkan::on_device_lost() {
+	// Queue submission, fence waits and external timeline waits can fail concurrently.
+	MutexLock lock(device_fault_mutex);
+	if (device_fault_reported) {
+		return;
+	}
+	device_fault_reported = true;
 	if (device_functions.GetDeviceFaultInfoEXT == nullptr) {
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "VK_EXT_device_fault not available.");
 		return;
@@ -9069,68 +9138,72 @@ void RenderingDeviceDriverVulkan::on_device_lost() const {
 
 	if (vkres != VK_SUCCESS) {
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "vkGetDeviceFaultInfoEXT returned " + itos(vkres) + " when getting fault count, skipping VK_EXT_device_fault report...");
-		return;
-	}
-
-	String err_msg;
-	VkDeviceFaultInfoEXT fault_info = {};
-	fault_info.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
-	fault_info.pVendorInfos = fault_counts.vendorInfoCount
-			? (VkDeviceFaultVendorInfoEXT *)memalloc(fault_counts.vendorInfoCount * sizeof(VkDeviceFaultVendorInfoEXT))
-			: nullptr;
-	fault_info.pAddressInfos =
-			fault_counts.addressInfoCount
-			? (VkDeviceFaultAddressInfoEXT *)memalloc(fault_counts.addressInfoCount * sizeof(VkDeviceFaultAddressInfoEXT))
-			: nullptr;
-	fault_counts.vendorBinarySize = 0;
-	vkres = device_functions.GetDeviceFaultInfoEXT(vk_device, &fault_counts, &fault_info);
-	if (vkres != VK_SUCCESS) {
-		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "vkGetDeviceFaultInfoEXT returned " + itos(vkres) + " when getting fault info, skipping VK_EXT_device_fault report...");
 	} else {
-		err_msg += "** Report from VK_EXT_device_fault **";
-		err_msg += "\nDescription: " + String(fault_info.description);
-		err_msg += "\nVendor infos:";
-		for (uint32_t vd = 0; vd < fault_counts.vendorInfoCount; ++vd) {
-			const VkDeviceFaultVendorInfoEXT *vendor_info = &fault_info.pVendorInfos[vd];
-			err_msg += "\nInfo " + itos(vd);
-			err_msg += "\n   Description: " + String(vendor_info->description);
-			err_msg += "\n   Fault code : " + itos(vendor_info->vendorFaultCode);
-			err_msg += "\n   Fault data : " + itos(vendor_info->vendorFaultData);
+		String err_msg;
+		VkDeviceFaultInfoEXT fault_info = {};
+		fault_info.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
+		fault_info.pVendorInfos = fault_counts.vendorInfoCount
+				? (VkDeviceFaultVendorInfoEXT *)memalloc(fault_counts.vendorInfoCount * sizeof(VkDeviceFaultVendorInfoEXT))
+				: nullptr;
+		fault_info.pAddressInfos =
+				fault_counts.addressInfoCount
+				? (VkDeviceFaultAddressInfoEXT *)memalloc(fault_counts.addressInfoCount * sizeof(VkDeviceFaultAddressInfoEXT))
+				: nullptr;
+		fault_counts.vendorBinarySize = 0;
+		vkres = device_functions.GetDeviceFaultInfoEXT(vk_device, &fault_counts, &fault_info);
+		if (vkres != VK_SUCCESS && vkres != VK_INCOMPLETE) {
+			_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "vkGetDeviceFaultInfoEXT returned " + itos(vkres) + " when getting fault info, skipping VK_EXT_device_fault report...");
+		} else {
+			err_msg += "** Report from VK_EXT_device_fault **";
+			err_msg += "\nDescription: " + String(fault_info.description);
+			err_msg += "\nVendor infos:";
+			for (uint32_t vd = 0; vd < fault_counts.vendorInfoCount; ++vd) {
+				const VkDeviceFaultVendorInfoEXT *vendor_info = &fault_info.pVendorInfos[vd];
+				err_msg += "\nInfo " + itos(vd);
+				err_msg += "\n   Description: " + String(vendor_info->description);
+				err_msg += "\n   Fault code : " + itos(vendor_info->vendorFaultCode);
+				err_msg += "\n   Fault data : " + itos(vendor_info->vendorFaultData);
+			}
+
+			static constexpr const char *addressTypeNames[] = {
+				"NONE",
+				"READ_INVALID",
+				"WRITE_INVALID",
+				"EXECUTE_INVALID",
+				"INSTRUCTION_POINTER_UNKNOWN",
+				"INSTRUCTION_POINTER_INVALID",
+				"INSTRUCTION_POINTER_FAULT",
+			};
+			err_msg += "\nAddresses info:";
+			for (uint32_t ad = 0; ad < fault_counts.addressInfoCount; ++ad) {
+				const VkDeviceFaultAddressInfoEXT *addr_info = &fault_info.pAddressInfos[ad];
+				// From https://registry.khronos.org/vulkan/specs/1.3-extensions/man/html/VkDeviceFaultAddressInfoEXT.html
+				const VkDeviceAddress lower = (addr_info->reportedAddress & ~(addr_info->addressPrecision - 1));
+				const VkDeviceAddress upper = (addr_info->reportedAddress | (addr_info->addressPrecision - 1));
+				err_msg += "\nInfo " + itos(ad);
+				err_msg += "\n   Type            : " + String(addressTypeNames[addr_info->addressType]);
+				err_msg += "\n   Reported address: 0x" + String::num_uint64(addr_info->reportedAddress, 16);
+				err_msg += "\n   Lower address   : 0x" + String::num_uint64(lower, 16);
+				err_msg += "\n   Upper address   : 0x" + String::num_uint64(upper, 16);
+				err_msg += "\n   Precision       : " + itos(addr_info->addressPrecision);
+			}
 		}
-
-		static constexpr const char *addressTypeNames[] = {
-			"NONE",
-			"READ_INVALID",
-			"WRITE_INVALID",
-			"EXECUTE_INVALID",
-			"INSTRUCTION_POINTER_UNKNOWN",
-			"INSTRUCTION_POINTER_INVALID",
-			"INSTRUCTION_POINTER_FAULT",
-		};
-		err_msg += "\nAddresses info:";
-		for (uint32_t ad = 0; ad < fault_counts.addressInfoCount; ++ad) {
-			const VkDeviceFaultAddressInfoEXT *addr_info = &fault_info.pAddressInfos[ad];
-			// From https://registry.khronos.org/vulkan/specs/1.3-extensions/man/html/VkDeviceFaultAddressInfoEXT.html
-			const VkDeviceAddress lower = (addr_info->reportedAddress & ~(addr_info->addressPrecision - 1));
-			const VkDeviceAddress upper = (addr_info->reportedAddress | (addr_info->addressPrecision - 1));
-			err_msg += "\nInfo " + itos(ad);
-			err_msg += "\n   Type            : " + String(addressTypeNames[addr_info->addressType]);
-			err_msg += "\n   Reported address: " + itos(addr_info->reportedAddress);
-			err_msg += "\n   Lower address   : " + itos(lower);
-			err_msg += "\n   Upper address   : " + itos(upper);
-			err_msg += "\n   Precision       : " + itos(addr_info->addressPrecision);
+		if (!err_msg.is_empty()) {
+			_err_print_error(FUNCTION_STR, __FILE__, __LINE__, err_msg);
+		}
+		if (fault_info.pVendorInfos) {
+			memfree(fault_info.pVendorInfos);
+		}
+		if (fault_info.pAddressInfos) {
+			memfree(fault_info.pAddressInfos);
 		}
 	}
 
-	_err_print_error(FUNCTION_STR, __FILE__, __LINE__, err_msg);
-
-	if (fault_info.pVendorInfos) {
-		memfree(fault_info.pVendorInfos);
+#if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
+	if (breadcrumb_buffer != BufferID()) {
+		print_lost_device_info();
 	}
-	if (fault_info.pAddressInfos) {
-		memfree(fault_info.pAddressInfos);
-	}
-
+#endif
 	_err_print_error(FUNCTION_STR, __FILE__, __LINE__, context_driver->get_driver_and_device_memory_report());
 }
 

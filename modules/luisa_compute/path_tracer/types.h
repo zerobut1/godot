@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  luisa_pt_types.h                                                      */
+/*  types.h                                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/material_system.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/subsurface_profile_registry.h"
 
 namespace luisa_pt {
 
@@ -86,7 +87,7 @@ static_assert(sizeof(LcRTMaterialTextures) == sizeof(yutrel::RTMaterialTextures)
 
 struct LcDirectionalLight {
 	luisa::float4 direction; // xyz = toward light, w = angular radius (radians)
-	luisa::float4 radiance_flags; // xyz = radiance, w = asfloat(has_shadow)
+	luisa::float4 radiance_flags; // xyz = radiance, w = asfloat(shadow opacity in [0, 255])
 };
 static_assert(sizeof(LcDirectionalLight) == sizeof(yutrel::DirectionalLightParams));
 
@@ -100,6 +101,15 @@ struct LcLocalLight {
 };
 static_assert(sizeof(LcLocalLight) == sizeof(yutrel::LocalLightData));
 
+struct LcSubsurfaceProfile {
+	luisa::float4 mean_free_path; // xyz = color, w = distance (centimeters)
+	luisa::float4 scatter; // xyz = tint, w = world unit scale
+	luisa::float4 transmission; // xyz = tint, w = strength
+};
+static_assert(sizeof(LcSubsurfaceProfile) == sizeof(yutrel::SubsurfaceProfileGPU));
+static_assert(offsetof(LcSubsurfaceProfile, scatter) == offsetof(yutrel::SubsurfaceProfileGPU, scatter_tint));
+static_assert(offsetof(LcSubsurfaceProfile, transmission) == offsetof(yutrel::SubsurfaceProfileGPU, transmission_tint));
+
 struct LcPTParams {
 	luisa::float4 inv_vp0;
 	luisa::float4 inv_vp1;
@@ -111,16 +121,18 @@ struct LcPTParams {
 	luisa::float4 sky_params; // x = sky_intensity, y = sky_sin_rot, z = sky_cos_rot, w = firefly_clamp
 	luisa::uint4 region_rect; // xy = region.position, zw = region.size
 	luisa::uint4 counts; // x = dir_light_count, y = local_light_count, z = max_bounces, w = samples_per_pixel
-	luisa::uint4 flags; // x = frame_index, y = sample_count, z = accumulate, w = bitflags (bit0=has_sky, bit1=has_tlas, bit2=lighting_only)
+	luisa::uint4 flags; // x = frame_index, y = sample_count, z = accumulate, w = bitflags (sky, TLAS, lighting only, transparency, sky background, DFG)
 };
+static_assert(sizeof(LcPTParams) == 11 * sizeof(luisa::float4));
 
 } // namespace luisa_pt
 
-LUISA_STRUCT(luisa_pt::LcRTVertex, pos_u, norm_v, tangent, color) {};
-LUISA_STRUCT(luisa_pt::LcRTInstance, model0, model1, model2, normal0, normal1, normal2, meta) {};
-LUISA_STRUCT(luisa_pt::LcRTSurface, data) {};
-LUISA_STRUCT(luisa_pt::LcMaterialData, albedo, emission_energy, uv_transform, roughness_channel, metallic_channel, ao_channel, pbr_params, extra) {};
-LUISA_STRUCT(luisa_pt::LcRTMaterialTextures, slots0, slots1) {};
-LUISA_STRUCT(luisa_pt::LcDirectionalLight, direction, radiance_flags) {};
-LUISA_STRUCT(luisa_pt::LcLocalLight, pos_inv_range, rad_attenuation, dir_spot_cos_outer, extra, tangent_half_width, rect) {};
-LUISA_STRUCT(luisa_pt::LcPTParams, inv_vp0, inv_vp1, inv_vp2, inv_vp3, camera_position, camera_forward, viewport_params, sky_params, region_rect, counts, flags) {};
+LUISA_STRUCT(luisa_pt::LcRTVertex, pos_u, norm_v, tangent, color){};
+LUISA_STRUCT(luisa_pt::LcRTInstance, model0, model1, model2, normal0, normal1, normal2, meta){};
+LUISA_STRUCT(luisa_pt::LcRTSurface, data){};
+LUISA_STRUCT(luisa_pt::LcMaterialData, albedo, emission_energy, uv_transform, roughness_channel, metallic_channel, ao_channel, pbr_params, extra){};
+LUISA_STRUCT(luisa_pt::LcRTMaterialTextures, slots0, slots1){};
+LUISA_STRUCT(luisa_pt::LcDirectionalLight, direction, radiance_flags){};
+LUISA_STRUCT(luisa_pt::LcLocalLight, pos_inv_range, rad_attenuation, dir_spot_cos_outer, extra, tangent_half_width, rect){};
+LUISA_STRUCT(luisa_pt::LcSubsurfaceProfile, mean_free_path, scatter, transmission){};
+LUISA_STRUCT(luisa_pt::LcPTParams, inv_vp0, inv_vp1, inv_vp2, inv_vp3, camera_position, camera_forward, viewport_params, sky_params, region_rect, counts, flags){};

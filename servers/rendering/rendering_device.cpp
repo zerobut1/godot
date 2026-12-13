@@ -1335,6 +1335,8 @@ Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void 
 					if (!buffer) {
 						ERR_FAIL_V_MSG(ERR_INVALID_PARAMETER, vformat("Argument %d is not a valid buffer of any type.", i));
 					}
+					// A callback can be the first use, without a uniform set to claim the upload.
+					_check_transfer_worker_buffer(buffer);
 					if (_buffer_make_mutable(buffer, cr.rid)) {
 						draw_graph.add_synchronization();
 					}
@@ -1353,6 +1355,7 @@ Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void 
 					if (!texture) {
 						ERR_FAIL_V_MSG(ERR_INVALID_PARAMETER, vformat("Argument %d is not a valid texture.", i));
 					}
+					_check_transfer_worker_texture(texture);
 					if (_texture_make_mutable(texture, cr.rid)) {
 						draw_graph.add_synchronization();
 					}

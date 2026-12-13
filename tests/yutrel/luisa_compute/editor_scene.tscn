@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[node name="LuisaEditorTest" type="Node3D"]
+
+[node name="Environment" type="YutrelEnvironment" parent="."]
+sky_mode = 2
+gi_mode = 2
+pt_accumulate = false
+upscaler_mode = 2
+upscaler_quality = 1
+upscaler_dlss_ray_reconstruction = false
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.9, 0.6, 0)

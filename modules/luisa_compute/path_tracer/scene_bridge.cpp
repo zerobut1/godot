@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  luisa_scene_bridge.cpp                                                */
+/*  scene_bridge.cpp                                                      */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,10 +28,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "luisa_scene_bridge.h"
+#include "scene_bridge.h"
 
 #include "core/math/math_defs.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/hashfuncs.h"
+#include "drivers/vulkan/godot_vulkan.h"
 
 namespace lcompute = luisa::compute;
 
@@ -238,41 +240,35 @@ VkFormat LuisaSceneBridge::rd_data_format_to_vk_format(RD::DataFormat p_format) 
 
 LuisaSceneBridge::LuisaSceneBridge(RD *p_rd, lcompute::Device *p_device, LuisaRDBridge *p_bridge) :
 		rd(p_rd), device(p_device), native(p_device->extension<lcompute::NativeResourceExt>()), bridge(p_bridge) {
-	dummy_vertices = std::make_shared<lcompute::Buffer<LcRTVertex>>(device->create_buffer<LcRTVertex>(1));
-	dummy_indices = std::make_shared<lcompute::Buffer<uint32_t>>(device->create_buffer<uint32_t>(1));
-	dummy_instances = std::make_shared<lcompute::Buffer<LcRTInstance>>(device->create_buffer<LcRTInstance>(1));
-	dummy_surfaces = std::make_shared<lcompute::Buffer<LcRTSurface>>(device->create_buffer<LcRTSurface>(1));
-	dummy_materials = std::make_shared<lcompute::Buffer<LcMaterialData>>(device->create_buffer<LcMaterialData>(1));
-	dummy_mat_textures = std::make_shared<lcompute::Buffer<LcRTMaterialTextures>>(device->create_buffer<LcRTMaterialTextures>(1));
 	dummy_dir_lights = std::make_shared<lcompute::Buffer<LcDirectionalLight>>(device->create_buffer<LcDirectionalLight>(1));
 	dummy_local_lights = std::make_shared<lcompute::Buffer<LcLocalLight>>(device->create_buffer<LcLocalLight>(1));
 	dummy_sky = std::make_shared<lcompute::Image<float>>(device->create_image<float>(lcompute::PixelStorage::HALF4, 1u, 1u));
-	dummy_white = std::make_shared<lcompute::Image<float>>(device->create_image<float>(lcompute::PixelStorage::BYTE4, 1u, 1u));
+	sss_profiles_buf = device->create_buffer<LcSubsurfaceProfile>(yutrel::SubsurfaceProfileRegistry::SLOT_COUNT);
 	bindless_textures = device->create_bindless_array(MAX_BINDLESS_TEXTURES, lcompute::BindlessSlotType::TEXTURE2D_ONLY);
 }
 
 template <typename T>
 std::shared_ptr<lcompute::Buffer<T>> LuisaSceneBridge::_wrap_or_reuse_buffer(
-		RID p_rid, CachedBuffer<T> &r_cache, const std::shared_ptr<lcompute::Buffer<T>> &p_fallback,
+		RID p_rid, CachedBuffer<T> &r_cache,
 		LocalVector<RD::CallbackResource> &r_cb_res, luisa::vector<LuisaRDBridge::Usage> &r_usages,
 		LocalVector<uint64_t> &r_seen_buffers) {
 	if (p_rid.is_null()) {
-		return p_fallback;
+		return nullptr;
 	}
 	const uint64_t vk_handle = rd->get_driver_resource(RD::DRIVER_RESOURCE_BUFFER, p_rid);
 	if (vk_handle == 0) {
-		return p_fallback;
+		return nullptr;
 	}
 	const uint64_t byte_size = rd->buffer_get_size(p_rid);
 	const size_t count = size_t(byte_size / sizeof(T));
 	if (count == 0) {
-		return p_fallback;
+		return nullptr;
 	}
 	if (!r_cache.buffer || r_cache.rid != p_rid || r_cache.vk_handle != vk_handle || r_cache.count != count) {
 		r_cache = {};
 		auto wrapped = bridge->wrap_buffer<T>(p_rid, count);
 		if (!wrapped) {
-			return p_fallback;
+			return nullptr;
 		}
 		r_cache.rid = p_rid;
 		r_cache.vk_handle = vk_handle;
@@ -294,39 +290,59 @@ std::shared_ptr<lcompute::Buffer<T>> LuisaSceneBridge::_wrap_or_reuse_buffer(
 	return r_cache.buffer;
 }
 
-std::shared_ptr<lcompute::Image<float>> LuisaSceneBridge::_wrap_bindless_texture(
-		RID p_rid, uint64_t p_vk_image, const RD::TextureFormat &p_fmt, VkFormat p_vk_format, uint32_t &r_mips) {
-	if (p_rid.is_null() || p_vk_image == 0) {
+std::shared_ptr<const LuisaSceneBridge::BoundTextureInfo> LuisaSceneBridge::_wrap_bindless_texture(RID p_rid, uint64_t p_vk_image) {
+	const RD::TextureFormat fmt = rd->texture_get_format(p_rid);
+	if (fmt.texture_type != RD::TEXTURE_TYPE_2D || fmt.array_layers != 1 || fmt.samples != RD::TEXTURE_SAMPLES_1 || fmt.width == 0 || fmt.height == 0 ||
+			!(fmt.usage_bits & RD::TEXTURE_USAGE_SAMPLING_BIT)) {
 		return nullptr;
 	}
-	if (p_fmt.texture_type != RD::TEXTURE_TYPE_2D || p_fmt.array_layers != 1 || p_fmt.samples != RD::TEXTURE_SAMPLES_1 || p_fmt.width == 0 || p_fmt.height == 0) {
-		return nullptr;
-	}
-	VkFormat vk_format = p_vk_format;
+	VkFormat vk_format = static_cast<VkFormat>(rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, p_rid));
 	if (vk_format == VK_FORMAT_UNDEFINED) {
-		vk_format = rd_data_format_to_vk_format(p_fmt.format);
+		vk_format = rd_data_format_to_vk_format(fmt.format);
 	}
 	if (vk_format == VK_FORMAT_UNDEFINED) {
-		WARN_PRINT_ONCE(vformat("LuisaSceneBridge: unsupported RD texture format %d for bindless RT texture; falling back to default white.", int(p_fmt.format)));
+		WARN_PRINT_ONCE(vformat("LuisaSceneBridge: unsupported RD texture format %d for bindless RT texture; falling back to default white.", int(fmt.format)));
 		return nullptr;
 	}
-	r_mips = MAX(1u, p_fmt.mipmaps);
+	// Every material slot uses a color view and a floating-point linear sampler.
+	// A shared view can override the underlying RD texture's format.
+	if (vk_format >= VK_FORMAT_D16_UNORM && vk_format <= VK_FORMAT_D32_SFLOAT_S8_UINT) {
+		return nullptr;
+	}
+	const VkPhysicalDevice physical_device = reinterpret_cast<VkPhysicalDevice>(rd->get_driver_resource(RD::DRIVER_RESOURCE_PHYSICAL_DEVICE));
+	VkFormatProperties properties = {};
+	vkGetPhysicalDeviceFormatProperties(physical_device, vk_format, &properties);
+	if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
+		return nullptr;
+	}
+	// LC's NativeImageState is keyed by VkImage, even across queued jobs.
+	// Reuse one wrapper for aliases, including those held by another viewport.
+	if (const auto *entry = live_textures.getptr(p_vk_image)) {
+		if (auto existing = entry->lock()) {
+			if (existing->vk_format != vk_format) {
+				WARN_PRINT_ONCE(vformat("LuisaSceneBridge: VkImage 0x%x aliased with conflicting view formats (%d vs %d); reusing first view.",
+						p_vk_image, int(existing->vk_format), int(vk_format)));
+			}
+			return existing;
+		}
+	}
 	// Pass &vk_format so LC creates the sampled VkImageView with the exact view
 	// VkFormat (including sRGB and BCn formats) while staying read-only in BindlessArray.
 	auto wrapped = native->create_native_image<float>(
-			reinterpret_cast<void *>(p_vk_image),
-			p_fmt.width, p_fmt.height,
-			lcompute::PixelStorage::BYTE4,
-			r_mips,
-			&vk_format);
+			reinterpret_cast<void *>(p_vk_image), fmt.width, fmt.height,
+			lcompute::PixelStorage::BYTE4, MAX(1u, fmt.mipmaps), &vk_format);
 	if (!wrapped) {
 		return nullptr;
 	}
-	return std::make_shared<lcompute::Image<float>>(std::move(wrapped));
+	auto info = std::make_shared<BoundTextureInfo>();
+	info->wrapper_id = ++next_wrapper_id;
+	info->vk_format = vk_format;
+	info->image = std::move(wrapped);
+	live_textures.insert(p_vk_image, info);
+	return info;
 }
 
-void LuisaSceneBridge::prune_stale_images(const yutrel::RayTracingScene &p_rt_scene, RID p_sky_equirect, RID p_area_light_atlas) {
-	// Free stale scene image wrappers before Vulkan can recycle their handles.
+void LuisaSceneBridge::prune_stale_images(RID p_sky_equirect, RID p_area_light_atlas) {
 	auto prune = [&](RID p_rid, CachedImage &r_cache) {
 		if (!r_cache.image) {
 			return;
@@ -339,64 +355,53 @@ void LuisaSceneBridge::prune_stale_images(const yutrel::RayTracingScene &p_rt_sc
 	prune(p_sky_equirect, cached_sky);
 	prune(p_area_light_atlas, cached_area_light_atlas);
 
-	// Prune active bindless texture wrappers whenever the RT texture list changed
-	// or any previously cached RID is no longer valid / has mismatched VkImage metadata.
-	if (active_texture_list.empty()) {
-		return;
+	// A replaced texture can invalidate the old image independently of the
+	// incoming scene's revision. Drop the entire cached mapping on failure.
+	if (cached_textures) {
+		for (const TextureTable::ExternalTexture &tex : cached_textures->external) {
+			if (!rd->texture_is_valid(tex.rid) || rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, tex.rid) != tex.vk_image) {
+				cached_textures.reset();
+				break;
+			}
+		}
 	}
-	yutrel::RayTracingScene::ExportView ev;
-	const bool has_ev = p_rt_scene.get_export_view(ev);
-	const uint32_t tex_count = has_ev ? MIN(uint32_t(ev.textures.size()), MAX_BINDLESS_TEXTURES) : 0u;
-	uint64_t fp = hash_djb2_one_64(tex_count, has_ev ? ev.textures_revision : 0u);
-	for (uint32_t i = 0; i < tex_count; i++) {
-		fp = hash_djb2_one_64(ev.textures[i].get_id(), fp);
-	}
-	const bool need_resync = !has_ev || (ev.textures_revision != last_textures_revision) || (fp != last_textures_fingerprint) || (tex_count != last_slot_count);
-	if (!need_resync) {
-		return;
-	}
+}
 
-	// Build a set of live (vk_image -> first live RID) present in the incoming scene
-	// so only wrappers whose exact RID, VkImage, dimensions, mips, and VkFormat still
-	// match are retained; everything else is destroyed immediately before wrapping.
-	struct LiveKey {
-		RID rid;
-		uint32_t width = 0;
-		uint32_t height = 0;
-		uint32_t mips = 1;
-		VkFormat vk_format = VK_FORMAT_UNDEFINED;
-	};
-	HashMap<uint64_t, LiveKey> live_vk;
-	for (uint32_t i = 0; i < tex_count; i++) {
-		const RID tex_rid = ev.textures[i];
-		if (!tex_rid.is_valid() || !rd->texture_is_valid(tex_rid)) {
-			continue;
-		}
-		const uint64_t vk_img = rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, tex_rid);
-		if (vk_img == 0 || live_vk.has(vk_img)) {
-			continue;
-		}
-		const RD::TextureFormat fmt = rd->texture_get_format(tex_rid);
-		VkFormat view_fmt = static_cast<VkFormat>(rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, tex_rid));
-		if (view_fmt == VK_FORMAT_UNDEFINED) {
-			view_fmt = rd_data_format_to_vk_format(fmt.format);
-		}
-		live_vk.insert(vk_img, LiveKey{ tex_rid, fmt.width, fmt.height, MAX(1u, fmt.mipmaps), view_fmt });
+lcompute::BindlessArray &LuisaSceneBridge::record_textures(lcompute::CommandList &r_commands, const std::shared_ptr<const TextureTable> &p_textures) {
+	if (recorded_textures.lock() == p_textures) {
+		return bindless_textures;
 	}
+	// Never stage these changes during sync(). Several viewports can be queued
+	// before any callback consumes update(), and RDG can reorder callbacks.
+	const lcompute::Sampler sampler = lcompute::Sampler::linear_linear_repeat();
+	const uint32_t slot_count = uint32_t(p_textures->slots.size());
+	for (uint32_t i = 0; i < slot_count; i++) {
+		const auto &info = p_textures->slots[i];
+		if (slot_wrapper_ids[i] != info->wrapper_id) {
+			bindless_textures.emplace_on_update(i, info->image, sampler);
+			slot_wrapper_ids[i] = info->wrapper_id;
+		}
+	}
+	for (uint32_t i = slot_count; i < recorded_slot_count; i++) {
+		bindless_textures.remove_tex2d_on_update(i);
+		slot_wrapper_ids[i] = 0;
+	}
+	if (bindless_textures.dirty()) {
+		r_commands << bindless_textures.update();
+	}
+	recorded_slot_count = slot_count;
+	recorded_textures = p_textures;
+	return bindless_textures;
+}
 
-	HashMap<uint64_t, BoundTextureInfo> kept_vk;
-	std::vector<BoundTextureInfo> kept_list;
-	kept_list.reserve(active_texture_list.size());
-	for (const BoundTextureInfo &old_info : active_texture_list) {
-		const LiveKey *lk = live_vk.getptr(old_info.vk_image);
-		if (lk && lk->rid == old_info.rid && lk->width == old_info.width && lk->height == old_info.height &&
-				lk->mips == old_info.mip_levels && lk->vk_format == old_info.vk_format) {
-			kept_vk.insert(old_info.vk_image, old_info);
-			kept_list.push_back(old_info);
-		}
+lcompute::Buffer<LcSubsurfaceProfile> &LuisaSceneBridge::record_profiles(lcompute::CommandList &r_commands, const ProfileTable &p_profiles) {
+	// Advance the upload revision only when recording, so a rejected RD job
+	// cannot leave the next frame using uninitialized or stale profile data.
+	if (uploaded_profiles_revision != p_profiles.revision) {
+		r_commands << sss_profiles_buf.copy_from(p_profiles.slots);
+		uploaded_profiles_revision = p_profiles.revision;
 	}
-	active_vk_textures = std::move(kept_vk);
-	active_texture_list = std::move(kept_list);
+	return sss_profiles_buf;
 }
 
 bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yutrel::LightSnapshot &p_lights,
@@ -425,21 +430,36 @@ bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yut
 		cached_tlas.vk_handle = tlas_vk;
 		cached_tlas.accel = std::make_shared<lcompute::Accel>(std::move(wrapped));
 	}
+	if (!cached_profiles || cached_profiles->revision != yutrel::SubsurfaceProfileRegistry::get_revision()) {
+		auto table = std::make_shared<ProfileTable>();
+		table->revision = yutrel::SubsurfaceProfileRegistry::copy_table(table->slots);
+		cached_profiles = std::move(table);
+	}
+	r_snapshot.profiles = cached_profiles;
 	r_snapshot.tlas = cached_tlas.accel;
 	r_snapshot.has_tlas = true;
 	r_snapshot.callback_resources.push_back({ ev.tlas, RD::CALLBACK_RESOURCE_TYPE_ACCELERATION_STRUCTURE, RD::CALLBACK_RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ });
 
 	LocalVector<uint64_t> seen_buffers;
 	seen_buffers.reserve(10);
-	r_snapshot.vertices = _wrap_or_reuse_buffer(ev.vertices, cached_vertices, dummy_vertices, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
-	r_snapshot.dynamic_vertices = _wrap_or_reuse_buffer(ev.dynamic_vertices, cached_dynamic_vertices, r_snapshot.vertices, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
-	r_snapshot.indices = _wrap_or_reuse_buffer(ev.indices, cached_indices, dummy_indices, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
-	r_snapshot.instances = _wrap_or_reuse_buffer(ev.instances, cached_instances, dummy_instances, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
-	r_snapshot.surfaces = _wrap_or_reuse_buffer(ev.surfaces, cached_surfaces, dummy_surfaces, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
-	r_snapshot.materials = _wrap_or_reuse_buffer(ev.materials, cached_materials, dummy_materials, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
-	r_snapshot.material_textures = _wrap_or_reuse_buffer(ev.material_textures, cached_mat_textures, dummy_mat_textures, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
-	r_snapshot.directional_lights = _wrap_or_reuse_buffer(p_lights.directional_buffer, cached_dir_lights, dummy_dir_lights, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
-	r_snapshot.local_lights = _wrap_or_reuse_buffer(p_lights.local_buffer, cached_local_lights, dummy_local_lights, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
+	auto wrap_buffer = [&](RID p_rid, auto &r_cache) {
+		return _wrap_or_reuse_buffer(p_rid, r_cache, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
+	};
+	// Exported offsets address the actual vertex and material pools. A failed
+	// import must not redirect indexed reads into an unrelated or dummy buffer.
+	r_snapshot.vertices = wrap_buffer(ev.vertices, cached_vertices);
+	r_snapshot.dynamic_vertices = ev.dynamic_vertices == ev.vertices ? r_snapshot.vertices : wrap_buffer(ev.dynamic_vertices, cached_dynamic_vertices);
+	r_snapshot.indices = wrap_buffer(ev.indices, cached_indices);
+	r_snapshot.instances = wrap_buffer(ev.instances, cached_instances);
+	r_snapshot.surfaces = wrap_buffer(ev.surfaces, cached_surfaces);
+	r_snapshot.materials = wrap_buffer(ev.materials, cached_materials);
+	r_snapshot.material_textures = wrap_buffer(ev.material_textures, cached_mat_textures);
+	r_snapshot.directional_lights = p_lights.get_directional_count() == 0 ? dummy_dir_lights : wrap_buffer(p_lights.directional_buffer, cached_dir_lights);
+	r_snapshot.local_lights = p_lights.get_local_count() == 0 ? dummy_local_lights : wrap_buffer(p_lights.local_buffer, cached_local_lights);
+	if (!r_snapshot.vertices || !r_snapshot.dynamic_vertices || !r_snapshot.indices || !r_snapshot.instances || !r_snapshot.surfaces ||
+			!r_snapshot.materials || !r_snapshot.material_textures || !r_snapshot.directional_lights || !r_snapshot.local_lights) {
+		return false;
+	}
 
 	auto wrap_sampled_image = [&](RID p_rid, CachedImage &r_cache, RD::DataFormat p_format, lcompute::PixelStorage p_storage) -> std::shared_ptr<lcompute::Image<float>> {
 		if (p_rid.is_null() || !rd->texture_is_valid(p_rid)) {
@@ -480,91 +500,48 @@ bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yut
 
 	// Compute a fast fingerprint over ExportView::textures so switching worlds
 	// or replacing textures always invalidates the bindless cache cleanly.
-	const uint32_t tex_count = MIN(uint32_t(ev.textures.size()), MAX_BINDLESS_TEXTURES);
+	// Material records already contain slot indices. Never truncate their table
+	// or dispatch without its initialized white fallback.
+	ERR_FAIL_COND_V(ev.textures.is_empty() || ev.textures.size() > MAX_BINDLESS_TEXTURES, false);
+	const uint32_t tex_count = ev.textures.size();
 	uint64_t fp = hash_djb2_one_64(tex_count, ev.textures_revision);
 	for (uint32_t i = 0; i < tex_count; i++) {
 		fp = hash_djb2_one_64(ev.textures[i].get_id(), fp);
 	}
 
-	const bool need_resync = (ev.textures_revision != last_textures_revision) || (fp != last_textures_fingerprint) || (tex_count != last_slot_count);
-	if (need_resync) {
-		// Ensure stale wrappers were evicted even if caller invoked sync() directly.
-		prune_stale_images(p_rt_scene, p_sky_equirect, p_lights.area_light_atlas);
+	if (!cached_textures || ev.textures_revision != last_textures_revision || fp != last_textures_fingerprint) {
+		// Discard expired weak entries without extending any native image's lifetime.
+		for (auto it = live_textures.begin(); it != live_textures.end();) {
+			if (it->value.expired()) {
+				const auto expired = it;
+				++it;
+				live_textures.remove(expired);
+			} else {
+				++it;
+			}
+		}
 
-		HashMap<uint64_t, BoundTextureInfo> next_vk_textures;
-		std::vector<BoundTextureInfo> next_texture_list;
-		next_texture_list.reserve(tex_count);
-		const lcompute::Sampler sampler = lcompute::Sampler::linear_linear_repeat();
-
-		// Resolve slot 0 first so it can serve as fallback for any invalid slot.
-		std::shared_ptr<lcompute::Image<float>> fallback_slot0 = dummy_white;
-		uint64_t fallback_slot0_id = 1u;
+		auto table = std::make_shared<TextureTable>();
+		table->slots.reserve(tex_count);
+		table->external.reserve(tex_count);
+		HashSet<uint64_t> seen_images;
 		for (uint32_t i = 0; i < tex_count; i++) {
-			const RID tex_rid = ev.textures[i];
-			const bool rid_valid = tex_rid.is_valid() && rd->texture_is_valid(tex_rid);
-			const uint64_t vk_img = rid_valid ? rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, tex_rid) : 0;
-			std::shared_ptr<lcompute::Image<float>> wrapped;
-			uint64_t wrapped_id = 0;
-			if (vk_img != 0) {
-				const RD::TextureFormat fmt = rd->texture_get_format(tex_rid);
-				VkFormat view_vk_fmt = static_cast<VkFormat>(rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, tex_rid));
-				if (view_vk_fmt == VK_FORMAT_UNDEFINED) {
-					view_vk_fmt = rd_data_format_to_vk_format(fmt.format);
-				}
-				const uint32_t req_mips = MAX(1u, fmt.mipmaps);
-				if (const BoundTextureInfo *existing = next_vk_textures.getptr(vk_img)) {
-					if (view_vk_fmt != VK_FORMAT_UNDEFINED && existing->vk_format != view_vk_fmt) {
-						WARN_PRINT_ONCE(vformat("LuisaSceneBridge: VkImage 0x%x aliased with conflicting view formats (%d vs %d); reusing first view.",
-								uint64_t(vk_img), int(existing->vk_format), int(view_vk_fmt)));
-					}
-					wrapped = existing->image;
-					wrapped_id = existing->wrapper_id;
-				} else if (const BoundTextureInfo *cached = active_vk_textures.getptr(vk_img);
-						cached && cached->rid == tex_rid && cached->width == fmt.width && cached->height == fmt.height &&
-						cached->mip_levels == req_mips && cached->vk_format == view_vk_fmt) {
-					BoundTextureInfo info = *cached;
-					next_vk_textures.insert(vk_img, info);
-					next_texture_list.push_back(info);
-					wrapped = info.image;
-					wrapped_id = info.wrapper_id;
-				} else {
-					uint32_t mips = 1;
-					wrapped = _wrap_bindless_texture(tex_rid, vk_img, fmt, view_vk_fmt, mips);
-					if (wrapped) {
-						wrapped_id = ++next_wrapper_id;
-						BoundTextureInfo info{ tex_rid, vk_img, wrapped_id, fmt.width, fmt.height, mips, view_vk_fmt, wrapped };
-						next_vk_textures.insert(vk_img, info);
-						next_texture_list.push_back(info);
-					}
-				}
+			const RID rid = ev.textures[i];
+			const bool valid = rid.is_valid() && rd->texture_is_valid(rid);
+			const uint64_t vk_image = valid ? rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, rid) : 0;
+			auto info = vk_image ? _wrap_bindless_texture(rid, vk_image) : nullptr;
+			if (info && !seen_images.has(vk_image)) {
+				seen_images.insert(vk_image);
+				table->external.push_back({ rid, vk_image });
 			}
-			if (i == 0 && wrapped) {
-				fallback_slot0 = wrapped;
-				fallback_slot0_id = wrapped_id;
-			}
-			const std::shared_ptr<lcompute::Image<float>> &chosen = wrapped ? wrapped : fallback_slot0;
-			const uint64_t target_id = wrapped ? wrapped_id : fallback_slot0_id;
-			if (slot_wrapper_ids[i] != target_id) {
-				bindless_textures.emplace_on_update(i, *chosen, sampler);
-				slot_wrapper_ids[i] = target_id;
-			}
+			ERR_FAIL_COND_V_MSG(!info && i == 0, false, "LuisaSceneBridge: cannot import the RT scene's white fallback.");
+			table->slots.push_back(info ? info : table->slots[0]);
 		}
-		for (uint32_t i = tex_count; i < last_slot_count; i++) {
-			if (slot_wrapper_ids[i] != 0) {
-				bindless_textures.remove_tex2d_on_update(i);
-				slot_wrapper_ids[i] = 0;
-			}
-		}
-
-		active_vk_textures = std::move(next_vk_textures);
-		active_texture_list = std::move(next_texture_list);
+		cached_textures = std::move(table);
 		last_textures_revision = ev.textures_revision;
 		last_textures_fingerprint = fp;
-		last_slot_count = tex_count;
 	}
-
-	r_snapshot.bindless_needs_update = bindless_textures.dirty();
-	r_snapshot.external_textures = active_texture_list;
+	r_snapshot.textures = cached_textures;
 
 	// Declare every external bindless texture to Godot RDG so any newly uploaded
 	// or dynamically rendered scene texture is transitioned to
@@ -572,7 +549,7 @@ bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yut
 	// External sampled-only textures stay natively in SHADER_READ_ONLY_OPTIMAL
 	// inside LC's BindlessArray and ResourceBarrier, avoiding per-frame per-mip
 	// SHADER_READ_ONLY_OPTIMAL <-> GENERAL round-trip barriers.
-	for (const BoundTextureInfo &info : r_snapshot.external_textures) {
+	for (const TextureTable::ExternalTexture &info : r_snapshot.textures->external) {
 		if (info.rid != p_sky_equirect && info.rid != p_lights.area_light_atlas) {
 			r_snapshot.callback_resources.push_back({ info.rid, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE });
 		}

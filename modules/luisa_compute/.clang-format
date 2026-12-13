@@ -1,0 +1,5 @@
+BasedOnStyle: InheritParentConfig
+# Luisa's $if and $for blocks expand to expressions requiring a semicolon.
+RemoveSemicolon: false
+# Keep Luisa headers ahead of Godot macro definitions.
+IncludeBlocks: Preserve

@@ -295,7 +295,7 @@ SUITES = {
         },
     },
     "luisa_compute": {
-        "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
+        "has_editor": True, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
         "pass_marker": "LUISA_COMPUTE PASS",
         "reload_deps": {},
     },

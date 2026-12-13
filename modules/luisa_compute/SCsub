@@ -48,11 +48,12 @@ if env["luisa_rebuild"] or not all(path.is_file() for path in runtime_files + li
     subprocess.run(["xmake", "build", "-y", "-j", str(GetOption("num_jobs"))], cwd=root, check=True)
 
 # The backend loads dynamically. Its private Volk dispatch must stay in the DLL.
-# Delay-load Luisa on MSVC so the engine binary still starts cleanly when the
-# optional runtime DLLs are omitted (matching DLSS's decoupled deployment).
 env.Append(LIBS=[env.File(str(path)) for path in libraries])
 if windows and env.msvc:
-    env.Append(LINKFLAGS=["delayimp.lib", "/DELAYLOAD:luisa-core.dll", "/DELAYLOAD:luisa-runtime.dll"])
+    # Delay-load the optional runtime only in the engine. The console wrapper
+    # inherits LINKFLAGS but has no Luisa imports, which triggers LNK4199.
+    env["LUISA_DELAY_LOAD"] = ["delayimp.lib", "/DELAYLOAD:luisa-core.dll", "/DELAYLOAD:luisa-runtime.dll"]
+    env.Append(LINKFLAGS=["${LUISA_DELAY_LOAD if PROGSUFFIX != PROGSUFFIX_WRAP else []}"])
 runtime_nodes = env.Install("#bin", [env.File(str(path)) for path in runtime_files])
 
 env_lc = env_modules.Clone()
@@ -97,8 +98,14 @@ env_dsl.add_source_files(env.modules_sources, [
     env.File(str(root / "src/ext/spdlog/src" / name)) for name in ("spdlog.cpp", "async.cpp", "bundled_fmtlib_format.cpp")
 ])
 
+# half.hpp uses frexp for its exponent alone (MSVC C4834). Mark just that
+# vendored include directory external, keeping module diagnostics enabled.
+if env_lc.msvc:
+    env_lc.AppendUnique(CXXFLAGS=["/external:I" + str(root / "src/ext/half/include"), "/external:W0"])
+
 objects = []
 env_lc.add_source_files(objects, "*.cpp")
 env_lc.add_source_files(objects, "path_tracer/*.cpp")
+env_lc.add_source_files(objects, "path_tracer/dsl/*.cpp")
 env.Requires(objects, runtime_nodes)
 env.modules_sources += objects

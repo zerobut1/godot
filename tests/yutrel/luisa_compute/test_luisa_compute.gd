@@ -4,6 +4,8 @@ const SIZE := 64
 const ELEMENTS := 1024
 const FRAMES := 12
 
+enum Model { STANDARD = 1, SKIN, EYE, HAIR, CLOTH, CLEAR_COAT, FOLIAGE }
+
 var failures := 0
 var vertices := RID()
 var blas := RID()
@@ -38,6 +40,10 @@ func _test_buffer() -> void:
 				if not check(data.decode_float(i * 4) == float(i * 2 + 1), "Incorrect float at index %d" % i):
 					break
 	rd.free_rid(buffer)
+	# Submit the vertex upload separately so it cannot also submit the
+	# inline probe's first-use sky buffer on the same transfer worker.
+	if failures == 0:
+		_build_scene(rd)
 
 
 func _build_scene(rd: RenderingDevice) -> void:
@@ -60,13 +66,8 @@ func _build_scene(rd: RenderingDevice) -> void:
 	if not check(blas.is_valid() and rd.blas_build(blas) == OK, "BLAS build failed"):
 		return
 
-	var instance := RDAccelerationStructureInstance.new()
-	instance.blas = blas
-	# Inline queries use no SBT. RD requires a nonempty range with offset zero.
-	instance.hit_sbt_range = 1 << 32
-	instance.flags = RenderingDevice.ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT
 	tlas = rd.tlas_create(1, 0)
-	if not check(tlas.is_valid() and rd.tlas_build(tlas, [instance]) == OK, "TLAS build failed"):
+	if not check(tlas.is_valid(), "TLAS creation failed") or not _build_tlas(rd, 0.0):
 		return
 	var fmt := RDTextureFormat.new()
 	fmt.width = SIZE
@@ -77,11 +78,44 @@ func _build_scene(rd: RenderingDevice) -> void:
 	check(texture.is_valid(), "Storage texture creation failed")
 
 
+func _build_tlas(rd: RenderingDevice, x: float) -> bool:
+	var instance := RDAccelerationStructureInstance.new()
+	instance.blas = blas
+	instance.transform = Transform3D(Basis.IDENTITY, Vector3(x, 0, 0))
+	# Inline queries use no SBT. RD requires a nonempty range with offset zero.
+	instance.hit_sbt_range = 1 << 32
+	instance.flags = RenderingDevice.ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT
+	return check(rd.tlas_build(tlas, [instance]) == OK, "TLAS build failed")
+
+
 func _dispatch(frame: int) -> void:
 	var rd := RenderingServer.get_rendering_device()
 	var lc = Engine.get_singleton("LuisaCompute")
-	if frame == 0:
-		_build_scene(rd)
+	if frame == 1:
+		var first := rd.texture_get_data(texture, 0)
+		check(first.size() == SIZE * SIZE * 8 and _is_sky(_pixel(first, 2, 2)),
+				"First inline read must see the initialized sky buffer")
+	if frame >= 2 and frame < FRAMES - 2:
+		# Reuse both scratch allocations across in-flight frames. The last
+		# transform moves the entire triangle outside the camera frustum.
+		if not check(rd.blas_build(blas) == OK, "BLAS rebuild failed"):
+			return
+		_build_tlas(rd, 4.0 if frame % 2 == 1 else 0.0)
+	elif frame == FRAMES - 2:
+		var moved := rd.texture_get_data(texture, 0)
+		check(moved.size() == SIZE * SIZE * 8 and _is_sky(_pixel(moved, SIZE >> 1, SIZE >> 1)),
+				"Inline traversal must see the last rebuilt TLAS")
+		_build_tlas(rd, 0.0)
+	elif frame == FRAMES - 1:
+		# The initial zero upload must precede the callback's writes. A late
+		# upload at readback would erase both the center hit and the sky.
+		var zeros := PackedByteArray()
+		zeros.resize(SIZE * SIZE * 8)
+		var fresh := rd.texture_create(rd.texture_get_format(texture), RDTextureView.new(), [zeros])
+		if not check(fresh.is_valid(), "Initialized storage texture creation failed"):
+			return
+		rd.free_rid(texture)
+		texture = fresh
 	if failures == 0 and check(lc.dispatch_inline_tlas_test(texture, tlas, SIZE, SIZE), "Dispatch failed at frame %d" % frame):
 		dispatched += 1
 
@@ -114,6 +148,80 @@ func _readback_and_free() -> void:
 	for rid in [texture, tlas, blas, vertices]:
 		if rid.is_valid():
 			rd.free_rid(rid)
+
+
+func _test_first_pt_frame() -> void:
+	# Start with just one perspective viewport and an uninitialized Luisa
+	# device. On the switch only the GI provider changes.
+	var lc = Engine.get_singleton("LuisaCompute")
+	var dlss := YutrelEnvironment.is_dlss_available()
+	var world := World3D.new()
+	var views: Array[SubViewport] = []
+	var add_view := func(index: int) -> void:
+		var view := SubViewport.new()
+		view.world_3d = world
+		view.size = Vector2i(257 + 8 * index, 159)
+		view.use_hdr_2d = true
+		view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		root.add_child(view)
+		RenderingServer.viewport_set_disable_2d(view.get_viewport_rid(), true)
+		var camera := Camera3D.new()
+		camera.cull_mask = ((1 << 20) - 1) | (1 << (20 + index))
+		view.add_child(camera)
+		views.append(view)
+
+	add_view.call(0)
+	var env := YutrelEnvironment.new()
+	env.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
+	env.sky_mode = YutrelEnvironment.SKY_MODE_ATMOSPHERE
+	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS if dlss else YutrelEnvironment.UPSCALER_MODE_OFF
+	env.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_QUALITY
+	env.upscaler_dlss_ray_reconstruction = false
+	env.pt_accumulate = false
+	env.auto_exposure_enabled = false
+	env.bloom_enabled = false
+	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	views[0].add_child(env)
+	var mat := StandardMaterial3D.new()
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.05, 0.03)
+	mat.albedo_color = Color.BLACK
+	var quad := MeshInstance3D.new()
+	quad.mesh = QuadMesh.new()
+	quad.material_override = mat
+	quad.position.z = -2.0
+	views[0].add_child(quad)
+	for i in 2:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	check(not lc.is_initialized(), "Lumen should not initialize Luisa")
+	env.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
+	var first := await _pt_probe(views[0], "First live Lumen to PT frame", 1)
+	check(lc.is_initialized() and first.r > 0.05 and first.r > first.g,
+			"First PT frame must initialize Luisa and preserve the emissive surface")
+
+	if dlss:
+		# Five evaluations in one frame used to age a retired NGX context by
+		# four frames before even submitting that frame. Avoid readbacks while
+		# resizing all five views, then check each independent output.
+		for i in range(1, 5):
+			add_view.call(i)
+		for step in 3:
+			if step > 0:
+				for view in views:
+					view.size += Vector2i(2, 2)
+			await process_frame
+			await RenderingServer.frame_post_draw
+		# Keep evaluating until the last retired contexts are eligible for
+		# reclamation, without an intervening readback or device idle.
+		for i in RenderingServer.get_rendering_device().get_frame_delay():
+			await process_frame
+			await RenderingServer.frame_post_draw
+		for view in views:
+			var color := await _pt_probe(view, "Concurrent DLSS resize", 0)
+			check(color.r > 0.05 and color.r > color.g, "Each resized DLSS view must retain its PT output")
+	for view in views:
+		view.free()
 
 
 func _test_path_tracer_scene() -> void:
@@ -301,6 +409,32 @@ func _test_path_tracer_scene() -> void:
 		check(closed_hole_c.get_luminance() < 0.65,
 				"Same-frame mipped bindless texture update did not occlude center hole: %s" % closed_hole_c)
 
+	# Keep the blocker out of the raster pass. Its newly created mipped
+	# texture must be ready when the first inline shadow query samples it.
+	cutout_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	cutout_mat.albedo_texture = ImageTexture.create_from_image(img)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var fresh_img := view.get_texture().get_image()
+	if check(fresh_img != null and not fresh_img.is_empty(), "Fresh shadow-only texture readback failed"):
+		var open: Color = sample_patch.call(fresh_img, Vector3.ZERO)
+		var ring: Color = sample_patch.call(fresh_img, Vector3(0.85, 0.0, 0.0))
+		check(open.get_luminance() > ring.get_luminance() + 0.08, "First bindless read must see the cutout")
+
+		# A transparent UINT image is incompatible with the material float
+		# sampler. This slot must instead sample opaque white at the same UV.
+		var integer_image := Image.create(1, 1, false, Image.FORMAT_RGBA16I)
+		integer_image.fill(Color.TRANSPARENT)
+		cutout_mat.albedo_texture = ImageTexture.create_from_image(integer_image)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var fallback_img := view.get_texture().get_image()
+		if check(fallback_img != null and not fallback_img.is_empty(), "Integer texture fallback readback failed"):
+			var blocked: Color = sample_patch.call(fallback_img, Vector3.ZERO)
+			check(blocked.get_luminance() + 0.08 < open.get_luminance(), "Unsupported bindless slot must sample white")
+	cutout_mat.albedo_texture = cutout_tex
+	cutout_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
 	# Regression test for sparse TLAS instanceCustomIndex (slot_id != InstanceId),
 	# recycled VkImage NativeImageState eviction, and BindlessArray churn across
 	# GI_MODE_LUMEN <-> GI_MODE_PATH_TRACING transitions + viewport resize.
@@ -400,6 +534,559 @@ func _test_path_tracer_scene() -> void:
 	await RenderingServer.frame_post_draw
 
 
+func _pt_probe(view: SubViewport, label: String, frames := 3, max_sigma := INF) -> Color:
+	for _i in frames:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var image := view.get_texture().get_image()
+	if not check(image != null and image.get_size() == view.size and image.get_format() in [
+			Image.FORMAT_RGBH, Image.FORMAT_RGBAH, Image.FORMAT_RGBF, Image.FORMAT_RGBAF],
+			"%s requires a linear HDR viewport" % label):
+		return Color.BLACK
+	# Check the whole frame, including silhouettes. Average a central patch so
+	# stochastic paths exercise many independent pixel seeds on a flat surface.
+	var patch := Rect2i(view.size / 2 - Vector2i(8, 8), Vector2i(16, 16))
+	var total := Color(0, 0, 0, 0)
+	var sum_sq := Vector3.ZERO
+	for y in image.get_height():
+		for x in image.get_width():
+			var c := image.get_pixel(x, y)
+			if not (is_finite(c.r) and is_finite(c.g) and is_finite(c.b)):
+				check(false, "%s produced non-finite RGB at (%d, %d)" % [label, x, y])
+				return Color.BLACK
+			if patch.has_point(Vector2i(x, y)):
+				total += c
+				sum_sq += Vector3(c.r * c.r, c.g * c.g, c.b * c.b)
+	var mean := total / float(patch.get_area())
+	var variance := sum_sq / float(patch.get_area()) - Vector3(mean.r * mean.r, mean.g * mean.g, mean.b * mean.b)
+	var sigma := sqrt(maxf(0.0, variance[variance.max_axis_index()]))
+	print("PT %s rgb=%s max_sigma=%.5f" % [label, mean, sigma])
+	check(sigma < max_sigma, "%s maximum RGB standard deviation %.5f exceeds %.5f" % [label, sigma, max_sigma])
+	return mean
+
+
+func _test_pt_materials() -> void:
+	# Use the typed material outputs to exercise the real GBuffer encoders.
+	# The model numbers match the Model enum above.
+	var shader := YutrelShader.new()
+	shader.code = """import yutrel_material;
+public struct MaterialParams
+{
+	public int model = 1;
+	public float albedo = 0.55;
+	public float specular = 0.5;
+	public float weight = 1.0;
+	public float opacity = 1.0;
+	public float scatter = 0.0;
+	public float3 albedo_rgb = float3(1.0, 1.0, 1.0);
+};
+public SurfaceData evaluate_material(SurfaceInput input, MaterialParams p)
+{
+	if (p.model == 2)
+	{
+		SubsurfaceProfileSurface s = default_subsurface_profile(input);
+		s.base_color = p.albedo * p.albedo_rgb;
+		s.specular = p.specular;
+		s.roughness = 0.75;
+		s.secondary_roughness = 0.3;
+		s.dual_lobe_weight = p.weight;
+		s.subsurface_opacity = p.opacity;
+		return s.to_surface_data();
+	}
+	if (p.model == 3)
+	{
+		EyeSurface s = default_eye(input);
+		s.base_color = p.albedo;
+		s.roughness = 0.3;
+		s.iris_normal_ws = normalize(float3(0.9, 0, 0.45));
+		s.iris_mask = p.weight;
+		s.iris_distance = 0.3;
+		return s.to_surface_data();
+	}
+	if (p.model == 4)
+	{
+		HairSurface s = default_hair(input);
+		s.tangent_ws = float3(0, 1, 0);
+		s.base_color = float3(0.55, 0.23, 0.08);
+		s.specular = p.specular;
+		s.scatter = p.scatter;
+		s.backlit = p.weight;
+		return s.to_surface_data();
+	}
+	if (p.model == 5)
+	{
+		ClothSurface s = default_cloth(input);
+		s.base_color = 0.0;
+		s.specular = 0.0;
+		s.cloth_weight = p.weight;
+		s.fuzz_color = float3(1, 0, 0);
+		s.fuzz_roughness = 0.65;
+		return s.to_surface_data();
+	}
+	if (p.model == 6)
+	{
+		ClearCoatSurface s = default_clear_coat(input);
+		s.base_color = p.albedo;
+		s.roughness = 0.75;
+		s.clear_coat = p.weight;
+		s.clear_coat_roughness = 0.3;
+		s.clear_coat_normal_ws = input.normal_ws;
+		return s.to_surface_data();
+	}
+	if (p.model == 7)
+	{
+		TwoSidedFoliageSurface s = default_two_sided_foliage(input);
+		s.subsurface_color = float3(0.1, 0.8, 0.1);
+		s.subsurface_opacity = p.opacity;
+		return s.to_surface_data();
+	}
+	StandardSurface s = default_standard(input);
+	s.base_color = p.albedo;
+	s.roughness = 0.75;
+	s.specular = p.specular;
+	return s.to_surface_data();
+}
+"""
+	if not check(shader.get_last_error().is_empty(), "PT material shader: " + shader.get_last_error()):
+		return
+	var view := SubViewport.new()
+	view.size = Vector2i(SIZE, SIZE)
+	view.own_world_3d = true
+	view.use_hdr_2d = true
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(view)
+	RenderingServer.viewport_set_disable_2d(view.get_viewport_rid(), true)
+	var env := YutrelEnvironment.new()
+	env.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
+	env.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
+	env.sky_color = Color.BLACK
+	env.sky_intensity = 0.0
+	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.exposure = 1.0
+	env.auto_exposure_enabled = false
+	env.bloom_enabled = false
+	env.debanding_enabled = false
+	env.rtao_enabled = false
+	env.rt_reflection_enabled = false
+	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	env.pt_max_bounces = 1
+	env.pt_samples_per_pixel = 2
+	env.pt_accumulate = false
+	env.pt_firefly_clamp = 0.0
+	view.add_child(env)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 1.0
+	camera.position.z = 3.0
+	camera.far = 10.0
+	view.add_child(camera)
+	camera.make_current()
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_angular_distance = 0.0
+	view.add_child(sun)
+	var mat := YutrelMaterial.new()
+	mat.shader = shader
+	var profile := YutrelSubsurfaceProfile.new()
+	profile.mean_free_path_color = Color(1.0, 0.2, 0.1)
+	profile.mean_free_path_distance = 8.0
+	mat.subsurface_profile = profile
+	var receiver := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2, 2)
+	receiver.mesh = quad
+	receiver.material_override = mat
+	view.add_child(receiver)
+
+	var standard := await _pt_probe(view, "Standard", 5)
+	check(standard.r > 0.1, "Standard plane receives front lighting")
+	mat.set_shader_parameter("model", Model.CLEAR_COAT)
+	var coat := await _pt_probe(view, "ClearCoat")
+	check(coat.r > standard.r + 0.1, "Smooth coat adds a distinct highlight over the same rough base")
+	mat.set_shader_parameter("model", Model.CLOTH)
+	receiver.rotation_degrees.y = 70.0
+	var sheen := await _pt_probe(view, "Cloth grazing")
+	check(sheen.r > 0.01 and maxf(sheen.g, sheen.b) < 0.001, "Only the red grazing sheen lights black cloth")
+	receiver.rotation_degrees.y = 0.0
+
+	mat.set_shader_parameter("model", Model.EYE)
+	var cornea := await _pt_probe(view, "Eye cornea")
+	sun.rotation_degrees.y = 65.0
+	var iris := await _pt_probe(view, "Eye iris")
+	mat.set_shader_parameter("weight", 0.0)
+	var sclera := await _pt_probe(view, "Eye sclera")
+	check(cornea.r > iris.r + 0.1 and iris.r > 1.35 * sclera.r and sclera.r > 0.01,
+			"Eye has a frontal cornea highlight and a tilted iris brighter than the sclera under side light")
+
+	sun.rotation_degrees.y = 0.0
+	mat.set_shader_parameter("model", Model.HAIR)
+	mat.set_shader_parameter("weight", 0.0)
+	mat.set_shader_parameter("specular", 0.0)
+	var trt := await _pt_probe(view, "Hair TRT")
+	mat.set_shader_parameter("specular", 0.5)
+	var reflected := await _pt_probe(view, "Hair R + TRT")
+	mat.set_shader_parameter("scatter", 0.5)
+	var scattered := await _pt_probe(view, "Hair multiple scattering")
+	check(trt.r > trt.b + 0.005 and reflected.r > trt.r + 0.005 and scattered.r > reflected.r + 0.01,
+			"Hair has colored internal reflection, cuticle reflection and multiple scattering")
+	sun.rotation_degrees.y = 180.0
+	var blocked := await _pt_probe(view, "Hair backlit disabled")
+	mat.set_shader_parameter("weight", 1.0)
+	var transmitted := await _pt_probe(view, "Hair TT")
+	check(transmitted.r > blocked.r + 0.05, "Hair TT responds to backlit weight")
+	mat.set_shader_parameter("model", Model.FOLIAGE)
+	var leaf := await _pt_probe(view, "Foliage backlit")
+	mat.set_shader_parameter("opacity", 0.0)
+	var opaque := await _pt_probe(view, "Foliage transmission disabled")
+	check(leaf.g > 0.1 and leaf.g > 3.0 * leaf.r and opaque.g < 0.001,
+			"Backlit foliage transmits the specified green tint only with nonzero opacity")
+
+	# With no analytical or sky illumination, this emitter can be reached
+	# only by sampling a transmitted BSDF direction through the leaf.
+	sun.hide()
+	var emitter := MeshInstance3D.new()
+	emitter.mesh = quad
+	emitter.position.z = -0.1
+	var glowing := StandardMaterial3D.new()
+	glowing.albedo_color = Color.BLACK
+	glowing.emission_enabled = true
+	glowing.emission = Color.WHITE
+	emitter.material_override = glowing
+	view.add_child(emitter)
+	mat.set_shader_parameter("opacity", 1.0)
+	var indirect_leaf := await _pt_probe(view, "Foliage indirect transmission")
+	check(indirect_leaf.g > 0.1 and indirect_leaf.g > 3.0 * indirect_leaf.r,
+			"Transmitted foliage bounces reach the emissive surface behind the card")
+	emitter.free()
+	sun.show()
+	sun.rotation_degrees.y = 0.0
+	mat.set_shader_parameter("model", Model.SKIN)
+	mat.set_shader_parameter("opacity", 0.0)
+	var zero := await _pt_probe(view, "Skin zero opacity")
+	check(absf(zero.r - standard.r) < 0.005, "Zero skin opacity restores the Standard lobe and diffuse response")
+	mat.set_shader_parameter("opacity", 1.0)
+	var secondary := await _pt_probe(view, "Skin secondary highlight")
+	check(secondary.r > standard.r + 0.1, "Skin evaluates the sharp secondary GGX lobe at entry")
+	mat.set_shader_parameter("specular", 0.0)
+	var fallback := await _pt_probe(view, "Skin open plane")
+	check(absf(fallback.r - 0.55) < 0.02, "Open skin with no back wall retains Lambert diffuse")
+	# Even a back-facing sheet with the same profile cannot close another
+	# instance's volume. The two sheets must not transmit through the gap.
+	var unrelated := MeshInstance3D.new()
+	unrelated.mesh = quad
+	unrelated.material_override = mat
+	unrelated.rotation_degrees.y = 180.0
+	unrelated.position.z = -0.001
+	view.add_child(unrelated)
+	sun.rotation_degrees.y = 180.0
+	var gap := await _pt_probe(view, "Unrelated back-facing skin")
+	check(gap.get_luminance() < 0.001, "An overlapping mesh cannot serve as a skin exit")
+	unrelated.free()
+	sun.rotation_degrees.y = 0.0
+	var slab := BoxMesh.new()
+	slab.size = Vector3(2, 2, 0.06)
+	receiver.mesh = slab
+	env.pt_samples_per_pixel = 8
+	env.pt_accumulate = true
+	var front := await _pt_probe(view, "Skin closed front", 6)
+	check(front.get_luminance() > 0.01, "Front-lit closed skin stays illuminated")
+	sun.rotation_degrees.y = 180.0
+	var warm := await _pt_probe(view, "Skin closed back", 6)
+	check(warm.r > 0.01 and warm.r > 1.5 * maxf(warm.g, warm.b), "Backlit skin transports light through the red MFP")
+	profile.mean_free_path_color = Color(0.1, 0.2, 1.0)
+	var cool := await _pt_probe(view, "Skin profile revision", 6)
+	check(cool.b > 0.01 and cool.b > 1.5 * maxf(cool.r, cool.g), "Live profile revision replaces red transport and history")
+
+	# A nested standard material must not become an exit from the skin.
+	sun.rotation_degrees.y = 0.0
+	slab.size = Vector3(2, 2, 0.12)
+	mat.set_shader_parameter("albedo", 1.0)
+	var skin_albedo := Vector3(0.78, 0.56, 0.45)
+	mat.set_shader_parameter("albedo_rgb", skin_albedo)
+	profile.mean_free_path_color = Color(1.0, 0.57, 0.467)
+	profile.mean_free_path_distance = 1.2
+	var blocker := MeshInstance3D.new()
+	var blocker_mesh := BoxMesh.new()
+	blocker_mesh.size = Vector3(1.5, 1.5, 0.04)
+	var blocker_mat := StandardMaterial3D.new()
+	blocker_mat.albedo_color = Color.BLACK
+	blocker.mesh = blocker_mesh
+	blocker.material_override = blocker_mat
+	blocker.position.z = -0.02
+	view.add_child(blocker)
+	var skin := await _pt_probe(view, "Skin front with internal blocker", 6)
+	check(skin.r > skin.g * 1.15 and skin.g > skin.b * 1.05 and skin.r > 0.15,
+			"Front-lit skin with an internal blocker must stay warm: %s" % skin)
+	blocker.free()
+
+	# A black sky and one normal-incidence sun leave the opposite side dark.
+	# With 12, 1.92 and 0.96 mm diffuse mean free paths, subtracting the
+	# radial Burley tail would make the front greener than red at 3 mm.
+	env.pt_accumulate = false
+	env.pt_samples_per_pixel = 1
+	slab.size = Vector3(2, 2, 0.003)
+	var previous_mfp_color := profile.mean_free_path_color
+	profile.mean_free_path_color = Color(1.0, 0.16, 0.08).linear_to_srgb()
+	var thin_front := await _pt_probe(view, "Skin 3 mm front (1 spp)", 3, 0.035)
+	var reflectance := Vector3(thin_front.r, thin_front.g, thin_front.b) / skin_albedo
+	check(thin_front.r > 0.5 and reflectance.x > 0.95 * maxf(reflectance.y, reflectance.z) and thin_front.g > thin_front.b,
+			"Front-lit thin skin must retain warm diffuse reflection: %s" % thin_front)
+	sun.rotation_degrees.y = 180.0
+	var thin_back := await _pt_probe(view, "Skin 3 mm back (1 spp)", 3, 0.015)
+	check(thin_back.r > 0.01 and thin_back.r > 1.8 * maxf(thin_back.g, thin_back.b),
+			"Backlit thin skin must transmit red-tinted light: %s" % thin_back)
+	# The same unit light on each side measures the two diffuse weights.
+	var combined := thin_front + thin_back
+	for channel in 3:
+		check(combined[channel] <= skin_albedo[channel] + 0.035,
+				"Thin skin reflection plus transmission exceeds the albedo: %s" % combined)
+	profile.mean_free_path_color = previous_mfp_color
+	sun.rotation_degrees.y = 0.0
+
+	receiver.hide()
+	await _test_pt_skinned_sss(view, env, camera, sun, mat)
+	receiver.show()
+	receiver.mesh = quad
+	mat.set_shader_parameter("model", Model.STANDARD)
+	mat.set_shader_parameter("specular", 0.0)
+	await _test_pt_viewports(view, env, camera, sun, receiver)
+	await _test_pt_lighting(view, env, sun)
+
+	# Exercise accumulation replacement and viewport teardown under GPU
+	# validation. A readback between draws would wait for the in-flight work.
+	view.size = Vector2i(256, 192)
+	env.pt_accumulate = true
+	for _i in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	env.pt_accumulate = false
+	await process_frame
+	await RenderingServer.frame_post_draw
+	env.pt_accumulate = true
+	for _i in 2:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	view.queue_free()
+	await process_frame
+	await RenderingServer.frame_post_draw
+
+
+func _test_pt_skinned_sss(view: SubViewport, env: YutrelEnvironment, camera: Camera3D, sun: DirectionalLight3D, mat: YutrelMaterial) -> void:
+	# A cutout ahead of the slab gives the skin a nonzero geometry index and
+	# vertex offset in a mixed opaque/alpha-tested dynamic BLAS.
+	var cutout := QuadMesh.new()
+	cutout.size = Vector2(0.048, 0.048)
+	cutout.center_offset.z = 0.01
+	var hidden := YutrelMaterial.new()
+	hidden.alpha_mode = YutrelMaterial.ALPHA_MODE_MASK
+	hidden.alpha_cutoff = 1.0
+	hidden.set_shader_parameter("base_color", Color(0, 0, 0, 0))
+	# Each triangle spans 0.75 mm on both axes. Its unnormalized face
+	# normal has squared length below 1e-12 even though it is nondegenerate.
+	var slab := BoxMesh.new()
+	slab.size = Vector3(0.048, 0.048, 0.012)
+	slab.subdivide_width = 63
+	slab.subdivide_height = 63
+	slab.subdivide_depth = 15
+	var mesh := ArrayMesh.new()
+	mesh.add_blend_shape("size")
+	mesh.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_NORMALIZED
+	for source: PrimitiveMesh in [cutout, slab]:
+		var arrays := source.surface_get_arrays(0)
+		var count: int = arrays[Mesh.ARRAY_VERTEX].size()
+		var bones := PackedInt32Array()
+		var weights := PackedFloat32Array()
+		bones.resize(4 * count)
+		weights.resize(4 * count)
+		for i in count:
+			weights[4 * i] = 1.0
+		arrays[Mesh.ARRAY_BONES] = bones
+		arrays[Mesh.ARRAY_WEIGHTS] = weights
+		var shape := []
+		shape.resize(Mesh.ARRAY_MAX)
+		for channel in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT]:
+			shape[channel] = arrays[channel]
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [shape])
+	var skeleton := Skeleton3D.new()
+	skeleton.add_bone("root")
+	skeleton.transform = Transform3D(Basis.from_scale(Vector3(-1, 1, 1)), Vector3(0.04, 0, 0.06))
+	view.add_child(skeleton)
+	var actor := MeshInstance3D.new()
+	actor.mesh = mesh
+	actor.set_surface_override_material(0, hidden)
+	actor.set_surface_override_material(1, mat)
+	skeleton.add_child(actor)
+	actor.skeleton = actor.get_path_to(skeleton)
+	actor.set_blend_shape_value(0, 0.25)
+
+	# The two layer masks have distinct TLASes sharing the same dynamic BLAS.
+	var previous_mask := camera.cull_mask
+	camera.cull_mask = 1
+	camera.size = 0.08
+	env.pt_max_bounces = 3
+	env.pt_samples_per_pixel = 1
+	env.pt_accumulate = false
+	mat.subsurface_profile.mean_free_path_distance = 0.12
+	var rest := await _pt_probe(view, "Skinned rest pose")
+	check(rest.get_luminance() < 0.001, "The rest pose must leave the center uncovered")
+	camera.cull_mask = 3
+	skeleton.set_bone_pose_position(0, Vector3(0.04, 0, 0))
+	var front := await _pt_probe(view, "Skinned slab (1 spp)", 3, 0.25)
+	check(front.r > front.g and front.g > front.b and front.r > 0.15,
+			"The moved skinned slab receives warm diffuse light through the cutout")
+
+	# A fallback to an open sheet would pass the front-light check but
+	# transmit nothing from behind. Make the red mean free path longer
+	# than the slab thickness while keeping green and blue much shorter.
+	camera.cull_mask = 1
+	sun.rotation_degrees.y = 180.0
+	mat.subsurface_profile.mean_free_path_color = Color(1.0, 0.2, 0.1)
+	mat.subsurface_profile.mean_free_path_distance = 2.4
+	# Alternate poses without readbacks so successive refits and ray queries
+	# can overlap across in-flight frames, then sample the restored pose.
+	for i in 6:
+		skeleton.set_bone_pose_position(0, Vector3(0.04 if i % 2 == 1 else 0.0, 0, 0))
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var live_back := await _pt_probe(view, "Skinned backlit microtriangles (1 spp)", 0)
+	check(live_back.r > 0.01 and live_back.r > 1.5 * maxf(live_back.g, live_back.b),
+			"Interactive skin must retain wavelength-dependent transmission after a BLAS refit")
+	env.pt_samples_per_pixel = 8
+	env.pt_accumulate = true
+	var back := await _pt_probe(view, "Skinned backlit microtriangles", 6)
+	check(back.r > 0.01 and back.r > 1.5 * maxf(back.g, back.b),
+			"Skinned exit geometry must transmit red light after a BLAS refit")
+	# Reinterpreting the same vertex array as deltas enlarges the slab by
+	# 25% without changing either the skeleton or the blend weights.
+	mesh.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_RELATIVE
+	var resized := await _pt_probe(view, "Skinned relative blend shape", 4)
+	check(resized.r > 0.01 and resized.r > 1.5 * maxf(resized.g, resized.b),
+			"Raster and RT positions must agree after changing only the blend shape mode")
+	skeleton.free()
+	camera.cull_mask = previous_mask
+	camera.size = 1.0
+	env.pt_max_bounces = 1
+	sun.rotation_degrees.y = 0.0
+
+
+func _test_pt_viewports(view: SubViewport, env: YutrelEnvironment, camera: Camera3D, sun: DirectionalLight3D, receiver: MeshInstance3D) -> void:
+	# Simultaneous views must retain their own targets, TLAS and bindless
+	# images until the GPU completes both dispatches.
+	var peer := SubViewport.new()
+	peer.size = Vector2i(96, 64)
+	peer.own_world_3d = true
+	peer.use_hdr_2d = true
+	peer.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(peer)
+	RenderingServer.viewport_set_disable_2d(peer.get_viewport_rid(), true)
+	sun.rotation_degrees.y = 45.0
+	env.pt_samples_per_pixel = 1
+	peer.add_child(env.duplicate())
+	peer.add_child(camera.duplicate())
+	peer.add_child(sun.duplicate())
+	peer.add_child(receiver.duplicate())
+
+	var blockers: Array[MeshInstance3D] = []
+	for target: SubViewport in [view, peer]:
+		var image := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+		image.fill(Color(1, 1, 1, 0 if target == view else 1))
+		var mask := StandardMaterial3D.new()
+		mask.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		mask.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mask.albedo_texture = ImageTexture.create_from_image(image)
+		var blocker := MeshInstance3D.new()
+		blocker.mesh = QuadMesh.new()
+		blocker.material_override = mask
+		blocker.position = Vector3(1, 0, 1)
+		target.add_child(blocker)
+		blockers.append(blocker)
+
+	# Avoid readback between these frames. Replace targets and PT history
+	# in one world while the other still dispatches every frame.
+	for i in 6:
+		view.size = Vector2i(64 + i * 8, 64)
+		env.pt_accumulate = i % 2 == 0
+		env.gi_mode = YutrelEnvironment.GI_MODE_LUMEN if i == 2 else YutrelEnvironment.GI_MODE_PATH_TRACING
+		await process_frame
+		await RenderingServer.frame_post_draw
+	for i in 2:
+		var a := await _pt_probe(view, "PT viewport A", 3)
+		var b := await _pt_probe(peer, "PT viewport B", 0)
+		var contrast := a.r - b.r if i == 0 else b.r - a.r
+		check(contrast > 0.35, "Independent PT cutout shadows must follow their textures: A=%s B=%s" % [a, b])
+		if i == 0:
+			var temp := blockers[0].material_override
+			blockers[0].material_override = blockers[1].material_override
+			blockers[1].material_override = temp
+	await process_frame
+	await RenderingServer.frame_post_draw
+	blockers[0].free()
+	peer.free()
+	view.size = Vector2i(SIZE, SIZE)
+	env.pt_samples_per_pixel = 8
+	env.pt_accumulate = true
+	sun.rotation_degrees.y = 0.0
+
+
+func _test_pt_lighting(view: SubViewport, env: YutrelEnvironment, sun: DirectionalLight3D) -> void:
+	# The receiver is a white Lambertian with zero specular.
+	sun.hide()
+	var area := AreaLight3D.new()
+	area.position.z = 2.0
+	area.area_size = Vector2(2, 2)
+	area.light_energy = 4.0
+	area.area_range = 6.0
+	area.area_attenuation = 2.0
+	area.area_normalize_energy = true
+	var tile := Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
+	tile.fill(Color.GREEN)
+	area.area_texture = ImageTexture.create_from_image(tile)
+	view.add_child(area)
+	var rect := await _pt_probe(view, "Textured AreaLight3D", 6)
+	# Radiance is PI * energy / area, cancelling 1/PI for this unit-albedo
+	# surface. Integrate the projected solid angle and apply the range cutoff.
+	var a := 1.0 / sqrt(5.0)
+	var expected := 4.0 * a * atan(a) * pow(1.0 - pow(2.0 / 6.0, 4), 2)
+	check(absf(rect.g - expected) < 0.03 and maxf(rect.r, rect.b) < 0.001,
+			"Textured area NEE retains the full projected solid angle without MIS attenuation")
+	area.free()
+
+	# A narrow +X cap stresses both CDF axes. A -90 degree rotation centers
+	# it on the receiver normal. Lambert's integral of 33*cos^64 is 66/66.
+	var pano := Image.create_empty(256, 128, false, Image.FORMAT_RGBAH)
+	for y in pano.get_height():
+		var sin_theta := sin(PI * (y + 0.5) / pano.get_height())
+		for x in pano.get_width():
+			var longitude := TAU * ((x + 0.5) / pano.get_width() - 0.5)
+			var cap := 33.0 * pow(maxf(0.0, sin_theta * sin(longitude)), 64.0)
+			pano.set_pixel(x, y, Color(cap, 0.0, 0.0))
+	var hdri := ImageTexture.create_from_image(pano)
+	env.sky_mode = YutrelEnvironment.SKY_MODE_HDRI
+	env.sky_texture = hdri
+	env.sky_intensity = 1.0
+	env.sky_rotation = -90.0
+	var bright := await _pt_probe(view, "Sky cap MIS", 6, 0.18)
+	env.sky_rotation = 90.0
+	var dark := await _pt_probe(view, "Sky cap rotated away", 6)
+	check(absf(bright.r - 1.0) < 0.06 and dark.r < 0.005, "Rotated sky NEE and BSDF misses integrate the HDR cap once")
+	pano.fill(Color(0.25, 0.5, 0.75))
+	hdri.update(pano)
+	var uniform := await _pt_probe(view, "Sky in-place update", 6)
+	check(absf(uniform.r - 0.25) < 0.02 and absf(uniform.g - 0.5) < 0.02 and absf(uniform.b - 0.75) < 0.02,
+			"Constant sky after an in-place HDRI update conserves diffuse energy")
+	pano.fill(Color.BLACK)
+	hdri.update(pano)
+	check((await _pt_probe(view, "Black sky")).get_luminance() < 0.001, "Black sky has finite zero energy")
+
+	env.sky_mode = YutrelEnvironment.SKY_MODE_ATMOSPHERE
+	env.atmosphere_sun_disc_enabled = false
+	sun.sky_mode = DirectionalLight3D.SKY_MODE_SKY_ONLY
+	sun.rotation_degrees = Vector3(-60.0, 180.0, 0.0)
+	sun.show()
+	var atmosphere := await _pt_probe(view, "Atmosphere sky MIS", 6)
+	check(atmosphere.get_luminance() > 0.001, "Atmospheric sky lights a diffuse receiver without analytical sun NEE")
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	await process_frame
@@ -417,7 +1104,11 @@ func run_test() -> void:
 	await RenderingServer.frame_post_draw
 
 	if failures == 0:
+		await _test_first_pt_frame()
+	if failures == 0:
 		await _test_path_tracer_scene()
+	if failures == 0:
+		await _test_pt_materials()
 
 	if failures == 0:
 		print("LUISA_COMPUTE PASS")

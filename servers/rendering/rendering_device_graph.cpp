@@ -602,7 +602,11 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		const bool write_usage_after_prev_frame_write = write_usage && prev_is_write && search_tracker->write_command_or_list_index < 0 && !search_tracker->previous_frame_write_stages.is_empty();
 		bool write_usage_after_write = write_usage && (search_tracker->write_command_or_list_index >= 0 || write_usage_after_prev_frame_write);
 		const bool buffer_read_after_read = (resource_tracker->buffer_driver_id.id != 0) && !driver_buffers_require_transitions && !write_usage && !prev_is_write;
-		if (different_usage || write_usage_after_write) {
+		// An opaque callback can read a buffer in a different stage from an
+		// earlier reader with the same usage (e.g. BLAS build then compute).
+		// Repeat the dependency on the writer for the callback's own stages.
+		const bool callback_buffer_read = buffer_read_after_read && r_command->type == RecordedCommand::TYPE_DRIVER_CALLBACK;
+		if (different_usage || write_usage_after_write || callback_buffer_read) {
 			if (write_usage_after_prev_frame_write) {
 				r_command->previous_stages = r_command->previous_stages | search_tracker->previous_frame_write_stages;
 			}
@@ -2046,6 +2050,7 @@ void RenderingDeviceGraph::add_blas_build(RDD::AccelerationStructureID p_acceler
 	RecordedBottomLevelAccelerationStructureBuildCommand *command = static_cast<RecordedBottomLevelAccelerationStructureBuildCommand *>(_allocate_command(sizeof(RecordedBottomLevelAccelerationStructureBuildCommand), command_index));
 	command->type = RecordedCommand::TYPE_BOTTOM_LEVEL_ACCELERATION_STRUCTURE_BUILD;
 	command->self_stages = RDD::PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT;
+	const bool first_build = p_dst_tracker->usage == RESOURCE_USAGE_NONE;
 	command->acceleration_structure = p_acceleration_structure;
 	command->scratch_buffer = p_scratch_buffer;
 	command->update = p_update;
@@ -2095,8 +2100,9 @@ void RenderingDeviceGraph::add_blas_build(RDD::AccelerationStructureID p_acceler
 		}
 	}
 
-	if (p_update) {
-		// Ensure previous AS build/update writes to both the BLAS and its per-AS scratch buffer complete before refitting.
+	if (!first_build) {
+		// Rebuilds and refits both reuse private scratch. A TLAS read may
+		// have replaced the BLAS tracker's last write access in the meantime.
 		command->previous_stages = command->previous_stages | RDD::PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT;
 		command->memory_barrier.src_access = command->memory_barrier.src_access | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT;
 		command->memory_barrier.dst_access = command->memory_barrier.dst_access | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_READ_BIT | RDD::BARRIER_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT;

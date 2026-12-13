@@ -82,14 +82,42 @@ GodotVulkanConfigExt::GodotVulkanConfigExt(RenderingDevice *p_rd) {
 void GodotVulkanConfigExt::begin_inline_recording(VkCommandBuffer p_command_buffer, Usages p_before, Usages p_after) {
 	DEV_ASSERT(p_command_buffer && !recording);
 	recording = p_command_buffer;
+	signal = {};
 	before = p_before;
 	after = p_after;
 }
 
-void GodotVulkanConfigExt::end_inline_recording() {
+GodotVulkanConfigExt::InlineSignal GodotVulkanConfigExt::end_inline_recording() {
 	recording = VK_NULL_HANDLE;
 	before = {};
 	after = {};
+	return signal;
+}
+
+uint64_t GodotVulkanConfigExt::completed_value(VkSemaphore p_semaphore) const {
+	uint64_t value = 0;
+	ERR_FAIL_COND_V(!p_semaphore, 0);
+	const VkResult result = vkGetSemaphoreCounterValue(external.device, p_semaphore, &value);
+	if (result == VK_ERROR_DEVICE_LOST) {
+		driver->on_device_lost();
+	}
+	ERR_FAIL_COND_V(result != VK_SUCCESS, 0);
+	return value;
+}
+
+bool GodotVulkanConfigExt::sync_semaphore(VkSemaphore p_semaphore, uint64_t p_value) noexcept {
+	// Luisa's retirement thread can observe device loss before the next RD fence.
+	// Report the fault before delegating any failure to the backend's error handler.
+	VkSemaphoreWaitInfo info = {};
+	info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+	info.semaphoreCount = 1;
+	info.pSemaphores = &p_semaphore;
+	info.pValues = &p_value;
+	const VkResult result = vkWaitSemaphores(external.device, &info, UINT64_MAX);
+	if (result == VK_ERROR_DEVICE_LOST) {
+		driver->on_device_lost();
+	}
+	return result == VK_SUCCESS;
 }
 
 bool GodotVulkanConfigExt::signal_semaphore(VkQueue p_queue, VkSemaphore p_semaphore, uint64_t p_value) noexcept {
@@ -97,6 +125,7 @@ bool GodotVulkanConfigExt::signal_semaphore(VkQueue p_queue, VkSemaphore p_semap
 		return false;
 	}
 	DEV_ASSERT(p_queue == external.compute_queue);
+	signal = { p_semaphore, p_value };
 	driver->add_external_timeline_signal_semaphore(p_semaphore, p_value);
 	return true;
 }

@@ -37,7 +37,7 @@
 
 #include "luisa_rd_bridge.h"
 #include "luisa_vulkan_config_ext.h"
-#include "path_tracer/luisa_pt_provider.h"
+#include "path_tracer/provider.h"
 
 #include "luisa_compute.h"
 
@@ -57,7 +57,9 @@ struct LuisaCompute::State {
 	lcompute::Context context;
 	lcompute::Device device;
 	LuisaRDBridge bridge;
-	lcompute::Shader2D<lcompute::Accel, lcompute::Image<float>> ray_shader;
+	lcompute::Shader2D<lcompute::Accel, lcompute::Image<float>, lcompute::Buffer<luisa::float4>> ray_shader;
+	RID ray_sky_rid;
+	lcompute::Buffer<luisa::float4> ray_sky;
 	lcompute::Stream stream;
 
 	// A graph callback may still refer to the old RIDs when the caller queues
@@ -82,9 +84,12 @@ struct LuisaCompute::State {
 			const VkCommandBuffer cmd = static_cast<RenderingDeviceDriverVulkan *>(p_driver)->get_command_buffer_vk_handle(p_command_buffer);
 			// RDG owns both transitions and the build-to-traversal dependency.
 			// Luisa has no instance or backing buffer for an imported TLAS.
-			const LuisaRDBridge::Usage usage = LuisaRDBridge::texture_usage(pass->image, RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE);
-			s.config->begin_inline_recording(cmd, { &usage, 1 }, { &usage, 1 });
-			s.stream << s.ray_shader(pass->accel, pass->image).dispatch(pass->image.size()) << lcompute::commit();
+			const LuisaRDBridge::Usage usages[] = {
+				LuisaRDBridge::texture_usage(pass->image, RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE),
+				LuisaRDBridge::buffer_usage(s.ray_sky, RD::CALLBACK_RESOURCE_USAGE_STORAGE_BUFFER_READ),
+			};
+			s.config->begin_inline_recording(cmd, usages, usages);
+			s.stream << s.ray_shader(pass->accel, pass->image, s.ray_sky).dispatch(pass->image.size()) << lcompute::commit();
 			s.config->end_inline_recording();
 			pass->unref();
 		}
@@ -94,20 +99,22 @@ struct LuisaCompute::State {
 	std::unique_ptr<luisa_pt::LuisaPathTracerState> path_tracer;
 
 	State(RD *p_rd, GodotVulkanConfigExt *p_config, lcompute::Context &&p_context, lcompute::Device &&p_device) :
-			rd(p_rd), config(p_config), context(std::move(p_context)), device(std::move(p_device)),
-			bridge(rd, device.extension<lcompute::NativeResourceExt>()), stream(device.create_stream()) {}
+			rd(p_rd), config(p_config), context(std::move(p_context)), device(std::move(p_device)), bridge(rd, device.extension<lcompute::NativeResourceExt>()), stream(device.create_stream()) {}
 
 	~State() {
 		path_tracer.reset();
 		if (cached) {
 			cached->unref();
 		}
+		if (ray_sky_rid.is_valid()) {
+			rd->free_rid(ray_sky_rid);
+		}
 	}
 
 	bool prepare_pass(RID p_texture, RID p_tlas, const RD::TextureFormat &p_format) {
 		if (!ray_shader) {
 			using namespace luisa::compute;
-			Kernel2D kernel = [](AccelVar accel, ImageFloat output) noexcept {
+			Kernel2D kernel = [](AccelVar accel, ImageFloat output, BufferVar<luisa::float4> sky) noexcept {
 				auto pixel = dispatch_id().xy();
 				auto uv = (make_float2(pixel) + 0.5f) / make_float2(dispatch_size().xy());
 				auto origin = make_float3(0.0f);
@@ -116,12 +123,19 @@ struct LuisaCompute::State {
 				auto u = hit->bary.x;
 				auto v = hit->bary.y;
 				auto color = make_float4(1.0f - u - v, u, v, 1.0f);
-				auto sky = make_float4(0.1f, 0.2f, 0.8f, 1.0f);
-				output.write(pixel, ite(hit->miss(), sky, color));
+				output.write(pixel, ite(hit->miss(), sky.read(0u), color));
 			};
 			ray_shader = device.compile(kernel);
 			ERR_FAIL_COND_V(!ray_shader, false);
 		}
+		// Exercise a callback as the very first consumer of a staged RD buffer.
+		if (ray_sky_rid.is_null()) {
+			const float color[] = { 0.1f, 0.2f, 0.8f, 1.0f };
+			ray_sky_rid = rd->storage_buffer_create(sizeof(color), { reinterpret_cast<const uint8_t *>(color), sizeof(color) });
+			ERR_FAIL_COND_V(ray_sky_rid.is_null(), false);
+			ray_sky = bridge.wrap_buffer<luisa::float4>(ray_sky_rid, 1);
+		}
+		ERR_FAIL_COND_V(!ray_sky, false);
 
 		// texture_replace can change the native image under the same RID.
 		if (cached && cached->texture == p_texture && cached->tlas == p_tlas &&
@@ -334,6 +348,7 @@ bool LuisaCompute::dispatch_inline_tlas_test(RID p_out_texture_rid, RID p_tlas_r
 	const RD::CallbackResource resources[] = {
 		{ p_tlas_rid, RD::CALLBACK_RESOURCE_TYPE_ACCELERATION_STRUCTURE, RD::CALLBACK_RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ },
 		{ p_out_texture_rid, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE },
+		{ state->ray_sky_rid, RD::CALLBACK_RESOURCE_TYPE_BUFFER, RD::CALLBACK_RESOURCE_USAGE_STORAGE_BUFFER_READ },
 	};
 	State::Pass *pass = state->cached;
 	pass->references++;

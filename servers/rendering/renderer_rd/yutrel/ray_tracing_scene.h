@@ -62,6 +62,11 @@ struct RTInstance {
 static_assert(sizeof(RTInstance) == 112);
 
 struct RTSurface {
+	// Shared with rt_scene_core.slang and the Luisa path tracer.
+	static constexpr uint32_t SKIP = 1u;
+	static constexpr uint32_t DYNAMIC = 2u;
+	static constexpr uint32_t SUBSURFACE = 4u;
+
 	uint32_t vertex_offset;
 	uint32_t index_offset;
 	uint32_t material_id;
@@ -187,6 +192,11 @@ class RayTracingScene {
 
 public:
 	using WorldKey = Pair<uint64_t, uint32_t>;
+	// Mixed meshes additionally filter individual surfaces.
+	static constexpr uint32_t MASK_SHADOW = 1u;
+	static constexpr uint32_t MASK_SURFACE = 2u;
+	static constexpr uint32_t MASK_TRANSLUCENT = 4u;
+	static constexpr uint32_t MASK_SUBSURFACE = 8u;
 
 private:
 	HashMap<WorldKey, ScenarioState *> scenarios;

@@ -39,11 +39,16 @@ class RenderingDeviceDriverVulkan;
 class GodotVulkanConfigExt final : public luisa::compute::VulkanDeviceConfigExt {
 public:
 	using Usages = luisa::span<const luisa::compute::VKCustomCmd::ResourceUsage>;
+	struct InlineSignal {
+		VkSemaphore semaphore = VK_NULL_HANDLE;
+		uint64_t value = 0;
+	};
 
 private:
 	RenderingDeviceDriverVulkan *driver;
 	ExternalDevice external;
 	VkCommandBuffer recording = VK_NULL_HANDLE;
+	InlineSignal signal;
 	Usages before;
 	Usages after;
 
@@ -61,11 +66,13 @@ public:
 			IDxcCompiler3 *, IDxcLibrary *, IDxcUtils *) noexcept override {}
 
 	void begin_inline_recording(VkCommandBuffer p_command_buffer, Usages p_before, Usages p_after);
-	void end_inline_recording();
+	InlineSignal end_inline_recording();
+	uint64_t completed_value(VkSemaphore p_semaphore) const;
 	VkCommandBuffer borrow_command_buffer(luisa::compute::StreamTag) noexcept override { return recording; }
 	bool borrowed_command_buffer_is_recording() const noexcept override { return recording != VK_NULL_HANDLE; }
 	bool execute_command_buffer(VkCommandBuffer p_buffer) noexcept override { return recording && p_buffer == recording; }
 	bool signal_semaphore(VkQueue p_queue, VkSemaphore p_semaphore, uint64_t p_value) noexcept override;
+	bool sync_semaphore(VkSemaphore p_semaphore, uint64_t p_value) noexcept override;
 	Usages before_states(uint64_t) noexcept override { return before; }
 	Usages after_states(uint64_t) noexcept override { return after; }
 };

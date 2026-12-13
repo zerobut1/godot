@@ -32,15 +32,16 @@
 
 #ifdef YUTREL_DLSS_ENABLED
 
-#include "drivers/vulkan/godot_vulkan.h"
-#include "drivers/vulkan/rendering_device_driver_vulkan.h"
-
 #include "core/io/dir_access.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
+#include "drivers/vulkan/godot_vulkan.h"
+#include "drivers/vulkan/rendering_device_driver_vulkan.h"
 #include "servers/rendering/rendering_device.h"
 
 #include <nvsdk_ngx_helpers_vk.h>
+
+// The DLSSD helpers depend on the Vulkan G-buffer types and image-view macros above.
 #include <nvsdk_ngx_helpers_dlssd_vk.h>
 
 #include <cstring>
@@ -154,7 +155,6 @@ struct DlssState {
 	bool initialized = false;
 	bool available = false;
 	bool rr_available = false;
-	uint64_t frame_counter = 0;
 	LocalVector<Context *> active_contexts;
 	LocalVector<Context *> deferred_destroys;
 };
@@ -194,11 +194,11 @@ void free_context_immediate(Context *p_ctx) {
 	memdelete(p_ctx);
 }
 
-void reclaim_deferred_locked(DlssState &r_state, bool p_force_all) {
+void reclaim_deferred_locked(DlssState &r_state, uint64_t p_frame) {
 	uint32_t write = 0;
 	for (uint32_t i = 0; i < r_state.deferred_destroys.size(); ++i) {
 		Context *ctx = r_state.deferred_destroys[i];
-		if (!p_force_all && r_state.frame_counter < ctx->retire_frame) {
+		if (p_frame < ctx->retire_frame) {
 			r_state.deferred_destroys[write++] = ctx;
 		} else {
 			free_context_immediate(ctx);
@@ -625,7 +625,7 @@ void notify_device_destroying(void *p_vk_device) {
 			}
 		}
 	}
-	reclaim_deferred_locked(state, true);
+	reclaim_deferred_locked(state, UINT64_MAX);
 	if (state.capability_params) {
 		NVSDK_NGX_VULKAN_DestroyParameters(state.capability_params);
 		state.capability_params = nullptr;
@@ -713,8 +713,6 @@ void destroy_context(Context *&r_context) {
 		memdelete(ctx);
 		return;
 	}
-	ctx->orphaned = true;
-	ctx->retire_frame = state.frame_counter + 4;
 	state.deferred_destroys.push_back(ctx);
 }
 
@@ -739,8 +737,8 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 		if (use_rr && !state.rr_available) {
 			use_rr = false;
 		}
-		++state.frame_counter;
-		reclaim_deferred_locked(state, false);
+		const uint64_t frame = rd->get_frames_drawn();
+		reclaim_deferred_locked(state, frame);
 
 		const bool recreate = !r_context || r_context->orphaned ||
 				r_context->render_size != p_params.render_size ||
@@ -757,8 +755,6 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 						break;
 					}
 				}
-				old_ctx->orphaned = true;
-				old_ctx->retire_frame = state.frame_counter + 4;
 				state.deferred_destroys.push_back(old_ctx);
 			}
 			r_context = memnew(Context);
@@ -770,6 +766,9 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 			force_reset = true;
 		}
 		ctx = r_context;
+		// Several viewports can enqueue evaluations before RD records any of them.
+		// Keep this context usable until RD has waited for this frame's fence.
+		ctx->retire_frame = frame + rd->get_frame_delay();
 	}
 
 	EvalJob *job = memnew(EvalJob);
@@ -840,8 +839,12 @@ namespace YutrelDLSS {
 void get_required_instance_extensions(LocalVector<CharString> &r_extensions) {}
 void get_required_device_extensions(void *p_vk_instance, void *p_vk_physical_device, LocalVector<CharString> &r_extensions) {}
 void notify_device_destroying(void *p_vk_device) {}
-bool is_available() { return false; }
-bool is_ray_reconstruction_available() { return false; }
+bool is_available() {
+	return false;
+}
+bool is_ray_reconstruction_available() {
+	return false;
+}
 
 Size2i get_optimal_render_size(Size2i p_display_size, Quality p_quality, bool p_ray_reconstruction) {
 	float scale = 1.0f;

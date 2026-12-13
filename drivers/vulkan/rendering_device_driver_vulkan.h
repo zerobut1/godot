@@ -295,6 +295,8 @@ private:
 	VulkanPipelineBinaryCache pipeline_binary_cache;
 	uint32_t max_push_descriptors = 0;
 	bool device_fault_support = false;
+	Mutex device_fault_mutex;
+	bool device_fault_reported = false;
 	bool framebuffer_depth_resolve = false;
 #if defined(VK_TRACK_DEVICE_MEMORY)
 	bool device_memory_report_support = false;
@@ -323,6 +325,8 @@ private:
 	PipelineStatistics pipeline_statistics;
 	DriverWorkarounds driver_workarounds;
 	BinaryMutex *powervr_rogue_shader_crash_workaround_mutex = nullptr;
+	bool workaround_nvidia_isolate_as_build_from_compute = false;
+	void _emit_nvidia_as_build_compute_barrier(VkCommandBuffer p_cmd_buffer, bool p_before) const;
 
 	void _register_requested_device_extension(const CharString &p_extension_name, bool p_required);
 	Error _initialize_device_extensions();
@@ -940,7 +944,7 @@ public:
 	/****************/
 	virtual void command_insert_breadcrumb(CommandBufferID p_cmd_buffer, uint32_t p_data) override final;
 	void print_lost_device_info();
-	void on_device_lost() const;
+	void on_device_lost();
 	static String get_vulkan_result(VkResult err);
 
 	/********************/

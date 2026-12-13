@@ -69,13 +69,6 @@ namespace {
 
 constexpr uint32_t SCENE_LAYER_MASK = (1u << 20) - 1;
 
-// Shared with rt_scene.slang. Mixed meshes additionally filter individual candidates.
-enum RayMask : uint32_t {
-	MASK_SHADOW = 1,
-	MASK_SURFACE = 2,
-	MASK_TRANSLUCENT = 4,
-};
-
 // Mix each dense index into its contribution so equal records in different
 // positions don't cancel. XOR lets a refit replace just the changed terms.
 uint64_t instance_hash(uint32_t p_index, const RTInstance &p_record, uint64_t p_pose_revision) {
@@ -138,6 +131,7 @@ void collect_instances(const RenderDataRD &p_data, RID p_scenario, LocalVector<S
 
 struct RTMaterials {
 	LocalVector<MaterialData> material_records;
+	LocalVector<uint32_t> possible_shading_models;
 	LocalVector<uint64_t> material_hashes;
 	LocalVector<RTMaterialTextures> texture_records;
 	HashMap<RID, int> material_ids;
@@ -146,6 +140,7 @@ struct RTMaterials {
 
 	void reset(RID p_white) {
 		material_records.clear();
+		possible_shading_models.clear();
 		material_hashes.clear();
 		texture_records.clear();
 		material_ids.clear();
@@ -164,6 +159,7 @@ struct RTMaterials {
 		if (p_bridge.get_material(p_material, mat) && !mat.is_decal() && (!mat.is_forward() || mat.render_config.cast_shadow)) {
 			id = material_records.size();
 			material_records.push_back(mat.data);
+			possible_shading_models.push_back(mat.possible_shading_models);
 			uint64_t hash = rt_hash_bytes(5381, &mat.data, sizeof(mat.data));
 			if (mat.custom_shader_rid.is_valid()) {
 				hash = hash_djb2_one_64(p_material.get_id(), hash);
@@ -761,6 +757,9 @@ bool RayTracingScene::_collect_changes(const ScenarioState &p_state, RID p_scena
 		return false;
 	}
 	RD *rd = RD::get_singleton();
+	// A BLAS refit or replacement in a different layer mask invalidates every
+	// TLAS referencing it. Revalidate shared dynamic bindings in _update_changed.
+	const bool tlas_ready = rd->tlas_is_built(p_state.tlas);
 	for (RID tex : p_state.textures) {
 		if (!rd->texture_is_valid(tex)) {
 			return false;
@@ -813,29 +812,42 @@ bool RayTracingScene::_collect_changes(const ScenarioState &p_state, RID p_scena
 				}
 			}
 		}
-		if (geom->transform == expected.transform && skel_ver == expected.skeleton_version && bw_ver == expected.blend_weights_version) {
+		const bool inputs_unchanged = geom->transform == expected.transform && skel_ver == expected.skeleton_version && bw_ver == expected.blend_weights_version;
+		if (inputs_unchanged && (!geom->mesh_instance.is_valid() || !skinning_pass)) {
 			continue;
 		}
-		if (btype != RSE::INSTANCE_MESH || p_state.cached_builds.is_empty() || !geom->transform.is_finite()) {
+		const uint32_t *slot = p_state.geometry_to_slot.getptr(ScenarioState::make_instance_key(geom, 0));
+		if (!slot) {
+			if (inputs_unchanged) {
+				continue;
+			}
+			// Previously filtered (e.g. degenerate or unsupported) geometry may now participate.
+			return false;
+		}
+		const auto &item = p_state.snapshot.instances[*slot];
+		if (inputs_unchanged && tlas_ready) {
+			// Raster skinning can already have changed the shared RT vertices.
+			// A blend shape mode change also affects off-screen instances without
+			// changing the skeleton or the blend weights.
+			const SkinningPass::InstanceState *skin = skinning_pass->get_instance_state(geom);
+			if (!item.is_dynamic_skinned || (skin && skin->pose_revision == item.pose_revision && skin->blend_shape_mode == storage->mesh_get_blend_shape_mode(gdata.base))) {
+				continue;
+			}
+		}
+		if (btype != RSE::INSTANCE_MESH || !geom->transform.is_finite()) {
 			return false;
 		}
 		const real_t det = geom->transform.basis.determinant();
 		if (!Math::is_finite(det) || det == 0) {
 			return false;
 		}
-		const uint32_t *slot = p_state.geometry_to_slot.getptr(ScenarioState::make_instance_key(geom, 0));
-		if (!slot) {
-			// Previously filtered (e.g. degenerate or unsupported) geometry may now participate.
-			return false;
-		}
-		const auto &item = p_state.snapshot.instances[*slot];
 		if (!item.active || item.geometry != geom || item.build_index >= p_state.cached_builds.size() ||
 				p_state.cached_builds[item.build_index].id != *slot) {
 			return false;
 		}
 		scratch->changes.push_back({ check_idx - 1, *slot, skel_ver, bw_ver });
 	}
-	return check_idx == check_count;
+	return check_idx == check_count && (tlas_ready || !scratch->changes.is_empty());
 }
 
 bool RayTracingScene::_update_changed(ScenarioState &r_state) {
@@ -1039,7 +1051,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 	active_scenario = &state;
 	const uint32_t layer_mask = world_key.second;
 	if (state.tables_valid && !state.scene_invalidated && scenario.is_valid() &&
-			layer_mask == state.last_layer_mask && state.last_update_frame == current_frame) {
+			layer_mask == state.last_layer_mask && state.last_update_frame == current_frame && RD::get_singleton()->tlas_is_built(state.tlas)) {
 		return true;
 	}
 	const uint64_t material_revision = p_bridge.get_change_revision();
@@ -1194,8 +1206,10 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 			const MeshGeometryView::Surface &s = mesh.surfaces[si];
 			const int id = frame_materials.resolve(p_bridge, MaterialSystem::get_surface_material(instance, rid, s.mesh_surface));
 			material_hash = hash_djb2_one_64(id < 0 ? 0 : frame_materials.material_hashes[id], material_hash);
+			uint32_t surface_flags = is_dynamic ? RTSurface::DYNAMIC : 0u;
 			bool surface_any_hit = false;
 			if (id < 0) {
+				surface_flags |= RTSurface::SKIP;
 				surface_any_hit = true;
 			} else {
 				const uint32_t flags = frame_materials.material_records[id].flags;
@@ -1203,6 +1217,13 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 				surface_any_hit = transparent || ((flags & (MaterialData::ALPHA_SCISSOR | MaterialData::CULL_FRONT)) != 0);
 				if (!eff_shadows_only) {
 					mask |= transparent ? MASK_TRANSLUCENT : MASK_SURFACE;
+					// A profile shader may use the built-in slot zero. Include mixed
+					// shader models and let the walk filter individual mesh surfaces.
+					constexpr uint32_t profile_model = MaterialSystem::shading_model_bit(MaterialSystem::SHADING_SUBSURFACE_PROFILE);
+					if (!transparent && (frame_materials.possible_shading_models[id] & profile_model) != 0) {
+						mask |= MASK_SUBSURFACE;
+						surface_flags |= RTSurface::SUBSURFACE;
+					}
 				}
 				if (!transparent && candidate.casts_shadow) {
 					mask |= MASK_SHADOW;
@@ -1214,19 +1235,18 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 					needs_force_no_opaque = true;
 				}
 			}
+			uint32_t vertex_offset = 0;
 			if (is_dynamic) {
 				const uint32_t ms = uint32_t(s.mesh_surface);
 				if (ms >= skin_state->surfaces.size() || !skin_state->surfaces[ms].valid) {
 					dynamic_surfaces_ok = false;
 					break;
 				}
-				const uint32_t rt_voff = skin_state->get_rt_vertex_offset(ms);
-				work->surface_rt_offsets.push_back(rt_voff);
+				vertex_offset = skin_state->get_rt_vertex_offset(ms);
+				work->surface_rt_offsets.push_back(vertex_offset);
 				work->surface_opaque_flags.push_back((!eff_shadows_only && !surface_any_hit) ? 1 : 0);
-				surface_records.push_back({ rt_voff, s.first_index, uint32_t(MAX(0, id)), uint32_t(id < 0) | 2u });
-			} else {
-				surface_records.push_back({ 0, s.first_index, uint32_t(MAX(0, id)), uint32_t(id < 0) });
 			}
+			surface_records.push_back({ vertex_offset, s.first_index, uint32_t(MAX(0, id)), surface_flags });
 		}
 		if (!mask || !dynamic_surfaces_ok) {
 			surface_records.resize(first_surface);
@@ -1437,7 +1457,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 		builds[i].id = frame.active[i].slot_id;
 		hash ^= instance_hash(i, records[i], frame.active[i].pose_revision);
 	}
-	if (state.tables_valid && hash == state.snapshot.scene_hash && !frame.delta.has_changes()) {
+	if (state.tables_valid && hash == state.snapshot.scene_hash && !frame.delta.has_changes() && rd->tlas_is_built(state.tlas)) {
 		state.snapshot.delta.clear_events();
 		state.last_layer_mask = layer_mask;
 		state.last_update_frame = current_frame;
