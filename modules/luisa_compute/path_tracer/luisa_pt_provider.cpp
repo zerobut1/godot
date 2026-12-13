@@ -250,7 +250,7 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 			auto disk_y = r * sin(angle);
 			disk_y = lerp(sqrt(saturate(1.0f - disk_x * disk_x)), disk_y, 0.5f * (1.0f + vh.z));
 			auto h = t * disk_x + cross(vh, t) * disk_y + vh * sqrt(saturate(1.0f - disk_x * disk_x - disk_y * disk_y));
-			return normalize(make_float3(alpha * h.xy(), max(h.z, 0.0f)));
+			return normalize_or(make_float3(alpha * h.xy(), max(h.z, 0.0f)), make_float3(0.0f, 0.0f, 1.0f));
 		};
 
 		auto sample_sky = [&](Expr<float3> dir) noexcept -> Float3 {
@@ -479,8 +479,9 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 			auto hit = tlas.traverse_any(ray, { .visibility_mask = kMaskShadow })
 							   .on_surface_candidate([&](SurfaceCandidate &cand) noexcept {
 								   auto ch = cand.hit();
+								   auto cinst = cand.instance_custom_index();
 								   auto cgeom = cand.geometry_index();
-								   $if(accept_candidate(ch.inst, cgeom, ch.prim, ch.bary, dir, true, def(false))) {
+								   $if(accept_candidate(cinst, cgeom, ch.prim, ch.bary, dir, true, def(false))) {
 									   cand.commit();
 									   cand.terminate();
 								   };
@@ -717,21 +718,24 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 						$if(tq.is_surface_candidate()) {
 							auto cand = tq.surface_candidate();
 							auto ch = cand.hit();
+							auto cinst = cand.instance_custom_index();
 							auto cgeom = cand.geometry_index();
-							$if(accept_candidate(ch.inst, cgeom, ch.prim, ch.bary, cam_dir, false, def(true))) {
+							$if(accept_candidate(cinst, cgeom, ch.prim, ch.bary, cam_dir, false, def(true))) {
 								cand.commit();
 							};
 						};
 					};
 					auto ch = tq.committed_hit();
+					UInt cinst = 0u;
 					UInt cgeom = 0u;
 					$if(ch->is_triangle()) {
+						cinst = tq.committed_instance_custom_index();
 						cgeom = tq.committed_geometry_index();
 					};
 					$if(!ch->is_triangle()) {
 						$break;
 					};
-					auto inst = instances.read(ch.inst);
+					auto inst = instances.read(cinst);
 					auto s = surfaces.read(inst.meta.x + cgeom);
 					auto first = s.data.y + 3u * ch.prim;
 					auto voff = s.data.x;
@@ -748,7 +752,7 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 					auto world_p = mul_3x4(inst.model0, inst.model1, inst.model2, make_float4(local_p, 1.0f));
 					auto pass_n = ite(dot(face, cam_dir) >= 0.0f, face, -face);
 
-					auto th = evaluate_hit_surface(ch.inst, cgeom, ch.prim, ch.bary, face, front, lighting_only);
+					auto th = evaluate_hit_surface(cinst, cgeom, ch.prim, ch.bary, face, front, lighting_only);
 					$if(th.blend_mode == kBlendMix) {
 						$if(th.alpha > 0.0f & (th.alpha >= 1.0f | random_f(rng) < th.alpha)) {
 							auto self_illum = ite(th.unlit, th.emissive + th.base, th.emissive);
@@ -897,21 +901,24 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 							$if(q.is_surface_candidate()) {
 								auto cand = q.surface_candidate();
 								auto ch = cand.hit();
+								auto cinst = cand.instance_custom_index();
 								auto cgeom = cand.geometry_index();
-								$if(accept_candidate(ch.inst, cgeom, ch.prim, ch.bary, next_dir, false, has_transparent)) {
+								$if(accept_candidate(cinst, cgeom, ch.prim, ch.bary, next_dir, false, has_transparent)) {
 									cand.commit();
 								};
 							};
 						};
 						auto ch = q.committed_hit();
+						UInt cinst = 0u;
 						UInt cgeom = 0u;
 						$if(ch->is_triangle()) {
+							cinst = q.committed_instance_custom_index();
 							cgeom = q.committed_geometry_index();
 						};
 						$if(!ch->is_triangle()) {
 							$break;
 						};
-						auto inst = instances.read(ch.inst);
+						auto inst = instances.read(cinst);
 						auto s = surfaces.read(inst.meta.x + cgeom);
 						auto mat = materials.read(s.data.z);
 						auto m_flags = mat.extra.y;
@@ -937,7 +944,7 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 						$if(visible_side) {
 							$if((m_flags & kMatTransparent) == 0u) {
 								hit_valid = true;
-								hit_inst_id = ch.inst;
+								hit_inst_id = cinst;
 								hit_geom_idx = cgeom;
 								hit_prim_idx = ch.prim;
 								hit_bary = ch.bary;
@@ -947,11 +954,11 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 								$break;
 							}
 							$else {
-								auto th = evaluate_hit_surface(ch.inst, cgeom, ch.prim, ch.bary, face, front, def(false));
+								auto th = evaluate_hit_surface(cinst, cgeom, ch.prim, ch.bary, face, front, def(false));
 								$if(th.blend_mode == kBlendMix) {
 									$if(th.alpha > 0.0f & (th.alpha >= 1.0f | random_f(rng) < th.alpha)) {
 										hit_valid = true;
-										hit_inst_id = ch.inst;
+										hit_inst_id = cinst;
 										hit_geom_idx = cgeom;
 										hit_prim_idx = ch.prim;
 										hit_bary = ch.bary;
@@ -1075,9 +1082,12 @@ struct LuisaPathTracerState::Impl {
 
 	template <typename T>
 	struct CachedTarget {
+		RID rid;
 		uint64_t vk_handle = 0;
 		uint32_t width = 0;
 		uint32_t height = 0;
+		uint32_t mip_levels = 1;
+		RD::DataFormat format = RD::DATA_FORMAT_MAX;
 		std::shared_ptr<lcompute::Image<T>> image;
 	};
 	CachedTarget<uint32_t> cached_curr_surface;
@@ -1107,32 +1117,33 @@ struct LuisaPathTracerState::Impl {
 			Impl &s = *job->owner;
 			const VkCommandBuffer cmd = static_cast<RenderingDeviceDriverVulkan *>(p_driver)->get_command_buffer_vk_handle(p_cmd_buf);
 			s.config->begin_inline_recording(cmd, job->usages, job->usages);
+			lcompute::CommandList cl;
 			if (job->scene.bindless_needs_update && s.scene_bridge.get_bindless_textures().dirty()) {
-				*s.stream << s.scene_bridge.get_bindless_textures().update();
+				cl << s.scene_bridge.get_bindless_textures().update();
 			}
-			*s.stream << s.pt_shader(
-								 *job->scene.tlas,
-								 *job->scene.vertices,
-								 *job->scene.dynamic_vertices,
-								 *job->scene.indices,
-								 *job->scene.instances,
-								 *job->scene.surfaces,
-								 *job->scene.materials,
-								 *job->scene.material_textures,
-								 s.scene_bridge.get_bindless_textures(),
-								 *job->scene.directional_lights,
-								 *job->scene.local_lights,
-								 *job->scene.sky_equirect,
-								 *job->curr_surface,
-								 *job->gbuffer_a,
-								 *job->gbuffer_b,
-								 *job->gbuffer_c,
-								 *job->scene_color,
-								 *job->spec_hit,
-								 *job->accum_img,
-								 job->params)
-								 .dispatch(job->dispatch_size)
-					  << lcompute::commit();
+			cl << s.pt_shader(
+						  *job->scene.tlas,
+						  *job->scene.vertices,
+						  *job->scene.dynamic_vertices,
+						  *job->scene.indices,
+						  *job->scene.instances,
+						  *job->scene.surfaces,
+						  *job->scene.materials,
+						  *job->scene.material_textures,
+						  s.scene_bridge.get_bindless_textures(),
+						  *job->scene.directional_lights,
+						  *job->scene.local_lights,
+						  *job->scene.sky_equirect,
+						  *job->curr_surface,
+						  *job->gbuffer_a,
+						  *job->gbuffer_b,
+						  *job->gbuffer_c,
+						  *job->scene_color,
+						  *job->spec_hit,
+						  *job->accum_img,
+						  job->params)
+						  .dispatch(job->dispatch_size);
+			*s.stream << cl.commit();
 			s.config->end_inline_recording();
 			delete job;
 		}
@@ -1146,23 +1157,51 @@ struct LuisaPathTracerState::Impl {
 	}
 
 	template <typename T>
+	void prune_target(RID p_rid, CachedTarget<T> &r_cache) {
+		if (!r_cache.image) {
+			return;
+		}
+		bool same = false;
+		if (p_rid.is_valid() && p_rid == r_cache.rid && rd->texture_is_valid(p_rid)) {
+			const uint64_t vk_img = rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_rid);
+			const RD::TextureFormat fmt = rd->texture_get_format(p_rid);
+			same = (vk_img == r_cache.vk_handle && fmt.width == r_cache.width && fmt.height == r_cache.height &&
+					MAX(1u, fmt.mipmaps) == r_cache.mip_levels && fmt.format == r_cache.format);
+		}
+		if (!same) {
+			r_cache = {};
+		}
+	}
+
+	template <typename T>
 	std::shared_ptr<lcompute::Image<T>> wrap_target(RID p_rid, lcompute::PixelStorage p_storage, CachedTarget<T> &r_cache) {
 		if (p_rid.is_null() || !rd->texture_is_valid(p_rid)) {
+			r_cache = {};
 			return nullptr;
 		}
 		const uint64_t vk_img = rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_rid);
 		const RD::TextureFormat fmt = rd->texture_get_format(p_rid);
 		if (vk_img == 0 || fmt.width == 0 || fmt.height == 0) {
+			r_cache = {};
 			return nullptr;
 		}
-		if (!r_cache.image || r_cache.vk_handle != vk_img || r_cache.width != fmt.width || r_cache.height != fmt.height) {
+		const uint32_t mips = MAX(1u, fmt.mipmaps);
+		if (!r_cache.image || r_cache.rid != p_rid || r_cache.vk_handle != vk_img ||
+				r_cache.width != fmt.width || r_cache.height != fmt.height ||
+				r_cache.mip_levels != mips || r_cache.format != fmt.format) {
+			// Release old wrapper BEFORE wrapping so LC's _native_image_states drops
+			// any expired entry if Vulkan recycled the VkImage pointer address.
+			r_cache = {};
 			auto wrapped = bridge->wrap_texture<T>(p_rid, fmt, p_storage);
 			if (!wrapped) {
 				return nullptr;
 			}
+			r_cache.rid = p_rid;
 			r_cache.vk_handle = vk_img;
 			r_cache.width = fmt.width;
 			r_cache.height = fmt.height;
+			r_cache.mip_levels = mips;
+			r_cache.format = fmt.format;
 			r_cache.image = std::make_shared<lcompute::Image<T>>(std::move(wrapped));
 		}
 		return r_cache.image;
@@ -1213,6 +1252,17 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 	}
 
 	const RID sky_equirect = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_equirect() : RID();
+
+	// Phase 0: Evict ALL stale external VkImage wrappers (targets, sky, bindless textures)
+	// BEFORE wrapping any new VkImage in this frame, so recycled Vulkan VkImage handles
+	// never collide with an older NativeImageState during scene switches or resizes.
+	impl->prune_target(p_curr_surface, impl->cached_curr_surface);
+	impl->prune_target(p_inputs.targets.gbuffer_a, impl->cached_gbuffer_a);
+	impl->prune_target(p_inputs.targets.gbuffer_b, impl->cached_gbuffer_b);
+	impl->prune_target(p_inputs.targets.gbuffer_c, impl->cached_gbuffer_c);
+	impl->prune_target(p_inputs.targets.scene_color, impl->cached_scene_color);
+	impl->prune_target(p_specular_hit_distance, impl->cached_spec_hit);
+	impl->scene_bridge.prune_stale_images(p_inputs.rt_scene, sky_equirect);
 
 	auto *job = new Impl::FrameJob();
 	job->owner = impl.get();

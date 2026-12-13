@@ -283,6 +283,100 @@ func _test_path_tracer_scene() -> void:
 		check(back_near_red.r > back_near_red.b + 0.03,
 				"Accumulated PT multi-surface indirect red bounce missing: back_near_red=%s" % back_near_red)
 
+	# Regression test for sparse TLAS instanceCustomIndex (slot_id != InstanceId),
+	# recycled VkImage NativeImageState eviction, and BindlessArray churn across
+	# GI_MODE_LUMEN <-> GI_MODE_PATH_TRACING transitions + viewport resize.
+	env.pt_accumulate = false
+	var temp_nodes: Array[Node3D] = []
+	var temp_box := BoxMesh.new()
+	temp_box.size = Vector3(0.25, 0.25, 0.25)
+	for i in 24:
+		var t_img := Image.create(16 + (i % 3) * 8, 16, false, Image.FORMAT_RGBA8 if (i % 2 == 0) else Image.FORMAT_RGBAF)
+		t_img.fill(Color(float(i % 5) / 5.0, 0.4, 0.7, 1.0))
+		var t_mat := StandardMaterial3D.new()
+		t_mat.albedo_texture = ImageTexture.create_from_image(t_img)
+		var mi := MeshInstance3D.new()
+		mi.mesh = temp_box
+		mi.material_override = t_mat
+		mi.position = Vector3(-3.0 + float(i % 6) * 0.4, 0.2, 3.2 + float(i / 6) * 0.4)
+		view.add_child(mi)
+		temp_nodes.append(mi)
+	for _i in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
+
+	# Free temporary meshes & textures, resize viewport, and toggle through Lumen so
+	# Godot frees VkImages and RayTracingScene populates free_slots.
+	for mi in temp_nodes:
+		mi.queue_free()
+	temp_nodes.clear()
+	walls_mi.queue_free()
+	view.size = Vector2i(320, 200)
+	env.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
+	for _i in 5:
+		await process_frame
+		await RenderingServer.frame_post_draw
+
+	# Recreate walls + differently-sized/formatted textures (triggering recycled VkImages
+	# and sparse slot_id != InstanceId) and switch back to GI_MODE_PATH_TRACING.
+	var green_walls := MeshInstance3D.new()
+	var green_mesh := ArrayMesh.new()
+	st.clear()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3(0, 0, 1))
+	st.add_vertex(Vector3(-3.0, 0.0, -2.5))
+	st.add_vertex(Vector3(-3.0, 4.0, -2.5))
+	st.add_vertex(Vector3(3.0, 4.0, -2.5))
+	st.add_vertex(Vector3(-3.0, 0.0, -2.5))
+	st.add_vertex(Vector3(3.0, 4.0, -2.5))
+	st.add_vertex(Vector3(3.0, 0.0, -2.5))
+	st.commit(green_mesh)
+	green_mesh.surface_set_material(0, back_mat)
+	st.clear()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3(1, 0, 0))
+	st.add_vertex(Vector3(-2.0, 0.0, 2.0))
+	st.add_vertex(Vector3(-2.0, 4.0, 2.0))
+	st.add_vertex(Vector3(-2.0, 4.0, -2.5))
+	st.add_vertex(Vector3(-2.0, 0.0, 2.0))
+	st.add_vertex(Vector3(-2.0, 4.0, -2.5))
+	st.add_vertex(Vector3(-2.0, 0.0, -2.5))
+	st.commit(green_mesh)
+	var green_mat := StandardMaterial3D.new()
+	green_mat.albedo_color = Color(0.06, 0.95, 0.08)
+	green_mat.emission_enabled = true
+	green_mat.emission = Color(0.04, 1.0, 0.06)
+	green_mat.emission_energy_multiplier = 1.0
+	green_mat.roughness = 0.85
+	green_mesh.surface_set_material(1, green_mat)
+	green_walls.mesh = green_mesh
+	view.add_child(green_walls)
+
+	for i in 8:
+		var t_img := Image.create(32, 16 + (i % 2) * 16, false, Image.FORMAT_RGBAF if (i % 2 == 0) else Image.FORMAT_RGBA8)
+		t_img.fill(Color(0.2, 0.8, 0.3, 1.0))
+		var t_mat := StandardMaterial3D.new()
+		t_mat.albedo_texture = ImageTexture.create_from_image(t_img)
+		var mi := MeshInstance3D.new()
+		mi.mesh = temp_box
+		mi.material_override = t_mat
+		mi.position = Vector3(2.2 + float(i % 4) * 0.35, 0.2, 3.2 + float(i / 4) * 0.35)
+		view.add_child(mi)
+		temp_nodes.append(mi)
+
+	env.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
+	env.pt_accumulate = true
+	for _i in 12:
+		await process_frame
+		await RenderingServer.frame_post_draw
+
+	var churn_img := view.get_texture().get_image()
+	if check(churn_img != null and churn_img.get_width() == 320 and churn_img.get_height() == 200, "Post-churn PT image capture failed"):
+		var back_near_green: Color = sample_patch.call(churn_img, Vector3(-1.4, 1.2, -2.5))
+		print("PT_CHURN back_near_green=%s" % back_near_green)
+		check(back_near_green.g > back_near_green.r + 0.03 and back_near_green.g > back_near_green.b + 0.03,
+				"Post-churn PT sparse-slot indirect green bounce missing: back_near_green=%s" % back_near_green)
+
 	view.queue_free()
 	await process_frame
 	await RenderingServer.frame_post_draw

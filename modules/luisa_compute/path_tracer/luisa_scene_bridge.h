@@ -59,6 +59,9 @@ public:
 	struct BoundTextureInfo {
 		RID rid;
 		uint64_t vk_image = 0;
+		uint64_t wrapper_id = 0;
+		uint32_t width = 0;
+		uint32_t height = 0;
 		uint32_t mip_levels = 1;
 		VkFormat vk_format = VK_FORMAT_UNDEFINED;
 		std::shared_ptr<luisa::compute::Image<float>> image;
@@ -78,10 +81,8 @@ public:
 		std::shared_ptr<luisa::compute::Image<float>> sky_equirect;
 
 		// Unique external scene textures referenced by bindless_textures for this
-		// dispatch (deduplicated by VkImage), plus any superseded wrappers kept
-		// alive until bindless_textures.update() finishes recording.
+		// dispatch (deduplicated by VkImage).
 		std::vector<BoundTextureInfo> external_textures;
-		std::vector<std::shared_ptr<luisa::compute::Image<float>>> keep_alive_textures;
 
 		// External RIDs for RDG callback barrier declaration (deduplicated).
 		LocalVector<RD::CallbackResource> callback_resources;
@@ -101,12 +102,14 @@ private:
 
 	template <typename T>
 	struct CachedBuffer {
+		RID rid;
 		uint64_t vk_handle = 0;
 		size_t count = 0;
 		std::shared_ptr<luisa::compute::Buffer<T>> buffer;
 	};
 
 	struct CachedImage {
+		RID rid;
 		uint64_t vk_handle = 0;
 		uint32_t width = 0;
 		uint32_t height = 0;
@@ -116,6 +119,7 @@ private:
 	};
 
 	struct CachedAccel {
+		RID rid;
 		uint64_t vk_handle = 0;
 		std::shared_ptr<luisa::compute::Accel> accel;
 	};
@@ -149,7 +153,8 @@ private:
 	uint64_t last_textures_revision = 0;
 	uint64_t last_textures_fingerprint = 0;
 	uint32_t last_slot_count = 0;
-	uint64_t slot_handles[MAX_BINDLESS_TEXTURES] = {}; // LC texture handle bound in each slot
+	uint64_t next_wrapper_id = 1; // 1 = dummy_white; monotonic ID prevents C++ heap ABA on recycled Texture*.
+	uint64_t slot_wrapper_ids[MAX_BINDLESS_TEXTURES] = {};
 	HashMap<uint64_t, BoundTextureInfo> active_vk_textures; // vk_image -> wrapper
 	std::vector<BoundTextureInfo> active_texture_list;
 
@@ -159,7 +164,7 @@ private:
 			LocalVector<RD::CallbackResource> &r_cb_res, luisa::vector<LuisaRDBridge::Usage> &r_usages,
 			LocalVector<uint64_t> &r_seen_buffers);
 
-	std::shared_ptr<luisa::compute::Image<float>> _wrap_bindless_texture(RID p_rid, uint64_t p_vk_image, uint32_t &r_mips, VkFormat &r_vk_format);
+	std::shared_ptr<luisa::compute::Image<float>> _wrap_bindless_texture(RID p_rid, uint64_t p_vk_image, const RD::TextureFormat &p_fmt, VkFormat p_vk_format, uint32_t &r_mips);
 
 public:
 	LuisaSceneBridge(RD *p_rd, luisa::compute::Device *p_device, LuisaRDBridge *p_bridge);
@@ -167,6 +172,11 @@ public:
 
 	bool is_valid() const { return bool(bindless_textures) && dummy_white != nullptr; }
 	luisa::compute::BindlessArray &get_bindless_textures() { return bindless_textures; }
+
+	// Release stale external VkImage wrappers BEFORE any new create_native_image()
+	// call in the frame so recycled Vulkan VkImage pointers never collide in LC's
+	// _native_image_states table across scene switches or viewport resizes.
+	void prune_stale_images(const yutrel::RayTracingScene &p_rt_scene, RID p_sky_equirect);
 
 	bool sync(const yutrel::RayTracingScene &p_rt_scene, const yutrel::LightSnapshot &p_lights,
 			RID p_sky_equirect, Snapshot &r_snapshot);
