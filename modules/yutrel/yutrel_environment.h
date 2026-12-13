@@ -90,6 +90,7 @@ public:
 		GI_MODE_OFF,
 		GI_MODE_DDGI,
 		GI_MODE_LUMEN,
+		GI_MODE_PATH_TRACING,
 	};
 
 	enum ForwardRTReflectionRate {
@@ -333,6 +334,18 @@ public:
 	void set_lumen_sky_light_leaking(float p_value);
 	float get_lumen_sky_light_leaking() const { return lumen.sky_light_leaking; }
 
+	void set_pt_max_bounces(int p_value);
+	int get_pt_max_bounces() const { return path_tracing.max_bounces; }
+
+	void set_pt_samples_per_pixel(int p_value);
+	int get_pt_samples_per_pixel() const { return path_tracing.samples_per_pixel; }
+
+	void set_pt_accumulate(bool p_enabled);
+	bool get_pt_accumulate() const { return path_tracing.accumulate; }
+
+	void set_pt_firefly_clamp(float p_value);
+	float get_pt_firefly_clamp() const { return path_tracing.firefly_clamp; }
+
 	void set_rtao_enabled(bool p_enabled);
 	bool get_rtao_enabled() const { return rtao_enabled; }
 
@@ -535,6 +548,7 @@ private:
 	float exposure = 1.0f;
 	GIMode gi_mode = GI_MODE_DDGI;
 	yutrel::LumenSettings lumen;
+	yutrel::PathTracingSettings path_tracing;
 	bool rtao_enabled = true;
 	bool rtao_half_resolution = true;
 	float rtao_radius = 1.0f;

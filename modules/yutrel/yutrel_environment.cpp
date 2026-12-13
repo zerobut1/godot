@@ -55,6 +55,7 @@ static_assert(int(YutrelEnvironment::SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME) == int(y
 static_assert(int(YutrelEnvironment::GI_MODE_OFF) == int(yutrel::GIMode::OFF));
 static_assert(int(YutrelEnvironment::GI_MODE_DDGI) == int(yutrel::GIMode::DDGI));
 static_assert(int(YutrelEnvironment::GI_MODE_LUMEN) == int(yutrel::GIMode::LUMEN));
+static_assert(int(YutrelEnvironment::GI_MODE_PATH_TRACING) == int(yutrel::GIMode::PATH_TRACING));
 static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_AUTO) == int(yutrel::ForwardRTReflectionRate::AUTO));
 static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_FULL) == int(yutrel::ForwardRTReflectionRate::FULL));
 static_assert(int(YutrelEnvironment::FORWARD_RT_REFLECTION_RATE_HALF) == int(yutrel::ForwardRTReflectionRate::HALF));
@@ -127,6 +128,7 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(GI_MODE_OFF);
 	BIND_ENUM_CONSTANT(GI_MODE_DDGI);
 	BIND_ENUM_CONSTANT(GI_MODE_LUMEN);
+	BIND_ENUM_CONSTANT(GI_MODE_PATH_TRACING);
 	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_AUTO);
 	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_FULL);
 	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_HALF);
@@ -384,7 +386,7 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_rt_samples", PROPERTY_HINT_RANGE, "1,8,1"), "set_shadow_rt_samples", "get_shadow_rt_samples");
 
 	ADD_GROUP("Global Illumination", "gi_");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_mode", PROPERTY_HINT_ENUM, "Off,DDGI,Lumen"), "set_gi_mode", "get_gi_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_mode", PROPERTY_HINT_ENUM, "Off,DDGI,Lumen,Path Tracing"), "set_gi_mode", "get_gi_mode");
 	ClassDB::bind_method(D_METHOD("set_lumen_surface_cache_atlas_size", "value"), &YutrelEnvironment::set_lumen_surface_cache_atlas_size);
 	ClassDB::bind_method(D_METHOD("get_lumen_surface_cache_atlas_size"), &YutrelEnvironment::get_lumen_surface_cache_atlas_size);
 	ClassDB::bind_method(D_METHOD("set_lumen_surface_cache_compress", "value"), &YutrelEnvironment::set_lumen_surface_cache_compress);
@@ -444,6 +446,21 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiosity_enabled"), "set_lumen_radiosity_enabled", "get_lumen_radiosity_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_radiance_cache_enabled"), "set_lumen_radiance_cache_enabled", "get_lumen_radiance_cache_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_translucency_volume_enabled"), "set_lumen_translucency_volume_enabled", "get_lumen_translucency_volume_enabled");
+
+	ClassDB::bind_method(D_METHOD("set_pt_max_bounces", "value"), &YutrelEnvironment::set_pt_max_bounces);
+	ClassDB::bind_method(D_METHOD("get_pt_max_bounces"), &YutrelEnvironment::get_pt_max_bounces);
+	ClassDB::bind_method(D_METHOD("set_pt_samples_per_pixel", "value"), &YutrelEnvironment::set_pt_samples_per_pixel);
+	ClassDB::bind_method(D_METHOD("get_pt_samples_per_pixel"), &YutrelEnvironment::get_pt_samples_per_pixel);
+	ClassDB::bind_method(D_METHOD("set_pt_accumulate", "enabled"), &YutrelEnvironment::set_pt_accumulate);
+	ClassDB::bind_method(D_METHOD("get_pt_accumulate"), &YutrelEnvironment::get_pt_accumulate);
+	ClassDB::bind_method(D_METHOD("set_pt_firefly_clamp", "value"), &YutrelEnvironment::set_pt_firefly_clamp);
+	ClassDB::bind_method(D_METHOD("get_pt_firefly_clamp"), &YutrelEnvironment::get_pt_firefly_clamp);
+
+	ADD_GROUP("Path Tracing", "pt_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "pt_max_bounces", PROPERTY_HINT_RANGE, "1,8,1"), "set_pt_max_bounces", "get_pt_max_bounces");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "pt_samples_per_pixel", PROPERTY_HINT_RANGE, "1,8,1"), "set_pt_samples_per_pixel", "get_pt_samples_per_pixel");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "pt_accumulate"), "set_pt_accumulate", "get_pt_accumulate");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "pt_firefly_clamp", PROPERTY_HINT_RANGE, "0,100,0.5,or_greater"), "set_pt_firefly_clamp", "get_pt_firefly_clamp");
 
 	ADD_GROUP("Ray-Traced AO", "rtao_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rtao_enabled"), "set_rtao_enabled", "get_rtao_enabled");
@@ -653,13 +670,17 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 	}
 
 	if (gi_mode == GI_MODE_LUMEN) {
-		if (name.string().begins_with("rtao_") || name.string().begins_with("rt_reflection_")) {
+		if (name.string().begins_with("rtao_") || name.string().begins_with("rt_reflection_") || name.string().begins_with("pt_")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		} else if (!lumen.reflections_enabled && name.string().begins_with("lumen_reflection_")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		}
+	} else if (gi_mode == GI_MODE_PATH_TRACING) {
+		if (name.string().begins_with("lumen_") || name.string().begins_with("rtao_") || name.string().begins_with("rt_reflection_")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
 	} else {
-		if (name.string().begins_with("lumen_")) {
+		if (name.string().begins_with("lumen_") || name.string().begins_with("pt_")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		} else if (!rtao_enabled && name.string().begins_with("rtao_") && name != SNAME("rtao_enabled")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
@@ -1280,12 +1301,33 @@ void YutrelEnvironment::set_exposure(float p_exposure) {
 }
 
 void YutrelEnvironment::set_gi_mode(GIMode p_mode) {
-	ERR_FAIL_COND(p_mode < GI_MODE_OFF || p_mode > GI_MODE_LUMEN);
+	ERR_FAIL_COND(p_mode < GI_MODE_OFF || p_mode > GI_MODE_PATH_TRACING);
 	if (gi_mode == p_mode) {
 		return;
 	}
 	gi_mode = p_mode;
 	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_pt_max_bounces(int p_value) {
+	path_tracing.max_bounces = CLAMP(p_value, 1, 8);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_pt_samples_per_pixel(int p_value) {
+	path_tracing.samples_per_pixel = CLAMP(p_value, 1, 8);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_pt_accumulate(bool p_enabled) {
+	path_tracing.accumulate = p_enabled;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_pt_firefly_clamp(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value) || p_value < 0.0f);
+	path_tracing.firefly_clamp = p_value;
 	_publish_settings();
 }
 
@@ -1755,6 +1797,7 @@ void YutrelEnvironment::_publish_settings() {
 		settings.shadow_rt_samples = shadow_rt_samples;
 		settings.gi_mode = yutrel::GIMode(gi_mode);
 		settings.lumen = lumen;
+		settings.path_tracing = path_tracing;
 		settings.rtao_enabled = rtao_enabled;
 		settings.rtao_half_resolution = rtao_half_resolution;
 		settings.rtao_radius = rtao_radius;

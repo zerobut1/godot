@@ -45,6 +45,7 @@ void initialize_luisa_compute_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_ABSTRACT_CLASS(LuisaCompute);
 	LuisaCompute *lc = memnew(LuisaCompute);
 	Engine::get_singleton()->add_singleton(Engine::Singleton("LuisaCompute", lc));
+	lc->register_path_tracer_provider();
 }
 
 void uninitialize_luisa_compute_module(ModuleInitializationLevel p_level) {
@@ -55,6 +56,7 @@ void uninitialize_luisa_compute_module(ModuleInitializationLevel p_level) {
 	// Main unloads server modules before finalize_display() stops the render
 	// thread and destroys the main RD. Drain queued calls before deleting lc.
 	LuisaCompute *lc = LuisaCompute::get_singleton();
+	lc->unregister_path_tracer_provider();
 	Engine::get_singleton()->remove_singleton("LuisaCompute");
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs && !rs->is_on_render_thread()) {

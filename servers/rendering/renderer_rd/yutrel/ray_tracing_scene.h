@@ -173,6 +173,7 @@ class RayTracingScene {
 		LocalVector<Pair<RID, uint64_t>> arena_mesh_versions;
 		HashMap<RID, ArenaOffset> arena_offsets;
 		LocalVector<RID> textures;
+		uint64_t textures_revision = 1;
 		DynamicStorageBuffer vertices, indices, instances, surfaces, materials, material_textures;
 		RID last_dynamic_vertices_buffer;
 		RID tlas;
@@ -242,6 +243,21 @@ public:
 	void notify_geometry_freed(const RenderGeometryInstanceBase *p_geometry);
 	void notify_rd_texture_replaced(RID p_old_texture, RID p_new_texture);
 	RID get_uniform_set(RID p_shader, uint32_t p_set_index = 1);
+	struct ExportView {
+		RID tlas;
+		RID vertices;
+		RID dynamic_vertices;
+		RID indices;
+		RID instances;
+		RID surfaces;
+		RID materials;
+		RID material_textures;
+		Span<const RID> textures;
+		uint64_t scene_hash = 0;
+		uint64_t textures_revision = 0;
+	};
+
+	bool get_export_view(ExportView &r_view) const;
 	const SceneSnapshot &get_snapshot() const;
 	uint64_t get_scene_hash() const { return active_scenario ? active_scenario->snapshot.scene_hash : 0; }
 	RID get_tlas() const { return active_scenario ? active_scenario->tlas : RID(); }

@@ -116,6 +116,178 @@ func _readback_and_free() -> void:
 			rd.free_rid(rid)
 
 
+func _test_path_tracer_scene() -> void:
+	# End-to-end PT-1 integration test: real-time + accumulated GI_MODE_PATH_TRACING
+	# with multi-surface mesh (geometry_index), alpha-scissor cutout shadow (bindless
+	# texture), directional + omni light, and indirect bounce.
+	var view := SubViewport.new()
+	view.size = Vector2i(256, 192)
+	view.own_world_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(view)
+	RenderingServer.viewport_set_disable_2d(view.get_viewport_rid(), true)
+
+	var env := YutrelEnvironment.new()
+	env.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
+	env.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
+	env.sky_color = Color(0.05, 0.08, 0.14)
+	env.sky_intensity = 0.5
+	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.exposure = 1.0
+	env.auto_exposure_enabled = false
+	env.bloom_enabled = false
+	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	env.pt_max_bounces = 3
+	env.pt_samples_per_pixel = 2
+	env.pt_accumulate = false
+	env.pt_firefly_clamp = 20.0
+	view.add_child(env)
+
+	var cam := Camera3D.new()
+	cam.position = Vector3(0.0, 2.2, 4.8)
+	cam.look_at_from_position(cam.position, Vector3(0.0, 0.8, 0.0), Vector3.UP)
+	cam.fov = 50.0
+	view.add_child(cam)
+	cam.make_current()
+
+	var sun := DirectionalLight3D.new()
+	sun.light_energy = 2.0
+	sun.shadow_enabled = true
+	sun.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	view.add_child(sun)
+
+	var omni := OmniLight3D.new()
+	omni.position = Vector3(0.0, 2.0, 2.2)
+	omni.light_color = Color(0.7, 0.85, 1.0)
+	omni.light_energy = 0.5
+	omni.omni_range = 6.0
+	omni.shadow_enabled = true
+	view.add_child(omni)
+
+	# White diffuse floor.
+	var floor_mi := MeshInstance3D.new()
+	var floor_mesh := PlaneMesh.new()
+	floor_mesh.size = Vector2(8.0, 8.0)
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.albedo_color = Color(0.8, 0.8, 0.8)
+	floor_mat.roughness = 0.9
+	floor_mi.mesh = floor_mesh
+	floor_mi.material_override = floor_mat
+	view.add_child(floor_mi)
+
+	# Multi-surface mesh (2 surfaces -> tests geometry_index > 0) for white back wall + red left wall.
+	# Godot front faces wind clockwise when viewed from outside.
+	var multi_mesh := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3(0, 0, 1))
+	st.add_vertex(Vector3(-3.0, 0.0, -2.5))
+	st.add_vertex(Vector3(-3.0, 4.0, -2.5))
+	st.add_vertex(Vector3(3.0, 4.0, -2.5))
+	st.add_vertex(Vector3(-3.0, 0.0, -2.5))
+	st.add_vertex(Vector3(3.0, 4.0, -2.5))
+	st.add_vertex(Vector3(3.0, 0.0, -2.5))
+	st.commit(multi_mesh)
+	var back_mat := StandardMaterial3D.new()
+	back_mat.albedo_color = Color(0.85, 0.85, 0.85)
+	back_mat.roughness = 0.9
+	multi_mesh.surface_set_material(0, back_mat)
+
+	st.clear()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3(1, 0, 0))
+	st.add_vertex(Vector3(-2.0, 0.0, 2.0))
+	st.add_vertex(Vector3(-2.0, 4.0, 2.0))
+	st.add_vertex(Vector3(-2.0, 4.0, -2.5))
+	st.add_vertex(Vector3(-2.0, 0.0, 2.0))
+	st.add_vertex(Vector3(-2.0, 4.0, -2.5))
+	st.add_vertex(Vector3(-2.0, 0.0, -2.5))
+	st.commit(multi_mesh)
+	var red_mat := StandardMaterial3D.new()
+	red_mat.albedo_color = Color(0.95, 0.08, 0.06)
+	red_mat.emission_enabled = true
+	red_mat.emission = Color(1.0, 0.05, 0.03)
+	red_mat.emission_energy_multiplier = 0.8
+	red_mat.roughness = 0.85
+	multi_mesh.surface_set_material(1, red_mat)
+
+	var walls_mi := MeshInstance3D.new()
+	walls_mi.mesh = multi_mesh
+	view.add_child(walls_mi)
+
+	# Alpha-scissor cutout blocker (opaque ring with transparent hole in the center).
+	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	for y in 32:
+		for x in 32:
+			var dx := (float(x) + 0.5) / 32.0 - 0.5
+			var dy := (float(y) + 0.5) / 32.0 - 0.5
+			var inside_hole := (dx * dx + dy * dy) < 0.06
+			img.set_pixel(x, y, Color(0.2, 0.2, 0.2, 0.0 if inside_hole else 1.0))
+	var cutout_tex := ImageTexture.create_from_image(img)
+	var cutout_mat := StandardMaterial3D.new()
+	cutout_mat.albedo_texture = cutout_tex
+	cutout_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	cutout_mat.alpha_scissor_threshold = 0.5
+	cutout_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var cutout_mi := MeshInstance3D.new()
+	var cutout_mesh := PlaneMesh.new()
+	cutout_mesh.size = Vector2(2.4, 2.4)
+	cutout_mi.mesh = cutout_mesh
+	cutout_mi.material_override = cutout_mat
+	cutout_mi.position = Vector3(0.0, 2.8, 0.0)
+	view.add_child(cutout_mi)
+
+	var sample_patch := func(image: Image, world_pt: Vector3) -> Color:
+		var c := Vector2i(cam.unproject_position(world_pt))
+		var sum := Color(0, 0, 0, 0)
+		var n := 0
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				var p := c + Vector2i(dx, dy)
+				if p.x >= 0 and p.y >= 0 and p.x < image.get_width() and p.y < image.get_height():
+					sum += image.get_pixelv(p)
+					n += 1
+		return sum / float(max(n, 1))
+
+	# Real-time PT frames.
+	for _i in 6:
+		await process_frame
+		await RenderingServer.frame_post_draw
+
+	var rt_img := view.get_texture().get_image()
+	if check(rt_img != null and rt_img.get_width() > 0, "Real-time PT image capture failed"):
+		var hole_c: Color = sample_patch.call(rt_img, Vector3(0.0, 0.0, 0.0))
+		var ring_c: Color = sample_patch.call(rt_img, Vector3(0.85, 0.0, 0.0))
+		print("PT_RT hole=%s ring=%s" % [hole_c, ring_c])
+		check(hole_c.r > 0.25 and hole_c.g > 0.25 and hole_c.b > 0.25,
+				"Real-time PT cutout hole floor pixel too dark: %s" % hole_c)
+		check(hole_c.get_luminance() > ring_c.get_luminance() + 0.08,
+				"Real-time PT alpha-scissor shadow contrast missing: hole=%s ring=%s" % [hole_c, ring_c])
+
+	# Progressive accumulation PT frames.
+	env.pt_accumulate = true
+	for _i in 12:
+		await process_frame
+		await RenderingServer.frame_post_draw
+
+	var acc_img := view.get_texture().get_image()
+	if check(acc_img != null and acc_img.get_width() > 0, "Accumulated PT image capture failed"):
+		var hole_c: Color = sample_patch.call(acc_img, Vector3(0.0, 0.0, 0.0))
+		var ring_c: Color = sample_patch.call(acc_img, Vector3(0.85, 0.0, 0.0))
+		var back_near_red: Color = sample_patch.call(acc_img, Vector3(-1.4, 1.2, -2.5))
+		print("PT_ACC hole=%s ring=%s back_near_red=%s" % [hole_c, ring_c, back_near_red])
+		check(hole_c.r > 0.25 and hole_c.g > 0.25 and hole_c.b > 0.25,
+				"Accumulated PT cutout hole floor pixel too dark: %s" % hole_c)
+		check(hole_c.get_luminance() > ring_c.get_luminance() + 0.08,
+				"Accumulated PT alpha-scissor shadow contrast missing: hole=%s ring=%s" % [hole_c, ring_c])
+		check(back_near_red.r > back_near_red.b + 0.03,
+				"Accumulated PT multi-surface indirect red bounce missing: back_near_red=%s" % back_near_red)
+
+	view.queue_free()
+	await process_frame
+	await RenderingServer.frame_post_draw
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	await process_frame
@@ -131,6 +303,10 @@ func run_test() -> void:
 	await process_frame
 	RenderingServer.call_on_render_thread(_readback_and_free)
 	await RenderingServer.frame_post_draw
+
+	if failures == 0:
+		await _test_path_tracer_scene()
+
 	if failures == 0:
 		print("LUISA_COMPUTE PASS")
 	else:

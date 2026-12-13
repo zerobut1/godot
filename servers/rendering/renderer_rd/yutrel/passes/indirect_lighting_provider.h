@@ -100,10 +100,11 @@ struct IndirectLightingInputs {
 	}
 };
 
-// Both views borrow the host's shared RT geometry for this frame.
+// All views borrow the host's shared RT geometry for this frame.
 struct IndirectLightingGeometry {
 	const RTGeometryHistoryPass::View &ao_geo;
 	const RTGeometryHistoryPass::View &half_geo;
+	const RTGeometryHistoryPass::View &full_geo;
 };
 
 struct IndirectGeometryPreparer {
@@ -120,6 +121,9 @@ struct IndirectLightingRequirements {
 	bool frame_history = false;
 	bool half_geo = false;
 	bool full_geo = false;
+	bool replaces_direct_lighting = false;
+	bool replaces_transparent = false;
+	bool needs_storage_scene_color = false;
 	uint32_t transparent_rt_textures = WorldGIBindings::TEXTURE_COUNT;
 
 	bool needs_rt_scene() const { return rt_scene; }
@@ -182,6 +186,24 @@ public:
 	virtual void composite_opaque(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) = 0;
 	virtual bool render_debug_view(const History &p_history, const IndirectLightingInputs &p_inputs) { return false; }
 	virtual void draw_debug_overlay(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) {}
+};
+
+// Optional external renderer providers (e.g. LuisaCompute path tracer) register
+// here without introducing any reverse module dependency into servers/rendering/.
+class ExternalIndirectProviderRegistry {
+	static inline Mutex mutex;
+	static inline IndirectLightingProvider *path_tracer_provider = nullptr;
+
+public:
+	static void set_path_tracer_provider(IndirectLightingProvider *p_provider) {
+		MutexLock lock(mutex);
+		path_tracer_provider = p_provider;
+	}
+
+	static IndirectLightingProvider *get_path_tracer_provider() {
+		MutexLock lock(mutex);
+		return path_tracer_provider;
+	}
 };
 
 } // namespace yutrel

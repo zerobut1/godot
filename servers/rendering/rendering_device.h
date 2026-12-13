@@ -2022,6 +2022,7 @@ public:
 	Error flush_and_wait();
 	bool tlas_is_built(RID p_tlas);
 	uint64_t storage_buffer_get_size(RID p_buffer);
+	uint64_t buffer_get_size(RID p_buffer);
 
 	enum MemoryType {
 		MEMORY_TEXTURES,

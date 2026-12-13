@@ -126,7 +126,7 @@ bool IBLPass::Cube::initialize(uint32_t p_size, uint32_t p_mips, const char *p_n
 
 IBLPass::~IBLPass() {
 	RD *rd = RD::get_singleton();
-	for (const RID rid : { sh_partial_sums, sh_buffer, sh_source_view, cube_sampler, panorama_sampler }) {
+	for (const RID rid : { source_equirect, sh_partial_sums, sh_buffer, sh_source_view, cube_sampler, panorama_sampler }) {
 		if (rid.is_valid()) {
 			rd->free_rid(rid);
 		}
@@ -318,6 +318,47 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 	constexpr uint32_t sh_size = SOURCE_SIZE >> SH_SOURCE_MIP;
 	return dispatch(convolve_sh.pipeline, sh_uniforms, SHParams{ 0, sh_size }, sh_size, sh_size, 6) &&
 			dispatch(convolve_sh.pipeline, sh_uniforms, SHParams{ 1, sh_size }, 9 * 8, 8);
+}
+
+RID IBLPass::get_source_equirect() {
+	if (!baked || source.texture.is_null() || cube_sampler.is_null()) {
+		return RID();
+	}
+	if (!cube_to_equirect.prepare("ibl_cube_to_equirect.slang", nullptr, 0)) {
+		return RID();
+	}
+	constexpr uint32_t EQUIRECT_W = 1024;
+	constexpr uint32_t EQUIRECT_H = 512;
+	RD *rd = RD::get_singleton();
+	if (source_equirect.is_null()) {
+		RD::TextureFormat fmt;
+		fmt.width = EQUIRECT_W;
+		fmt.height = EQUIRECT_H;
+		fmt.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+		fmt.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		source_equirect = rd->texture_create(fmt, {});
+		ERR_FAIL_COND_V(source_equirect.is_null(), RID());
+		rd->set_resource_name(source_equirect, "Yutrel IBL Source Equirect");
+		equirect_bake_version = 0;
+	}
+	const uint64_t target_version = hash_djb2_one_64(cube_to_equirect.shader.get_version(), bake_version);
+	if (equirect_bake_version != target_version) {
+		const ScopedGpuLabel stage_label("IBL Cube to Equirect", Color(0.35, 0.6, 0.85));
+		const Uniform uniforms[] = {
+			Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, source.texture),
+			Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, cube_sampler),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 2, source_equirect),
+		};
+		struct EquirectOutParams {
+			uint32_t width;
+			uint32_t height;
+		};
+		if (!dispatch(cube_to_equirect.pipeline, uniforms, EquirectOutParams{ EQUIRECT_W, EQUIRECT_H }, EQUIRECT_W, EQUIRECT_H)) {
+			return RID();
+		}
+		equirect_bake_version = target_version;
+	}
+	return source_equirect;
 }
 
 void IBLPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, const SkyParams &p_sky, const WorldGIBindings &p_world_gi, float p_max_roughness, bool p_indirect_only) {

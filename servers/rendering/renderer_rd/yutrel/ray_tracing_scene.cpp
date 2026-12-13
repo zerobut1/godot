@@ -675,6 +675,7 @@ void RayTracingScene::notify_rd_texture_replaced(RID p_old_texture, RID p_new_te
 		if (matched) {
 			state.fast_check_valid = false;
 			state.scene_invalidated = true;
+			++state.textures_revision;
 		}
 	}
 }
@@ -1485,6 +1486,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 	if (state.textures.span() != frame_materials.table.span()) {
 		state.free_sets();
 		state.textures = frame_materials.table;
+		++state.textures_revision;
 	}
 	frame.publish(state, hash);
 	state.last_layer_mask = layer_mask;
@@ -1543,6 +1545,30 @@ RID RayTracingScene::get_uniform_set(RID p_shader, uint32_t p_set_index) {
 		state.shader_sets.push_back({ p_shader, p_set_index, set });
 	}
 	return set;
+}
+
+bool RayTracingScene::get_export_view(ExportView &r_view) const {
+	r_view = {};
+	if (!active_scenario || !active_scenario->tables_valid || active_scenario->tlas.is_null()) {
+		return false;
+	}
+	const ScenarioState &state = *active_scenario;
+	r_view.tlas = state.tlas;
+	r_view.vertices = state.vertices.get_buffer();
+	r_view.dynamic_vertices = skinning_pass ? skinning_pass->get_rt_vertex_buffer() : state.vertices.get_buffer();
+	if (r_view.dynamic_vertices.is_null()) {
+		r_view.dynamic_vertices = r_view.vertices;
+	}
+	r_view.indices = state.indices.get_buffer();
+	r_view.instances = state.instances.get_buffer();
+	r_view.surfaces = state.surfaces.get_buffer();
+	r_view.materials = state.materials.get_buffer();
+	r_view.material_textures = state.material_textures.get_buffer();
+	r_view.textures = Span<const RID>(state.textures.ptr(), state.textures.size());
+	r_view.scene_hash = state.snapshot.scene_hash;
+	r_view.textures_revision = state.textures_revision;
+	return r_view.vertices.is_valid() && r_view.indices.is_valid() && r_view.instances.is_valid() &&
+			r_view.surfaces.is_valid() && r_view.materials.is_valid() && r_view.material_textures.is_valid();
 }
 
 RayTracingScene::ScenarioState::~ScenarioState() {

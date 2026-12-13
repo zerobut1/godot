@@ -99,5 +99,6 @@ env_dsl.add_source_files(env.modules_sources, [
 
 objects = []
 env_lc.add_source_files(objects, "*.cpp")
+env_lc.add_source_files(objects, "path_tracer/*.cpp")
 env.Requires(objects, runtime_nodes)
 env.modules_sources += objects

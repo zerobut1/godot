@@ -405,6 +405,14 @@ bool SceneRenderer::_prepare_passes() {
 }
 
 IndirectLightingProvider *SceneRenderer::_select_indirect_provider(EnvironmentSettings &r_environment) {
+	if (r_environment.gi_mode == GIMode::PATH_TRACING) {
+		IndirectLightingProvider *ext = ExternalIndirectProviderRegistry::get_path_tracer_provider();
+		if (ext && RayTracingScene::is_supported(0)) {
+			return ext;
+		}
+		WARN_PRINT_ONCE("Yutrel Path Tracing GI mode requires the optional LuisaCompute runtime and hardware ray queries. Falling back to GI Off.");
+		r_environment.gi_mode = GIMode::OFF;
+	}
 	if (r_environment.gi_mode == GIMode::LUMEN) {
 		if (RayTracingScene::is_supported(0)) {
 			return &lumen_provider;
@@ -416,7 +424,8 @@ IndirectLightingProvider *SceneRenderer::_select_indirect_provider(EnvironmentSe
 }
 
 bool SceneRenderer::_is_provider_debug_view(DebugViewMode p_mode) const {
-	return standard_provider.handles_debug_view(p_mode) || lumen_provider.handles_debug_view(p_mode);
+	IndirectLightingProvider *ext = ExternalIndirectProviderRegistry::get_path_tracer_provider();
+	return standard_provider.handles_debug_view(p_mode) || lumen_provider.handles_debug_view(p_mode) || (ext && ext->handles_debug_view(p_mode));
 }
 
 // Feature selection is refined after visibility collection and the provider's requirements query.
@@ -692,7 +701,8 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	const Ref<YutrelRenderBufferData> &custom = r_frame.custom;
 	const RenderSceneDataRD &scene = *render_data.scene_data;
 	r_state.auto_exposure_debug = r_state.debug_view == DebugViewMode::AUTO_EXPOSURE;
-	const bool enable_upscaler = environment.upscaler_mode != UpscalerMode::OFF && (r_state.debug_view == DebugViewMode::FINAL || r_state.auto_exposure_debug) && !scene.cam_orthogonal;
+	const bool pt_accumulate = environment.gi_mode == GIMode::PATH_TRACING && environment.path_tracing.accumulate && r_state.active_provider == ExternalIndirectProviderRegistry::get_path_tracer_provider();
+	const bool enable_upscaler = !pt_accumulate && environment.upscaler_mode != UpscalerMode::OFF && (r_state.debug_view == DebugViewMode::FINAL || r_state.auto_exposure_debug) && !scene.cam_orthogonal;
 	const bool dlss_rr_want = enable_upscaler && environment.upscaler_mode == UpscalerMode::DLSS && environment.dlss_ray_reconstruction;
 	if (!_prepare_targets(r_frame, enable_upscaler, environment.upscaler_mode, environment.upscaler_quality, dlss_rr_want)) {
 		return false;
@@ -945,30 +955,35 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	if (environment.shadow_mode != ShadowMode::RAY_TRACED && !r_state.indirect_requirements.needs_half_geo() && !r_state.indirect_requirements.needs_full_geo()) {
 		custom->rt_geometry_history.clear();
 	}
-	r_state.draw_lighting = (r_inputs.is_lighting_view() || r_state.provider_debug) && r_inputs.has_opaque_draws;
+	const bool replace_direct = r_state.indirect_requirements.replaces_direct_lighting && r_inputs.is_lighting_view();
+	r_state.draw_lighting = !replace_direct && (r_inputs.is_lighting_view() || r_state.provider_debug) && r_inputs.has_opaque_draws;
 	r_state.sss_active = r_state.draw_lighting && !r_state.indirect_only && (gpu_scene.get_visible_shading_models() & MaterialSystem::SHADING_SSS_MODELS) != 0;
-	if (r_state.sss_active) {
+	const bool need_storage_color = r_state.sss_active || (r_state.indirect_requirements.needs_storage_scene_color && r_inputs.is_lighting_view());
+	if (need_storage_color) {
 		const RD::TextureFormat color_format = rd->texture_get_format(targets.scene_color);
 		const Size2i extent(color_format.width, color_format.height);
 		constexpr uint32_t usage = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 		// At native resolution the shared scene color can be attachment-only. Draw
-		// straight into a storage-capable target so diffusion can recombine in place.
+		// straight into a storage-capable target so compute/SSS passes can work in place.
 		custom->has_sss_targets = true;
 		if (!(color_format.usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT)) {
 			targets.scene_color = render_data.render_buffers->create_texture(SNAME("YutrelSSS"), SNAME("SceneColor"), color_format.format, usage, RD::TEXTURE_SAMPLES_1, extent);
 			ERR_FAIL_COND_V(targets.scene_color.is_null(), false);
 		}
-		targets.sss_diffuse = render_data.render_buffers->create_texture(SNAME("YutrelSSS"), SNAME("SSSDiffuse"), color_format.format, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, extent);
-		ERR_FAIL_COND_V(targets.sss_diffuse.is_null(), false);
-		targets.sss_lighting_framebuffer = FramebufferCacheRD::get_singleton()->get_cache(targets.scene_color, targets.sss_diffuse);
-		ERR_FAIL_COND_V(targets.sss_lighting_framebuffer.is_null(), false);
-		const ScopedGpuLabel clear_label("Yutrel Clear Subsurface Diffuse");
-		ERR_FAIL_COND_V(rd->texture_clear(targets.sss_diffuse, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
+		if (r_state.sss_active) {
+			targets.sss_diffuse = render_data.render_buffers->create_texture(SNAME("YutrelSSS"), SNAME("SSSDiffuse"), color_format.format, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, extent);
+			ERR_FAIL_COND_V(targets.sss_diffuse.is_null(), false);
+			targets.sss_lighting_framebuffer = FramebufferCacheRD::get_singleton()->get_cache(targets.scene_color, targets.sss_diffuse);
+			ERR_FAIL_COND_V(targets.sss_lighting_framebuffer.is_null(), false);
+			const ScopedGpuLabel clear_label("Yutrel Clear Subsurface Diffuse");
+			ERR_FAIL_COND_V(rd->texture_clear(targets.sss_diffuse, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
+		}
 	} else {
 		custom->release_sss_targets(render_data.render_buffers.ptr());
 	}
 	ERR_FAIL_COND_V(!prepare_opaque_framebuffers(targets), false);
-	r_state.draw_transparent = r_inputs.is_lighting_view() && r_inputs.has_transparent_draws;
+	const bool replace_transparent = r_state.indirect_requirements.replaces_transparent && r_inputs.is_lighting_view();
+	r_state.draw_transparent = !replace_transparent && r_inputs.is_lighting_view() && r_inputs.has_transparent_draws;
 	r_state.debug_mask = r_state.debug_view == DebugViewMode::SHADOW_MASK;
 	r_state.debug_cascades = r_state.debug_view == DebugViewMode::CSM_CASCADES;
 	r_state.transparent_rt_supported = r_state.draw_transparent && RayTracingScene::is_supported(
@@ -983,7 +998,8 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	}
 
 	// CSM updates the directional lights before their upload and the base pass.
-	if (!r_state.want_rt_shadow && !r_state.rt_surface_debug) {
+	if (!r_state.want_rt_shadow && !r_state.rt_surface_debug &&
+			(r_state.draw_lighting || r_state.draw_transparent || r_state.debug_mask || r_state.debug_cascades || r_state.fog_volumetric_active)) {
 		RENDER_TIMESTAMP("Yutrel CSM Shadows");
 		const auto sync_shadow_caster = [](const RenderGeometryInstanceBase &p_base, uint64_t p_frame, GPUScene &r_gpu_scene, MaterialSystem &r_bridge) -> bool {
 			const auto &inst = static_cast<const GeometryInstance &>(p_base);
@@ -1099,13 +1115,16 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 			}
 			geometry_prepared = true;
 		}
-		return { environment.rtao_half_resolution ? half_geo : full_geo, half_geo };
+		return { environment.rtao_half_resolution ? half_geo : full_geo, half_geo, full_geo };
 	};
 	const IndirectGeometryPreparer geometry_preparer = {
 		[](void *p_data) { return (*static_cast<decltype(prepare_geometry) *>(p_data))(); },
 		&prepare_geometry,
 	};
 	r_frame.indirect_outputs = r_state.active_provider->prepare_indirect(*custom->indirect_history, r_inputs, r_state.indirect_requirements, geometry_preparer);
+	if (r_state.draw_transparent && !r_frame.indirect_outputs.transparent_indirect.is_valid() && r_frame.indirect_outputs.world_gi.uniform_buffer.is_null()) {
+		r_frame.indirect_outputs.world_gi = standard_provider.get_inactive_world_gi();
+	}
 	prepare_geometry(); // Screen-space shadows may still need geometry the provider did not consume.
 	// At this point scene color contains base-pass emission and history still contains the previous opaque frame.
 	r_frame.provider_debug_drawn = r_state.provider_debug && r_state.active_provider->render_debug_view(*custom->indirect_history, r_inputs);
@@ -1242,7 +1261,8 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 			custom_sky_pass.render_sky(targets, frame_buffer, p_state.draw_sky, material_system);
 		} else {
 			RENDER_TIMESTAMP("Yutrel Skybox");
-			skybox_pass.render(targets, frame_buffer, p_state.draw_sky && r_inputs.ibl_ready ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), r_frame.sky_params);
+			const bool pt_drew_sky = p_state.indirect_requirements.replaces_transparent && r_inputs.is_lighting_view() && r_inputs.has_transparent_draws && r_inputs.rt_ready;
+			skybox_pass.render(targets, frame_buffer, (!pt_drew_sky && p_state.draw_sky && r_inputs.ibl_ready) ? ibl_pass.get_source_cubemap() : RID(), ibl_pass.get_cube_sampler(), r_frame.sky_params);
 		}
 		if (p_state.needs_frame_history) {
 			// Opaque indirect lighting has finished all previous-frame reads. Overwrite the

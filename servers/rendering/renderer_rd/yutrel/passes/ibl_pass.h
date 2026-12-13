@@ -80,6 +80,7 @@ class IBLPass {
 
 	LightingPipeline lighting[2];
 	ComputePipeline equirect;
+	ComputePipeline cube_to_equirect;
 	ComputePipeline downsample;
 	ComputePipeline prefilter;
 	ComputePipeline convolve_sh;
@@ -90,6 +91,8 @@ class IBLPass {
 	RID sh_source_view;
 	RID sh_buffer;
 	RID sh_partial_sums;
+	RID source_equirect;
+	uint64_t equirect_bake_version = 0;
 	BakeKey baked_key;
 	bool baked = false;
 	uint64_t bake_version = 0;
@@ -103,6 +106,7 @@ public:
 	bool prepare_environment(const EnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere = nullptr,
 			const CustomSkyPass *p_custom_sky = nullptr, MaterialSystem *p_bridge = nullptr);
 	RID get_source_cubemap() const { return baked ? source.texture : RID(); }
+	RID get_source_equirect();
 	uint64_t get_bake_version() const { return bake_version; }
 	// The shared cubemap can be rebaked when switching between editor worlds.
 	// Use its inputs for convergence so an unrelated viewport cannot restart it.

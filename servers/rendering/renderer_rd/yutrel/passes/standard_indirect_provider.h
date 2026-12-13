@@ -61,6 +61,7 @@ public:
 			const IndirectLightingRequirements &p_requirements, IndirectGeometryPreparer p_prepare_geometry) override;
 	void composite_opaque(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
 	void draw_debug_overlay(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
+	WorldGIBindings get_inactive_world_gi() { return ddgi_pass.get_inactive_ddgi(); }
 
 private:
 	struct Plan {

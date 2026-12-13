@@ -37,6 +37,7 @@
 
 #include "luisa_rd_bridge.h"
 #include "luisa_vulkan_config_ext.h"
+#include "path_tracer/luisa_pt_provider.h"
 
 #include "luisa_compute.h"
 
@@ -90,12 +91,14 @@ struct LuisaCompute::State {
 	};
 
 	Pass *cached = nullptr;
+	std::unique_ptr<luisa_pt::LuisaPathTracerState> path_tracer;
 
 	State(RD *p_rd, GodotVulkanConfigExt *p_config, lcompute::Context &&p_context, lcompute::Device &&p_device) :
 			rd(p_rd), config(p_config), context(std::move(p_context)), device(std::move(p_device)),
 			bridge(rd, device.extension<lcompute::NativeResourceExt>()), stream(device.create_stream()) {}
 
 	~State() {
+		path_tracer.reset();
 		if (cached) {
 			cached->unref();
 		}
@@ -150,8 +153,47 @@ LuisaCompute::LuisaCompute() {
 }
 
 LuisaCompute::~LuisaCompute() {
+	unregister_path_tracer_provider();
 	shutdown();
 	singleton = nullptr;
+}
+
+void LuisaCompute::register_path_tracer_provider() {
+	if (!is_runtime_available()) {
+		return;
+	}
+	if (!pt_provider) {
+		pt_provider = std::make_unique<luisa_pt::LuisaPathTracerProvider>(this);
+	}
+	yutrel::ExternalIndirectProviderRegistry::set_path_tracer_provider(pt_provider.get());
+}
+
+void LuisaCompute::unregister_path_tracer_provider() {
+	if (pt_provider && yutrel::ExternalIndirectProviderRegistry::get_path_tracer_provider() == pt_provider.get()) {
+		yutrel::ExternalIndirectProviderRegistry::set_path_tracer_provider(nullptr);
+	}
+}
+
+bool LuisaCompute::dispatch_path_tracer(uint64_t p_viewport_id, RID p_curr_surface, RID p_specular_hit_distance, const yutrel::IndirectLightingInputs &p_inputs) {
+	if (!ensure_device()) {
+		return false;
+	}
+	if (!state->path_tracer) {
+		state->path_tracer = std::make_unique<luisa_pt::LuisaPathTracerState>(state->rd, state->config, &state->device, &state->stream, &state->bridge);
+	}
+	return state->path_tracer->dispatch(p_viewport_id, p_curr_surface, p_specular_hit_distance, p_inputs);
+}
+
+void LuisaCompute::erase_path_tracer_viewport(uint64_t p_viewport_id) {
+	if (state && state->path_tracer) {
+		state->path_tracer->erase_viewport(p_viewport_id);
+	}
+}
+
+void LuisaCompute::reset_path_tracer_viewport(uint64_t p_viewport_id) {
+	if (state && state->path_tracer) {
+		state->path_tracer->reset_viewport(p_viewport_id);
+	}
 }
 
 bool LuisaCompute::is_runtime_available() const {

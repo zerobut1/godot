@@ -69,6 +69,7 @@ enum class GIMode : uint32_t {
 	OFF,
 	DDGI,
 	LUMEN,
+	PATH_TRACING,
 };
 
 enum class ForwardRTReflectionRate : uint8_t {
@@ -213,6 +214,13 @@ struct LumenSettings {
 	float sky_light_leaking = 0.0f;
 };
 
+struct PathTracingSettings {
+	int max_bounces = 3;
+	int samples_per_pixel = 1;
+	bool accumulate = false;
+	float firefly_clamp = 20.0f;
+};
+
 struct EnvironmentSettings {
 	ToneMappingMode tone_mapping = ToneMappingMode::AGX_PUNCHY;
 	float exposure = 1.0f;
@@ -232,6 +240,7 @@ struct EnvironmentSettings {
 	int shadow_rt_samples = 1;
 	GIMode gi_mode = GIMode::DDGI;
 	LumenSettings lumen;
+	PathTracingSettings path_tracing;
 	bool rtao_enabled = true;
 	bool rtao_half_resolution = true;
 	float rtao_radius = 1.0f;

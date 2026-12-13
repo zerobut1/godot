@@ -9073,6 +9073,11 @@ uint64_t RenderingDevice::storage_buffer_get_size(RID p_buffer) {
 	return buffer ? buffer->size : 0;
 }
 
+uint64_t RenderingDevice::buffer_get_size(RID p_buffer) {
+	const Buffer *buffer = _get_buffer_from_owner(p_buffer);
+	return buffer ? buffer->size : 0;
+}
+
 void RenderingDevice::submit() {
 	ERR_RENDER_THREAD_GUARD();
 	ERR_FAIL_COND_MSG(is_main_instance, "Only local devices can submit and sync.");

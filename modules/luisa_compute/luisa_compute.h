@@ -33,11 +33,22 @@
 #include "core/object/object.h"
 #include "core/templates/rid.h"
 
+#include <memory>
+
+namespace yutrel {
+struct IndirectLightingInputs;
+} // namespace yutrel
+
+namespace luisa_pt {
+class LuisaPathTracerProvider;
+} // namespace luisa_pt
+
 class LuisaCompute : public Object {
 	GDCLASS(LuisaCompute, Object);
 
 	struct State;
 	State *state = nullptr;
+	std::unique_ptr<luisa_pt::LuisaPathTracerProvider> pt_provider;
 	static LuisaCompute *singleton;
 
 protected:
@@ -51,6 +62,12 @@ public:
 	void shutdown();
 	bool run_buffer_self_test(RID p_buffer_rid, int64_t p_elem_count);
 	bool dispatch_inline_tlas_test(RID p_out_texture_rid, RID p_tlas_rid, int p_width, int p_height);
+
+	void register_path_tracer_provider();
+	void unregister_path_tracer_provider();
+	bool dispatch_path_tracer(uint64_t p_viewport_id, RID p_curr_surface, RID p_specular_hit_distance, const yutrel::IndirectLightingInputs &p_inputs);
+	void erase_path_tracer_viewport(uint64_t p_viewport_id);
+	void reset_path_tracer_viewport(uint64_t p_viewport_id);
 
 	LuisaCompute();
 	~LuisaCompute();
