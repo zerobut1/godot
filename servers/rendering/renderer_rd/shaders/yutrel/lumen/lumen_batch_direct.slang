@@ -8,6 +8,8 @@ import lumen_lighting_surface;
 [[vk::binding(13)]] StructuredBuffer<LumenPageLightingState> page_state;
 [[vk::binding(14)]] RWStructuredBuffer<uint4> tile_history;
 [[vk::binding(15)]] RWTexture2D<float4> direct_lighting;
+[[vk::binding(16)]] Texture2D<float4> area_light_atlas;
+[[vk::binding(17)]] SamplerState trilinear_clamp;
 struct Params { float3 quantization_error; };
 [[vk::push_constant]] ConstantBuffer<Params> params;
 groupshared uint all_visible, all_shadowed;
@@ -41,8 +43,12 @@ void LumenCardBatchDirectLightingCS(uint3 group : SV_GroupID, uint2 lane : SV_Gr
 			{
 				LumenPackedLight light = lights[entry.x];
 				float3 L;
-				float attenuation = light_attenuation(light, surface.world_position, L);
-				irradiance += light.light.radiance * (surface_cache_ndl(surface, L) * attenuation) * factor;
+				float attenuation = surface_cache_attenuation(light, surface, L);
+				float3 color = light.light.radiance;
+				if (attenuation > 0 && (light.light.flags & RECT_HAS_TEXTURE) != 0)
+					color *= sample_source_texture(area_light_atlas, trilinear_clamp, L, build_rect(light.light, surface.world_position), get_rect_texture(light.light));
+				// The final card combine applies diffuse albedo / PI.
+				irradiance += color * attenuation * factor;
 			}
 		}
 		if (i == 0)

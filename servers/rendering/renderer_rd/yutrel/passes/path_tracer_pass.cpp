@@ -37,7 +37,7 @@
 namespace yutrel {
 
 bool PathTracerPass::is_supported() {
-	return RayTracingScene::is_supported(1);
+	return RayTracingScene::is_supported(2);
 }
 
 bool PathTracerPass::render(const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
@@ -86,12 +86,13 @@ bool PathTracerPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 	};
 	const RID scene_set = p_scene.get_uniform_set(compute.shader.get_shader());
 	ERR_FAIL_COND_V(scene_set.is_null(), false);
-	const RD::Uniform pass_uniforms[6] = {
+	const RD::Uniform pass_uniforms[] = {
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 		p_lights.directional_uniform(1),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_ibl.get_source_cubemap()),
 		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_ibl.get_cube_sampler()),
 		RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_targets.path_tracer_accum),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_lights.area_light_atlas),
 		p_lights.local_uniform(16),
 	};
 

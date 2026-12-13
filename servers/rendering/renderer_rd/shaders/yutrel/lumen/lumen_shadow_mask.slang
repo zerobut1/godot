@@ -35,8 +35,7 @@ void LumenSceneDirectLightingShadowMaskFromLightAttenuationCS(uint3 group : SV_G
 	uint2 pixel;
 	SurfaceCacheData surface = load_surface(tile.y, lane, pixel);
 	float3 L;
-	float attenuation = light_attenuation(light, surface.world_position, L);
-	bool lit = surface.valid && attenuation * surface_cache_ndl(surface, L) > 0.0;
+	bool lit = surface.valid && surface_cache_attenuation(light, surface, L) > 0.0;
 	bool needs_trace = lit && (light.flags & LIGHT_CAST_SHADOWS) != 0;
 	uint mask = (lit ? 127 : 0) | (needs_trace ? 0 : 128);
 	InterlockedOr(masks[i / 4], mask << (8 * (i % 4)));

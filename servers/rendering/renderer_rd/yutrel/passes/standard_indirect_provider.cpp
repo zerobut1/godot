@@ -70,7 +70,7 @@ StandardIndirectProvider::Plan StandardIndirectProvider::_plan(const IndirectLig
 		plan.has_volume = DDGISettings::get(RayTracingScene::get_scenario(p_inputs.render_data), plan.volume);
 		const Vector3 &size = plan.volume.size;
 		plan.ddgi = plan.has_volume && size[size.min_axis_index()] > 0 &&
-				(lighting || indirect_only || plan.reflection) && RayTracingScene::is_supported(4);
+				(lighting || indirect_only || plan.reflection) && RayTracingScene::is_supported(5);
 	}
 	return plan;
 }

@@ -79,6 +79,7 @@ public:
 		std::shared_ptr<luisa::compute::Buffer<LcDirectionalLight>> directional_lights;
 		std::shared_ptr<luisa::compute::Buffer<LcLocalLight>> local_lights;
 		std::shared_ptr<luisa::compute::Image<float>> sky_equirect;
+		std::shared_ptr<luisa::compute::Image<float>> area_light_atlas;
 
 		// Unique external scene textures referenced by bindless_textures for this
 		// dispatch (deduplicated by VkImage).
@@ -116,6 +117,11 @@ private:
 		uint32_t mip_levels = 1;
 		RD::DataFormat format = RD::DATA_FORMAT_MAX;
 		std::shared_ptr<luisa::compute::Image<float>> image;
+
+		bool matches(RID p_rid, uint64_t p_handle, const RD::TextureFormat &p_format) const {
+			return image && rid == p_rid && vk_handle == p_handle && width == p_format.width && height == p_format.height &&
+					mip_levels == MAX(1u, p_format.mipmaps) && format == p_format.format;
+		}
 	};
 
 	struct CachedAccel {
@@ -147,6 +153,7 @@ private:
 	CachedBuffer<LcDirectionalLight> cached_dir_lights;
 	CachedBuffer<LcLocalLight> cached_local_lights;
 	CachedImage cached_sky;
+	CachedImage cached_area_light_atlas;
 
 	// Bindless 2D texture heap mirroring RayTracingScene::ExportView::textures.
 	luisa::compute::BindlessArray bindless_textures;
@@ -176,7 +183,7 @@ public:
 	// Release stale external VkImage wrappers BEFORE any new create_native_image()
 	// call in the frame so recycled Vulkan VkImage pointers never collide in LC's
 	// _native_image_states table across scene switches or viewport resizes.
-	void prune_stale_images(const yutrel::RayTracingScene &p_rt_scene, RID p_sky_equirect);
+	void prune_stale_images(const yutrel::RayTracingScene &p_rt_scene, RID p_sky_equirect, RID p_area_light_atlas);
 
 	bool sync(const yutrel::RayTracingScene &p_rt_scene, const yutrel::LightSnapshot &p_lights,
 			RID p_sky_equirect, Snapshot &r_snapshot);

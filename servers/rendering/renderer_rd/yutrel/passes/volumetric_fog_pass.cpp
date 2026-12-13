@@ -371,12 +371,12 @@ bool VolumetricFogPass::_initialize_dummies() {
 		ERR_FAIL_COND_V(dummy_comparison_sampler.is_null(), false);
 	}
 	{
-		Vector<uint8_t> z64;
-		z64.resize(64);
-		z64.fill(0);
-		dummy_local_lights_ssbo = rd->storage_buffer_create(64, z64);
-		dummy_cluster_grid = rd->storage_buffer_create(16, z64.slice(0, 16));
-		dummy_cluster_indices = rd->storage_buffer_create(16, z64.slice(0, 16));
+		Vector<uint8_t> zero_light;
+		zero_light.resize(sizeof(LocalLightData));
+		zero_light.fill(0);
+		dummy_local_lights_ssbo = rd->storage_buffer_create(sizeof(LocalLightData), zero_light);
+		dummy_cluster_grid = rd->storage_buffer_create(16, zero_light.slice(0, 16));
+		dummy_cluster_indices = rd->storage_buffer_create(16, zero_light.slice(0, 16));
 		Vector<uint8_t> z256;
 		z256.resize(256);
 		z256.fill(0);
@@ -861,7 +861,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 
 			const WorldGIBindings &wgi = p_inputs.indirect.world_gi;
 			LocalVector<Uniform> set0_uniforms;
-			set0_uniforms.reserve(23);
+			set0_uniforms.reserve(24);
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, r_fog_pass.get_uniforms_buffer()));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.blue_noise));
@@ -885,11 +885,12 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, lumen_tv_sh1));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 17, csm_buf));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, csm_arr));
-			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_SAMPLER, 19, linear_clamp_sampler));
+			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_SAMPLER, 19, p_inputs.material_system ? p_inputs.material_system->get_linear_clamp_sampler() : linear_clamp_sampler));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_SAMPLER, 20, cmp_smp));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 21, furthest_hzb));
 			const CloudShadowProjection cloud_projection = p_inputs.clouds ? p_inputs.clouds->get_shadow_projection() : CloudShadowProjection{};
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 22, p_inputs.clouds ? p_inputs.clouds->get_shadow_map() : dummy_cloud_shadow));
+			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 23, p_inputs.light_snapshot.area_light_atlas));
 
 			const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, set0_uniforms);
 			RID set1;

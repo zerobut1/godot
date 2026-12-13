@@ -325,23 +325,21 @@ std::shared_ptr<lcompute::Image<float>> LuisaSceneBridge::_wrap_bindless_texture
 	return std::make_shared<lcompute::Image<float>>(std::move(wrapped));
 }
 
-void LuisaSceneBridge::prune_stale_images(const yutrel::RayTracingScene &p_rt_scene, RID p_sky_equirect) {
-	// 1. Prune cached_sky if invalid or changed so a recycled VkImage handle is freed first.
-	if (cached_sky.image) {
-		bool sky_same = false;
-		if (p_sky_equirect.is_valid() && p_sky_equirect == cached_sky.rid && rd->texture_is_valid(p_sky_equirect)) {
-			const uint64_t sky_vk = rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_sky_equirect);
-			const RD::TextureFormat sky_fmt = rd->texture_get_format(p_sky_equirect);
-			sky_same = (sky_vk == cached_sky.vk_handle && sky_fmt.width == cached_sky.width &&
-					sky_fmt.height == cached_sky.height && MAX(1u, sky_fmt.mipmaps) == cached_sky.mip_levels &&
-					sky_fmt.format == cached_sky.format);
+void LuisaSceneBridge::prune_stale_images(const yutrel::RayTracingScene &p_rt_scene, RID p_sky_equirect, RID p_area_light_atlas) {
+	// Free stale scene image wrappers before Vulkan can recycle their handles.
+	auto prune = [&](RID p_rid, CachedImage &r_cache) {
+		if (!r_cache.image) {
+			return;
 		}
-		if (!sky_same) {
-			cached_sky = {};
+		if (p_rid != r_cache.rid || !rd->texture_is_valid(p_rid) ||
+				!r_cache.matches(p_rid, rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_rid), rd->texture_get_format(p_rid))) {
+			r_cache = {};
 		}
-	}
+	};
+	prune(p_sky_equirect, cached_sky);
+	prune(p_area_light_atlas, cached_area_light_atlas);
 
-	// 2. Prune active bindless texture wrappers whenever the RT texture list changed
+	// Prune active bindless texture wrappers whenever the RT texture list changed
 	// or any previously cached RID is no longer valid / has mismatched VkImage metadata.
 	if (active_texture_list.empty()) {
 		return;
@@ -443,42 +441,41 @@ bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yut
 	r_snapshot.directional_lights = _wrap_or_reuse_buffer(p_lights.directional_buffer, cached_dir_lights, dummy_dir_lights, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
 	r_snapshot.local_lights = _wrap_or_reuse_buffer(p_lights.local_buffer, cached_local_lights, dummy_local_lights, r_snapshot.callback_resources, r_snapshot.external_usages, seen_buffers);
 
-	// Equirectangular sky HDR texture (RGBA16F, 1024x512, mip 1).
-	if (p_sky_equirect.is_valid() && rd->texture_is_valid(p_sky_equirect)) {
-		const uint64_t sky_vk = rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_sky_equirect);
-		const RD::TextureFormat sky_fmt = rd->texture_get_format(p_sky_equirect);
-		if (sky_vk != 0 && sky_fmt.format == RD::DATA_FORMAT_R16G16B16A16_SFLOAT && sky_fmt.width > 0 && sky_fmt.height > 0) {
-			if (!cached_sky.image || cached_sky.rid != p_sky_equirect || cached_sky.vk_handle != sky_vk ||
-					cached_sky.width != sky_fmt.width || cached_sky.height != sky_fmt.height ||
-					cached_sky.mip_levels != MAX(1u, sky_fmt.mipmaps) || cached_sky.format != sky_fmt.format) {
-				cached_sky = {};
-				auto wrapped = bridge->wrap_texture<float>(p_sky_equirect, sky_fmt, lcompute::PixelStorage::HALF4);
-				if (wrapped) {
-					cached_sky.rid = p_sky_equirect;
-					cached_sky.vk_handle = sky_vk;
-					cached_sky.width = sky_fmt.width;
-					cached_sky.height = sky_fmt.height;
-					cached_sky.mip_levels = MAX(1u, sky_fmt.mipmaps);
-					cached_sky.format = sky_fmt.format;
-					cached_sky.image = std::make_shared<lcompute::Image<float>>(std::move(wrapped));
-				}
-			}
-			if (cached_sky.image) {
-				r_snapshot.sky_equirect = cached_sky.image;
-				r_snapshot.has_sky = true;
-				r_snapshot.callback_resources.push_back({ p_sky_equirect, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE });
-				for (uint32_t m = 0; m < cached_sky.mip_levels; m++) {
-					r_snapshot.external_usages.emplace_back(
-							lcompute::Argument::Texture{ cached_sky.image->handle(), m },
-							VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-							VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-							VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-				}
-			}
+	auto wrap_sampled_image = [&](RID p_rid, CachedImage &r_cache, RD::DataFormat p_format, lcompute::PixelStorage p_storage) -> std::shared_ptr<lcompute::Image<float>> {
+		if (p_rid.is_null() || !rd->texture_is_valid(p_rid)) {
+			return nullptr;
 		}
-	}
+		const uint64_t handle = rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_rid);
+		const RD::TextureFormat fmt = rd->texture_get_format(p_rid);
+		if (!handle || fmt.format != p_format || !fmt.width || !fmt.height) {
+			return nullptr;
+		}
+		if (!r_cache.matches(p_rid, handle, fmt)) {
+			r_cache = {};
+			auto wrapped = bridge->wrap_texture<float>(p_rid, fmt, p_storage);
+			if (!wrapped) {
+				return nullptr;
+			}
+			r_cache = { p_rid, handle, fmt.width, fmt.height, MAX(1u, fmt.mipmaps), fmt.format, std::make_shared<lcompute::Image<float>>(std::move(wrapped)) };
+		}
+		r_snapshot.callback_resources.push_back({ p_rid, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE });
+		for (uint32_t m = 0; m < r_cache.mip_levels; m++) {
+			r_snapshot.external_usages.emplace_back(
+					lcompute::Argument::Texture{ r_cache.image->handle(), m },
+					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+					VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		}
+		return r_cache.image;
+	};
+	r_snapshot.sky_equirect = wrap_sampled_image(p_sky_equirect, cached_sky, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, lcompute::PixelStorage::HALF4);
+	r_snapshot.has_sky = bool(r_snapshot.sky_equirect);
 	if (!r_snapshot.sky_equirect) {
 		r_snapshot.sky_equirect = dummy_sky;
+	}
+	r_snapshot.area_light_atlas = wrap_sampled_image(p_lights.area_light_atlas, cached_area_light_atlas, RD::DATA_FORMAT_R8G8B8A8_UNORM, lcompute::PixelStorage::BYTE4);
+	if (!r_snapshot.area_light_atlas) {
+		return false;
 	}
 
 	// Compute a fast fingerprint over ExportView::textures so switching worlds
@@ -492,7 +489,7 @@ bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yut
 	const bool need_resync = (ev.textures_revision != last_textures_revision) || (fp != last_textures_fingerprint) || (tex_count != last_slot_count);
 	if (need_resync) {
 		// Ensure stale wrappers were evicted even if caller invoked sync() directly.
-		prune_stale_images(p_rt_scene, p_sky_equirect);
+		prune_stale_images(p_rt_scene, p_sky_equirect, p_lights.area_light_atlas);
 
 		HashMap<uint64_t, BoundTextureInfo> next_vk_textures;
 		std::vector<BoundTextureInfo> next_texture_list;
@@ -576,7 +573,7 @@ bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yut
 	// inside LC's BindlessArray and ResourceBarrier, avoiding per-frame per-mip
 	// SHADER_READ_ONLY_OPTIMAL <-> GENERAL round-trip barriers.
 	for (const BoundTextureInfo &info : r_snapshot.external_textures) {
-		if (info.rid != p_sky_equirect) {
+		if (info.rid != p_sky_equirect && info.rid != p_lights.area_light_atlas) {
 			r_snapshot.callback_resources.push_back({ info.rid, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE });
 		}
 	}

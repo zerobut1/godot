@@ -46,23 +46,29 @@ class LocalLightPass {
 	ComputePipeline cluster_build, complex_classify;
 	LightingPipeline standard_lighting[2], complex_lighting[2], rt_standard_lighting[2], rt_complex_lighting[2];
 	RID grid, indices, params_buffer, complex_tile_list, complex_indirect_args;
+	RID ltc_matrix, ltc_amplitude, ltc_sheen;
+	uint32_t punctual_count = 0;
 	uint32_t complex_tile_capacity = 0;
 	uint64_t light_hash = 0;
 	bool shadowed = false;
 
+	void append_light(RID p_instance, uint32_t p_layers);
+
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 6; // Four G-buffers, depth and DFG.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 11; // Four G-buffers, depth, DFG, STBN, three LTC LUTs and the atlas.
 
 	~LocalLightPass();
 	bool collect(const RenderDataRD &p_data);
 	bool build_clusters(const RenderDataRD &p_data, const Rect2i &p_region, const Projection &p_projection);
-	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, RayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, RID p_stbn, RayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models);
 	LocalVector<RD::Uniform> get_clustered_uniforms() const;
 	RID get_clustered_set(RID p_shader, uint32_t p_set_index) const;
 	RD::Uniform light_uniform() const { return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 16, local_light_buffer.get_buffer()); }
 	const LocalVector<LocalLightData> &get_lights() const { return collected_lights; }
 	RID get_buffer() const { return local_light_buffer.get_buffer(); }
 	uint64_t get_hash() const { return light_hash; }
+	RID get_area_light_atlas() const;
+	bool has_rect_lights() const { return collected_lights.size() > punctual_count; }
 	bool has_shadows() const { return shadowed; }
 };
 

@@ -48,7 +48,7 @@ SubsurfacePass::~SubsurfacePass() {
 }
 
 void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
-		RID p_directional_buffer, uint32_t p_directional_count,
+		const LightSnapshot &p_lights, RID p_linear_clamp,
 		const LocalLightPass *p_local_lights, RayTracingScene *p_rt_scene) {
 	ERR_FAIL_COND(!classify.prepare("subsurface_classify.slang", nullptr, 0) || !burley.prepare("subsurface_burley.slang", nullptr, 0));
 	RD *rd = RD::get_singleton();
@@ -113,8 +113,8 @@ void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 	};
 
 	RID trans_rt_set, trans_clustered_set;
-	const bool run_transmission = p_rt_scene && p_local_lights && p_directional_buffer.is_valid() &&
-			(p_directional_count > 0 || p_local_lights->get_lights().size() > 0) &&
+	const bool run_transmission = p_rt_scene && p_local_lights && p_lights.directional_buffer.is_valid() &&
+			(p_lights.get_directional_count() > 0 || p_lights.get_local_count() > 0) &&
 			SubsurfaceProfileRegistry::has_transmission() &&
 			transmission.prepare("subsurface_transmission.slang", nullptr, 0);
 	const Uniform trans_uniforms[] = {
@@ -126,8 +126,10 @@ void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.scene_depth),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, tile_list),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, profile_table),
-		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, p_directional_buffer),
+		p_lights.directional_uniform(8),
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 9, p_targets.sss_diffuse),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, p_lights.area_light_atlas),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, p_linear_clamp),
 	};
 	if (run_transmission) {
 		const RID trans_shader = transmission.shader.get_shader();
@@ -149,7 +151,7 @@ void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 		uint32_t temporal_jitter;
 	};
 	static_assert(sizeof(ClassifyParams) == 20 && sizeof(TransmissionParams) == 20 && sizeof(BurleyParams) == 20);
-	const TransmissionParams trans_params = { region, p_directional_count };
+	const TransmissionParams trans_params = { region, p_lights.get_directional_count() };
 	const BurleyParams burley_params = { region, p_temporal_jitter };
 	const Color label_color(0.95f, 0.45f, 0.35f);
 	const ScopedGpuLabel pass_label("Yutrel Subsurface", label_color);

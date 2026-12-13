@@ -20,6 +20,13 @@ struct ForwardHitShadows : IShadowRayTracer
 	}
 };
 
+float2 forward_rect_jitter(ForwardInput input, uint offset)
+{
+	uint t = (input.has_temporal_aa ? input.frame_index : 0u) + offset;
+	float2 px = floor(input.frag_coord.xy);
+	return float2(interleaved_gradient_noise(px, t), interleaved_gradient_noise(px.yx + 17.0, t));
+}
+
 bool trace_reflection_ray(ForwardInput fin, float3 origin, float3 dir, float t_min, float t_max,
 		out float3 out_radiance, out float out_hit_t)
 {
@@ -114,7 +121,13 @@ bool trace_reflection_ray(ForwardInput fin, float3 origin, float3 dir, float t_m
 		{
 			float3 L;
 			float NoL;
-			float3 incident = shadow.incident_light(yutrel_clustered_lights.lights[i], hit.world_pos, N, L, NoL);
+			LocalLightData light = yutrel_clustered_lights.lights[i];
+			float3 incident;
+			if ((light.flags & IS_RECT) != 0u)
+				incident = shadow.incident_rect_light(light, hit.world_pos, N, yutrel_area_light_atlas,
+						yutrel_linear_clamp, L, NoL, forward_rect_jitter(fin, i + 1u));
+			else
+				incident = shadow.incident_light(light, hit.world_pos, N, L, NoL);
 			if (any(incident != 0))
 			{
 				float3 H = normalize_or(L - dir, N);
@@ -192,6 +205,23 @@ public bool yutrel_rt_trace_shadow(float3 origin, float3 dir, float t_min, float
 		leader = lane;
 		rate = 0u;
 	}
+}
+
+public float yutrel_rt_local_light_visibility(ForwardInput input, LocalLightData light, float3 normal_ws, float3 L, float dist)
+{
+	if ((light.flags & HAS_SHADOW) == 0u || light.shadow_opacity <= 0.0 || dist <= 0.0)
+		return 1.0;
+	if ((light.flags & IS_RECT) != 0u)
+	{
+		FRect rect = build_rect(light, input.world_pos);
+		FSphericalRectSample ray = sample_spherical_rect(forward_rect_jitter(input, 0u), build_spherical_rect(rect));
+		L = ray.Direction;
+		dist = ray.Distance;
+		if (dot(normal_ws, L) <= 0.0)
+			return 1.0;
+	}
+	float3 origin = offset_ray_origin(input.world_pos, normal_ws);
+	return yutrel_rt_trace_shadow(origin, L, 0.002, max(0.002, dist - 0.01)) ? 1.0 - light.shadow_opacity : 1.0;
 }
 
 public bool yutrel_rt_trace_reflection(ForwardInput fin, float3 origin, float3 dir, float t_min, float t_max,

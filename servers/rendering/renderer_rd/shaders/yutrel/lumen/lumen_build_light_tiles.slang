@@ -110,6 +110,8 @@ void build_light_tiles<P : IGroupMaxPolicy>(uint3 group, uint lane)
 		if (dot(d, d) >= sphere.w * sphere.w)
 			continue;
 		LumenPackedLight light = lights[i];
+		if ((light.light.flags & IS_RECT) != 0 && dot(world_center - light.light.position, light.light.direction) + length(extent) <= 0)
+			continue;
 		if (light.light_type == 2)
 		{
 			float radius = length(extent);
@@ -118,7 +120,8 @@ void build_light_tiles<P : IGroupMaxPolicy>(uint3 group, uint lane)
 				continue;
 		}
 		float3 L;
-		float weight = dot(light.light.radiance, float3(0.2126390059, 0.7151686788, 0.0721923154)) * light_attenuation(light, world_center, L);
+		float NoL;
+		float weight = dot(abs(light.light.radiance), float3(0.2126390059, 0.7151686788, 0.0721923154)) * light_attenuation(light, world_center, 0, L, NoL);
 		uint type = (light.flags & LIGHT_STANDALONE) != 0 ? 0 : light.light_type;
 		uint2 candidate = uint2(pack_light_sample(weight, i, type, (light.flags & LIGHT_HAS_MASK) != 0), i);
 		for (uint j = 0; j < 8; ++j)

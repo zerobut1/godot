@@ -69,6 +69,7 @@ public struct VolFogLumenTVUniforms
 [[vk::binding(20, 0)]] SamplerComparisonState comparison_sampler;
 [[vk::binding(21, 0)]] Texture2D<float> furthest_hzb;
 [[vk::binding(22, 0)]] Texture2D<float2> cloud_shadow_map;
+[[vk::binding(23, 0)]] Texture2D<float4> area_light_atlas;
 [[vk::push_constant]] ConstantBuffer<CloudShadowProjection> cloud_projection;
 
 [[vk::binding(0, 1)]] ParameterBlock<ClusteredLocalLights> clustered_lights;
@@ -210,19 +211,19 @@ public void run_volumetric_fog_light<T : IVolFogShadowTracer>(uint3 cell, T trac
 			}
 		}
 
-		// 2. Clustered local lights (Omni + Spot) reusing LocalLightPass cluster grid.
+		// 2. Clustered local lights. Integrate rect sources separately from the punctual prefix.
 		if ((flags & FOG_FLAG_HAS_LOCAL_LIGHTS) != 0u && fog.volumetric_intensities.y > 0.0)
 		{
 			float2 pixel_xy = frame.viewport_origin + uv / max(frame.inv_viewport_size, float2(1e-6));
 			uint2 list = clustered_lights.cluster_list(pixel_xy, world_pos);
-			uint count = cluster_light_count(list);
+			uint count = cluster_punctual_count(list);
 			bool rt_shadows = (flags & FOG_FLAG_HAS_RT_SHADOWS) != 0u;
 			for (uint i = 0u; i < count; ++i)
 			{
 				LocalLightData light = clustered_lights.lights[clustered_lights.indices[list.x + i]];
 				float3 L;
 				float dist;
-				float atten = evaluate_local_light_attenuation(light, world_pos, L, dist);
+				float atten = evaluate_punctual_light_attenuation(light, world_pos, L, dist);
 				if (atten <= 0.0)
 				{
 					continue;
@@ -244,6 +245,37 @@ public void run_volumetric_fog_light<T : IVolFogShadowTracer>(uint3 cell, T trac
 					float cos_l = dot(view_dir, L);
 					float3 phase_eff = mie_w * fog_hg_phase(phase_g, cos_l) + ray_w * fog_rayleigh_phase(cos_l);
 					lit_rad += light.radiance * (atten * vis * fog.volumetric_intensities.y) * phase_eff;
+				}
+			}
+			if (cluster_has_rect_light(list))
+			{
+				for (uint i = count; i < cluster_light_count(list); ++i)
+				{
+					LocalLightData light = clustered_lights.lights[clustered_lights.indices[list.x + i]];
+					FRect rect = build_rect(light, world_pos);
+					float atten = rect_distance_attenuation(light, rect);
+					if (atten <= 0.0)
+						continue;
+
+					// A volume has no surface cosine. Use the vector irradiance magnitude and
+					// evaluate both phase functions at the mean incoming light direction.
+					float irradiance, unused_cos;
+					float3 L = rect_irradiance_lambert(float3(0.0), rect, irradiance, unused_cos);
+					float3 source = sample_source_texture(area_light_atlas, linear_clamp, L, rect, get_rect_texture(light));
+					float vis = 1.0;
+					if (rt_shadows && (light.flags & HAS_SHADOW) != 0u && light.shadow_opacity > 0.0)
+					{
+						// Use a different STBN slice from the froxel position jitter.
+						uint t = fog.volumetric_emissive_hist.a > 0.0 ? fog.counts_and_ids.w : 0u;
+						t = (t + cell.z * 7u + i * 11u + 17u) & 63u;
+						float2 xi = stbn.Load(int3(cell.x & 127u, (t << 7u) | (cell.y & 127u), 0)).rg;
+						FSphericalRectSample ray = sample_spherical_rect(xi, build_spherical_rect(rect));
+						if (ray.Distance > 0.04 && tracer.trace_shadow(world_pos, ray.Direction, 0.02, ray.Distance - 0.02))
+							vis -= light.shadow_opacity;
+					}
+					float cos_l = dot(view_dir, L);
+					float3 phase_eff = mie_w * fog_hg_phase(phase_g, cos_l) + ray_w * fog_rayleigh_phase(cos_l);
+					lit_rad += light.radiance * source * (irradiance * atten * vis * fog.volumetric_intensities.y) * phase_eff;
 				}
 			}
 		}

@@ -54,8 +54,8 @@ class RTReflectionPass {
 	RID dummy_surface, dummy_velocity;
 
 public:
-	// Trace samples G-buffer B/C/D, depth, the quad offset, DFG, two sky maps and the world GI textures.
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 8 + WorldGIBindings::TEXTURE_COUNT;
+	// G-buffer B/C/D, depth, quad offset, DFG, two sky maps, area light atlas and world GI.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 9 + WorldGIBindings::TEXTURE_COUNT;
 
 	struct History {
 		RID quad_offset, raw_reflection, reprojected, variance, average, filtered;

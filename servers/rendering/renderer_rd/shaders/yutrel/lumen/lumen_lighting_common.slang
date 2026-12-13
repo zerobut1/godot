@@ -1,7 +1,7 @@
 import common;
 import lumen_common;
 import lumen_surface_cache;
-import local_lights;
+__exported import local_lights;
 
 // VkDispatchIndirectCommand has a 12-byte array stride.
 public LumenDispatchIndirectArgs dispatch_groups(uint count)
@@ -58,15 +58,32 @@ public struct LumenPackedLight
 };
 public static const uint LIGHT_HAS_MASK = 1, LIGHT_STANDALONE = 2, LIGHT_CAST_SHADOWS = 4;
 
-public float light_attenuation(LumenPackedLight light, float3 position, out float3 L)
+public float light_attenuation(LumenPackedLight light, float3 position, float3 N, out float3 L, out float NoL)
 {
+	if ((light.light.flags & IS_RECT) != 0)
+	{
+		FRect rect = build_rect(light.light, position);
+		float atten = rect_distance_attenuation(light.light, rect);
+		if (atten <= 0)
+		{
+			L = 0;
+			NoL = 0;
+			return 0;
+		}
+		float base;
+		L = rect_irradiance_lambert(N, rect, base, NoL);
+		return atten * base;
+	}
 	if (light.light_type == 0)
 	{
 		L = light.light.direction;
+		NoL = saturate(dot(N, L));
 		return 1;
 	}
 	float dist;
-	return evaluate_local_light_attenuation(light.light, position, L, dist);
+	float atten = evaluate_punctual_light_attenuation(light.light, position, L, dist);
+	NoL = saturate(dot(N, L));
+	return atten;
 }
 
 public static const uint CARD_FLAG_TWO_SIDED_FOLIAGE = 4;
@@ -82,17 +99,18 @@ public struct SurfaceCacheData
 // Two-sided foliage cards already fold subsurface_color * opacity into card albedo
 // (lumen_card_encoding.slang), so back-lit irradiance uses the wrap-cosine transmission
 // lobe normalized to 0.5 at N·L = -1 matching pbr.slang's TwoSidedFoliage BRDF.
-public float surface_cache_ndl(SurfaceCacheData surface, float3 L)
+public float surface_cache_attenuation(LumenPackedLight light, SurfaceCacheData surface, out float3 L)
 {
-	float ndl = dot(surface.world_normal, L);
-	float front = saturate(ndl);
+	float front;
+	float atten = light_attenuation(light, surface.world_position, surface.world_normal, L, front);
 	if (!surface.two_sided_foliage)
 	{
-		return front;
+		return atten * front;
 	}
+	float ndl = dot(surface.world_normal, L);
 	const float wrap = 0.5;
 	float back = saturate((-ndl + wrap) / ((1.0 + wrap) * (1.0 + wrap))) * 0.75;
-	return min(front + back, 1.0);
+	return atten * min(front + back, 1.0);
 }
 
 public SurfaceCacheData get_surface_cache_data(LumenCardPageData page, LumenCardData card, uint2 in_page, uint2 pixel,

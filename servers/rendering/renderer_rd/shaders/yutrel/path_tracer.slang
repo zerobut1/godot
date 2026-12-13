@@ -16,6 +16,7 @@ struct DirectionalLight
 [[vk::binding(2, 0)]] TextureCube<float4> sky_cubemap;
 [[vk::binding(3, 0)]] SamplerState cube_sampler;
 [[vk::binding(4, 0)]] RWTexture2D<float4> accum_image;
+[[vk::binding(5, 0)]] Texture2D<float4> area_light_atlas;
 [[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
 
 struct Params
@@ -84,7 +85,31 @@ bool scatter(RTHit hit, uint bounce, inout uint rng, inout float3 origin, inout 
 	{
 		float3 l;
 		float nl;
-		float3 incident = shadow.incident_light(local_lights[i], hit.world_pos, n, l, nl);
+		LocalLightData light = local_lights[i];
+		float3 incident;
+		if ((light.flags & IS_RECT) != 0)
+		{
+			FRect rect = build_rect(light, hit.world_pos);
+			float atten = rect_distance_attenuation(light, rect);
+			if (atten <= 0)
+				continue;
+			float u = random(rng);
+			float v_rect = random(rng);
+			FSphericalRectSample point = sample_spherical_rect(float2(u, v_rect), build_spherical_rect(rect));
+			l = point.Direction;
+			nl = saturate(dot(n, l));
+			if (nl <= 0 || dot(hit.geometric_normal, l) <= 0)
+				continue;
+			float vis = shadow.local_visibility(light, l, point.Distance);
+			// InvPdf converts emitted radiance to a solid-angle integral. The BRDF supplies 1/pi.
+			incident = light.radiance * (nl * atten * vis * point.InvPdf);
+			if ((light.flags & RECT_HAS_TEXTURE) != 0)
+				incident *= sample_rect_texture(area_light_atlas, cube_sampler, get_rect_texture(light), 1.0 - point.UV, 0.0, true);
+		}
+		else
+		{
+			incident = shadow.incident_light(light, hit.world_pos, n, l, nl);
+		}
 		if (any(incident != 0))
 		{
 			float3 h = normalize_or(v + l, n);

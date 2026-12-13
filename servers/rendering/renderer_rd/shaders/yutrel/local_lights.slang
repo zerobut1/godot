@@ -1,3 +1,4 @@
+__exported import rect_light_common;
 import brdf;
 import common;
 import pbr;
@@ -37,23 +38,15 @@ public StandardLocalLightSurface prepare_standard_local_light_surface(SurfaceDat
 	};
 }
 
-public struct LocalLightData
-{
-	public float3 position;
-	public float inv_range;
-	public float3 radiance;
-	public float attenuation;
-	public float3 direction;
-	public float spot_cos_outer;
-	public float spot_attenuation, shadow_opacity, range;
-	public uint flags;
-};
-
-public static const uint IS_SPOT = 1;
-public static const uint HAS_SHADOW = 2;
 public static const uint MAX_LIGHTS_PER_CLUSTER = 128;
 public static const uint CLUSTER_HAS_SHADOW_BIT = 0x80000000u;
-public static const uint CLUSTER_COUNT_MASK = 0x7fffffffu;
+public static const uint CLUSTER_HAS_RECT_BIT = 0x40000000u;
+// Low byte counts all indices, next byte counts the rectangle suffix (max 128).
+public static const uint CLUSTER_COUNT_MASK = 0xffu;
+public static const uint CLUSTER_RECT_SHIFT = 8;
+
+public bool cluster_has_rect_light(uint2 list) { return (list.y & CLUSTER_HAS_RECT_BIT) != 0; }
+public uint cluster_punctual_count(uint2 list) { return (list.y & CLUSTER_COUNT_MASK) - ((list.y >> CLUSTER_RECT_SHIFT) & CLUSTER_COUNT_MASK); }
 
 public uint cluster_light_count(uint2 list) { return list.y & CLUSTER_COUNT_MASK; }
 public bool cluster_has_shadowed_light(uint2 list) { return (list.y & CLUSTER_HAS_SHADOW_BIT) != 0; }
@@ -89,7 +82,7 @@ public float evaluate_local_light_attenuation_from_delta(LocalLightData light, f
 	return nd * nd * pow(max(dist, 0.0001), -light.attenuation) * spot_factor;
 }
 
-public float evaluate_local_light_attenuation(LocalLightData light, float3 world, out float3 L, out float dist)
+public float evaluate_punctual_light_attenuation(LocalLightData light, float3 world, out float3 L, out float dist)
 {
 	float3 to_light = light.position - world;
 	float dist_sq = dot(to_light, to_light);
@@ -98,6 +91,24 @@ public float evaluate_local_light_attenuation(LocalLightData light, float3 world
 	if (dist_sq >= light.range * light.range || dist_sq <= 1e-10)
 		return 0;
 	return evaluate_local_light_attenuation_from_delta(light, to_light, dist_sq, L, dist);
+}
+
+// Preserve the scalar API used by existing forward shaders. Textured lights
+// can use yutrel_local_light_irradiance for the full RGB integral.
+public float evaluate_local_light_attenuation(LocalLightData light, float3 world, out float3 L, out float dist)
+{
+	if ((light.flags & IS_RECT) == 0)
+		return evaluate_punctual_light_attenuation(light, world, L, dist);
+	L = 0;
+	dist = 0;
+	FRect rect = build_rect(light, world);
+	float attenuation = rect_distance_attenuation(light, rect);
+	if (attenuation <= 0.0)
+		return 0.0;
+	float base, NoL;
+	L = rect_irradiance_lambert(float3(0), rect, base, NoL);
+	dist = dot(rect.Axis[2], rect.Origin) / max(dot(rect.Axis[2], L), 1e-6);
+	return attenuation * base;
 }
 
 public uint cluster_id(uint3 cell, uint3 size)
@@ -168,6 +179,37 @@ public struct LocalLightShadowRay<T : IShadowRayTracer> : ILocalLightShadows
 		// Incident radiance alone cannot bound the outgoing radiance of a narrow GGX lobe.
 		return light.radiance * (NoL * atten * local_visibility(light, L, dist));
 	}
+
+	// Secondary hits integrate the diffuse lobe analytically. Probes and RT
+	// reflections trace the mean direction unless supplied a solid-angle sample.
+	public float3 incident_rect_light(LocalLightData light, float3 world, float3 N, Texture2D<float4> atlas,
+			SamplerState samp, out float3 L, out float NoL, float2 xi = float2(-1.0))
+	{
+		L = 0;
+		NoL = 0;
+		FRect rect = build_rect(light, world);
+		float atten = rect_distance_attenuation(light, rect);
+		if (atten <= 0)
+			return 0;
+		float base;
+		L = rect_irradiance_lambert(N, rect, base, NoL);
+		if (base * NoL <= 0)
+			return 0;
+		if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
+		{
+			float3 dir = L;
+			float dist = dot(rect.Axis[2], rect.Origin) / max(dot(rect.Axis[2], L), 1e-6);
+			if (xi.x >= 0)
+			{
+				FSphericalRectSample ray = sample_spherical_rect(xi, build_spherical_rect(rect));
+				dir = ray.Direction;
+				dist = ray.Distance;
+			}
+			if (dot(normal, dir) > 0)
+				atten *= local_visibility(light, dir, dist);
+		}
+		return light.radiance * (atten * base * NoL) * sample_source_texture(atlas, samp, L, rect, get_rect_texture(light));
+	}
 };
 
 public struct UnshadowedLocalLights : ILocalLightShadows
@@ -194,7 +236,7 @@ public struct ClusteredLocalLights
 	public LightingContribution shade_list<S : ILocalLightShadows>(uint2 list, float3 world, ShadingData p, S shadows, bool split_diffuse = false)
 	{
 		LightingContribution sum = {};
-		uint count = cluster_light_count(list);
+		uint count = cluster_punctual_count(list);
 		bool two_sided_model = p.shading_model_id == SHADING_HAIR
 				|| p.shading_model_id == SHADING_EYE
 				|| p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE;
@@ -249,7 +291,7 @@ public struct ClusteredLocalLights
 	public float3 shade_list_standard<S : ILocalLightShadows>(uint2 list, float3 world, StandardLocalLightSurface s, S shadows)
 	{
 		float3 sum = 0;
-		uint count = cluster_light_count(list);
+		uint count = cluster_punctual_count(list);
 		for (uint i = 0; i < count; ++i)
 		{
 			LocalLightData light = lights[indices[list.x + i]];
@@ -278,11 +320,75 @@ public struct ClusteredLocalLights
 		return sum;
 	}
 
-	public LightingContribution shade<S : ILocalLightShadows>(float2 pixel, float3 world, ShadingData p, S shadows, bool split_diffuse = false)
+	// Karis representative point. Use the equivalent sphere's angular radius
+	// for GGX normalization (ShadingModels.ush, EnergyNormalization).
+	static float rect_ggx_energy(float alpha, float sin_alpha, float VoH)
 	{
-		uint2 list = cluster_list(pixel, world);
+		float a2 = alpha * alpha;
+		return a2 / (a2 + 0.25 * sin_alpha * (3.0 * alpha + sin_alpha) / (VoH + 0.001));
+	}
+
+	public LightingContribution shade<S : ILocalLightShadows>(uint2 list, float3 world, ShadingData p, S shadows,
+			Texture2D<float4> atlas, SamplerState samp, float2 xi, bool split_diffuse = false)
+	{
 		if (cluster_light_count(list) == 0)
 			return {};
-		return shade_list(list, world, p, shadows, split_diffuse);
+		LightingContribution sum = shade_list(list, world, p, shadows, split_diffuse);
+		if (!cluster_has_rect_light(list))
+			return sum;
+		bool two_sided = p.shading_model_id == SHADING_HAIR || p.shading_model_id == SHADING_EYE
+				|| p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE;
+		for (uint i = cluster_punctual_count(list); i < cluster_light_count(list); ++i)
+		{
+			LocalLightData light = lights[indices[list.x + i]];
+			FRect rect = build_rect(light, world);
+			float atten = rect_distance_attenuation(light, rect);
+			if (atten <= 0.0)
+				continue;
+			float irradiance, NoL;
+			float3 L = rect_irradiance_lambert(p.N, rect, irradiance, NoL);
+			if (!two_sided && NoL <= 0.0 && !clear_coat_faces_light(p, L))
+				continue;
+
+			float vis = 1.0;
+			if ((light.flags & HAS_SHADOW) != 0u && light.shadow_opacity > 0.0)
+			{
+				float2 u = frac(xi + float2(0.754877666, 0.569840296) * float(i));
+				FSphericalRectSample ray = sample_spherical_rect(u, build_spherical_rect(rect));
+				vis = two_sided ? shadows.local_visibility_two_sided(light, ray.Direction, ray.Distance, world)
+						: shadows.local_visibility(light, ray.Direction, ray.Distance);
+				if (vis <= 0.0)
+					continue;
+			}
+			FRectTexture rt = get_rect_texture(light);
+			float3 radiance = light.radiance * (atten * irradiance);
+			float3 diffuse_source = sample_source_texture(atlas, samp, L, rect, rt);
+			LightingContribution value;
+			if (p.shading_model_id == SHADING_HAIR)
+				value = evaluate_hair_direct(p, L, radiance * diffuse_source, vis);
+			else if (p.shading_model_id == SHADING_EYE)
+				value = evaluate_eye_direct(p, L, radiance * diffuse_source, vis, split_diffuse);
+			else if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+				value = evaluate_two_sided_foliage_direct(p, L, radiance * diffuse_source, vis);
+			else
+			{
+				float3 R = rect_clamp_direction(reflect(-p.V, p.N), rect);
+				float VoH = saturate(dot(p.V, normalize_or(p.V + R, p.N)));
+				float sin_alpha = sqrt(saturate(irradiance / PI));
+				ShadingData mrp = p;
+				mrp.compensation *= rect_ggx_energy(p.roughness, sin_alpha, VoH);
+				mrp.secondary_compensation *= rect_ggx_energy(p.secondary_roughness, sin_alpha, VoH);
+				mrp.clear_coat_compensation *= rect_ggx_energy(p.clear_coat_roughness, sin_alpha, VoH);
+				DirectLighting lighting = evaluate_direct_lighting(mrp, R, NoL);
+				lighting.diffuse *= radiance * diffuse_source * vis;
+				// As for LTC, the scaled direction also carries the specular footprint.
+				float3 spec_source = sample_source_texture(atlas, samp, R / p.roughness, rect, rt);
+				lighting.specular *= radiance * spec_source * vis;
+				value = route_lighting(lighting, split_diffuse);
+			}
+			sum.scene_color += value.scene_color;
+			sum.sss_diffuse += value.sss_diffuse;
+		}
+		return sum;
 	}
 };

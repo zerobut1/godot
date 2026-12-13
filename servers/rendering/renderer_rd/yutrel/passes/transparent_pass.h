@@ -65,10 +65,10 @@ class TransparentPass {
 	void _build_csm_bindings(RID p_shadow_array, RID p_comparison_sampler, LocalVector<RD::Uniform> &r_bindings);
 
 public:
-	// Bindless material table, DFG, prefiltered sky, the CSM atlas, inline fog 3D LUTs, and the active indirect textures.
+	// Bindless material table, DFG, prefiltered sky, CSM and area atlases, inline fog 3D LUTs, and the active indirect textures.
 	static constexpr uint32_t get_rt_sampled_images(uint32_t p_indirect_textures = WorldGIBindings::TEXTURE_COUNT,
 			uint32_t p_material_textures = MaterialSystem::MAX_BINDLESS_TEXTURES) {
-		return p_material_textures + 3 + FogPass::INLINE_SAMPLED_IMAGES + p_indirect_textures;
+		return p_material_textures + 4 + FogPass::INLINE_SAMPLED_IMAGES + p_indirect_textures;
 	}
 
 	TransparentPass() = default;

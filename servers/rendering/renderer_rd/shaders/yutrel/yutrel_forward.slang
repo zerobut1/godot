@@ -75,6 +75,7 @@ public struct ForwardDrawData
 [[vk::binding(28, 0)]] public Texture3D<float4> yutrel_fog_inscatter_3d;
 [[vk::binding(29, 0)]] public Texture3D<float4> yutrel_fog_transmittance_3d;
 [[vk::binding(30, 0)]] public Texture3D<float4> yutrel_fog_ap_volume;
+[[vk::binding(31, 0)]] public Texture2D<float4> yutrel_area_light_atlas;
 [[vk::binding(0, 3)]] public ParameterBlock<ClusteredLocalLights> yutrel_clustered_lights;
 
 public struct VertexTransformInput
@@ -417,6 +418,29 @@ public LocalLightData yutrel_local_light(ForwardLocalLightRange range, uint inde
 {
 	uint light_idx = yutrel_clustered_lights.indices[range.offset + index];
 	return yutrel_clustered_lights.lights[light_idx];
+}
+
+// Incident RGB irradiance including the surface cosine. A Lambert material
+// multiplies this by albedo / PI and, optionally, yutrel_rt_local_light_visibility.
+public float3 yutrel_local_light_irradiance(LocalLightData light, float3 world_pos, float3 normal_ws,
+		out float3 L, out float dist)
+{
+	if ((light.flags & IS_RECT) == 0u)
+	{
+		float atten = evaluate_punctual_light_attenuation(light, world_pos, L, dist);
+		return light.radiance * (atten * saturate(dot(normal_ws, L)));
+	}
+	L = 0;
+	dist = 0;
+	FRect rect = build_rect(light, world_pos);
+	float atten = rect_distance_attenuation(light, rect);
+	if (atten <= 0.0)
+		return 0.0;
+	float base, NoL;
+	L = rect_irradiance_lambert(normal_ws, rect, base, NoL);
+	dist = dot(rect.Axis[2], rect.Origin) / max(dot(rect.Axis[2], L), 1e-6);
+	float3 source = sample_source_texture(yutrel_area_light_atlas, yutrel_linear_clamp, L, rect, get_rect_texture(light));
+	return light.radiance * source * (atten * base * NoL);
 }
 
 int3 forward_clamped_local_px(float2 frag_coord_xy, uint width, uint height)

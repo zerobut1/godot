@@ -78,7 +78,8 @@ using PTShader = lcompute::Shader2D<
 		lcompute::Image<float>, // 16: scene_color (RGBA16F, read-write)
 		lcompute::Image<float>, // 17: specular_hit_dist (R16F, write)
 		lcompute::Image<float>, // 18: accum_img (RGBA32F, read-write)
-		LcPTParams>; // 19: params
+		lcompute::Image<float>, // 19: area_light_atlas
+		LcPTParams>; // 20: params
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kInvPi = 1.0f / kPi;
@@ -114,8 +115,10 @@ constexpr uint32_t kMatMetallicSharesRoughness = 1u << 14;
 constexpr uint32_t kShadingUnlit = 0u;
 constexpr uint32_t kShadingForwardLit = 8u;
 
-constexpr uint32_t kLocalLightIsSpot = 1u;
-constexpr uint32_t kLocalLightHasShadow = 2u;
+constexpr uint32_t kLocalLightIsSpot = yutrel::LocalLightData::IS_SPOT;
+constexpr uint32_t kLocalLightHasShadow = yutrel::LocalLightData::HAS_SHADOW;
+constexpr uint32_t kLocalLightIsRect = yutrel::LocalLightData::IS_RECT;
+constexpr uint32_t kRectHasTexture = yutrel::LocalLightData::RECT_HAS_TEXTURE;
 
 PTShader compile_pt_shader(lcompute::Device &p_device) {
 	using namespace lcompute;
@@ -140,6 +143,7 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 							  ImageFloat scene_color,
 							  ImageFloat specular_hit_dist,
 							  ImageFloat accum_img,
+							  ImageFloat area_light_atlas,
 							  Var<LcPTParams> params) noexcept {
 		set_block_size(8u, 8u, 1u);
 
@@ -239,6 +243,60 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 			auto angle = kTwoPi * u.y;
 			auto r = tan_ang * sqrt(u.x);
 			return normalize(light_dir + r * (cos(angle) * tangent + sin(angle) * cross(light_dir, tangent)));
+		};
+
+		// Ureña et al. (2013), matching rect_light_common.slang. Use the same
+		// endpoint-accurate asin fit to avoid cancellation for distant lights.
+		auto rect_asin = [](Expr<float> x) noexcept -> Float {
+			auto a = saturate(abs(x));
+			auto inner = a < 0.5f;
+			auto a2 = ite(inner, a * a, 0.5f - 0.5f * a);
+			auto r = ((0.100323f * a2 + 0.163288f) * a2 + 1.00011f) * ite(inner, a, sqrt(a2));
+			return ite(x < 0.0f, -1.0f, 1.0f) * ite(inner, r, 0.5f * kPi - 2.0f * r);
+		};
+		auto sample_spherical_rect = [&](Expr<float2> center, Expr<float> z, Expr<float2> extent,
+											 Expr<float2> xi, Float &inv_pdf) noexcept -> Float2 {
+			auto lo = center - extent;
+			auto hi = center + extent;
+			auto z2 = z * z;
+			auto n0 = -lo.y * rsqrt(z2 + lo.y * lo.y);
+			auto n1 = hi.x * rsqrt(z2 + hi.x * hi.x);
+			auto n2 = hi.y * rsqrt(z2 + hi.y * hi.y);
+			auto n3 = -lo.x * rsqrt(z2 + lo.x * lo.x);
+			auto k = rect_asin(n2 * n3) + rect_asin(n3 * n0);
+			auto omega = rect_asin(n0 * n1) + rect_asin(n1 * n2) + k;
+			Float2 point;
+			$if(omega > 1e-3f) {
+				auto au = xi.x * omega - k;
+				auto sa = sin(au);
+				auto fu = (cos(au) * n0 + n2) / ite(abs(sa) > 1e-8f, sa, 1e-8f);
+				auto cu = rsqrt(max(fu * fu + n0 * n0, 1e-16f)) * ite(fu > 0.0f, 1.0f, -1.0f);
+				auto x = clamp(z * cu * rsqrt(max(1.0f - cu * cu, 1e-16f)), lo.x, hi.x);
+				auto d2 = x * x + z2;
+				auto h0 = lo.y * rsqrt(d2 + lo.y * lo.y);
+				auto h1 = hi.y * rsqrt(d2 + hi.y * hi.y);
+				auto h = lerp(h0, h1, xi.y);
+				auto y = h * sqrt(d2 / max(1.0f - h * h, 1e-16f));
+				point = make_float2(x, clamp(y, lo.y, hi.y));
+				inv_pdf = omega;
+			}
+			$else {
+				// Tiny solid angles use uniform area sampling with the area-to-solid-angle Jacobian.
+				point = lerp(lo, hi, xi);
+				auto r2 = dot(point, point) + z2;
+				inv_pdf = 4.0f * extent.x * extent.y * z * rsqrt(r2) / r2;
+			};
+			return point;
+		};
+		auto evaluate_rect_texture = [&](Expr<uint> offset, Expr<uint> scale, Expr<float2> uv) noexcept -> Float3 {
+			auto unpack = [](Expr<uint> v) noexcept {
+				return make_float2(cast<float>(v & 65535u), cast<float>(v >> 16u)) * (1.0f / 65535.0f);
+			};
+			auto size = cast<float2>(area_light_atlas.size());
+			auto tile_origin = round(unpack(offset) * size);
+			auto tile_size = round(unpack(scale) * size);
+			auto pixel_in_tile = clamp(uv * tile_size, make_float2(0.5f), tile_size - 0.5f);
+			return area_light_atlas.sample((tile_origin + pixel_in_tile) / size, 0.0f, SamplerFilter::LINEAR_POINT, SamplerAddress::EDGE).xyz();
 		};
 
 		auto sample_vndf = [&](Expr<float3> v, Expr<float> alpha, Expr<float2> u) noexcept -> Float3 {
@@ -522,57 +580,87 @@ PTShader compile_pt_shader(lcompute::Device &p_device) {
 			$for(i, local_count) {
 				auto ll = local_lights.read(i);
 				auto to_light = ll.pos_inv_range.xyz() - world;
-				auto dist_sq = dot(to_light, to_light);
-				auto range = as<float>(ll.extra.z);
-				$if(dist_sq < range * range & dist_sq > 1e-10f & dot(N, to_light) > 0.0f) {
+				auto l_flags = ll.extra.w;
+				auto inv_range = ll.pos_inv_range.w;
+				auto is_rect = (l_flags & kLocalLightIsRect) != 0u;
+				Float3 rad = ll.rad_attenuation.xyz();
+				Float3 L;
+				Float dist;
+				Float atten;
+				$if(is_rect) {
+					auto tangent = ll.tangent_half_width.xyz();
+					auto normal = ll.dir_spot_cos_outer.xyz();
+					auto bitangent = cross(tangent, normal);
+					auto center = make_float2(dot(to_light, tangent), dot(to_light, bitangent));
+					auto z = -dot(to_light, normal);
+					auto extent = make_float2(ll.tangent_half_width.w, as<float>(ll.rect.x));
+					auto q = max(abs(center) - extent, make_float2(0.0f));
+					auto d2 = z * z + dot(q, q);
+					auto nd2 = d2 * inv_range * inv_range;
+					$if(z <= 0.0f | nd2 >= 1.0f) {
+						$continue;
+					};
+					auto u1 = random_f(rng);
+					auto u2 = random_f(rng);
+					Float inv_pdf;
+					auto point = sample_spherical_rect(center, z, extent, make_float2(u1, u2), inv_pdf);
+					auto delta = point.x * tangent + point.y * bitangent - z * normal;
+					dist = length(delta);
+					L = delta / dist;
+					$if(dot(Ng, L) <= 0.0f | dot(N, L) <= 0.0f) {
+						$continue;
+					};
+					auto w = 1.0f - nd2 * nd2;
+					atten = w * w * pow(max(d2, 1e-8f), 1.0f - 0.5f * ll.rad_attenuation.w) * inv_pdf;
+					$if((l_flags & kRectHasTexture) != 0u) {
+						// Godot's area atlas maps the +X,+Y corner to the top left.
+						auto uv = 0.5f - (point - center) * 0.5f / extent;
+						rad *= evaluate_rect_texture(ll.rect.y, ll.rect.z, uv);
+					};
+				}
+				$else {
+					auto dist_sq = dot(to_light, to_light);
+					auto range = as<float>(ll.extra.z);
+					$if(dist_sq >= range * range | dist_sq <= 1e-10f | dot(N, to_light) <= 0.0f) {
+						$continue;
+					};
 					auto inv_dist = rsqrt(dist_sq);
-					auto dist = dist_sq * inv_dist;
-					auto L = to_light * inv_dist;
-					auto l_flags = ll.extra.w;
+					dist = dist_sq * inv_dist;
+					L = to_light * inv_dist;
 					Float spot_factor = 1.0f;
 					$if((l_flags & kLocalLightIsSpot) != 0u) {
 						auto scos = dot(-L, ll.dir_spot_cos_outer.xyz());
 						auto cos_outer = ll.dir_spot_cos_outer.w;
 						$if(scos <= cos_outer) {
-							spot_factor = 0.0f;
-						}
-						$else {
-							auto rim = max(1e-4f, (1.0f - scos) / max(1.0f - cos_outer, 1e-4f));
-							spot_factor = saturate(1.0f - pow(rim, as<float>(ll.extra.x)));
+							$continue;
 						};
+						auto rim = max(1e-4f, (1.0f - scos) / max(1.0f - cos_outer, 1e-4f));
+						spot_factor = saturate(1.0f - pow(rim, as<float>(ll.extra.x)));
 					};
-					$if(spot_factor > 0.0f) {
-						auto inv_range = ll.pos_inv_range.w;
-						auto nd2 = dist_sq * (inv_range * inv_range);
-						auto nd = max(1.0f - nd2 * nd2, 0.0f);
-						auto atten = nd * nd * pow(max(dist, 0.0001f), -ll.rad_attenuation.w) * spot_factor;
-						auto nl = saturate(dot(N, L));
-						$if(atten > 0.0f & nl > 0.0f) {
-							auto rad = ll.rad_attenuation.xyz();
-							auto shadow_op = as<float>(ll.extra.y);
-							auto has_shadow = ((l_flags & kLocalLightHasShadow) != 0u) & (shadow_op > 0.0f);
-							auto max_rad = max(abs(rad.x), max(abs(rad.y), abs(rad.z)));
-							Bool worth_eval = (!has_shadow) | (max_rad * atten * nl >= 1e-3f);
-							$if(worth_eval) {
-								Float vis = 1.0f;
-								$if(has_shadow) {
-									$if(dot(Ng, L) <= 0.0f) {
-										vis = 1.0f - shadow_op;
-									}
-									$else {
-										auto occluded = trace_shadow_ray(ray_origin, L, 0.0f, max(0.0f, dist - 0.01f));
-										$if(occluded) {
-											vis = 1.0f - shadow_op;
-										};
-									};
-								};
-								auto H = normalize_or(V + L, N);
-								auto brdf = evaluate_brdf(diffuse, f0, f90, alpha, nv, nl, saturate(dot(N, H)), saturate(dot(L, H)));
-								direct += brdf * rad * (nl * atten * vis);
-							};
-						};
+					auto nd2 = dist_sq * (inv_range * inv_range);
+					auto nd = max(1.0f - nd2 * nd2, 0.0f);
+					atten = nd * nd * pow(max(dist, 0.0001f), -ll.rad_attenuation.w) * spot_factor;
+				};
+				auto nl = saturate(dot(N, L));
+				auto shadow_op = as<float>(ll.extra.y);
+				auto has_shadow = ((l_flags & kLocalLightHasShadow) != 0u) & (shadow_op > 0.0f);
+				auto max_rad = max(abs(rad.x), max(abs(rad.y), abs(rad.z)));
+				$if(atten <= 0.0f | nl <= 0.0f | (!is_rect & has_shadow & (max_rad * atten * nl < 1e-3f))) {
+					$continue;
+				};
+				Float vis = 1.0f;
+				$if(has_shadow) {
+					$if(dot(Ng, L) <= 0.0f) {
+						vis = 1.0f - shadow_op;
+					}
+					$else {
+						auto occluded = trace_shadow_ray(ray_origin, L, 0.0f, max(0.0f, dist - 0.01f));
+						vis = ite(occluded, 1.0f - shadow_op, 1.0f);
 					};
 				};
+				auto H = normalize_or(V + L, N);
+				auto brdf = evaluate_brdf(diffuse, f0, f90, alpha, nv, nl, saturate(dot(N, H)), saturate(dot(L, H)));
+				direct += brdf * rad * (nl * atten * vis);
 			};
 			return direct;
 		};
@@ -1141,6 +1229,7 @@ struct LuisaPathTracerState::Impl {
 						  *job->scene_color,
 						  *job->spec_hit,
 						  *job->accum_img,
+						  *job->scene.area_light_atlas,
 						  job->params)
 						  .dispatch(job->dispatch_size);
 			*s.stream << cl.commit();
@@ -1253,7 +1342,7 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 
 	const RID sky_equirect = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_equirect() : RID();
 
-	// Phase 0: Evict ALL stale external VkImage wrappers (targets, sky, bindless textures)
+	// Phase 0: Evict ALL stale external VkImage wrappers (targets, sky, atlas, bindless textures)
 	// BEFORE wrapping any new VkImage in this frame, so recycled Vulkan VkImage handles
 	// never collide with an older NativeImageState during scene switches or resizes.
 	impl->prune_target(p_curr_surface, impl->cached_curr_surface);
@@ -1262,7 +1351,7 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 	impl->prune_target(p_inputs.targets.gbuffer_c, impl->cached_gbuffer_c);
 	impl->prune_target(p_inputs.targets.scene_color, impl->cached_scene_color);
 	impl->prune_target(p_specular_hit_distance, impl->cached_spec_hit);
-	impl->scene_bridge.prune_stale_images(p_inputs.rt_scene, sky_equirect);
+	impl->scene_bridge.prune_stale_images(p_inputs.rt_scene, sky_equirect, p_inputs.light_snapshot.area_light_atlas);
 
 	auto *job = new Impl::FrameJob();
 	job->owner = impl.get();

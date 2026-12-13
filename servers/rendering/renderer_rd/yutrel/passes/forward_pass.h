@@ -194,7 +194,7 @@ class ForwardPass {
 			const Vector3 &p_camera_up, const Transform3D &p_prev_transform, const real_t *p_determinant);
 
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = MaterialSystem::MAX_BINDLESS_TEXTURES + 14 + FogPass::INLINE_SAMPLED_IMAGES;
+	static constexpr uint32_t RT_SAMPLED_IMAGES = MaterialSystem::MAX_BINDLESS_TEXTURES + 15 + FogPass::INLINE_SAMPLED_IMAGES;
 
 	~ForwardPass();
 

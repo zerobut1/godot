@@ -40,7 +40,15 @@ void LumenSceneDirectLightingHardwareRayTracingCS(uint3 group : SV_GroupID, uint
 	SurfaceCacheData surface = load_surface(tile.y, coord, pixel);
 	float3 L = light.light.direction;
 	float dist = params.max_trace_distance;
-	if (light.light_type != 0)
+	bool rect = (light.light.flags & IS_RECT) != 0;
+	if (rect)
+	{
+		float2 xi = (float2(rand3d_pcg16(uint3(pixel, scene.update_frame_index + tile.x)).xy) + 0.5) / 65536.0;
+		FSphericalRectSample ray = sample_spherical_rect(xi, build_spherical_rect(build_rect(light.light, surface.world_position)));
+		L = ray.Direction;
+		dist = ray.Distance;
+	}
+	else if (light.light_type != 0)
 	{
 		float3 to_light = light.light.position - surface.world_position;
 		dist = length(to_light);
@@ -51,7 +59,8 @@ void LumenSceneDirectLightingHardwareRayTracingCS(uint3 group : SV_GroupID, uint
 			? (0.04 + 0.04 * saturate(1.0 + ndl))
 			: (0.01 + 0.02 * saturate(1.0 - ndl));
 	float t_max = light.light_type != 0 ? min(params.max_trace_distance, max(dist - bias - 0.01, 0.0)) : params.max_trace_distance;
-	bool occluded = t_max > 0.0 && trace_card_shadow_ray(surface.world_position + L * bias, L, 0.0, t_max);
+	bool valid_ray = !rect || surface.two_sided_foliage || ndl > 0.0;
+	bool occluded = valid_ray && t_max > 0.0 && trace_card_shadow_ray(surface.world_position + L * bias, L, 0.0, t_max);
 	// Share the traced occlusion across the quad. Each receiver keeps its own
 	// attenuation mask and applies the same Godot shadow opacity.
 	float visibility = occluded ? 1.0 - light.light.shadow_opacity : 1.0;

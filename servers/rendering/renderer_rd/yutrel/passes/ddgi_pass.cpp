@@ -221,6 +221,7 @@ bool DDGIPass::update(History &h, const DDGISettings &v, const LightSnapshot &p_
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 7, h.ray_data),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, h.bindings.probe_data),
 		p_lights.local_uniform(16),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, p_lights.area_light_atlas),
 	};
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
 	ERR_FAIL_COND_V(scene_set.is_null(), false);

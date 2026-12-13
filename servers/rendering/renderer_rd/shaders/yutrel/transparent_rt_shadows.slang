@@ -22,6 +22,9 @@ public struct RayTracedShadows : ITransparentShadows
 
 	public float local_visibility(LocalLightData light, float3 L, float dist)
 	{
+		// A one-sample rect shadow has no valid visibility estimate below the horizon.
+		if ((light.flags & IS_RECT) != 0u && dot(ray.normal, L) <= 0.0)
+			return 1.0;
 		return ray.local_visibility(light, L, dist);
 	}
 

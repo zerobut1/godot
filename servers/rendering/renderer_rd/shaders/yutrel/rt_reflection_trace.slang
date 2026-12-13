@@ -35,6 +35,7 @@ struct DirectionalLight
 [[vk::binding(15, 0)]] SamplerState linear_clamp;
 [[vk::binding(17, 0)]] Texture2D<float4> gbuffer_d;
 [[vk::binding(18, 0)]] Texture2D<float2> dfg_lut;
+[[vk::binding(19, 0)]] Texture2D<float4> area_light_atlas;
 [[vk::binding(20, 0)]] [[vk::image_format("r8ui")]] Texture2D<uint> quad_offset;
 
 struct TraceParams
@@ -91,7 +92,12 @@ float3 incoming_radiance(float3 origin, float3 dir, float t_min, float r, float2
 	{
 		float3 L;
 		float NoL;
-		float3 incident = shadow.incident_light(local_lights[i], hit.world_pos, N, L, NoL);
+		LocalLightData light = local_lights[i];
+		float3 incident;
+		if ((light.flags & IS_RECT) != 0)
+			incident = shadow.incident_rect_light(light, hit.world_pos, N, area_light_atlas, cube_sampler, L, NoL);
+		else
+			incident = shadow.incident_light(light, hit.world_pos, N, L, NoL);
 		if (any(incident != 0))
 		{
 			float3 H = normalize_or(L - dir, N);

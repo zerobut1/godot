@@ -42,12 +42,24 @@ void compute_main(uint3 cell : SV_DispatchThreadID)
 	uint id = cluster_id(cell, cp.grid_size);
 	uint base = id * MAX_LIGHTS_PER_CLUSTER;
 	uint count = 0;
-	uint has_shadow = 0;
+	uint flags = 0;
+	uint rect_count = 0;
 	for (uint i = 0; i < cp.light_count && count < MAX_LIGHTS_PER_CLUSTER; ++i)
 	{
 		LocalLightData light = local_lights[i];
 		float3 pos = mul(cp.view_matrix, float4(light.position, 1)).xyz;
-		if (!sphere_intersects(pos, light.range, lower, upper))
+		if ((light.flags & IS_RECT) != 0)
+		{
+			float reach = light.range + length(float2(light.half_width, light.half_height));
+			if (!sphere_intersects(pos, reach, lower, upper))
+				continue;
+			float3 axis = mul(cp.view_matrix, float4(light.direction, 0)).xyz;
+			if (dot(center - pos, axis) + dot(upper - center, abs(axis)) <= 0.0)
+				continue;
+			flags |= CLUSTER_HAS_RECT_BIT;
+			++rect_count;
+		}
+		else if (!sphere_intersects(pos, light.range, lower, upper))
 			continue;
 		if ((light.flags & IS_SPOT) != 0)
 		{
@@ -65,8 +77,8 @@ void compute_main(uint3 cell : SV_DispatchThreadID)
 				continue;
 		}
 		if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
-			has_shadow = CLUSTER_HAS_SHADOW_BIT;
+			flags |= CLUSTER_HAS_SHADOW_BIT;
 		indices[base + count++] = i;
 	}
-	grid[id] = uint2(base, count | has_shadow);
+	grid[id] = uint2(base, count | (rect_count << CLUSTER_RECT_SHIFT) | flags);
 }

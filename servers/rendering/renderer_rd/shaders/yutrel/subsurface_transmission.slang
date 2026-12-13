@@ -26,6 +26,8 @@ struct DirectionalLightRecord
 [[vk::binding(7, 0)]] StructuredBuffer<SubsurfaceProfileGPU> profiles;
 [[vk::binding(8, 0)]] StructuredBuffer<DirectionalLightRecord> directional_lights;
 [[vk::binding(9, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> sss_diffuse;
+[[vk::binding(10, 0)]] Texture2D<float4> area_light_atlas;
+[[vk::binding(11, 0)]] SamplerState linear_clamp;
 [[vk::binding(0, 2)]] ParameterBlock<ClusteredLocalLights> clustered_lights;
 
 struct TransmissionParams
@@ -96,10 +98,10 @@ bool trace_backlit_thickness(float3 world, float3 Ng, float3 L, float light_dist
 	return outer_vis > 0.0;
 }
 
-float3 evaluate_burley_transmission(float3 world, float3 L, float3 N, float3 Ng, float3 refr_v,
+float3 evaluate_burley_transmission(float3 world, float3 L, float back_cos, float3 Ng, float3 refr_v,
 		float light_dist, float shadow_opacity, float inward_bias, float3 d, inout uint receiver_id)
 {
-	float backlit_weight = smoothstep(0.0, 0.20, -dot(Ng, L)) * saturate(-dot(N, L));
+	float backlit_weight = smoothstep(0.0, 0.20, -dot(Ng, L)) * back_cos;
 	if (backlit_weight <= 0.0)
 		return 0.0;
 	float thickness_m, outer_vis;
@@ -169,7 +171,7 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	{
 		DirectionalLightRecord light = directional_lights[i];
 		float dir_shadow_opacity = saturate(float(light.has_shadow) / 255.0);
-		transmitted += light.radiance * evaluate_burley_transmission(world, light.direction.xyz, N, Ng, refr_v,
+		transmitted += light.radiance * evaluate_burley_transmission(world, light.direction.xyz, saturate(-dot(N, light.direction.xyz)), Ng, refr_v,
 				1e20, dir_shadow_opacity, inward_bias, d, receiver_id);
 	}
 
@@ -177,18 +179,38 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	{
 		float z = -mul(clustered_lights.params.view_matrix, float4(world, 1.0)).z;
 		uint2 list = clustered_lights.grid[cluster_index_from_screen(pixel_center, z, clustered_lights.params)];
-		uint count = cluster_light_count(list);
+		uint count = cluster_punctual_count(list);
 		for (uint i = 0; i < count; ++i)
 		{
 			LocalLightData light = clustered_lights.lights[clustered_lights.indices[list.x + i]];
 			float3 L;
 			float dist;
-			float atten = evaluate_local_light_attenuation(light, world, L, dist);
+			float atten = evaluate_punctual_light_attenuation(light, world, L, dist);
 			if (atten <= 0.0)
 				continue;
 			float shadow_opacity = (light.flags & HAS_SHADOW) != 0 ? light.shadow_opacity : 0.0;
-			transmitted += light.radiance * atten * evaluate_burley_transmission(world, L, N, Ng, refr_v,
+			transmitted += light.radiance * atten * evaluate_burley_transmission(world, L, saturate(-dot(N, L)), Ng, refr_v,
 					dist, shadow_opacity, inward_bias, d, receiver_id);
+		}
+		if (cluster_has_rect_light(list))
+		{
+			for (uint i = count; i < cluster_light_count(list); ++i)
+			{
+				LocalLightData light = clustered_lights.lights[clustered_lights.indices[list.x + i]];
+				FRect rect = build_rect(light, world);
+				float atten = rect_distance_attenuation(light, rect);
+				if (atten <= 0.0)
+					continue;
+				float irradiance, back_cos;
+				float3 L = rect_irradiance_lambert(-Ng, rect, irradiance, back_cos);
+				if (back_cos <= 0.0)
+					continue;
+				float dist = dot(rect.Axis[2], rect.Origin) / max(dot(rect.Axis[2], L), 1e-5);
+				float3 source = sample_source_texture(area_light_atlas, linear_clamp, L, rect, get_rect_texture(light));
+				float shadow_opacity = (light.flags & HAS_SHADOW) != 0 ? light.shadow_opacity : 0.0;
+				transmitted += light.radiance * source * (atten * irradiance) * evaluate_burley_transmission(
+						world, L, back_cos, Ng, refr_v, dist, shadow_opacity, inward_bias, d, receiver_id);
+			}
 		}
 	}
 

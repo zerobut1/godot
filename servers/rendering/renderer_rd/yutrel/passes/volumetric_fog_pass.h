@@ -113,7 +113,7 @@ class VolumetricFogPass {
 	bool _prepare_custom_material(RID p_material_rid, MaterialSystem &p_bridge, CustomShaderProgram *&r_program, RID &r_param_buffer);
 
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 17; // Includes the cloud shadow texture even when the white fallback is bound.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 15; // STBN, five volumes, three DDGI, two Lumen, CSM, HZB, cloud shadow and area atlas.
 
 	struct History {
 		uint32_t width = 0;

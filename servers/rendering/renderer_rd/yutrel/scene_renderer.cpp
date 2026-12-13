@@ -688,7 +688,7 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 		r_state.debug_view = DebugViewMode::MOTION_VECTORS;
 	}
 	if (r_state.debug_view == DebugViewMode::PATH_TRACER && !PathTracerPass::is_supported()) {
-		WARN_PRINT_ONCE("Yutrel Path Tracer requires ray queries and non-uniform indexing of 2049 sampled images per stage. Falling back to Final.");
+		WARN_PRINT_ONCE("Yutrel Path Tracer requires ray queries and non-uniform indexing of 2050 sampled images per stage. Falling back to Final.");
 		r_state.debug_view = DebugViewMode::FINAL;
 	}
 	if (is_rt_surface_debug_view(r_state.debug_view) && !RayTracingScene::is_supported(0)) {
@@ -864,6 +864,7 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	r_frame.lights = DirectionalLightPass::collect(render_data);
 	light_snapshot.local_lights = local_light_pass.get_lights();
 	light_snapshot.local_buffer = local_light_pass.get_buffer();
+	light_snapshot.area_light_atlas = local_light_pass.get_area_light_atlas();
 	light_snapshot.local_hash = local_light_pass.get_hash();
 	light_snapshot.has_shadowed_local_lights = local_light_pass.has_shadows();
 	r_state.atmosphere_mode = environment.sky_mode == SkyMode::ATMOSPHERE;
@@ -1267,11 +1268,13 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 		ERR_FAIL_COND_V(!local_light_pass.build_clusters(render_data, targets.region, r_frame.projection), false);
 	}
 	if (draw_local) {
-		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(), opaque_local_rt && rt_ready ? &rt_scene : nullptr, r_state.lighting_only && lights.is_empty(), gpu_scene.get_visible_shading_models());
+		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(),
+				opaque_local_rt && rt_ready && local_light_pass.has_rect_lights() ? fog_blue_noise.get_texture() : RID(),
+				opaque_local_rt && rt_ready ? &rt_scene : nullptr, r_state.lighting_only && lights.is_empty(), gpu_scene.get_visible_shading_models());
 	}
 	r_state.active_provider->composite_opaque(*custom->indirect_history, r_inputs, indirect_outputs);
 	if (r_state.sss_active) {
-		subsurface_pass.render(targets, frame_buffer, r_state.upscaler_active, light_snapshot.directional_buffer, light_snapshot.get_directional_count(),
+		subsurface_pass.render(targets, frame_buffer, r_state.upscaler_active, light_snapshot, material_system.get_linear_clamp_sampler(),
 				&local_light_pass, sss_transmission_rt && rt_ready ? &rt_scene : nullptr);
 	}
 	r_frame.forward_rt = forward_needs_rt && rt_ready ? &rt_scene : nullptr;

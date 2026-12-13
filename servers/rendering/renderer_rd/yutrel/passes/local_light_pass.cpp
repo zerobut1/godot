@@ -34,7 +34,9 @@
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/ltc_lut_data.h"
 #include "servers/rendering/renderer_rd/yutrel/material_system.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/renderer_scene_cull.h"
@@ -56,11 +58,38 @@ struct alignas(16) ClusterParams {
 };
 static_assert(sizeof(ClusterParams) == 176);
 
-void append_light(RID p_instance, uint32_t p_layers, LocalVector<LocalLightData> &r_items, bool &r_shadowed) {
+uint32_t pack_atlas_uv(const Vector2 &p_uv) {
+	return uint32_t(Math::round(p_uv.x * 65535.0f)) | (uint32_t(Math::round(p_uv.y * 65535.0f)) << 16);
+}
+
+template <size_t N>
+RID upload_ltc(const uint16_t (&p_data)[N], uint32_t p_size, RD::DataFormat p_format, const char *p_name) {
+	RD::TextureFormat format;
+	format.format = p_format;
+	format.width = format.height = p_size;
+	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+	Vector<uint8_t> data;
+	data.resize(sizeof(p_data));
+	memcpy(data.ptrw(), p_data, sizeof(p_data));
+	RD *rd = RD::get_singleton();
+	RID texture = rd->texture_create(format, {}, { data });
+	ERR_FAIL_COND_V(texture.is_null(), RID());
+	rd->set_resource_name(texture, p_name);
+	return texture;
+}
+
+} // namespace
+
+RID LocalLightPass::get_area_light_atlas() const {
+	// TextureStorage supplies a valid default atlas even before the first tile is added.
+	return RendererRD::TextureStorage::get_singleton()->area_light_atlas_get_texture();
+}
+
+void LocalLightPass::append_light(RID p_instance, uint32_t p_layers) {
 	auto *lights = RendererRD::LightStorage::get_singleton();
 	const RID light = lights->light_instance_get_base_light(p_instance);
 	const RSE::LightType type = lights->light_get_type(light);
-	if ((type != RSE::LIGHT_OMNI && type != RSE::LIGHT_SPOT) || !(lights->light_get_cull_mask(light) & p_layers)) {
+	if ((type != RSE::LIGHT_OMNI && type != RSE::LIGHT_SPOT && type != RSE::LIGHT_AREA) || !(lights->light_get_cull_mask(light) & p_layers)) {
 		return;
 	}
 	const float range = lights->light_get_param(light, RSE::LIGHT_PARAM_RANGE);
@@ -69,6 +98,8 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<LocalLightData>
 		energy *= lights->light_get_param(light, RSE::LIGHT_PARAM_INTENSITY);
 		if (type == RSE::LIGHT_OMNI) {
 			energy *= 1.0f / (float(Math::PI) * 4.0f);
+		} else if (type == RSE::LIGHT_AREA) {
+			energy *= 1.0f / (float(Math::PI) * 2.0f);
 		} else {
 			energy *= 1.0f / float(Math::PI);
 		}
@@ -86,32 +117,69 @@ void append_light(RID p_instance, uint32_t p_layers, LocalVector<LocalLightData>
 	item.inv_range = 1.0f / range;
 	item.attenuation = lights->light_get_param(light, RSE::LIGHT_PARAM_ATTENUATION);
 	item.spot_cos_outer = -2.0f;
+	item.rect_atlas_max_level = -1.0f;
+	const Vector3 direction = type == RSE::LIGHT_OMNI ? Vector3() : -transform.basis.get_column(2).normalized();
 	for (int i = 0; i < 3; ++i) {
 		item.position[i] = transform.origin[i];
 		item.radiance[i] = radiance[i];
+		item.direction[i] = direction[i];
 	}
-	if (type == RSE::LIGHT_SPOT) {
-		item.flags |= LocalLightData::IS_SPOT;
-		const Vector3 direction = -transform.basis.get_column(2).normalized();
-		for (int i = 0; i < 3; ++i) {
-			item.direction[i] = direction[i];
+	if (type == RSE::LIGHT_AREA) {
+		const Vector2 size = lights->light_area_get_size(light);
+		if (size.x <= 0 || size.y <= 0 || direction.is_zero_approx()) {
+			return;
 		}
+		const Vector3 tangent = transform.basis.get_column(0).slide(direction).normalized();
+		if (tangent.is_zero_approx()) {
+			return;
+		}
+		item.flags |= LocalLightData::IS_RECT;
+		item.half_width = size.x * 0.5f;
+		item.half_height = size.y * 0.5f;
+		const float scale = lights->light_area_get_normalize_energy(light) ? 1.0f / (size.x * size.y) : 1.0f;
+		for (int i = 0; i < 3; ++i) {
+			item.tangent[i] = tangent[i];
+			item.radiance[i] *= scale;
+		}
+		const RID source = lights->light_area_get_texture(light);
+		if (source.is_valid()) {
+			light_hash = hash64_murmur3_64(source.get_id(), light_hash);
+			auto *textures = RendererRD::TextureStorage::get_singleton();
+			const Rect2 rect = textures->area_light_atlas_get_texture_rect(source);
+			if (rect.has_area()) {
+				item.flags |= LocalLightData::RECT_HAS_TEXTURE;
+				item.rect_atlas_uv_offset = pack_atlas_uv(rect.position);
+				item.rect_atlas_uv_scale = pack_atlas_uv(rect.size);
+				const Size2i pixels = (rect.size * textures->area_light_atlas_get_size()).ceil();
+				const float levels = Math::floor(Math::log2(MAX(MIN(pixels.x, pixels.y), 1.0f)));
+				item.rect_atlas_max_level = MAX(0.0f, MIN(levels, textures->area_light_atlas_get_mipmaps()) - 1.0f);
+			}
+		}
+	} else if (type == RSE::LIGHT_SPOT) {
+		item.flags |= LocalLightData::IS_SPOT;
 		item.spot_cos_outer = Math::cos(Math::deg_to_rad(CLAMP(lights->light_get_param(light, RSE::LIGHT_PARAM_SPOT_ANGLE), 0.01f, 89.9f)));
 		item.spot_attenuation = 1.0f / MAX(lights->light_get_param(light, RSE::LIGHT_PARAM_SPOT_ATTENUATION), 0.0001f);
 	}
 	if (lights->light_has_shadow(light)) {
 		item.flags |= LocalLightData::HAS_SHADOW;
 		item.shadow_opacity = lights->light_get_param(light, RSE::LIGHT_PARAM_SHADOW_OPACITY);
-		r_shadowed |= item.shadow_opacity > 0;
+		shadowed |= item.shadow_opacity > 0;
 	}
-	r_items.push_back(item);
+	// Clustering preserves this partition, so punctual loops never inspect rectangle fields.
+	collected_lights.push_back(item);
+	if (type != RSE::LIGHT_AREA) {
+		if (punctual_count != collected_lights.size() - 1) {
+			SWAP(collected_lights[punctual_count], collected_lights[collected_lights.size() - 1]);
+		}
+		++punctual_count;
+	}
 }
-
-} // namespace
 
 bool LocalLightPass::collect(const RenderDataRD &p_data) {
 	collected_lights.clear();
 	shadowed = false;
+	punctual_count = 0;
+	light_hash = hash64_murmur3_64(get_area_light_atlas().get_id(), 5381);
 	const uint32_t layers = p_data.scene_data->camera_visible_layers;
 	const auto *scenario = RendererSceneCull::singleton->scenario_owner.get_or_null(RayTracingScene::get_scenario(p_data));
 	if (scenario) {
@@ -123,15 +191,15 @@ bool LocalLightPass::collect(const RenderDataRD &p_data) {
 				if (visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN || visibility == CullInstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) {
 					continue;
 				}
-				append_light(RID::from_uint64(data.instance_data_rid), layers, collected_lights, shadowed);
+				append_light(RID::from_uint64(data.instance_data_rid), layers);
 			}
 		}
 	} else if (p_data.lights) {
 		for (uint32_t i = 0; i < p_data.lights->size(); ++i) {
-			append_light((*p_data.lights)[i], layers, collected_lights, shadowed);
+			append_light((*p_data.lights)[i], layers);
 		}
 	}
-	light_hash = rt_hash_bytes(5381, collected_lights.ptr(), collected_lights.size() * sizeof(LocalLightData));
+	light_hash = rt_hash_bytes(light_hash, collected_lights.ptr(), collected_lights.size() * sizeof(LocalLightData));
 	const ScopedGpuLabel upload_label("Yutrel Local Lights Upload", Color(0.95, 0.65, 0.25));
 	if (collected_lights.is_empty()) {
 		return local_light_buffer.upload<LocalLightData>({ {} }, "Yutrel Local Lights");
@@ -215,7 +283,7 @@ RID LocalLightPass::get_clustered_set(RID p_shader, uint32_t p_set_index) const 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, p_set_index, get_clustered_uniforms());
 }
 
-void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, RayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models) {
+void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_dfg_lut, RID p_stbn, RayTracingScene *p_scene, bool p_clear, uint32_t p_visible_shading_models) {
 	const bool draw_standard = (p_visible_shading_models & MaterialSystem::shading_model_bit(MaterialSystem::SHADING_STANDARD)) != 0;
 	const bool draw_complex = (p_visible_shading_models & MaterialSystem::SHADING_COMPLEX_MODELS) != 0;
 	RD *rd = RD::get_singleton();
@@ -270,6 +338,20 @@ void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 	}
 	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
 	const RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID trilinear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID white = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	if (has_rect_lights()) {
+		if (ltc_matrix.is_null()) {
+			ltc_matrix = upload_ltc(ltc::ggx_matrix, 64, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel GGX LTC Matrix");
+		}
+		if (ltc_amplitude.is_null()) {
+			ltc_amplitude = upload_ltc(ltc::ggx_amplitude, 64, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel GGX LTC Amplitude");
+		}
+		if (ltc_sheen.is_null()) {
+			ltc_sheen = upload_ltc(ltc::sheen, 32, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel Sheen LTC");
+		}
+		ERR_FAIL_COND(ltc_matrix.is_null() || ltc_amplitude.is_null() || ltc_sheen.is_null());
+	}
 	auto run_pass = [&](bool p_complex, bool p_clear_pass) {
 		const bool tiled = p_complex && complex_tiled;
 		const char *vertex_entry = tiled ? "vertex_main_tile" : "vertex_main";
@@ -306,29 +388,42 @@ void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, complex_tile_list));
 			}
 		}
+		if (scene) {
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, p_stbn.is_valid() ? p_stbn : white));
+		}
+		LocalVector<RD::Uniform> rect_uniforms = {
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, ltc_matrix.is_valid() ? ltc_matrix : white),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, ltc_amplitude.is_valid() ? ltc_amplitude : white),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, get_area_light_atlas()),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, trilinear),
+		};
+		if (p_complex) {
+			rect_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, ltc_sheen.is_valid() ? ltc_sheen : white));
+		}
+		const RID rect_set = UniformSetCacheRD::get_singleton()->get_cache_vec(active, 3, rect_uniforms);
 		const RID scene_set = scene ? scene->get_uniform_set(active) : RID();
 		const RID clustered_set = get_clustered_set(active, 2);
-		ERR_FAIL_COND(clustered_set.is_null() || (scene && scene_set.is_null()));
+		ERR_FAIL_COND(rect_set.is_null() || clustered_set.is_null() || (scene && scene_set.is_null()));
 		PipelineCacheRD &pipe = scene ? rt_pipe.pipeline : base_pipe.pipeline;
-		if (tiled) {
-			const RID fb = p_targets.get_lighting_framebuffer();
-			const RID pipeline = pipe.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(fb));
-			ERR_FAIL_COND(pipeline.is_null());
-			const ScopedGpuLabel label("Yutrel Local Lights Complex", Color(1, 0.7, 0.3));
-			const Vector<Color> clear_colors = p_clear_pass ? Vector<Color>{ Color(0, 0, 0, 0) } : Vector<Color>();
-			const RD::DrawListID list = rd->draw_list_begin(fb, p_clear_pass ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors, 0.0f, 0, p_targets.region);
-			rd->draw_list_bind_render_pipeline(list, pipeline);
-			rd->draw_list_push_descriptors(list, uniforms, 0);
-			if (scene_set.is_valid()) {
-				rd->draw_list_bind_uniform_set(list, scene_set, 1);
-			}
-			rd->draw_list_bind_uniform_set(list, clustered_set, 2);
-			rd->draw_list_draw_indirect(list, false, complex_indirect_args, 0, 1, 0);
-			rd->draw_list_end();
-		} else {
-			const Span<char> label = p_complex ? Span<char>("Yutrel Local Lights Complex") : Span<char>("Yutrel Local Lights Standard");
-			draw_fullscreen_push(label, Color(1, 0.7, 0.3), p_targets.region, p_targets.get_lighting_framebuffer(), pipe, uniforms, nullptr, 0, p_clear_pass, scene_set, clustered_set, 2);
+		const RID fb = p_targets.get_lighting_framebuffer();
+		const RID pipeline = pipe.get_render_pipeline(RD::INVALID_FORMAT_ID, rd->framebuffer_get_format(fb));
+		ERR_FAIL_COND(pipeline.is_null());
+		const ScopedGpuLabel label(p_complex ? Span<char>("Yutrel Local Lights Complex") : Span<char>("Yutrel Local Lights Standard"), Color(1, 0.7, 0.3));
+		const Vector<Color> clear_colors = p_clear_pass ? Vector<Color>{ Color(0, 0, 0, 0) } : Vector<Color>();
+		const RD::DrawListID list = rd->draw_list_begin(fb, p_clear_pass ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors, 0.0f, 0, p_targets.region);
+		rd->draw_list_bind_render_pipeline(list, pipeline);
+		rd->draw_list_push_descriptors(list, uniforms, 0);
+		if (scene_set.is_valid()) {
+			rd->draw_list_bind_uniform_set(list, scene_set, 1);
 		}
+		rd->draw_list_bind_uniform_set(list, clustered_set, 2);
+		rd->draw_list_bind_uniform_set(list, rect_set, 3);
+		if (tiled) {
+			rd->draw_list_draw_indirect(list, false, complex_indirect_args, 0, 1, 0);
+		} else {
+			rd->draw_list_draw(list, false, 1, 3);
+		}
+		rd->draw_list_end();
 	};
 	RENDER_TIMESTAMP("Yutrel Local Lights");
 	if (draw_standard) {
@@ -340,9 +435,9 @@ void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 }
 
 LocalLightPass::~LocalLightPass() {
-	for (RID buffer : { grid, indices, params_buffer, complex_tile_list, complex_indirect_args }) {
-		if (buffer.is_valid()) {
-			RD::get_singleton()->free_rid(buffer);
+	for (RID resource : { grid, indices, params_buffer, complex_tile_list, complex_indirect_args, ltc_matrix, ltc_amplitude, ltc_sheen }) {
+		if (resource.is_valid()) {
+			RD::get_singleton()->free_rid(resource);
 		}
 	}
 }

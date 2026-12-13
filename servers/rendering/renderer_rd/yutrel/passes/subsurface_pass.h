@@ -37,6 +37,7 @@ namespace yutrel {
 
 class LocalLightPass;
 class RayTracingScene;
+struct LightSnapshot;
 
 class SubsurfacePass {
 	ComputePipeline classify, transmission, burley;
@@ -45,10 +46,10 @@ class SubsurfacePass {
 	uint64_t uploaded_revision = 0;
 
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 5;
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 6;
 
 	void render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
-			RID p_directional_buffer = RID(), uint32_t p_directional_count = 0,
+			const LightSnapshot &p_lights, RID p_linear_clamp,
 			const LocalLightPass *p_local_lights = nullptr, RayTracingScene *p_rt_scene = nullptr);
 	~SubsurfacePass();
 };

@@ -23,6 +23,7 @@ struct ReflectionLightGrid
 	uint masks[3][32];
 };
 [[vk::binding(17)]] StructuredBuffer<ReflectionLightGrid> light_grids;
+[[vk::binding(18)]] Texture2D<float4> area_light_atlas;
 
 float3 sample_directional_disk(float3 L, float tan_radius, float2 u)
 {
@@ -79,7 +80,15 @@ float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, fl
 			mask &= mask - 1u;
 			float3 L;
 			float NoL;
-			float3 incident = shadow.incident_light(local_lights[i], hit_pos, N, L, NoL);
+			LocalLightData light = local_lights[i];
+			float3 incident;
+			if ((light.flags & IS_RECT) != 0)
+			{
+				float2 xi = sample_blue_noise_vec2(blue_noise, px, rf.state_frame_index * 8u + bounce * 2u + i + 1u);
+				incident = shadow.incident_rect_light(light, hit_pos, N, area_light_atlas, sky_sampler, L, NoL, xi);
+			}
+			else
+				incident = shadow.incident_light(light, hit_pos, N, L, NoL);
 			if (any(incident != 0))
 			{
 				float3 H = normalize_or(V + L, N);

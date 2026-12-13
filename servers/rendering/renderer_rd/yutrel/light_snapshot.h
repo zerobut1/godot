@@ -68,6 +68,8 @@ struct alignas(16) LocalLightData {
 	enum Flags {
 		IS_SPOT = 1,
 		HAS_SHADOW = 2,
+		IS_RECT = 4,
+		RECT_HAS_TEXTURE = 8,
 	};
 
 	float position[3], inv_range;
@@ -75,8 +77,16 @@ struct alignas(16) LocalLightData {
 	float direction[3], spot_cos_outer;
 	float spot_attenuation, shadow_opacity, range;
 	uint32_t flags;
+	float tangent[3], half_width;
+	float half_height;
+	uint32_t rect_atlas_uv_offset, rect_atlas_uv_scale;
+	float rect_atlas_max_level;
+
+	float get_influence_radius() const {
+		return (flags & IS_RECT) ? range + Math::sqrt(half_width * half_width + half_height * half_height) : range;
+	}
 };
-static_assert(sizeof(LocalLightData) == 64);
+static_assert(sizeof(LocalLightData) == 96);
 
 // A frame view of the uploaded records. The direct pass can subsequently resolve its own shadow masks.
 struct LightSnapshot {
@@ -84,6 +94,7 @@ struct LightSnapshot {
 	Span<LocalLightData> local_lights;
 	RID directional_buffer;
 	RID local_buffer;
+	RID area_light_atlas;
 	uint64_t directional_hash = 0;
 	uint64_t local_hash = 0;
 	uint64_t combined_hash = 0;

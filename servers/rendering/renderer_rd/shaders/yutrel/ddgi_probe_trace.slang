@@ -23,6 +23,7 @@ struct DirectionalLight
 [[vk::binding(7, 0)]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> ray_data;
 [[vk::binding(8, 0)]] Texture2DArray<float4> probe_data;
 [[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
+[[vk::binding(17, 0)]] Texture2D<float4> area_light_atlas;
 
 struct TraceParams
 {
@@ -94,7 +95,13 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 			{
 				float3 L;
 				float NoL;
-				radiance += (albedo / PI) * shadow.incident_light(local_lights[i], hit.world_pos, hit.surface.normal_ws, L, NoL);
+				LocalLightData light = local_lights[i];
+				float3 incident;
+				if ((light.flags & IS_RECT) != 0)
+					incident = shadow.incident_rect_light(light, hit.world_pos, hit.surface.normal_ws, area_light_atlas, cube_sampler, L, NoL);
+				else
+					incident = shadow.incident_light(light, hit.world_pos, hit.surface.normal_ws, L, NoL);
+				radiance += (albedo / PI) * incident;
 			}
 			if (volume.infinite_bounces != 0 && volume.reset_history == 0)
 			{

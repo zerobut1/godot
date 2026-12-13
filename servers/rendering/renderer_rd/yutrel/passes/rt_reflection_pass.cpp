@@ -246,6 +246,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, p_ibl.get_sh_buffer()),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_lights.local_uniform(16), custom_data,
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, p_dfg_lut),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 19, p_lights.area_light_atlas),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
 	};
 	p_world_gi.append_uniforms(trace_uniforms, 11);

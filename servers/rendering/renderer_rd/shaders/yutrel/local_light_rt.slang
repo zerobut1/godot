@@ -5,10 +5,13 @@ import local_lights;
 import opaque_lighting;
 import rtao_common;
 
+[[vk::binding(9, 0)]] Texture2D<float4> stbn;
+
 struct PrimaryRTLocalLightShadows : ILocalLightShadows
 {
 	float3 world, Ng, N;
 	float cam_dist;
+	int2 pixel;
 
 	float local_visibility(LocalLightData light, float3 L, float dist)
 	{
@@ -41,13 +44,37 @@ struct RTLocalLightShadowFactory : ILocalLightShadowFactory
 {
 	typealias Shadows = PrimaryRTLocalLightShadows;
 
+	static float rect_visibility(Shadows shadows, LocalLightData light, FRect rect, bool two_sided_receiver)
+	{
+		if ((light.flags & HAS_SHADOW) == 0 || light.shadow_opacity <= 0.0)
+			return 1.0;
+		FSphericalRect sphere = build_spherical_rect(rect);
+		int2 p = shadows.pixel & 127;
+		p.y += int(frame.frame_index & 63u) << 7;
+		float2 xi = (stbn.Load(int3(p, 0)).rg * 255.0 + 0.5) / 256.0;
+		float sum = 0;
+		uint valid_samples = 0;
+		for (uint i = 0; i < 2; ++i)
+		{
+			FSphericalRectSample ray = sample_spherical_rect(frac(xi + i * 0.5), sphere);
+			if (!two_sided_receiver && dot(shadows.Ng, ray.Direction) <= 0.0)
+				continue;
+			++valid_samples;
+			if (two_sided_receiver)
+				sum += shadows.local_visibility_two_sided(light, ray.Direction, ray.Distance, shadows.world);
+			else
+				sum += shadows.local_visibility(light, ray.Direction, ray.Distance);
+		}
+		return valid_samples > 0 ? sum / float(valid_samples) : 1.0;
+	}
+
 	static Shadows make(int2 pixel, float depth, float3 world, float3 N, bool has_shadowed)
 	{
 		if (!has_shadowed)
-			return { world, N, N, 1.0 };
+			return { world, N, N, 1.0, pixel };
 		float3 Ng = geometric_normal(scene_depth, frame, pixel, int2(round(1 / frame.inv_viewport_size)), depth, world, N);
 		float cam_dist = length(frame.camera_position.xyz - world);
-		return { world, Ng, N, cam_dist };
+		return { world, Ng, N, cam_dist, pixel };
 	}
 };
 

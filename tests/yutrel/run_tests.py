@@ -145,6 +145,16 @@ SUITES = {
             "local_light_rt.slang": ["local_light_rt.slang"],
         },
     },
+    "rect_light": {
+        "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": True,
+        "reload_deps": {
+            "rect_light_common.slang": ["cluster_build.slang", "local_light.slang", "local_light_rt.slang"],
+            "local_lights.slang": ["cluster_build.slang", "local_light.slang", "local_light_rt.slang"],
+            "cluster_build.slang": ["cluster_build.slang"],
+            "local_light.slang": ["local_light.slang", "local_light_rt.slang"],
+            "local_light_rt.slang": ["local_light_rt.slang"],
+        },
+    },
     "rt_shadow": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": True,
         "reload_deps": {

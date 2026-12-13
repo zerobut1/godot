@@ -194,8 +194,9 @@ struct LumenReflections::Pool {
 					// Clamp both ends to the edge slabs so hits outside the grid
 					// still find lights. Include a guard slab for FP32 rounding.
 					const double pos = double(light.position[axis]) - lower;
-					const int first = MAX(0, int(CLAMP((pos - light.range) * grid.scale[axis], 0.0, 31.0)) - 1);
-					const int last = MIN(31, int(CLAMP((pos + light.range) * grid.scale[axis], 0.0, 31.0)) + 1);
+					const double reach = light.get_influence_radius();
+					const int first = MAX(0, int(CLAMP((pos - reach) * grid.scale[axis], 0.0, 31.0)) - 1);
+					const int last = MIN(31, int(CLAMP((pos + reach) * grid.scale[axis], 0.0, 31.0)) + 1);
 					for (int slab = first; slab <= last; ++slab) {
 						grid.masks[axis][slab] |= 1u << (i - base);
 					}
@@ -293,7 +294,8 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	if (!RayTracingScene::is_supported(11)) {
 		return false;
 	}
-	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(12);
+	// Hit lighting adds DFG and the area light atlas.
+	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(13);
 	if (!pool->prepare(hit_lighting)) {
 		return false;
 	}
@@ -368,7 +370,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 			!pool->dispatch(GENERATE_RAYS, { rf, frame, z, d, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc, rc_ind, stbn }, ACTIVE_TILES)) {
 		return false;
 	}
-	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID trilinear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RD::Uniform depth = texture(8, pool->ray_depth), rays = texture(9, pool->ray_buffer);
 	if (params.screen_traces_enabled) {
 		RENDER_TIMESTAMP("Yutrel Lumen Refl Screen Trace");
@@ -403,7 +405,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	const auto feedback_params = feedback.get_params(r_scene.get_update_frame_index());
 	LocalVector<RD::Uniform> hwrt_uniforms = {
 		rf, frame, z, d, b, counts, c, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit,
-		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear),
+		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : trilinear),
 		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : r_scene.get_mesh_buffer()), stbn,
 		buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true))
 	};
@@ -413,6 +415,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		hwrt_uniforms.push_back(p_inputs.light_snapshot.local_uniform(16));
 		ERR_FAIL_COND_V(!pool->upload_light_grids(p_inputs.light_snapshot.local_lights), false);
 		hwrt_uniforms.push_back(buffer(17, params.local_light_count ? pool->light_grids.get_buffer() : p_inputs.light_snapshot.local_buffer));
+		hwrt_uniforms.push_back(texture(18, p_inputs.light_snapshot.area_light_atlas));
 	}
 	RENDER_TIMESTAMP(hit_lighting ? "Yutrel Lumen Refl HWRT HitLight" : "Yutrel Lumen Refl HWRT");
 	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set, cache_set, rc_set) ||

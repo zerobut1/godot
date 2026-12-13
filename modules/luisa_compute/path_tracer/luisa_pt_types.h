@@ -95,6 +95,8 @@ struct LcLocalLight {
 	luisa::float4 rad_attenuation; // xyz = radiance, w = attenuation
 	luisa::float4 dir_spot_cos_outer; // xyz = direction, w = spot_cos_outer
 	luisa::uint4 extra; // x = asuint(spot_attenuation), y = asuint(shadow_opacity), z = asuint(range), w = flags
+	luisa::float4 tangent_half_width;
+	luisa::uint4 rect; // x = asuint(half_height), yz = packed atlas offset/scale, w = asuint(max_level)
 };
 static_assert(sizeof(LcLocalLight) == sizeof(yutrel::LocalLightData));
 
@@ -120,5 +122,5 @@ LUISA_STRUCT(luisa_pt::LcRTSurface, data) {};
 LUISA_STRUCT(luisa_pt::LcMaterialData, albedo, emission_energy, uv_transform, roughness_channel, metallic_channel, ao_channel, pbr_params, extra) {};
 LUISA_STRUCT(luisa_pt::LcRTMaterialTextures, slots0, slots1) {};
 LUISA_STRUCT(luisa_pt::LcDirectionalLight, direction, radiance_flags) {};
-LUISA_STRUCT(luisa_pt::LcLocalLight, pos_inv_range, rad_attenuation, dir_spot_cos_outer, extra) {};
+LUISA_STRUCT(luisa_pt::LcLocalLight, pos_inv_range, rad_attenuation, dir_spot_cos_outer, extra, tangent_half_width, rect) {};
 LUISA_STRUCT(luisa_pt::LcPTParams, inv_vp0, inv_vp1, inv_vp2, inv_vp3, camera_position, camera_forward, viewport_params, sky_params, region_rect, counts, flags) {};

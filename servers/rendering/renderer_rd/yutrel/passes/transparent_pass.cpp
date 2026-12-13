@@ -154,7 +154,7 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 	ERR_FAIL_COND(sh_buf.is_null());
 	using TextureStorage = RendererRD::TextureStorage;
 	const RID cube = p_has_ibl ? p_ibl.get_prefilter_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
-	const RID linear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID linear = p_material_system.get_linear_clamp_sampler();
 
 	using Uniform = RD::Uniform;
 	LocalVector<Uniform> frame_uniforms = {
@@ -170,6 +170,7 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, cube),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, p_has_ibl ? p_ibl.get_cube_sampler() : linear),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, sh_buf),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, p_local.get_area_light_atlas()),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 31, p_material_system.get_material_sampler()),
 	};
 	if (use_extension) {

@@ -4,6 +4,7 @@ import pbr;
 import surface;
 import local_lights;
 import brdf;
+import yutrel_material;
 
 public struct TransparentDirectionalLight
 {
@@ -29,6 +30,7 @@ public interface ITransparentIndirect
 [[vk::binding(9, 0)]] public TextureCube<float4> prefilter_cubemap;
 [[vk::binding(10, 0)]] public SamplerState cube_sampler;
 [[vk::binding(11, 0)]] public StructuredBuffer<float4> sh;
+[[vk::binding(16, 0)]] Texture2D<float4> area_light_atlas;
 [[vk::binding(27, 0)]] public ConstantBuffer<FogUniforms> yutrel_fog;
 [[vk::binding(28, 0)]] public Texture3D<float4> yutrel_fog_inscatter_3d;
 [[vk::binding(29, 0)]] public Texture3D<float4> yutrel_fog_transmittance_3d;
@@ -92,7 +94,15 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 				color += projected_direct_brdf(p, L, NoL) * light.radiance * visibility;
 			}
 		}
-		color += clustered_lights.shade(input.position.xy, world, p, shadows).scene_color;
+		uint2 list = clustered_lights.cluster_list(input.position.xy, world);
+		float2 xi = 0.0;
+		if (cluster_has_rect_light(list) && cluster_has_shadowed_light(list))
+		{
+			uint t = frame.camera_position.w > 0.5 ? frame.frame_index : 0u;
+			float2 px = floor(input.position.xy);
+			xi = float2(interleaved_gradient_noise(px, t), interleaved_gradient_noise(px.yx + 17.0, t));
+		}
+		color += clustered_lights.shade(list, world, p, shadows, area_light_atlas, linear_clamp, xi).scene_color;
 		color += indirect.evaluate(p, surface.material_ao, world, input.position.xy);
 	}
 	color = clamp(sanitize_finite(color), 0.0, 65504.0);

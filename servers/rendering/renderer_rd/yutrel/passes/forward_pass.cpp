@@ -938,6 +938,7 @@ bool ForwardPass::_render_forward(ForwardQueue p_queue, const SceneTextures &p_t
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 24, indirect_specular),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 25, indirect_bent_normal),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 26, indirect_ao),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 31, p_local_lights ? p_local_lights->get_area_light_atlas() : p_bridge.get_white_texture()),
 	};
 	if (p_fog) {
 		p_fog->append_inline_uniforms(frame_uniforms);

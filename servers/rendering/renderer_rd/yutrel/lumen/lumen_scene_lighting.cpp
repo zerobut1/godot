@@ -55,8 +55,8 @@ struct alignas(16) PackedLight {
 	float spot_sin_outer;
 	uint32_t padding;
 };
-static_assert(sizeof(PackedLight) == 80);
-static_assert(offsetof(PackedLight, light_type) == 64);
+static_assert(sizeof(PackedLight) == 112);
+static_assert(offsetof(PackedLight, light_type) == sizeof(LocalLightData));
 
 struct InfluenceSphere {
 	float x, y, z, radius;
@@ -244,12 +244,13 @@ bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, L
 		lights.push_back(light);
 		spheres.push_back({ 0, 0, 0, 1e30f });
 	}
-	bool local_slots[2] = {};
+	// Slots 0..2 batch omni, spot and rect masks. Standalone lights start at slot 3.
+	bool local_slots[3] = {};
 	for (const auto &local : snapshot.local_lights) {
 		PackedLight light = {};
 		light.light = local;
 		const bool spot = (local.flags & LocalLightData::IS_SPOT) != 0;
-		light.light_type = spot ? 2 : 1;
+		light.light_type = (local.flags & LocalLightData::IS_RECT) ? 3 : (spot ? 2 : 1);
 		light.spot_sin_outer = spot ? Math::sqrt(MAX(0.0f, 1.0f - local.spot_cos_outer * local.spot_cos_outer)) : 0.0f;
 		if (local.flags & LocalLightData::HAS_SHADOW) {
 			light.flags = HAS_MASK | CAST_SHADOWS;
@@ -257,9 +258,9 @@ bool LumenSceneLighting::gather_lights(const IndirectLightingInputs &p_inputs, L
 			++r_shadowed;
 		}
 		lights.push_back(light);
-		spheres.push_back({ local.position[0], local.position[1], local.position[2], local.range });
+		spheres.push_back({ local.position[0], local.position[1], local.position[2], local.get_influence_radius() });
 	}
-	for (uint32_t slot = 0; slot < 2; ++slot) {
+	for (uint32_t slot = 0; slot < 3; ++slot) {
 		if (local_slots[slot]) {
 			r_shadow_slots.push_back(slot);
 		}
@@ -360,8 +361,10 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 			buffer(12, state), buffer(13, masks.rid), buffer(14, trace_count.rid), buffer(15, traces.rid) });
 	bind(SHADOW_ARGS, { buffer(0, trace_count.rid), buffer(1, trace_args.rid) });
 	bind_surface(SHADOW_HWRT, { buffer(8, trace_count.rid), buffer(9, traces.rid), buffer(10, compact_tiles.rid), buffer(11, masks.rid) });
+	const RID trilinear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	bind_surface(BATCH_DIRECT, { buffer(8, card_count.rid), buffer(9, card_tiles.rid), buffer(10, offset_num_per_tile.rid), buffer(11, lights_per_tile.rid),
-			buffer(12, masks.rid), buffer(13, state), buffer(14, history), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, p_cache.get_direct_lighting()) });
+			buffer(12, masks.rid), buffer(13, state), buffer(14, history), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, p_cache.get_direct_lighting()),
+			texture(16, p_inputs.light_snapshot.area_light_atlas), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 17, trilinear) });
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shaders[SHADOW_HWRT].shader.get_shader());
 	ERR_FAIL_COND_V(rt_set.is_null(), false);
 	const ScopedGpuLabel label("Lumen Scene Lighting");
