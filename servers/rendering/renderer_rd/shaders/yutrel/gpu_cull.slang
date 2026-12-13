@@ -228,6 +228,14 @@ void append_visible(uint input_index, uint slot_id, GpuDrawRecord rec)
 	emit_draw(phase_base + input_index, 1u, rec);
 }
 
+bool is_instance_alive(InstanceData inst)
+{
+	float len2 = dot(inst.model[0].xyz, inst.model[0].xyz) +
+			dot(inst.model[1].xyz, inst.model[1].xyz) +
+			dot(inst.model[2].xyz, inst.model[2].xyz);
+	return len2 > 0.0;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void compute_main(uint3 tid_vec : SV_DispatchThreadID)
@@ -247,6 +255,10 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		}
 
 		InstanceData inst = instances[slot_id];
+		if (!is_instance_alive(inst))
+		{
+			return;
+		}
 		float3 world_center = mul_3x4(inst.model, float4(rec.local_aabb_center, 1.0));
 		float3 world_extent = float3(
 				dot(abs(inst.model[0].xyz), rec.local_aabb_extent),
@@ -286,6 +298,10 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 			return;
 		}
 		InstanceData inst = instances[slot_id];
+		if (!is_instance_alive(inst))
+		{
+			return;
+		}
 		// Already passed current-frame frustum test in Phase 1; re-test against current-frame HZB.
 		if (is_occluded_by_hzb(rec.local_aabb_center, rec.local_aabb_extent, inst.model, params.hzb_vp, false))
 		{
@@ -313,18 +329,21 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		if (rec.index_count != 0u)
 		{
 			InstanceData inst = instances[slot_id];
-			float3 world_center = mul_3x4(inst.model, float4(rec.local_aabb_center, 1.0));
-			float3 world_extent = float3(
-					dot(abs(inst.model[0].xyz), rec.local_aabb_extent),
-					dot(abs(inst.model[1].xyz), rec.local_aabb_extent),
-					dot(abs(inst.model[2].xyz), rec.local_aabb_extent));
-
-			bool visible = aabb_in_frustum(world_center, world_extent, frame.view_projection);
-			if (visible && params.use_hzb != 0u)
+			if (is_instance_alive(inst))
 			{
-				visible = !is_occluded_by_hzb(rec.local_aabb_center, rec.local_aabb_extent, inst.model, params.hzb_vp, false);
+				float3 world_center = mul_3x4(inst.model, float4(rec.local_aabb_center, 1.0));
+				float3 world_extent = float3(
+						dot(abs(inst.model[0].xyz), rec.local_aabb_extent),
+						dot(abs(inst.model[1].xyz), rec.local_aabb_extent),
+						dot(abs(inst.model[2].xyz), rec.local_aabb_extent));
+
+				bool visible = aabb_in_frustum(world_center, world_extent, frame.view_projection);
+				if (visible && params.use_hzb != 0u)
+				{
+					visible = !is_occluded_by_hzb(rec.local_aabb_center, rec.local_aabb_extent, inst.model, params.hzb_vp, false);
+				}
+				cmd.instance_count = visible ? 1u : 0u;
 			}
-			cmd.instance_count = visible ? 1u : 0u;
 		}
 		depth_indirect_cmds[tid] = cmd;
 	}
@@ -343,6 +362,10 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 			return;
 		}
 		InstanceData inst = instances[slot_id];
+		if (!is_instance_alive(inst))
+		{
+			return;
+		}
 		float3 world_center = mul_3x4(inst.model, float4(rec.local_aabb_center, 1.0));
 		float3 world_extent = float3(
 				dot(abs(inst.model[0].xyz), rec.local_aabb_extent),

@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 
 #include <algorithm>
@@ -188,6 +189,7 @@ void GPUScene::_free_record_slots(InstanceRecord &r_rec) {
 		deferred_free_slots.push_back({ s.slot_id, current_frame });
 	}
 	r_rec.slots.clear();
+	r_rec.particle_groups.clear();
 	r_rec.opaque_slot_ids.clear();
 	r_rec.opaque_bucket_counts.clear();
 	r_rec.shadow_slot_ids.clear();
@@ -208,9 +210,9 @@ void GPUScene::_rebuild_record_slot_cache(InstanceRecord &r_rec) {
 	}
 	r_rec.opaque_slot_ids.reserve(r_rec.slots.size());
 	r_rec.shadow_slot_ids.reserve(r_rec.slots.size());
-	// A rigid MultiMesh resolves geometry, both vertex offsets and material once per
+	// A rigid MultiMesh or GPUParticles3D resolves geometry, both vertex offsets and material once per
 	// surface. Split by winding as well so each run has identical depth and base state.
-	const bool multimesh = r_rec.multimesh_rid.is_valid();
+	const bool multimesh = r_rec.multimesh_rid.is_valid() || r_rec.particles_rid.is_valid();
 	LocalVector<LocalVector<uint32_t>> surface_slots;
 	for (const SurfaceSlot &s : r_rec.slots) {
 		if (!s.is_transparent) {
@@ -501,7 +503,7 @@ bool GPUScene::_sync_scene_buffers() {
 	if (skinning_pass && skinning_pass->has_pending()) {
 		ERR_FAIL_COND_V(!skinning_pass->dispatch_pending(geometry_pool), false);
 	}
-	if (next_slot == 0 && !materials_dirty && dirty_instance_indices.is_empty() && dirty_draw_indices.is_empty()) {
+	if (next_slot == 0 && !materials_dirty && dirty_instance_indices.is_empty() && dirty_draw_indices.is_empty() && pending_particle_jobs.is_empty()) {
 		return true;
 	}
 	ERR_FAIL_COND_V(!prepare(), false);
@@ -518,6 +520,14 @@ bool GPUScene::_sync_scene_buffers() {
 		}
 	}
 	_scatter_updates();
+	if (!pending_particle_jobs.is_empty()) {
+		if (particle_pass && !pending_particle_slot_map.is_empty()) {
+			ERR_FAIL_COND_V(!particle_slot_map_buf.upload(pending_particle_slot_map, "Yutrel Particle Slot Map"), false);
+			ERR_FAIL_COND_V(!particle_pass->expand(gpu_instances, particle_slot_map_buf.get_buffer(), RID(), pending_particle_jobs), false);
+		}
+		pending_particle_jobs.clear();
+		pending_particle_slot_map.clear();
+	}
 	return true;
 }
 
@@ -781,11 +791,15 @@ void GPUScene::_refresh_dirty_materials(MaterialSystem &p_bridge) {
 	last_tex_3d_gen = p_bridge.get_bindless_texture_3d_generation();
 }
 
-void GPUScene::begin_view(uint64_t p_frame, bool p_camera_mirrored, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, MaterialSystem &p_bridge) {
+void GPUScene::begin_view(uint64_t p_frame, bool p_camera_mirrored, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, MaterialSystem &p_bridge, const Vector3 &p_camera_up) {
 	current_frame = p_frame;
+	++view_serial;
 	camera_mirrored = p_camera_mirrored;
 	camera_position = p_camera_position;
 	camera_forward = p_camera_forward;
+	camera_up = p_camera_up;
+	pending_particle_jobs.clear();
+	pending_particle_slot_map.clear();
 	geometry_pool.begin_frame(p_frame);
 	_reclaim_slots();
 	_refresh_dirty_materials(p_bridge);
@@ -954,6 +968,13 @@ void GPUScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstan
 	r_rec.visible_shading_models = 0;
 	r_rec.mesh_rid = RID();
 	r_rec.multimesh_rid = RID();
+	r_rec.particles_rid = RID();
+	r_rec.synced_particle_amount = 0;
+	r_rec.synced_particle_local_coords = false;
+	r_rec.synced_particle_meshes.clear();
+	r_rec.synced_particle_pool_meshes.clear();
+	r_rec.synced_particle_pool_versions.clear();
+	r_rec.synced_particle_mat_versions.clear();
 	r_rec.synced_multimesh_version = 0;
 	r_rec.mesh_entry = nullptr;
 	r_rec.is_dynamic_skinned = false;
@@ -1218,6 +1239,210 @@ void GPUScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstan
 #endif
 }
 
+void GPUScene::_rebuild_particle_record(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance,
+		const ParticlePass::ParticleInfo &p_info, const real_t *p_determinant, MaterialSystem &p_bridge) {
+	_free_record_slots(r_rec);
+	r_rec.has_forward_custom_shadow = false;
+	r_rec.cast_double_sided_shadows = p_instance.data->cast_double_sided_shadows;
+	r_rec.visible_shading_models = 0;
+	r_rec.mesh_rid = RID();
+	r_rec.multimesh_rid = RID();
+	r_rec.particles_rid = p_instance.data->base;
+	r_rec.mesh_entry = nullptr;
+	r_rec.is_dynamic_skinned = false;
+	r_rec.synced_particle_amount = p_info.count;
+	r_rec.synced_particle_local_coords = p_info.use_local_coords;
+	r_rec.particle_expanded_serial = 0;
+	r_rec.synced_particle_meshes.clear();
+	r_rec.synced_particle_pool_meshes.clear();
+	r_rec.synced_particle_pool_versions.clear();
+	r_rec.synced_particle_mat_versions.clear();
+	if (r_rec.particle_sort_id == 0) {
+		r_rec.particle_sort_id = next_particle_sort_id++;
+	}
+
+	const real_t emitter_det = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
+	const bool emitter_mirrored = p_info.use_local_coords && Math::is_finite(emitter_det) && (emitter_det < 0);
+	r_rec.mirrored = emitter_mirrored;
+
+	auto *ps = RendererRD::ParticlesStorage::get_singleton();
+	auto *meshes = RendererRD::MeshStorage::get_singleton();
+	if (!ps || !meshes || p_info.count == 0) {
+		return;
+	}
+
+	const int draw_passes = ps->particles_get_draw_passes(r_rec.particles_rid);
+	if (draw_passes <= 0) {
+		return;
+	}
+
+	r_rec.synced_particle_meshes.reserve(draw_passes);
+	r_rec.synced_particle_pool_meshes.reserve(draw_passes);
+	r_rec.synced_particle_pool_versions.reserve(draw_passes);
+	r_rec.synced_particle_mat_versions.reserve(draw_passes);
+
+	const auto &data = *p_instance.data;
+	const InstanceData zero_inst = {};
+
+	for (int pass_idx = 0; pass_idx < draw_passes; ++pass_idx) {
+		const RID mesh_rid = ps->particles_get_draw_pass_mesh(r_rec.particles_rid, pass_idx);
+		r_rec.synced_particle_meshes.push_back(mesh_rid);
+		if (mesh_rid.is_null()) {
+			r_rec.synced_particle_pool_meshes.push_back(nullptr);
+			r_rec.synced_particle_pool_versions.push_back(0);
+			r_rec.synced_particle_mat_versions.push_back(0);
+			continue;
+		}
+		void *const *surfaces = nullptr;
+		uint32_t surface_count = 0;
+		meshes->mesh_get_surfaces_if_rigid(mesh_rid, surfaces, surface_count);
+		const GeometryPool::MeshEntry *pool_mesh = surface_count > 0 ? geometry_pool.ensure_mesh(mesh_rid) : nullptr;
+		r_rec.synced_particle_pool_meshes.push_back(pool_mesh);
+		r_rec.synced_particle_pool_versions.push_back(pool_mesh ? pool_mesh->pool_version : 0);
+		r_rec.synced_particle_mat_versions.push_back(meshes->mesh_get_material_version(mesh_rid));
+		if (!pool_mesh || surface_count == 0) {
+			continue;
+		}
+
+		const uint32_t count = MIN(surface_count, uint32_t(pool_mesh->surfaces.size()));
+		for (uint32_t s_idx = 0; s_idx < count; ++s_idx) {
+			const GeometryPool::SurfaceRange &sr = pool_mesh->surfaces[s_idx];
+			if (!sr.valid) {
+				continue;
+			}
+			const RID mat_rid = MaterialSystem::get_surface_material_from_surface(p_instance, surfaces[s_idx], int(s_idx));
+			const MaterialEntry &me = _resolve_material(mat_rid, p_bridge);
+			if (!me.valid) {
+				continue;
+			}
+			if (me.is_forward) {
+				if (me.is_forward_custom_shadow) {
+					r_rec.has_forward_custom_shadow = true;
+					continue;
+				}
+				if (!me.is_forward_opaque_shadow) {
+					continue;
+				}
+			} else if (!me.is_opaque_deferred && !me.is_transparent) {
+				continue;
+			}
+
+			if (me.is_opaque_deferred) {
+				r_rec.visible_shading_models |= me.possible_shading_models;
+			}
+
+			const bool shadow_only = me.is_forward_opaque_shadow;
+			const bool alpha_scissor = !shadow_only && (me.structural_flags & 1u) != 0;
+			const bool double_sided = (me.structural_flags & 2u) != 0;
+			const bool cull_front = (me.structural_flags & 4u) != 0;
+			const bool custom_vertex = !shadow_only && (me.structural_flags & 8u) != 0;
+			const bool shadow_ds = data.cast_double_sided_shadows || double_sided;
+			const bool eff_mirrored = emitter_mirrored != cull_front;
+			const uint32_t flags = (double_sided ? 1u : 0u) | (eff_mirrored ? 2u : 0u) | (alpha_scissor ? 4u : 0u) | (shadow_ds ? 8u : 0u) | (custom_vertex ? 16u : 0u);
+
+			AABB local_aabb = sr.local_aabb;
+			if (custom_vertex) {
+				local_aabb.grow_by(MAX(0.25f, local_aabb.get_longest_axis_size() * 0.05f));
+			}
+			const Vector3 aabb_center = local_aabb.position + local_aabb.size * 0.5f;
+			const Vector3 aabb_extent = local_aabb.size * 0.5f;
+			const uint32_t mat_id = shadow_only ? 0u : me.material_id;
+			const uint32_t sh_idx = shadow_only ? 0u : me.shader_index;
+			const uint8_t blend_bucket = me.is_transparent ? transparent_blend_bucket(me.blend_mode) : 0u;
+			const uint32_t surface_key = (uint32_t(pass_idx) << 16u) | s_idx;
+
+			GPUDrawRecord draw_rec;
+			draw_rec.local_aabb_center[0] = aabb_center.x;
+			draw_rec.local_aabb_center[1] = aabb_center.y;
+			draw_rec.local_aabb_center[2] = aabb_center.z;
+			draw_rec.first_index = sr.first_index;
+			draw_rec.local_aabb_extent[0] = aabb_extent.x;
+			draw_rec.local_aabb_extent[1] = aabb_extent.y;
+			draw_rec.local_aabb_extent[2] = aabb_extent.z;
+			draw_rec.index_count = sr.index_count;
+			draw_rec.vertex_offset = int32_t(sr.first_vertex);
+			draw_rec.shader_index = sh_idx;
+			draw_rec.flags = flags;
+			draw_rec.prev_vertex_offset = int32_t(sr.first_vertex);
+
+			ParticleSurfaceGroup group;
+			group.material_id = mat_id;
+			group.instance_flags = 0u;
+			group.slot_ids.reserve(p_info.count);
+
+			InstanceData init_inst = zero_inst;
+			init_inst.material_id = mat_id;
+
+			r_rec.slots.reserve(r_rec.slots.size() + p_info.count);
+			for (uint32_t i = 0; i < p_info.count; ++i) {
+				const uint32_t slot_id = _alloc_slot();
+				dirty_instance_indices.push_back(slot_id);
+				dirty_instance_data.push_back(init_inst);
+				dirty_draw_indices.push_back(slot_id);
+				dirty_draw_data.push_back(draw_rec);
+
+				SurfaceSlot slot;
+				slot.slot_id = slot_id;
+				slot.material_id = mat_id;
+				slot.shader_index = sh_idx;
+				slot.flags = flags;
+				slot.primitive_count = sr.index_count / 3u;
+				slot.surface_index = surface_key;
+				slot.sub_instance = i;
+				slot.priority = me.priority;
+				slot.blend_bucket = blend_bucket;
+				slot.is_transparent = me.is_transparent;
+				slot.is_shadow_only = shadow_only;
+				slot.mirrored = emitter_mirrored;
+				slot.draw_record = draw_rec;
+				r_rec.slots.push_back(slot);
+				group.slot_ids.push_back(slot_id);
+			}
+			r_rec.particle_groups.push_back(std::move(group));
+		}
+	}
+
+	_rebuild_record_slot_cache(r_rec);
+}
+
+void GPUScene::_queue_particle_expand(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance,
+		const Transform3D &p_prev_transform, const ParticlePass::ParticleInfo &p_info) {
+	if (r_rec.particle_expanded_serial == view_serial || r_rec.particle_groups.is_empty() || p_info.instance_buffer.is_null()) {
+		return;
+	}
+	r_rec.particle_expanded_serial = view_serial;
+
+	ParticlePass::ExpandJob base_job;
+	RendererRD::MaterialStorage::store_transform_transposed_3x4(p_instance.transform, &base_job.emitter_model[0][0]);
+	RendererRD::MaterialStorage::store_transform_transposed_3x4(p_prev_transform, &base_job.prev_emitter_model[0][0]);
+	base_job.src_curr_offset = p_info.curr_offset;
+	base_job.src_prev_offset = p_info.prev_offset;
+	base_job.job_flags = ParticlePass::JOB_USE_SLOT_MAP;
+	if (p_info.use_local_coords) {
+		base_job.job_flags |= ParticlePass::JOB_USE_LOCAL_COORDS;
+	}
+	if (p_info.curr_offset != p_info.prev_offset) {
+		base_job.job_flags |= ParticlePass::JOB_HAS_PREV_BUFFER;
+	}
+
+	for (const ParticleSurfaceGroup &group : r_rec.particle_groups) {
+		const uint32_t count = MIN(p_info.count, uint32_t(group.slot_ids.size()));
+		if (count == 0) {
+			continue;
+		}
+		const uint32_t map_base = pending_particle_slot_map.size();
+		pending_particle_slot_map.resize_uninitialized(map_base + count);
+		memcpy(pending_particle_slot_map.ptr() + map_base, group.slot_ids.ptr(), count * sizeof(uint32_t));
+
+		ParticlePass::ExpandJob job = base_job;
+		job.particle_count = count;
+		job.dst_base = map_base;
+		job.material_id = group.material_id;
+		job.base_flags = group.instance_flags;
+		pending_particle_jobs.push_back({ p_info.instance_buffer, job });
+	}
+}
+
 GPUScene::InstanceRecord *GPUScene::_sync_record(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
 		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, MaterialSystem &p_bridge, bool p_teleported) {
 	InstanceRecord *rec = static_cast<InstanceRecord *>(r_sync.record);
@@ -1227,6 +1452,89 @@ GPUScene::InstanceRecord *GPUScene::_sync_record(const RenderGeometryInstanceBas
 		rec->sync = &r_sync;
 		r_sync.record = rec;
 		all_records.push_back(rec);
+	}
+
+	if (unlikely(p_instance.data->base_type == RSE::INSTANCE_PARTICLES)) {
+		ParticlePass::ParticleInfo p_info;
+		if (!ParticlePass::resolve_particles(p_instance.data->base, camera_forward, camera_up, true, p_info)) {
+			if (rec->particles_rid.is_valid() || !rec->slots.is_empty()) {
+				_free_record_slots(*rec);
+				rec->particles_rid = RID();
+				rec->synced_particle_amount = 0;
+				rec->synced_particle_meshes.clear();
+				rec->synced_particle_pool_meshes.clear();
+				rec->synced_particle_pool_versions.clear();
+				rec->synced_particle_mat_versions.clear();
+			}
+			return rec;
+		}
+
+		auto *ps = RendererRD::ParticlesStorage::get_singleton();
+		auto *meshes = RendererRD::MeshStorage::get_singleton();
+		const real_t emitter_det = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
+		const bool emitter_mirrored = p_info.use_local_coords && Math::is_finite(emitter_det) && (emitter_det < 0);
+		const int draw_passes = ps ? ps->particles_get_draw_passes(p_instance.data->base) : 0;
+
+		bool particle_dirty =
+				rec->particles_rid != p_instance.data->base ||
+				rec->synced_particle_amount != p_info.count ||
+				rec->synced_particle_local_coords != p_info.use_local_coords ||
+				rec->mirrored != emitter_mirrored ||
+				rec->synced_structural_version != r_sync.structural_version ||
+				rec->synced_mat_structural_version != mat_structural_version ||
+				rec->cast_double_sided_shadows != p_instance.data->cast_double_sided_shadows ||
+				int(rec->synced_particle_meshes.size()) != draw_passes;
+
+		if (!particle_dirty && ps && meshes) {
+			for (int pass_idx = 0; pass_idx < draw_passes; ++pass_idx) {
+				const RID mesh_rid = ps->particles_get_draw_pass_mesh(p_instance.data->base, pass_idx);
+				if (mesh_rid != rec->synced_particle_meshes[pass_idx]) {
+					particle_dirty = true;
+					break;
+				}
+				if (mesh_rid.is_valid()) {
+					const GeometryPool::MeshEntry *pm = rec->synced_particle_pool_meshes[pass_idx];
+					if (!pm || pm->dirty || pm->pool_version != rec->synced_particle_pool_versions[pass_idx] ||
+							meshes->mesh_get_material_version(mesh_rid) != rec->synced_particle_mat_versions[pass_idx]) {
+						particle_dirty = true;
+						break;
+					}
+				}
+			}
+		}
+
+		if (unlikely(particle_dirty)) {
+			_rebuild_particle_record(*rec, p_instance, p_info, p_determinant, p_bridge);
+			rec->synced_structural_version = r_sync.structural_version;
+			rec->synced_transform_version = r_sync.transform_version;
+			rec->synced_mat_structural_version = mat_structural_version;
+			const uint32_t shader_count = MAX(1u, shaders.size());
+			const uint32_t depth_buckets = 4u + shader_count * 8u;
+			const uint32_t base_buckets = shader_count * 8u;
+			if (depth_bucket_max.size() < depth_buckets) {
+				const uint32_t old = depth_bucket_max.size();
+				depth_bucket_max.resize_initialized(depth_buckets);
+				memset(depth_bucket_max.ptr() + old, 0, (depth_buckets - old) * sizeof(uint32_t));
+			}
+			if (base_bucket_max.size() < base_buckets) {
+				const uint32_t old = base_bucket_max.size();
+				base_bucket_max.resize_initialized(base_buckets);
+				memset(base_bucket_max.ptr() + old, 0, (base_buckets - old) * sizeof(uint32_t));
+			}
+			if (shadow_bucket_max.size() < depth_buckets) {
+				const uint32_t old = shadow_bucket_max.size();
+				shadow_bucket_max.resize_initialized(depth_buckets);
+				memset(shadow_bucket_max.ptr() + old, 0, (depth_buckets - old) * sizeof(uint32_t));
+			}
+		}
+
+		const Vector3 local_center = p_instance.data->aabb.has_surface() ? p_instance.data->aabb.get_center() : Vector3();
+		rec->particle_emitter_center = p_instance.transform.xform(local_center);
+		_queue_particle_expand(*rec, p_instance, p_prev_transform, p_info);
+#ifdef TOOLS_ENABLED
+		rec->cached_hash = hash_djb2_one_64(p_info.frame_counter, hash_djb2_one_64(rec->particles_rid.get_id(), p_info.count));
+#endif
+		return rec;
 	}
 
 	uint64_t mesh_mat_ver = 0;
@@ -1359,7 +1667,7 @@ void GPUScene::add_instance(const RenderGeometryInstanceBase &p_instance, Instan
 				const bool custom_vertex = (ob.flags & 16u) != 0;
 				const uint32_t d_bucket = (scissor || custom_vertex) ? (4u + ob.shader_index * 8u + (scissor ? 4u : 0u) + eff_cull) : eff_cull;
 				const uint32_t b_bucket = ob.shader_index * 8u + (scissor ? 4u : 0u) + eff_cull;
-				if (rec->multimesh_rid.is_valid() && ob.count > 1) {
+				if ((rec->multimesh_rid.is_valid() || rec->particles_rid.is_valid()) && ob.count > 1) {
 					// Zero denotes a singleton. The GPU compacts each group inside its input range.
 					instance_group_starts.push_back(first);
 					const uint32_t old_size = instance_group_map.size();
@@ -1377,13 +1685,17 @@ void GPUScene::add_instance(const RenderGeometryInstanceBase &p_instance, Instan
 			}
 		}
 		if (unlikely(rec->has_transparent_slots)) {
+			const bool is_particles = rec->particles_rid.is_valid();
+			const float particle_dist = is_particles ? (camera_position - rec->particle_emitter_center).dot(camera_forward) : 0.0f;
+			const uint64_t particle_order_hi = is_particles ? (uint64_t(rec->particle_sort_id) << 32) : 0ull;
 			for (const SurfaceSlot &s : rec->slots) {
 				if (likely(!s.is_transparent || s.is_shadow_only)) {
 					continue;
 				}
-				const float dist = (camera_position - s.world_aabb_center).dot(camera_forward);
+				const float dist = is_particles ? particle_dist : (camera_position - s.world_aabb_center).dot(camera_forward);
 				const uint32_t state_key = (s.shader_index << 2u) | uint32_t(s.blend_bucket);
-				transparent_items.push_back({ s.priority, dist, state_key, s.slot_id, s.shader_index, s.blend_bucket });
+				const uint64_t order_key = is_particles ? (particle_order_hi | uint64_t(s.sub_instance)) : uint64_t(s.slot_id);
+				transparent_items.push_back({ s.priority, dist, state_key, s.slot_id, s.shader_index, s.blend_bucket, order_key });
 				++transparent_object_count;
 				transparent_primitive_count += s.primitive_count;
 			}

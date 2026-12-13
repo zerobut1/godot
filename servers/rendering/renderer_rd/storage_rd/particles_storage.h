@@ -565,6 +565,27 @@ public:
 		return particles->particles_transforms_buffer_uniform_set;
 	}
 
+	_FORCE_INLINE_ RID particles_get_instance_buffer(RID p_particles) {
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		ERR_FAIL_NULL_V(particles, RID());
+		if (particles->particle_instance_buffer.is_null()) {
+			_particles_update_buffers(particles);
+		}
+		return particles->particle_instance_buffer;
+	}
+
+	_FORCE_INLINE_ RSE::ParticlesDrawOrder particles_get_draw_order(RID p_particles) const {
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		ERR_FAIL_NULL_V(particles, RSE::PARTICLES_DRAW_ORDER_INDEX);
+		return particles->draw_order;
+	}
+
+	_FORCE_INLINE_ bool particles_has_motion_vectors(RID p_particles) const {
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		ERR_FAIL_NULL_V(particles, false);
+		return particles->instance_motion_vectors_enabled;
+	}
+
 	void particles_get_instance_buffer_motion_vectors_offsets(RID p_particles, uint32_t &r_current_offset, uint32_t &r_prev_offset);
 
 	virtual void particles_add_collision(RID p_particles, RID p_particles_collision_instance) override;

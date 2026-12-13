@@ -25,6 +25,7 @@ public struct VertexOutput
 	[[vk::location(10)]] public nointerpolation uint instance_flags : TEXCOORD6;
 	[[vk::location(11)]] public nointerpolation float4 instance_color : TEXCOORD7;
 	[[vk::location(12)]] public nointerpolation float4 instance_custom : TEXCOORD8;
+	[[vk::location(13)]] public nointerpolation uint draw_instance_id : TEXCOORD9;
 };
 
 public VertexOutput transform_geometry(VertexInput input, InstanceData instance, float3 local)

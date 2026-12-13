@@ -271,7 +271,8 @@ void SceneRenderer::_collect_geometry(const RenderDataRD &p_data) {
 	const Transform3D &camera = p_data.scene_data->cam_transform;
 	const bool camera_mirrored = camera.basis.determinant() < 0;
 	const Vector3 camera_forward = camera.basis.get_column(2).normalized();
-	gpu_scene.begin_view(frame, camera_mirrored, camera.origin, camera_forward, material_system);
+	const Vector3 camera_up = camera.basis.get_column(1).normalized();
+	gpu_scene.begin_view(frame, camera_mirrored, camera.origin, camera_forward, material_system, camera_up);
 	if (!p_data.instances) {
 		return;
 	}
@@ -295,7 +296,7 @@ void SceneRenderer::_collect_geometry(const RenderDataRD &p_data) {
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
 			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, &instance.get_cached_normal_basis(), &det, material_system, teleported);
 			if (collect_forward) {
-				forward_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_system, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det, teleported);
+				forward_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_system, camera.origin, camera_forward, prev_transform, &instance.get_cached_normal_basis(), &det, teleported, camera_up);
 			}
 			if (collect_decal) {
 				decal_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_system, &instance.get_cached_normal_basis(), &det, teleported);
@@ -304,7 +305,7 @@ void SceneRenderer::_collect_geometry(const RenderDataRD &p_data) {
 			const Transform3D &prev_transform = instance.get_prev_transform(frame);
 			gpu_scene.add_instance(instance, instance.get_gpu_sync(), prev_transform, nullptr, nullptr, material_system, teleported);
 			if (collect_forward) {
-				forward_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_system, camera.origin, camera_forward, prev_transform, nullptr, nullptr, teleported);
+				forward_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_system, camera.origin, camera_forward, prev_transform, nullptr, nullptr, teleported, camera_up);
 			}
 			if (collect_decal) {
 				decal_pass.add(instance, camera_mirrored, gpu_scene, &skinning_pass, material_system, nullptr, nullptr, teleported);
@@ -1524,6 +1525,8 @@ SceneRenderer::SceneRenderer() {
 		RendererRD::MeshStorage::get_singleton()->set_skip_3d_mesh_instance_compute(true);
 	}
 	gpu_scene.set_skinning_pass(&skinning_pass);
+	gpu_scene.set_particle_pass(&particle_pass);
+	forward_pass.set_particle_pass(&particle_pass);
 	rt_scene.set_skinning_pass(&skinning_pass, &gpu_scene.get_geometry_pool());
 	skinning_pass.set_rt_pool_reallocate_callback(&RayTracingScene::on_dynamic_rt_pool_will_reallocate_cb, &rt_scene);
 	if (RD *rd = RD::get_singleton()) {

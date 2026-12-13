@@ -68,23 +68,22 @@ public:
 	}
 
 	RID get_buffer() const { return buffer; }
+	uint32_t get_capacity() const { return capacity; }
 
-	template <typename T>
-	bool upload(const LocalVector<T> &p_data, const char *p_name, BitField<RD::StorageBufferUsage> p_usage = 0) {
-		if (p_data.is_empty()) {
+	bool ensure_capacity(uint64_t p_bytes, const char *p_name, BitField<RD::StorageBufferUsage> p_usage = 0) {
+		if (p_bytes == 0) {
 			return true;
 		}
 
-		const uint64_t bytes = uint64_t(p_data.size()) * sizeof(T);
 		RD *rd = RD::get_singleton();
 		// Stay within both 32-bit RD buffer sizes and the device's maxStorageBufferRange.
 		constexpr uint64_t hard_limit = uint64_t(1024) * 1024 * 1024;
 		const uint64_t device_limit = rd->limit_get(RD::LIMIT_MAX_STORAGE_BUFFER_SIZE);
 		const uint64_t limit = device_limit > 0 ? MIN(hard_limit, device_limit) : hard_limit;
-		ERR_FAIL_COND_V(bytes > limit, false);
+		ERR_FAIL_COND_V(p_bytes > limit, false);
 
-		if (bytes > capacity) {
-			const uint32_t new_capacity = uint32_t(MIN(MAX(bytes, uint64_t(capacity) * 2), limit));
+		if (p_bytes > capacity) {
+			const uint32_t new_capacity = uint32_t(MIN(MAX(p_bytes, uint64_t(capacity) * 2), limit));
 			const RID new_buffer = rd->storage_buffer_create(new_capacity, {}, p_usage);
 			ERR_FAIL_COND_V(new_buffer.is_null(), false);
 			rd->set_resource_name(new_buffer, p_name);
@@ -95,9 +94,22 @@ public:
 			buffer = new_buffer;
 			capacity = new_capacity;
 		}
+		return true;
+	}
+
+	template <typename T>
+	bool upload(const LocalVector<T> &p_data, const char *p_name, BitField<RD::StorageBufferUsage> p_usage = 0) {
+		if (p_data.is_empty()) {
+			return true;
+		}
+
+		const uint64_t bytes = uint64_t(p_data.size()) * sizeof(T);
+		if (!ensure_capacity(bytes, p_name, p_usage)) {
+			return false;
+		}
 
 		const ScopedGpuLabel upload_label(p_name ? Span<char>(p_name, strlen(p_name)) : Span<char>(), Color(0.4, 0.7, 0.6));
-		return rd->buffer_update(buffer, 0, uint32_t(bytes), p_data.ptr()) == OK;
+		return RD::get_singleton()->buffer_update(buffer, 0, uint32_t(bytes), p_data.ptr()) == OK;
 	}
 };
 

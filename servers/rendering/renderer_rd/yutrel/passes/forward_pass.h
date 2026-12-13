@@ -33,6 +33,7 @@
 #include "directional_light_pass.h"
 #include "fog_pass.h"
 #include "ibl_pass.h"
+#include "particle_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/custom_material.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
@@ -155,6 +156,9 @@ class ForwardPass {
 	DynamicStorageBuffer indirect_cmd_buffer;
 	DynamicStorageBuffer material_buffer;
 	DynamicStorageBuffer light_buffer;
+	ParticlePass *particle_pass = nullptr;
+	LocalVector<ParticlePass::DispatchItem> pending_particle_jobs;
+	uint32_t pending_particle_instance_slots = 0;
 	RID indirect_params_buffer;
 	RID inactive_indirect_params_buffer;
 	uint32_t forward_rt_reflection_rate = 0;
@@ -185,17 +189,22 @@ class ForwardPass {
 			const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
 			const Basis *p_normal_basis, const real_t *p_determinant,
 			const Color &p_instance_color, const Color &p_instance_custom);
+	void _add_particles(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, GPUScene &p_gpu_scene,
+			MaterialSystem &p_material_system, const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
+			const Vector3 &p_camera_up, const Transform3D &p_prev_transform, const real_t *p_determinant);
 
 public:
 	static constexpr uint32_t RT_SAMPLED_IMAGES = MaterialSystem::MAX_BINDLESS_TEXTURES + 14 + FogPass::INLINE_SAMPLED_IMAGES;
 
 	~ForwardPass();
 
+	void set_particle_pass(ParticlePass *p_particle_pass) { particle_pass = p_particle_pass; }
 	void clear();
 	void set_forward_rt_reflection_rate(ForwardRTReflectionRate p_rate, int p_render_width);
 	void add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, GPUScene &p_gpu_scene, SkinningPass *p_skinning_pass,
 			MaterialSystem &p_material_system, const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
-			const Transform3D &p_prev_transform, const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr, bool p_teleported = false);
+			const Transform3D &p_prev_transform, const Basis *p_normal_basis = nullptr, const real_t *p_determinant = nullptr,
+			bool p_teleported = false, const Vector3 &p_camera_up = Vector3(0, 1, 0));
 
 	bool has_prepass_draws() const { return !prepass_draws.is_empty(); }
 	bool has_opaque_draws() const { return !opaque_draws.is_empty(); }

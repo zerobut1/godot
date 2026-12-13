@@ -33,6 +33,7 @@
 #include "geometry_pool.h"
 #include "gpu_types.h"
 #include "material_system.h"
+#include "passes/particle_pass.h"
 #include "rd_helpers.h"
 
 #include "core/templates/hash_map.h"
@@ -173,6 +174,7 @@ private:
 		uint32_t slot_id = 0;
 		uint32_t shader_index = 0;
 		uint8_t blend_bucket = 0;
+		uint64_t order_key = 0;
 	};
 
 	struct ByTransparentSortItem {
@@ -183,7 +185,7 @@ private:
 			if (a.distance != b.distance) {
 				return a.distance > b.distance;
 			}
-			return a.slot_id < b.slot_id;
+			return a.order_key < b.order_key;
 		}
 	};
 
@@ -199,11 +201,18 @@ private:
 		uint32_t count = 0;
 	};
 
+	struct ParticleSurfaceGroup {
+		uint32_t material_id = 0;
+		uint32_t instance_flags = 0;
+		LocalVector<uint32_t> slot_ids;
+	};
+
 	struct InstanceRecord {
 		const RenderGeometryInstanceBase *owner = nullptr;
 		InstanceSyncState *sync = nullptr;
 		RID mesh_rid;
 		RID multimesh_rid;
+		RID particles_rid;
 		const GeometryPool::MeshEntry *mesh_entry = nullptr;
 		uint64_t synced_structural_version = 0;
 		uint64_t synced_transform_version = 0;
@@ -216,6 +225,16 @@ private:
 		uint64_t synced_skin_pose_revision = 0;
 		uint32_t synced_curr_ping = 0;
 		uint32_t synced_prev_ping = 0;
+		uint32_t synced_particle_amount = 0;
+		uint32_t particle_sort_id = 0;
+		uint64_t particle_expanded_serial = 0;
+		bool synced_particle_local_coords = false;
+		Vector3 particle_emitter_center;
+		LocalVector<RID> synced_particle_meshes;
+		LocalVector<const GeometryPool::MeshEntry *> synced_particle_pool_meshes;
+		LocalVector<uint64_t> synced_particle_pool_versions;
+		LocalVector<uint64_t> synced_particle_mat_versions;
+		LocalVector<ParticleSurfaceGroup> particle_groups;
 		AABB synced_dynamic_aabb;
 		bool is_dynamic_skinned = false;
 		bool has_motion_prev = false;
@@ -237,6 +256,7 @@ private:
 
 	GeometryPool geometry_pool;
 	SkinningPass *skinning_pass = nullptr;
+	ParticlePass *particle_pass = nullptr;
 	ComputePipeline scatter_shader;
 	ComputePipeline cull_shader;
 
@@ -275,9 +295,15 @@ private:
 
 	// Per-view frame culling & indirect buffers.
 	uint64_t current_frame = 0;
+	uint64_t view_serial = 0;
+	uint32_t next_particle_sort_id = 1;
 	bool camera_mirrored = false;
 	Vector3 camera_position;
 	Vector3 camera_forward;
+	Vector3 camera_up = Vector3(0, 1, 0);
+	LocalVector<ParticlePass::DispatchItem> pending_particle_jobs;
+	LocalVector<uint32_t> pending_particle_slot_map;
+	DynamicStorageBuffer particle_slot_map_buf;
 	uint32_t visible_shading_models = 0;
 	uint32_t visible_object_count = 0;
 	uint32_t visible_primitive_count = 0;
@@ -357,6 +383,10 @@ private:
 	void _refresh_dirty_materials(MaterialSystem &p_bridge);
 	void _rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance, const Transform3D &p_prev_transform,
 			const Basis *p_normal_basis, const real_t *p_determinant, MaterialSystem &p_bridge, bool p_teleported = false);
+	void _rebuild_particle_record(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance,
+			const ParticlePass::ParticleInfo &p_info, const real_t *p_determinant, MaterialSystem &p_bridge);
+	void _queue_particle_expand(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance,
+			const Transform3D &p_prev_transform, const ParticlePass::ParticleInfo &p_info);
 	void _update_record_transform(InstanceRecord &r_rec, const RenderGeometryInstanceBase &p_instance, const Transform3D &p_prev_transform,
 			const Basis *p_normal_basis, const real_t *p_determinant);
 	void _scatter_updates();
@@ -369,11 +399,13 @@ public:
 
 	void set_skinning_pass(SkinningPass *p_skinning_pass) { skinning_pass = p_skinning_pass; }
 	SkinningPass *get_skinning_pass() const { return skinning_pass; }
+	void set_particle_pass(ParticlePass *p_particle_pass) { particle_pass = p_particle_pass; }
+	ParticlePass *get_particle_pass() const { return particle_pass; }
 	GeometryPool &get_geometry_pool() { return geometry_pool; }
 	const GeometryPool &get_geometry_pool() const { return geometry_pool; }
 
 	bool prepare();
-	void begin_view(uint64_t p_frame, bool p_camera_mirrored, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, MaterialSystem &p_bridge);
+	void begin_view(uint64_t p_frame, bool p_camera_mirrored, const Vector3 &p_camera_position, const Vector3 &p_camera_forward, MaterialSystem &p_bridge, const Vector3 &p_camera_up = Vector3(0, 1, 0));
 	void add_instance(const RenderGeometryInstanceBase &p_instance, InstanceSyncState &r_sync,
 			const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant,
 			MaterialSystem &p_bridge, bool p_teleported = false);

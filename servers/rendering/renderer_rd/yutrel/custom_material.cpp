@@ -948,13 +948,15 @@ String forward_pass_source(CustomPass p_pass, const ShaderRenderConfig &p_cfg) {
 	const String vertex_call = p_cfg.has_custom_vertex ? "evaluate_vertex(vin, g_material_params[material.param_index])" : "default_vertex_transform(vin)";
 	const char *use_prev_delta = (p_pass == CustomPass::FORWARD_SHADOW) ? "false" : "true";
 	const String vertex_helper = vformat(R"(
-VertexOutput forward_transform_vertex(uint vertex_id, uint draw_id)
+VertexOutput forward_transform_vertex(uint vertex_id, uint draw_id, uint inst_idx)
 {
-	InstanceData instance = yutrel_instances[draw_id];
+	InstanceData instance = yutrel_instances[inst_idx];
 	RasterMaterialData material = yutrel_materials[instance.material_id];
 	VertexTransformInput vin = make_pulled_vertex_transform_input(vertex_id, draw_id, instance, material, yutrel_frame, %s);
 	VertexTransformOutput vout = %s;
-	return pack_vertex_transform_output(vout, instance, yutrel_frame);
+	VertexOutput out_v = pack_vertex_transform_output(vout, instance, yutrel_frame);
+	out_v.draw_instance_id = inst_idx;
+	return out_v;
 }
 )", use_prev_delta, vertex_call);
 
@@ -966,9 +968,9 @@ struct CustomDraw { uint draw_id; };
 [[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
 
 [shader("vertex")]
-VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID)
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint inst_idx : SV_VulkanInstanceID)
 {
-	return forward_transform_vertex(vertex_id, draw.draw_id);
+	return forward_transform_vertex(vertex_id, draw.draw_id, inst_idx);
 }
 
 [shader("fragment")]
@@ -1021,9 +1023,9 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 [[vk::push_constant]] ConstantBuffer<ForwardDrawData> draw;
 
 [shader("vertex")]
-VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID)
+VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint inst_idx : SV_VulkanInstanceID)
 {
-	return forward_transform_vertex(vertex_id, draw.draw_id);
+	return forward_transform_vertex(vertex_id, draw.draw_id, inst_idx);
 }
 
 ForwardInput make_forward_input(VertexOutput v, bool front)
@@ -1046,7 +1048,7 @@ ForwardInput make_forward_input(VertexOutput v, bool front)
 	fin.frame_index = yutrel_frame.frame_index;
 	fin.is_front_face = front;
 	fin.has_temporal_aa = yutrel_frame.camera_position.w != 0.0;
-	fin.instance = yutrel_instances[draw.draw_id];
+	fin.instance = yutrel_instances[v.draw_instance_id];
 	fin.frame = yutrel_frame;
 	fin.light_count = draw.light_count;
 	fin.main_light = {};
@@ -1127,7 +1129,7 @@ struct CustomDraw { float4 vp[4]; uint draw_id; uint frame_index; };
 [shader("vertex")]
 VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID)
 {
-	VertexOutput v = forward_transform_vertex(vertex_id, draw.draw_id);
+	VertexOutput v = forward_transform_vertex(vertex_id, draw.draw_id, draw.draw_id);
 	v.position = mul_4x4(draw.vp, float4(v.world_pos, 1.0));
 	v.position.z = min(v.position.z, v.position.w);
 	return v;

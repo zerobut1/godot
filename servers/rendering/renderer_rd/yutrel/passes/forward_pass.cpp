@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
@@ -103,6 +104,8 @@ void ForwardPass::clear() {
 	instances.clear();
 	prev_vertex_deltas.clear();
 	indirect_cmds.clear();
+	pending_particle_jobs.clear();
+	pending_particle_instance_slots = 0;
 	materials.clear();
 	resolved_materials.clear();
 	last_resolved_rid = RID();
@@ -114,7 +117,7 @@ void ForwardPass::clear() {
 
 void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, GPUScene &p_gpu_scene, SkinningPass *p_skinning_pass,
 		MaterialSystem &p_material_system, const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
-		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, bool p_teleported) {
+		const Transform3D &p_prev_transform, const Basis *p_normal_basis, const real_t *p_determinant, bool p_teleported, const Vector3 &p_camera_up) {
 	const auto &data = *p_instance.data;
 	if (data.base_type == RSE::INSTANCE_MESH) {
 		_add_mesh(p_instance, data.base, p_instance.transform, p_prev_transform, p_camera_mirrored, p_gpu_scene, p_skinning_pass, p_teleported,
@@ -135,6 +138,9 @@ void ForwardPass::add(const RenderGeometryInstanceBase &p_instance, bool p_camer
 			_add_mesh(p_instance, mm_view.mesh, world, prev_world, p_camera_mirrored, p_gpu_scene, nullptr, false,
 					p_material_system, p_camera_position, p_camera_forward, nullptr, nullptr, mm_view.get_color(i), mm_view.get_custom_data(i));
 		}
+	} else if (data.base_type == RSE::INSTANCE_PARTICLES) {
+		_add_particles(p_instance, p_camera_mirrored, p_gpu_scene, p_material_system,
+				p_camera_position, p_camera_forward, p_camera_up, p_prev_transform, p_determinant);
 	}
 }
 
@@ -352,6 +358,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 				prev_voff = int32_t(skin_state->get_prev_vertex_offset(surface_index));
 			}
 
+			const uint32_t cmd_id = indirect_cmds.size();
 			const uint32_t instance_id = instances.size();
 			instances.resize_uninitialized(instance_id + 1);
 			InstanceData &surface_instance = instances[instance_id];
@@ -377,7 +384,7 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 			item.custom_shader = cached.custom_shader;
 			item.revision = cached.revision;
 			item.priority = cached.priority;
-			item.instance_id = instance_id;
+			item.instance_id = cmd_id;
 			item.primitive_count = sr.index_count / 3;
 			item.first_index = sr.first_index;
 			item.vertex_offset = curr_voff;
@@ -408,6 +415,178 @@ void ForwardPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RID p_
 	}
 }
 
+void ForwardPass::_add_particles(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, GPUScene &p_gpu_scene,
+		MaterialSystem &p_material_system, const Vector3 &p_camera_position, const Vector3 &p_camera_forward,
+		const Vector3 &p_camera_up, const Transform3D &p_prev_transform, const real_t *p_determinant) {
+	ParticlePass::ParticleInfo p_info;
+	if (!ParticlePass::resolve_particles(p_instance.data->base, p_camera_forward, p_camera_up, true, p_info)) {
+		return;
+	}
+	auto *ps = RendererRD::ParticlesStorage::get_singleton();
+	auto *meshes = RendererRD::MeshStorage::get_singleton();
+	if (!ps || !meshes) {
+		return;
+	}
+
+	const int draw_passes = ps->particles_get_draw_passes(p_instance.data->base);
+	if (draw_passes <= 0) {
+		return;
+	}
+
+	const real_t emitter_det = p_determinant ? *p_determinant : p_instance.transform.basis.determinant();
+	const bool emitter_mirrored = p_info.use_local_coords && Math::is_finite(emitter_det) && (emitter_det < 0);
+	const bool mirrored = emitter_mirrored != p_camera_mirrored;
+
+	const Vector3 local_center = p_instance.data->aabb.has_surface() ? p_instance.data->aabb.get_center() : Vector3();
+	const Vector3 world_center = p_instance.transform.xform(local_center);
+	const float emitter_distance = (p_camera_position - world_center).dot(p_camera_forward);
+
+	ParticlePass::ExpandJob base_job;
+	RendererRD::MaterialStorage::store_transform_transposed_3x4(p_instance.transform, &base_job.emitter_model[0][0]);
+	RendererRD::MaterialStorage::store_transform_transposed_3x4(p_prev_transform, &base_job.prev_emitter_model[0][0]);
+	base_job.particle_count = p_info.count;
+	base_job.src_curr_offset = p_info.curr_offset;
+	base_job.src_prev_offset = p_info.prev_offset;
+	if (p_info.use_local_coords) {
+		base_job.job_flags |= ParticlePass::JOB_USE_LOCAL_COORDS;
+	}
+	if (p_info.curr_offset != p_info.prev_offset) {
+		base_job.job_flags |= ParticlePass::JOB_HAS_PREV_BUFFER;
+	}
+
+	for (int pass_idx = 0; pass_idx < draw_passes; ++pass_idx) {
+		const RID mesh_rid = ps->particles_get_draw_pass_mesh(p_instance.data->base, pass_idx);
+		if (mesh_rid.is_null() || !_mesh_has_forward_material(p_instance, mesh_rid, p_material_system)) {
+			continue;
+		}
+		void *const *surfaces = nullptr;
+		uint32_t surface_count = 0;
+		meshes->mesh_get_surfaces_if_rigid(mesh_rid, surfaces, surface_count);
+		if (surface_count == 0) {
+			continue;
+		}
+		const GeometryPool::MeshEntry *pool_mesh = nullptr;
+		bool pool_resolved = false;
+
+		for (uint32_t surface_index = 0; surface_index < surface_count; ++surface_index) {
+			void *surface = surfaces[surface_index];
+			const uint64_t format = meshes->mesh_surface_get_format(surface);
+			constexpr uint64_t required = RSE::ARRAY_FORMAT_VERTEX;
+			constexpr uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES;
+			const uint32_t vertices_drawn = meshes->mesh_surface_get_vertices_drawn_count(surface);
+			if ((format & required) != required || (format & unsupported) ||
+					meshes->mesh_surface_get_primitive(surface) != RSE::PRIMITIVE_TRIANGLES ||
+					vertices_drawn == 0) {
+				continue;
+			}
+
+			RID mat_rid = MaterialSystem::get_surface_material_from_surface(p_instance, surface, int(surface_index));
+			RID visited[8];
+			int chain_depth = 0;
+			while (mat_rid.is_valid() && chain_depth < 8) {
+				bool cycle = false;
+				for (int v = 0; v < chain_depth; ++v) {
+					if (visited[v] == mat_rid) {
+						cycle = true;
+						break;
+					}
+				}
+				if (cycle) {
+					break;
+				}
+				visited[chain_depth++] = mat_rid;
+
+				const CachedForwardMaterial cached = _resolve_material(mat_rid, p_material_system);
+				if (!cached.valid) {
+					break;
+				}
+				const RID next_rid = cached.next_pass;
+				if (cached.mat_id < 0) {
+					mat_rid = next_rid;
+					continue;
+				}
+
+				if (!pool_resolved) {
+					pool_mesh = p_gpu_scene.get_geometry_pool().ensure_mesh(mesh_rid);
+					pool_resolved = true;
+				}
+				if (!pool_mesh || surface_index >= pool_mesh->surfaces.size() || !pool_mesh->surfaces[surface_index].valid) {
+					break;
+				}
+				const GeometryPool::SurfaceRange &sr = pool_mesh->surfaces[surface_index];
+
+				uint32_t base_flags = 0u;
+				if (!(format & RSE::ARRAY_FORMAT_NORMAL)) {
+					base_flags |= InstanceData::NO_NORMAL;
+				} else if (format & RSE::ARRAY_FORMAT_TANGENT) {
+					base_flags |= InstanceData::HAS_TANGENT;
+				}
+				if (format & RSE::ARRAY_FORMAT_COLOR) {
+					base_flags |= InstanceData::HAS_COLOR;
+				}
+				if (format & RSE::ARRAY_FORMAT_TEX_UV2) {
+					base_flags |= InstanceData::HAS_UV2;
+				}
+
+				const uint32_t cmd_id = indirect_cmds.size();
+				const uint32_t rel_base = pending_particle_instance_slots;
+				pending_particle_instance_slots += p_info.count;
+
+				// Preserve exact ParticlesStorage ordering (VIEW_DEPTH / LIFETIME / REVERSE_LIFETIME) on transparent queues;
+				// compact live particles via atomic counter on opaque / pre_transparent / INDEX-ordered queues.
+				const bool preserve_order = cached.forward_enabled && cached.forward_queue == ForwardQueue::TRANSPARENT &&
+						p_info.draw_order != RSE::PARTICLES_DRAW_ORDER_INDEX;
+				const bool compact = !preserve_order;
+
+				prev_vertex_deltas.push_back(0);
+				indirect_cmds.push_back({ sr.index_count, compact ? 0u : p_info.count, sr.first_index, int32_t(sr.first_vertex), rel_base });
+
+				ParticlePass::ExpandJob job = base_job;
+				job.dst_base = rel_base;
+				job.material_id = uint32_t(cached.mat_id);
+				job.base_flags = base_flags;
+				if (compact) {
+					job.job_flags |= ParticlePass::JOB_COMPACT_INDIRECT;
+				}
+				job.indirect_cmd_index = cmd_id;
+				pending_particle_jobs.push_back({ p_info.instance_buffer, job });
+
+				DrawItem item;
+				item.material_rid = mat_rid;
+				item.custom_shader = cached.custom_shader;
+				item.revision = cached.revision;
+				item.priority = cached.priority;
+				item.instance_id = cmd_id;
+				item.primitive_count = (sr.index_count / 3u) * p_info.count;
+				item.first_index = sr.first_index;
+				item.vertex_offset = int32_t(sr.first_vertex);
+				item.pose_revision = p_info.frame_counter;
+				item.distance = emitter_distance;
+				item.mirrored = mirrored;
+
+				if (cached.prepass_enabled) {
+					prepass_draws.push_back(item);
+				}
+				if (cached.forward_enabled) {
+					if (cached.forward_queue == ForwardQueue::TRANSPARENT) {
+						transparent_draws.push_back(item);
+						transparent_needs_scene_color |= cached.uses_scene_color;
+					} else if (cached.forward_queue == ForwardQueue::PRE_TRANSPARENT) {
+						pre_transparent_draws.push_back(item);
+						pre_transparent_needs_scene_color |= cached.uses_scene_color;
+					} else {
+						opaque_draws.push_back(item);
+						opaque_needs_scene_color |= cached.uses_scene_color;
+					}
+					any_needs_rt_scene |= cached.uses_rt_scene;
+				}
+
+				mat_rid = next_rid;
+			}
+		}
+	}
+}
+
 CustomShaderProgram *ForwardPass::_get_program(RID p_shader_rid, RID p_material_rid, CustomPass p_pass) {
 	return custom_programs.get_or_compile(p_shader_rid, custom_materials[p_material_rid].custom_shader_version, p_pass);
 }
@@ -416,8 +595,20 @@ bool ForwardPass::_ensure_geometry_uploaded() {
 	if (geometry_uploaded) {
 		return true;
 	}
-	if (!instance_buffer.upload(instances, "Yutrel Forward Instance SSBO") ||
-			!prev_vertex_delta_buffer.upload(prev_vertex_deltas, "Yutrel Forward Prev Vertex Deltas SSBO") ||
+	const uint32_t cpu_inst_count = instances.size();
+	const uint32_t total_inst_count = cpu_inst_count + pending_particle_instance_slots;
+	if (total_inst_count > 0) {
+		ERR_FAIL_COND_V(!instance_buffer.ensure_capacity(uint64_t(total_inst_count) * sizeof(InstanceData), "Yutrel Forward Instance SSBO"), false);
+		if (cpu_inst_count > 0) {
+			const ScopedGpuLabel upload_label("Yutrel Forward Instance SSBO", Color(0.4, 0.7, 0.6));
+			ERR_FAIL_COND_V(RD::get_singleton()->buffer_update(instance_buffer.get_buffer(), 0, cpu_inst_count * sizeof(InstanceData), instances.ptr()) != OK, false);
+		}
+	}
+	for (ParticlePass::DispatchItem &pitem : pending_particle_jobs) {
+		pitem.job.dst_base += cpu_inst_count;
+		indirect_cmds[pitem.job.indirect_cmd_index].first_instance = pitem.job.dst_base;
+	}
+	if (!prev_vertex_delta_buffer.upload(prev_vertex_deltas, "Yutrel Forward Prev Vertex Deltas SSBO") ||
 			!indirect_cmd_buffer.upload(indirect_cmds, "Yutrel Forward Indirect Cmds", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT) ||
 			!material_buffer.upload(materials, "Yutrel Forward Raster Material SSBO")) {
 		return false;
@@ -426,6 +617,9 @@ bool ForwardPass::_ensure_geometry_uploaded() {
 		if (!kv.value.bytes.is_empty() && !kv.value.buffer.upload(kv.value.bytes, "Yutrel Forward Material Params SSBO")) {
 			return false;
 		}
+	}
+	if (!pending_particle_jobs.is_empty() && particle_pass) {
+		ERR_FAIL_COND_V(!particle_pass->expand(instance_buffer.get_buffer(), RID(), indirect_cmd_buffer.get_buffer(), pending_particle_jobs), false);
 	}
 	geometry_uploaded = true;
 	return true;

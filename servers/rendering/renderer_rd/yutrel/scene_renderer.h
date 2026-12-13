@@ -48,6 +48,7 @@
 #include "passes/ibl_pass.h"
 #include "passes/light_function_pass.h"
 #include "passes/local_light_pass.h"
+#include "passes/particle_pass.h"
 #include "passes/path_tracer_pass.h"
 #include "passes/rt_geometry_history_pass.h"
 #include "passes/rt_shadow_pass.h"
@@ -121,6 +122,7 @@ class SceneRenderer : public RendererSceneRenderRD {
 	MaterialSystem material_system;
 	GPUScene gpu_scene;
 	SkinningPass skinning_pass;
+	ParticlePass particle_pass;
 	RID frame_buffer;
 	BasePass base_pass;
 	DecalPass decal_pass;

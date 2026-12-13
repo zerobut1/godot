@@ -240,6 +240,15 @@ SUITES = {
         "expected_images": 1,
         "reload_deps": {},
     },
+    "gpu_particles": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "GPU_PARTICLES PASS",
+        "image_pattern": r"^GPU_PARTICLES IMAGE ([0-9a-f]{64})$",
+        "expected_images": 1,
+        "reload_deps": {
+            "particle_expand.slang": ["particle_expand.slang"],
+        },
+    },
     "luisa_compute": {
         "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
         "pass_marker": "LUISA_COMPUTE PASS",
