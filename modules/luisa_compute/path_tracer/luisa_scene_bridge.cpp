@@ -569,19 +569,15 @@ bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yut
 	r_snapshot.bindless_needs_update = bindless_textures.dirty();
 	r_snapshot.external_textures = active_texture_list;
 
-	// Declare every external bindless texture to BOTH Godot RDG (for layout
-	// transition to SHADER_READ_ONLY_OPTIMAL before our callback) AND LC
-	// before_states/after_states (so LC transitions SHADER_READ_ONLY_OPTIMAL ->
-	// GENERAL for bindless sampling and restores GENERAL -> SHADER_READ_ONLY_OPTIMAL
-	// at the end of commit, even for newly emplaced textures!).
+	// Declare every external bindless texture to Godot RDG so any newly uploaded
+	// or dynamically rendered scene texture is transitioned to
+	// SHADER_READ_ONLY_OPTIMAL before our callback (and WAR-ordered after it).
+	// External sampled-only textures stay natively in SHADER_READ_ONLY_OPTIMAL
+	// inside LC's BindlessArray and ResourceBarrier, avoiding per-frame per-mip
+	// SHADER_READ_ONLY_OPTIMAL <-> GENERAL round-trip barriers.
 	for (const BoundTextureInfo &info : r_snapshot.external_textures) {
-		r_snapshot.callback_resources.push_back({ info.rid, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE });
-		for (uint32_t m = 0; m < info.mip_levels; m++) {
-			r_snapshot.external_usages.emplace_back(
-					lcompute::Argument::Texture{ info.image->handle(), m },
-					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-					VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		if (info.rid != p_sky_equirect) {
+			r_snapshot.callback_resources.push_back({ info.rid, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE });
 		}
 	}
 

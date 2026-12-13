@@ -215,7 +215,7 @@ func _test_path_tracer_scene() -> void:
 	walls_mi.mesh = multi_mesh
 	view.add_child(walls_mi)
 
-	# Alpha-scissor cutout blocker (opaque ring with transparent hole in the center).
+	# Alpha-scissor cutout blocker (mipped 32x32 -> 6 mips, opaque ring with transparent hole in the center).
 	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
 	for y in 32:
 		for x in 32:
@@ -223,6 +223,7 @@ func _test_path_tracer_scene() -> void:
 			var dy := (float(y) + 0.5) / 32.0 - 0.5
 			var inside_hole := (dx * dx + dy * dy) < 0.06
 			img.set_pixel(x, y, Color(0.2, 0.2, 0.2, 0.0 if inside_hole else 1.0))
+	img.generate_mipmaps()
 	var cutout_tex := ImageTexture.create_from_image(img)
 	var cutout_mat := StandardMaterial3D.new()
 	cutout_mat.albedo_texture = cutout_tex
@@ -282,6 +283,23 @@ func _test_path_tracer_scene() -> void:
 				"Accumulated PT alpha-scissor shadow contrast missing: hole=%s ring=%s" % [hole_c, ring_c])
 		check(back_near_red.r > back_near_red.b + 0.03,
 				"Accumulated PT multi-surface indirect red bounce missing: back_near_red=%s" % back_near_red)
+
+	# Same-frame mipped bindless texture upload -> PT sample RAW/layout sync regression test:
+	# fill cutout_tex solid opaque (closing the center hole) and verify the floor shadow updates cleanly.
+	var solid_img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	solid_img.fill(Color(0.2, 0.2, 0.2, 1.0))
+	solid_img.generate_mipmaps()
+	cutout_tex.update(solid_img)
+	env.pt_accumulate = false
+	for _i in 4:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var updated_img := view.get_texture().get_image()
+	if check(updated_img != null and updated_img.get_width() > 0, "Post-update PT image capture failed"):
+		var closed_hole_c: Color = sample_patch.call(updated_img, Vector3(0.0, 0.0, 0.0))
+		print("PT_TEX_UPDATE closed_hole=%s" % closed_hole_c)
+		check(closed_hole_c.get_luminance() < 0.65,
+				"Same-frame mipped bindless texture update did not occlude center hole: %s" % closed_hole_c)
 
 	# Regression test for sparse TLAS instanceCustomIndex (slot_id != InstanceId),
 	# recycled VkImage NativeImageState eviction, and BindlessArray churn across
