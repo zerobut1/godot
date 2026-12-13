@@ -71,7 +71,7 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 			{
 				if (NoL > 0.0 || (p.iris_mask > 0.0 && dot(p.iris_normal, L) > 0.0))
 				{
-					float visibility = shadows.visibility(light, world, p.N);
+					float visibility = shadows.visibility(light, world, p.N, true);
 					color += evaluate_eye_direct(p, L, light.radiance, visibility, false).scene_color;
 				}
 			}
@@ -85,10 +85,11 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 				float visibility = shadows.visibility(light, world, p.N, true);
 				color += evaluate_two_sided_foliage_direct(p, L, light.radiance, visibility).scene_color;
 			}
-			else if (NoL > 0.0)
+			else if (NoL > 0.0 || clear_coat_faces_light(p, L))
 			{
-				float visibility = shadows.visibility(light, world, p.N);
-				color += direct_brdf(p, L, NoL) * light.radiance * (NoL * visibility);
+				float3 bias_normal = NoL > 0.0 ? p.N : p.clear_coat_normal;
+				float visibility = shadows.visibility(light, world, bias_normal);
+				color += projected_direct_brdf(p, L, NoL) * light.radiance * visibility;
 			}
 		}
 		color += clustered_lights.shade(input.position.xy, world, p, shadows).scene_color;

@@ -218,7 +218,20 @@ public extension SurfaceData : ISurfaceOutput
 
 public SurfaceData resolve_surface<T : ISurfaceOutput>(T surface)
 {
-	return surface.to_surface_data();
+	SurfaceData s = surface.to_surface_data();
+	// Transparent and card passes bypass the normalized GBuffer attachments.
+	if (is_lit_shading_model(s.shading_model_id))
+	{
+		s.base_color = saturate(s.base_color);
+		s.roughness = saturate(s.roughness);
+		s.metallic = saturate(s.metallic);
+		s.specular = saturate(s.specular);
+		s.material_ao = saturate(s.material_ao);
+		s.normal_ws = normalize_or(s.normal_ws, float3(0, 0, 1));
+		s.custom_data = saturate(s.custom_data);
+		s.gbuffer_b_aux = saturate(s.gbuffer_b_aux);
+	}
+	return s;
 }
 
 // Low-level output for materials that select a shading model per pixel.

@@ -49,6 +49,7 @@ public struct ShadingData
 	public float clear_coat_NoV;
 	public float clear_coat_compensation;
 	public float clear_coat_response;
+	public float clear_coat_direct_transmission;
 	public float3 foliage_subsurface;
 };
 
@@ -78,9 +79,10 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			is_sss, surface.shading_model_id, perceptual_roughness, roughness, 0, dfg, compensation, N, N, 0, 1,
 			float3(0, 1, 0), 0, 0, 0.35, 0.5,
 			float3(0.0), 0.0, perceptual_roughness, 0.0, 1.0,
-			0.0, perceptual_roughness, roughness, N, NoV, 1.0, 0.0,
+			0.0, perceptual_roughness, roughness, N, NoV, 1.0, 0.0, 1.0,
 			float3(0.0) };
-	if (enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
+	// Diffusion can be disabled (e.g. indirect-only) while both specular lobes still remove energy from diffuse.
+	if (surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
 		SubsurfaceProfileData sss = unpack_subsurface_lobes(surface.custom_data, surface.roughness);
 		p.dual_lobe_weight = sss.dual_lobe_weight;
@@ -138,7 +140,11 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			float3 cc_f0 = float3(0.04);
 			float3 cc_comp = energy_compensation(cc_f0, cc_dfg.g);
 			p.clear_coat_compensation = cc_comp.x;
-			p.clear_coat_response = specular_response(cc_dfg, cc_f0, 1.0, cc_comp).x * p.clear_coat;
+			float coat_energy = saturate(specular_response(cc_dfg, cc_f0, 1.0, cc_comp).x);
+			p.clear_coat_response = coat_energy * p.clear_coat;
+			// UE ClearCoatBxDF with energy conservation: the covered base crosses both interfaces.
+			// Apply coverage after squaring. The environment uses the single integrated response above.
+			p.clear_coat_direct_transmission = (1.0 - coat_energy) * (1.0 - coat_energy);
 		}
 	}
 	else if (surface.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
@@ -183,12 +189,25 @@ public LightingContribution route_eye_lighting(float3 cornea_specular, float3 ir
 	return { cornea_specular + iris_contrib + sclera_contrib, float3(0.0) };
 }
 
+public bool clear_coat_faces_light(ShadingData p, float3 L)
+{
+	return p.clear_coat > 0.0 && dot(p.clear_coat_normal, L) > 0.0;
+}
+
+// Project each lobe onto its own normal. Callers supply visibility and light falloff only.
 public DirectLighting evaluate_direct_lighting(ShadingData p, float3 L, float NoL)
 {
 	float3 H = normalize_or(p.V + L, p.N);
 	float NoH = saturate(dot(p.N, H));
 	float LoH = saturate(dot(L, H));
 	float3 F = F_Schlick(p.f0, p.f90, LoH);
+	if (p.clear_coat > 0.0)
+	{
+		// Snell's law at the half vector, eta = 1/1.5 (UE RefractClearCoatContext).
+		float bottom_LoH = sqrt(1.0 - (1.0 / 2.25) * (1.0 - LoH * LoH));
+		float3 bottom_F = F_Schlick(p.f0, p.f90, bottom_LoH);
+		F = lerp(F, bottom_F * p.clear_coat_direct_transmission, p.clear_coat);
+	}
 	float3 specular = D_GGX(p.roughness, NoH) * V_SmithGGXCorrelated(p.roughness, p.NoV, NoL) * F * p.compensation;
 	if (p.dual_lobe_weight > 0.0)
 	{
@@ -203,28 +222,26 @@ public DirectLighting evaluate_direct_lighting(ShadingData p, float3 L, float No
 		diffuse *= p.cloth_transmission;
 		specular = specular * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_weight * sheen);
 	}
+	diffuse *= NoL;
+	specular *= NoL;
 	if (p.clear_coat > 0.0)
 	{
-		float coat_trans = saturate(1.0 - p.clear_coat_response);
-		diffuse *= coat_trans;
-		specular *= coat_trans;
+		diffuse *= lerp(1.0, p.clear_coat_direct_transmission, p.clear_coat);
 		float coat_NoL = saturate(dot(p.clear_coat_normal, L));
 		if (coat_NoL > 0.0)
 		{
-			float3 Hc = normalize_or(p.V + L, p.clear_coat_normal);
-			float NoHc = saturate(dot(p.clear_coat_normal, Hc));
-			float LoHc = saturate(dot(L, Hc));
-			float Fc = F_Schlick(float3(0.04), 1.0, LoHc).x;
+			float NoHc = saturate(dot(p.clear_coat_normal, H));
+			float Fc = F_Schlick(float3(0.04), 1.0, LoH).x;
 			float coat_spec = D_GGX(p.clear_coat_roughness, NoHc)
 					* V_SmithGGXCorrelated(p.clear_coat_roughness, p.clear_coat_NoV, coat_NoL)
-					* Fc * p.clear_coat_compensation * p.clear_coat * (coat_NoL / max(NoL, 1e-4));
+					* Fc * p.clear_coat_compensation * p.clear_coat * coat_NoL;
 			specular += float3(coat_spec);
 		}
 	}
 	return { diffuse, specular };
 }
 
-public float3 direct_brdf(ShadingData p, float3 L, float NoL)
+public float3 projected_direct_brdf(ShadingData p, float3 L, float NoL)
 {
 	DirectLighting lighting = evaluate_direct_lighting(p, L, NoL);
 	return lighting.diffuse + lighting.specular;
@@ -260,7 +277,7 @@ public LightingContribution evaluate_hair_direct(ShadingData p, float3 L, float3
 public LightingContribution evaluate_two_sided_foliage_direct(ShadingData p, float3 L, float3 radiance, float visibility)
 {
 	float NoL = saturate(dot(p.N, L));
-	float3 front = NoL > 0.0 ? direct_brdf(p, L, NoL) * NoL : float3(0.0);
+	float3 front = NoL > 0.0 ? projected_direct_brdf(p, L, NoL) : float3(0.0);
 
 	const float wrap = 0.5;
 	float wrap_NoL = saturate((-dot(p.N, L) + wrap) / ((1.0 + wrap) * (1.0 + wrap)));

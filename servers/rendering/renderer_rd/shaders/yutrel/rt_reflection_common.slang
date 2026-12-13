@@ -17,9 +17,64 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+import brdf;
 import common;
+import shading_models;
+import subsurface_common;
 
 public static const float MIRROR_ROUGHNESS = 0.04;
+
+public struct ReflectionLobe
+{
+	public float roughness;
+	public float3 normal;
+	public bool traced;
+	public bool matches_base;
+	public bool matches_layer;
+};
+
+// One incident-radiance buffer can represent one GGX distribution. Prefer the
+// coat when traceable, or the smoother active SSS lobe (UE LumenMaterial.ush:524-529).
+// Compare raw ray distributions. The BRDF floor spans both mirror and glossy rays.
+public ReflectionLobe resolve_reflection_lobe(uint shading_model_id, float primary_roughness, float3 base_normal, float4 custom_data, float max_roughness)
+{
+	ReflectionLobe lobe = { primary_roughness, base_normal, false, true, false };
+	if (!is_lit_shading_model(shading_model_id) || shading_model_id == SHADING_HAIR)
+		return lobe;
+
+	if (shading_model_id == SHADING_CLEAR_COAT)
+	{
+		ClearCoatData coat = unpack_clear_coat(custom_data);
+		if (coat.clear_coat > 0.0 && max(coat.clear_coat_roughness, MIN_PERCEPTUAL_ROUGHNESS) < max_roughness)
+		{
+			lobe.roughness = coat.clear_coat_roughness;
+			lobe.normal = normalize_or(coat.clear_coat_normal_ws, base_normal);
+			lobe.matches_layer = true;
+			// A shared normal is independently stored as RGB16 and octahedral RG8.
+			// One half-texel per oct axis gives a worst-case angular error of sqrt(18)/255 radians.
+			lobe.matches_base = lobe.roughness == primary_roughness && dot(lobe.normal, base_normal) >= 0.99986;
+		}
+	}
+	else if (shading_model_id == SHADING_SUBSURFACE_PROFILE)
+	{
+		SubsurfaceProfileData sss = unpack_subsurface_lobes(custom_data, primary_roughness);
+		if (sss.dual_lobe_weight > 0.0 && (sss.secondary_roughness <= primary_roughness || sss.dual_lobe_weight == 1.0))
+		{
+			lobe.roughness = sss.secondary_roughness;
+			lobe.matches_layer = true;
+			lobe.matches_base = lobe.roughness == primary_roughness;
+		}
+	}
+	lobe.traced = max(lobe.roughness, MIN_PERCEPTUAL_ROUGHNESS) < max_roughness;
+	return lobe;
+}
+
+public ReflectionLobe load_reflection_lobe(float4 c, float3 base_normal, Texture2D<float4> gbuffer_d, int3 coord, float max_roughness)
+{
+	uint id = decode_shading_model_id(c.a);
+	float4 data = (id == SHADING_CLEAR_COAT || id == SHADING_SUBSURFACE_PROFILE) ? gbuffer_d.Load(coord) : float4(0.0);
+	return resolve_reflection_lobe(id, c.r, base_normal, data, max_roughness);
+}
 
 public int2 reflection_phase(uint index, uint scale)
 {

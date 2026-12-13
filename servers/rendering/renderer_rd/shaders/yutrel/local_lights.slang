@@ -165,12 +165,7 @@ public struct LocalLightShadowRay<T : IShadowRayTracer> : ILocalLightShadows
 		NoL = saturate(dot(N, L));
 		if (NoL <= 0)
 			return 0;
-		if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
-		{
-			float max_rad = max(abs(light.radiance.x), max(abs(light.radiance.y), abs(light.radiance.z)));
-			if (max_rad * atten * NoL < 1e-3)
-				return 0;
-		}
+		// Incident radiance alone cannot bound the outgoing radiance of a narrow GGX lobe.
 		return light.radiance * (NoL * atten * local_visibility(light, L, dist));
 	}
 };
@@ -210,7 +205,7 @@ public struct ClusteredLocalLights
 			float dist_sq = dot(to_light, to_light);
 			if (dist_sq >= light.range * light.range || dist_sq <= 1e-10)
 				continue;
-			if (!two_sided_model && dot(p.N, to_light) <= 0.0)
+			if (!two_sided_model && dot(p.N, to_light) <= 0.0 && !clear_coat_faces_light(p, to_light))
 				continue;
 			float3 L;
 			float dist;
@@ -240,15 +235,9 @@ public struct ClusteredLocalLights
 				LightingContribution value = evaluate_two_sided_foliage_direct(p, L, light.radiance * atten, shadow_vis);
 				sum.scene_color += value.scene_color;
 			}
-			else if (NoL > 0)
+			else if (NoL > 0 || clear_coat_faces_light(p, L))
 			{
-				if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
-				{
-					float max_rad = max(abs(light.radiance.x), max(abs(light.radiance.y), abs(light.radiance.z)));
-					if (max_rad * atten * NoL < 5e-4)
-						continue;
-				}
-				float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
+				float attenuation = atten * shadows.local_visibility(light, L, dist);
 				LightingContribution value = direct_light_contribution(p, L, NoL, light.radiance, attenuation, split_diffuse);
 				sum.scene_color += value.scene_color;
 				sum.sss_diffuse += value.sss_diffuse;
@@ -278,12 +267,6 @@ public struct ClusteredLocalLights
 			float NoL = saturate(dot(s.N, L));
 			if (NoL <= 0)
 				continue;
-			if ((light.flags & HAS_SHADOW) != 0 && light.shadow_opacity > 0)
-			{
-				float max_rad = max(abs(light.radiance.x), max(abs(light.radiance.y), abs(light.radiance.z)));
-				if (max_rad * atten * NoL < 5e-4)
-					continue;
-			}
 			float attenuation = NoL * atten * shadows.local_visibility(light, L, dist);
 			float3 H = normalize_or(s.V + L, s.N);
 			float NoH = saturate(dot(s.N, H));

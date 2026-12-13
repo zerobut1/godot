@@ -1019,7 +1019,7 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	r_state.transparent_rt_supported = r_state.draw_transparent && RayTracingScene::is_supported(
 			TransparentPass::get_rt_sampled_images(r_state.indirect_requirements.transparent_rt_textures));
 	r_state.want_rt_shadow = environment.shadow_mode == ShadowMode::RAY_TRACED && !r_state.debug_cascades &&
-			RayTracingScene::is_supported(2) && (!r_state.draw_transparent || r_state.transparent_rt_supported);
+			RayTracingScene::is_supported(RTShadowPass::RT_SAMPLED_IMAGES) && (!r_state.draw_transparent || r_state.transparent_rt_supported);
 	for (const DirectionalLightItem &light : lights) {
 		if (light.shadow_enabled) {
 			r_state.has_shadow_light = true;

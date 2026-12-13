@@ -194,7 +194,7 @@ bool validate_history_taps(uint2 pixel, ProbeMaterial m, float random_scalar, fl
 	float4 n1 = depth_ok.y ? history_normal.Load(int3(clamped_history_tap(base, 1, max_coord), 0)) : float4(0.0);
 	float4 n2 = depth_ok.z ? history_normal.Load(int3(clamped_history_tap(base, 2, max_coord), 0)) : float4(0.0);
 	float4 n3 = depth_ok.w ? history_normal.Load(int3(clamped_history_tap(base, 3, max_coord), 0)) : float4(0.0);
-	bool4 compatible = abs(float4(n0.a, n1.a, n2.a, n3.a) - history_tag) < 0.125;
+	bool4 compatible = abs(float4(n0.a, n1.a, n2.a, n3.a) - history_tag) < (0.5 / 32.0);
 	valid = bool4(
 			compatible.x && dot(normalize_or(n0.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
 			compatible.y && dot(normalize_or(n1.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
@@ -236,10 +236,10 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 			out_short_range_ao[pixel] = pack_shared_short_range_ao(float4(0, 1, 0, 1));
 		return;
 	}
-	// Tag eyes in RGBA8 normal history to reject stale foliage backface or
-	// missing iris data. Both valid tags stay above the probe's 0.5 threshold.
+	// Reject history from different lobes. All lit model tags (IDs 1..8)
+	// survive RGBA8 quantization and stay above the probe's 0.5 threshold.
 	bool is_eye = surface.shading_model_id == SHADING_EYE;
-	float history_tag = is_eye ? 0.75 : 1.0;
+	float history_tag = 1.0 - float(surface.shading_model_id) / 32.0;
 	out_normal_history[pixel] = float4(saturate(m.normal * 0.5 + 0.5), history_tag);
 	uint raw_srao_packed = 0;
 	if (sp.srao_enabled != 0)
@@ -287,7 +287,7 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 		out_fast_update_num_frames[pixel] = 0.0;
 	}
 
-	// Phase 3: Diffuse, secondary diffuse (foliage backface or iris), and rough specular.
+	// Phase 3: Diffuse, rough specular and optional second irradiance or GGX lobe.
 	float3 diffuse = in_diffuse.Load(int3(pixel, 0)).rgb;
 	float3 specular = in_rough_specular.Load(int3(pixel, 0)).rgb;
 	float exposure_corr = frame.exposure / max(frame.prev_exposure, 1e-6);
@@ -320,7 +320,7 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 	specular = max(sanitize_finite(specular), 0.0);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
 	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
-	if (m.is_foliage || is_eye)
+	if (m.is_foliage || is_eye || surface.shading_model_id == SHADING_SUBSURFACE_PROFILE || surface.shading_model_id == SHADING_CLEAR_COAT)
 	{
 		float3 backface = in_backface_diffuse.Load(int3(pixel, 0)).rgb;
 		if (has_history)

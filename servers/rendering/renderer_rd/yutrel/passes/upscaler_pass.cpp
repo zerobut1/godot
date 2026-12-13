@@ -209,12 +209,13 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 				RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.rr_specular_hit_distance),
 			};
 			struct GuidesParams {
-				uint32_t width, height, hit_source_mode, pad;
+				uint32_t width, height, hit_source_mode;
+				float reflection_max_roughness;
 			} push = {
 				uint32_t(size.x),
 				uint32_t(size.y),
 				has_hit ? (p_rr_inputs.specular_hit_in_alpha ? 2u : 1u) : 0u,
-				0u,
+				p_rr_inputs.specular_hit_in_alpha ? p_environment.rt_reflection_max_roughness : p_environment.lumen.reflection_max_roughness,
 			};
 			const RD::ComputeListID list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(list, rr_guides_shader.pipeline);

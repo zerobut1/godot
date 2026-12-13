@@ -2,6 +2,7 @@ import common;
 import rtao_common;
 import rt_scene;
 import rt_shadow_common;
+import shading_models;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<uint2> work_surface;
@@ -9,6 +10,7 @@ import rt_shadow_common;
 [[vk::binding(3, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> raw_shadow;
 [[vk::binding(4, 0)]] Texture2D<float4> gbuffer_c;
 [[vk::binding(5, 0)]] Texture2D<float4> gbuffer_b;
+[[vk::binding(6, 0)]] Texture2D<float4> gbuffer_d;
 
 struct TraceParams
 {
@@ -56,14 +58,25 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		shadow_wrap = gbuffer_b.Load(int3(pixel, 0)).a;
 	float3 L = params.direction.xyz;
 	float radius = params.direction.w;
-	if (!is_two_sided && dot(N, L) <= -shadow_wrap - sin(radius))
+	// A single mask serves both clear-coat lobes. Reject a sun sample only
+	// when it is below both horizons, keeping zero coverage identical to Standard.
+	float3 coat_N = N;
+	if (model == SHADING_CLEAR_COAT)
+	{
+		ClearCoatData coat = unpack_clear_coat(gbuffer_d.Load(int3(pixel, 0)));
+		if (coat.clear_coat > 0.0)
+			coat_N = coat.clear_coat_normal_ws;
+	}
+	float NoL = dot(N, L);
+	float coat_NoL = dot(coat_N, L);
+	if (!is_two_sided && max(NoL, coat_NoL) <= -shadow_wrap - sin(radius))
 	{
 		raw_shadow[tid.xy] = float2(1.0 - fade, 0.0);
 		return;
 	}
 	float cam_dist = length(frame.camera_position.xyz - world);
-	float NoL = dot(N, L);
-	float3 origin = primary_shadow_origin(world, N, NoL, cam_dist, frame);
+	float3 bias_normal = NoL <= 0.0 && coat_NoL > 0.0 ? coat_N : N;
+	float3 origin = primary_shadow_origin(world, bias_normal, dot(bias_normal, L), cam_dist, frame);
 	float t_min = 0.0;
 	if (shadow_wrap > 0.0)
 	{
@@ -109,7 +122,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		uint index = params.frame_index * params.samples + i;
 		float2 u = float2((rotation + index * uint2(0xc13fa9a9u, 0x91e10da5u)) >> 8) / 16777216.0;
 		float3 dir = sample_sun_disk(L, tan_radius, u);
-		if (!is_two_sided && dot(dir, N) <= -shadow_wrap)
+		if (!is_two_sided && max(dot(dir, N), dot(dir, coat_N)) <= -shadow_wrap)
 			++blocked;
 		else
 		{

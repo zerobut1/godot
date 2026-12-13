@@ -37,8 +37,17 @@ float3 sample_volume_sh_irradiance(VolumeSH lighting, float3 N)
 	return max(float3(dot(lighting.r, transfer), dot(lighting.g, transfer), dot(lighting.b, transfer)) / PI, 0);
 }
 
+float3 sample_translucency_irradiance(VolumeSH lighting, float3 N, float fade)
+{
+	float3 volume = fade > 0 ? sample_volume_sh_irradiance(lighting, N) : float3(0.0);
+	float3 sky = float3(0.0);
+	if (fade < 1 && draw.has_ibl != 0 && draw.sky_intensity > 0)
+		sky = evaluate_sh3(sh, inverse_sky_rotation(N, draw.sky_sin_rot, draw.sky_cos_rot)) * draw.sky_intensity;
+	return lerp(sky, volume, fade);
+}
+
 float3 sample_translucency_specular(float3 N, float3 V, float perceptual_roughness, float roughness,
-		float3 irradiance, float fade, float3 world, float2 pixel)
+		VolumeSH lighting, float fade, float3 world, float2 pixel)
 {
 	float3 dir = normalize_or(lerp(reflect(-V, N), N, roughness * roughness), N);
 	float3 sky_spec = 0;
@@ -48,9 +57,6 @@ float3 sample_translucency_specular(float3 N, float3 V, float perceptual_roughne
 		sky_spec = prefilter_cubemap.SampleLevel(cube_sampler, inverse_sky_rotation(dir, draw.sky_sin_rot, draw.sky_cos_rot), mip).rgb * draw.sky_intensity;
 	}
 	float diffuse_lerp = lumen_rough_reflections_diffuse_lerp(perceptual_roughness);
-	float3 spec_lighting = (draw.has_ibl != 0 && draw.sky_intensity > 0)
-			? lerp(sky_spec, irradiance, fade * diffuse_lerp)
-			: irradiance * fade;
 	if (lumen_tv.rc_enabled != 0)
 	{
 		bool valid;
@@ -58,9 +64,12 @@ float3 sample_translucency_specular(float3 N, float3 V, float perceptual_roughne
 		float3 rc_spec = sample_radiance_cache_for_translucency(rc, world, dir, dither, lumen_tv.rc_clipmap_bias,
 				rc_indirection, rc_offsets, rc_radiance, linear_clamp, valid);
 		if (valid)
-			spec_lighting = lerp(rc_spec, irradiance, diffuse_lerp);
+			return lerp(rc_spec, sample_translucency_irradiance(lighting, N, fade), diffuse_lerp);
 	}
-	return spec_lighting;
+	// Interpolate the raw volume once. The diffuse sky fallback already includes the edge fade.
+	float3 volume = sample_volume_sh_irradiance(lighting, N);
+	return (draw.has_ibl != 0 && draw.sky_intensity > 0)
+			? lerp(sky_spec, volume, fade * diffuse_lerp) : volume * fade;
 }
 
 float3 evaluate_translucency_volume(ShadingData p, float material_ao, float3 world, float2 pixel)
@@ -95,61 +104,27 @@ float3 evaluate_translucency_volume(ShadingData p, float material_ao, float3 wor
 		return hair_irr * env_weight * (material_ao * lumen_tv.indirect_intensity);
 	}
 
-	float3 irradiance = fade > 0 ? sample_volume_sh_irradiance(lighting, p.N) : float3(0.0);
-	if (draw.has_ibl != 0 && draw.sky_intensity > 0)
-	{
-		if (fade < 1)
-		{
-			float3 sky_diffuse = evaluate_sh3(sh, inverse_sky_rotation(p.N, draw.sky_sin_rot, draw.sky_cos_rot)) * draw.sky_intensity;
-			irradiance = lerp(sky_diffuse, irradiance, fade);
-		}
-	}
-	else
-		irradiance *= fade;
+	float3 irradiance = sample_translucency_irradiance(lighting, p.N, fade);
 
-	float3 spec_lighting = sample_translucency_specular(p.N, p.V, p.perceptual_roughness, p.roughness, irradiance, fade, world, pixel);
+	float3 spec_lighting = sample_translucency_specular(p.N, p.V, p.perceptual_roughness, p.roughness, lighting, fade, world, pixel);
 	float specular_ao = saturate(pow(p.NoV + material_ao, exp2(-16.0 * p.roughness - 1.0)) - 1.0 + material_ao);
 	float3 specular = spec_lighting * p.primary_response * specular_ao;
 	if (p.shading_model_id == SHADING_EYE)
 	{
-		float3 iris_irr = float3(0.0);
-		if (p.iris_mask > 0.0)
-		{
-			iris_irr = fade > 0 ? sample_volume_sh_irradiance(lighting, p.iris_normal) : float3(0.0);
-			if (draw.has_ibl != 0 && draw.sky_intensity > 0)
-			{
-				if (fade < 1)
-				{
-					float3 sky_iris = evaluate_sh3(sh, inverse_sky_rotation(p.iris_normal, draw.sky_sin_rot, draw.sky_cos_rot)) * draw.sky_intensity;
-					iris_irr = lerp(sky_iris, iris_irr, fade);
-				}
-			}
-			else
-				iris_irr *= fade;
-		}
+		float3 iris_irr = p.iris_mask > 0.0 ? sample_translucency_irradiance(lighting, p.iris_normal, fade) : float3(0.0);
 		float3 transmittance = saturate(1.0 - p.primary_response) * material_ao;
 		return route_eye_lighting(specular, iris_irr * transmittance, irradiance * transmittance, p.diffuse, p.iris_mask, false).scene_color * lumen_tv.indirect_intensity;
 	}
 	if (p.dual_lobe_weight > 0.0)
 	{
-		float3 sec_spec_lighting = sample_translucency_specular(p.N, p.V, p.secondary_perceptual_roughness, p.secondary_roughness, irradiance, fade, world, pixel);
+		float3 sec_spec_lighting = sample_translucency_specular(p.N, p.V, p.secondary_perceptual_roughness, p.secondary_roughness, lighting, fade, world, pixel);
 		float sec_specular_ao = saturate(pow(p.NoV + material_ao, exp2(-16.0 * p.secondary_roughness - 1.0)) - 1.0 + material_ao);
 		specular = lerp(specular, sec_spec_lighting * p.secondary_response * sec_specular_ao, p.dual_lobe_weight);
 	}
 	float3 diffuse = irradiance * p.diffuse * saturate(1.0 - p.specular_albedo) * material_ao;
 	if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
 	{
-		float3 back_irr = fade > 0 ? sample_volume_sh_irradiance(lighting, -p.N) : float3(0.0);
-		if (draw.has_ibl != 0 && draw.sky_intensity > 0)
-		{
-			if (fade < 1)
-			{
-				float3 sky_back = evaluate_sh3(sh, inverse_sky_rotation(-p.N, draw.sky_sin_rot, draw.sky_cos_rot)) * draw.sky_intensity;
-				back_irr = lerp(sky_back, back_irr, fade);
-			}
-		}
-		else
-			back_irr *= fade;
+		float3 back_irr = sample_translucency_irradiance(lighting, -p.N, fade);
 		diffuse += back_irr * p.foliage_subsurface * saturate(1.0 - p.specular_albedo) * material_ao;
 	}
 	if (p.cloth_weight > 0.0)
@@ -159,7 +134,7 @@ float3 evaluate_translucency_volume(ShadingData p, float material_ao, float3 wor
 	}
 	if (p.clear_coat > 0.0)
 	{
-		float3 cc_spec_lighting = sample_translucency_specular(p.clear_coat_normal, p.V, p.clear_coat_perceptual_roughness, p.clear_coat_roughness, irradiance, fade, world, pixel);
+		float3 cc_spec_lighting = sample_translucency_specular(p.clear_coat_normal, p.V, p.clear_coat_perceptual_roughness, p.clear_coat_roughness, lighting, fade, world, pixel);
 		float cc_specular_ao = saturate(pow(p.clear_coat_NoV + material_ao, exp2(-16.0 * p.clear_coat_roughness - 1.0)) - 1.0 + material_ao);
 		float coat_trans = saturate(1.0 - p.clear_coat_response);
 		diffuse *= coat_trans;

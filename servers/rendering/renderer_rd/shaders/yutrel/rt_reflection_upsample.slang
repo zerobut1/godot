@@ -17,6 +17,7 @@ import rt_reflection_common;
 
 [[vk::binding(13)]] Texture2D<float4> velocity;
 [[vk::binding(14)]] StructuredBuffer<uint> mirror_flags;
+[[vk::binding(17)]] Texture2D<float4> gbuffer_d;
 
 struct UpsampleParams
 {
@@ -28,6 +29,14 @@ struct UpsampleParams
 float4 load_mirror_guide(int2 p, int2 size)
 {
 	return all(p >= 0) && all(p < size) ? prev_mirror_guide.Load(int3(p, 0)) : float4(0);
+}
+
+// A zero bilinear weight can be recovered from another tap on the same lobe.
+// Never bring back a mirror/glossy mismatch or a rejected opposite-facing tap.
+bool compatible_lobe(float4 g, float3 N, float r)
+{
+	return g.z > 0 && abs(r - g.w) <= 0.25 && ((r < MIRROR_ROUGHNESS) == (g.w < MIRROR_ROUGHNESS))
+			&& dot(N, unpack_octahedral_normal(g.xy)) > 0;
 }
 
 void consider_fallback(int2 tc, float4 g, float z, float r, inout float best_score, inout int2 best_tap)
@@ -118,8 +127,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	int3 coord = int3(pixel, 0);
 	float depth = full_depth.Load(coord);
 	float4 c = gbuffer_c.Load(coord);
-	float r = c.r;
-	if (depth <= 0 || r >= params.max_roughness || c.a == 0)
+	ReflectionLobe lobe = load_reflection_lobe(c, reflection_normal(gbuffer_b.Load(coord)), gbuffer_d, coord, params.max_roughness);
+	if (depth <= 0 || !lobe.traced)
 	{
 		reflection[local] = 0;
 		if (curr_has_mirror)
@@ -128,7 +137,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	}
 	float3 world = reconstruct_world_position(pixel + 0.5, depth, frame);
 	float z = linear_view_depth(world, frame);
-	float3 N = reflection_normal(gbuffer_b.Load(coord));
+	float3 N = lobe.normal;
+	float r = lobe.roughness;
 	int2 quad = local / 2;
 	if (r < MIRROR_ROUGHNESS)
 	{
@@ -155,9 +165,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		{
 			int2 tc = clamp(base + int2(x, y), 0, max_half);
 			float4 g = work_guide.Load(int3(tc, 0));
-			consider_fallback(tc, g, z, r, best_score, best_tap);
-			if (g.z <= 0 || abs(r - g.w) > 0.25 || (r >= MIRROR_ROUGHNESS && g.w < MIRROR_ROUGHNESS))
+			if (!compatible_lobe(g, N, r))
 				continue;
+			consider_fallback(tc, g, z, r, best_score, best_tap);
 			float w = pow(saturate(dot(N, unpack_octahedral_normal(g.xy))), nsig);
 			w *= exp(-abs(z - g.z) * inv_z_tol - 32 * abs(r - g.w));
 			w *= (x == 0 ? 1 - f.x : f.x) * (y == 0 ? 1 - f.y : f.y);
@@ -171,7 +181,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	}
 	if (any(quad < base) || any(quad > base + 1))
 	{
-		consider_fallback(quad, work_guide.Load(int3(quad, 0)), z, r, best_score, best_tap);
+		float4 g = work_guide.Load(int3(quad, 0));
+		if (compatible_lobe(g, N, r))
+			consider_fallback(quad, g, z, r, best_score, best_tap);
 	}
 	reflection[local] = best_tap.x >= 0 ? float4(resolved.Load(int3(best_tap, 0)).rgb, 1) : float4(0);
 }

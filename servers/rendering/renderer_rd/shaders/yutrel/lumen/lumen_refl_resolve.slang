@@ -35,7 +35,7 @@ void resolve(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 		out_resolved_hit_distance[px] = is_hit ? hit_dist : 65504.0;
 		return;
 	}
-	LumenReflectionLobe lobe = reflection_lobe_at(px);
+	ReflectionLobe lobe = reflection_lobe_at(px);
 	float r = lobe.roughness;
 	float radius = REFLECTION_RESOLVE_KERNEL_RADIUS * saturate(r * 8.0);
 	float3 sum = rgb_to_denoiser_space(trace_radiance[px].rgb);

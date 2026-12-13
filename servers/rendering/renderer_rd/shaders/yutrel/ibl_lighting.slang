@@ -2,10 +2,11 @@ import common;
 import hair_lighting;
 import ibl_common;
 import pbr;
+import rt_reflection_common;
 import world_gi;
 
 public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLParams sky, TextureCube<float4> prefilter_cubemap,
-		SamplerState cube_sampler, StructuredBuffer<float4> sh, float3 world, WorldGIUniformData gi_data, WorldGIResources gi_res, float4 rt_sample, bool split_diffuse = false)
+		SamplerState cube_sampler, StructuredBuffer<float4> sh, ReflectionLobe lobe, float3 world, WorldGIUniformData gi_data, WorldGIResources gi_res, float4 rt_sample, bool split_diffuse = false)
 {
 	if (p.shading_model_id == SHADING_HAIR)
 	{
@@ -18,8 +19,9 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 			return { hair_gi * env_weight * material_ao, float3(0.0) };
 		return { hair_indirect * env_weight * material_ao, float3(0.0) };
 	}
-	float rt_valid = rt_sample.a > 0.0 ? 1.0 : 0.0;
-	float rt_blend = rt_valid * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.perceptual_roughness));
+	bool rt_valid = rt_sample.a > 0.0 && lobe.traced;
+	float rt_blend = rt_valid && lobe.matches_base
+			? 1.0 - smoothstep(sky.fade_start, sky.max_roughness, p.perceptual_roughness) : 0.0;
 	bool need_fallback = sky.indirect_only == 0 && rt_blend < 1.0 && sky.intensity > 0.0;
 	float visibility;
 	float3 gi_diffuse;
@@ -34,7 +36,7 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 			iris_indirect = sample_world_indirect(world, p.N, p.iris_normal, -p.V, 1e20, sky, sh, gi_data, gi_res, iris_vis, iris_gi, false);
 		}
 		if (sky.indirect_only != 0)
-			return { lerp(gi_diffuse, iris_gi, p.iris_mask) * p.diffuse * material_ao, float3(0.0) };
+			return { lerp(gi_diffuse, iris_gi, p.iris_mask) * p.diffuse * saturate(1.0 - p.primary_response) * material_ao, float3(0.0) };
 		float3 response = p.primary_response;
 		float3 fallback = float3(0.0);
 		if (need_fallback)
@@ -49,16 +51,16 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 	}
 	if (sky.indirect_only != 0)
 	{
-		float3 albedo_weight = p.cloth_weight > 0.0
-				? (p.diffuse * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight))
-				: p.diffuse * saturate(1.0 - p.clear_coat_response);
+		float3 albedo_weight = p.diffuse * saturate(1.0 - p.specular_albedo) * saturate(1.0 - p.clear_coat_response);
+		if (p.cloth_weight > 0.0)
+			albedo_weight = albedo_weight * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight);
 		float3 result = gi_diffuse * albedo_weight * material_ao;
 		if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
 		{
 			float back_vis;
 			float3 back_gi;
 			sample_world_indirect(world, -p.N, -p.N, -p.V, 1e20, sky, sh, gi_data, gi_res, back_vis, back_gi, false);
-			result += back_gi * p.foliage_subsurface * material_ao;
+			result += back_gi * p.foliage_subsurface * saturate(1.0 - p.specular_albedo) * material_ao;
 		}
 		return { result, 0 };
 	}
@@ -72,7 +74,8 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 	float3 specular = lerp(fallback, rt_sample.rgb, rt_blend) * p.primary_response;
 	if (p.dual_lobe_weight > 0.0)
 	{
-		float sec_rt_blend = rt_valid * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.secondary_perceptual_roughness));
+		float sec_rt_blend = rt_valid && lobe.matches_layer
+				? 1.0 - smoothstep(sky.fade_start, sky.max_roughness, p.secondary_perceptual_roughness) : 0.0;
 		float3 sec_fallback = float3(0);
 		if (sec_rt_blend < 1.0 && sky.intensity > 0.0)
 		{
@@ -98,8 +101,8 @@ public LightingContribution evaluate_ibl(ShadingData p, float material_ao, IBLPa
 	}
 	if (p.clear_coat > 0.0)
 	{
-		float cc_rt_blend = rt_blend > 0.0 && dot(p.N, p.clear_coat_normal) > 0.999
-				? rt_valid * (1 - smoothstep(sky.fade_start, sky.max_roughness, p.clear_coat_perceptual_roughness))
+		float cc_rt_blend = rt_valid && lobe.matches_layer
+				? 1.0 - smoothstep(sky.fade_start, sky.max_roughness, p.clear_coat_perceptual_roughness)
 				: 0.0;
 		float3 cc_fallback = float3(0.0);
 		if (cc_rt_blend < 1.0 && sky.intensity > 0.0)

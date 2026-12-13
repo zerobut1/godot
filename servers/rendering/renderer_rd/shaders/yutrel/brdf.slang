@@ -13,7 +13,8 @@ public float pow5(float value)
 public float D_GGX(float roughness, float NoH)
 {
 	float a = NoH * roughness;
-	float k = min(roughness / (1.0 - NoH * NoH + a * a), 453.5);
+	// Evaluate in FP32. A half-float peak cap truncates the NDF at the minimum alpha.
+	float k = roughness / max(1.0 - NoH * NoH + a * a, 1e-8);
 	return k * k / PI;
 }
 
@@ -22,7 +23,7 @@ public float V_SmithGGXCorrelated(float roughness, float NoV, float NoL)
 	float a2 = roughness * roughness;
 	float gv = NoL * sqrt((NoV - a2 * NoV) * NoV + a2);
 	float gl = NoV * sqrt((NoL - a2 * NoL) * NoL + a2);
-	return 0.5 / max(gv + gl, 1e-5);
+	return 0.5 / max(gv + gl, 1e-8);
 }
 
 public float3 F_Schlick(float3 f0, float f90, float LoH)

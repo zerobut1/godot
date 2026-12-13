@@ -9,6 +9,7 @@ struct DebugParams
 };
 [[vk::push_constant]] ConstantBuffer<DebugParams> params;
 [[vk::binding(0)]] Texture2D<float> scene_depth;
+[[vk::binding(1)]] Texture2D<float4> gbuffer_d;
 [[vk::binding(2)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(3)]] Texture2D<float4> gbuffer_c;
 [[vk::binding(4)]] Texture2D<float4> lumen_reflections;
@@ -23,8 +24,8 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	int2 px = clamp(int2(uv * params.viewport_size), int2(0), params.viewport_size - 1);
 	int2 pos = px + params.viewport_origin;
 	float4 c = gbuffer_c[pos];
-	if (params.reflections_ready == 0 || scene_depth[pos] <= 0 || c.a == 0 || !all(isfinite(gbuffer_b[pos].rgb)) ||
-			lumen_combine_reflections_alpha(c.r, params.max_roughness, params.fade_length) <= 0)
+	if (params.reflections_ready == 0 || scene_depth[pos] <= 0 || !all(isfinite(gbuffer_b[pos].rgb)) ||
+			!load_reflection_lobe(c, float3(0, 0, 1), gbuffer_d, int3(pos, 0), params.max_roughness).traced)
 		return float4(0,0,0,1);
 	float3 rad = lumen_reflections[px].rgb;
 	float3 color = rad / (1.0 + rad);

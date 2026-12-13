@@ -96,6 +96,40 @@ func white_furnace() -> void:
 	sky.rtao_enabled = true
 
 
+func ggx_endpoints() -> void:
+	sky.rtao_enabled = false
+	var panel := mesh_instance(QuadMesh.new(), Vector3.ZERO, 1.0, 0.0)
+	var sun := DirectionalLight3D.new()
+	sun.light_energy = 0.00001
+	view.add_child(sun)
+	sky.sky_intensity = 0.0
+	# At N=V=L and unit F0, PI * D * V = 1 / (4 * alpha^2).
+	var peak := (await snapshot()).get_pixelv(SIZE / 2).r
+	var expected := sun.light_energy / (4.0 * pow(0.045, 4.0))
+	check(absf(peak - expected) < 0.005, "FP32 GGX peak at minimum roughness: %f vs %f" % [peak, expected])
+	sun.free()
+	sky.sky_intensity = 1.0
+
+	# Exact DFG texel center (0,7), black dielectric F0=0.04. Use the forward path
+	# to avoid quantizing roughness to UNORM8. Reference integrates correlated Smith
+	# GGX with 131072 visible normals and the same multiple-scattering compensation.
+	var probe := YutrelMaterial.new()
+	probe.shader = load("res://ggx_probe.slang")
+	probe.set_shader_parameter("NoV", 1.0 / 128.0)
+	probe.set_shader_parameter("roughness", 15.0 / 128.0)
+	probe.set_shader_parameter("albedo", Vector3.ZERO)
+	probe.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	panel.material_override = probe
+	var grazing := (await snapshot()).get_pixelv(SIZE / 2).r
+	check(absf(grazing - 0.75570) < 0.002, "Grazing DFG response: %f" % grazing)
+	probe.set_shader_parameter("NoV", 1.0)
+	probe.set_shader_parameter("albedo", Vector3(2.0, 1.0, 3.0))
+	var bounded := (await snapshot()).get_pixelv(SIZE / 2)
+	check(error_rgb(bounded, Color.WHITE) < 0.002, "Forward albedo stays within the GBuffer reflectance range")
+	panel.free()
+	sky.rtao_enabled = true
+
+
 func radiance(dir: Vector3) -> Color:
 	var sun := 6.0 * pow(maxf(dir.dot(SUN), 0.0), 128.0)
 	return Color(0.2 + 0.12 * dir.y + sun, 0.32 + 0.14 * dir.y + 0.7 * sun, 0.45 + 0.2 * dir.y + 0.4 * sun)
@@ -256,6 +290,7 @@ func run() -> void:
 	sky.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	view.add_child(sky)
 	await white_furnace()
+	await ggx_endpoints()
 
 	# A native WorldEnvironment added later must not replace the active Yutrel sky.
 	var native := WorldEnvironment.new()

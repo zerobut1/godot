@@ -156,9 +156,9 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		{
 			srao_bent_normal = unpack_screen_bent_normal(short_range_ao.Load(local_px));
 			srao_ao = saturate(length(srao_bent_normal));
-			if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
-				srao_ao = lerp(1.0, srao_ao, 0.5);
 			diffuse_occlusion = ao_multi_bounce(min(surface.base_color, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), srao_ao);
+			if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+				diffuse_occlusion = lerp(1.0, diffuse_occlusion, 0.5);
 			specular_occlusion = calculate_specular_occlusion(p.N, p.perceptual_roughness, srao_ao, p.V, srao_bent_normal);
 		}
 		float lumen_scale = params.indirect_intensity * rcp(max(frame.exposure, 1e-4));
@@ -173,23 +173,20 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 		// Screen probe integration already applied material AO to diffuse irradiance.
 		float3 diffuse_tex = diffuse_indirect.Load(local_px).rgb;
 		float3 raw_diffuse = diffuse_tex * saturate(1.0 - response) * diffuse_occlusion;
-		LumenReflectionLobe refl_lobe = lumen_resolve_reflection_lobe(p.shading_model_id, surface.roughness, p.N, surface.custom_data,
-				params.reflection_max_roughness, params.reflection_fade_length);
+		ReflectionLobe refl_lobe = resolve_reflection_lobe(p.shading_model_id, surface.roughness, p.N, surface.custom_data,
+				params.reflection_max_roughness);
 		bool has_traced_refl = params.use_lumen_reflections != 0 && refl_lobe.traced;
-		bool base_uses_refl = has_traced_refl && (!refl_lobe.is_top_coat ||
-				(dot(p.N, p.clear_coat_normal) > 0.999 && abs(p.perceptual_roughness - p.clear_coat_perceptual_roughness) < 0.05));
+		bool base_uses_refl = has_traced_refl && refl_lobe.matches_base;
 		float fade_alpha = base_uses_refl
 				? lumen_combine_reflections_alpha(p.perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
 				: 0.0;
-		float sec_fade = (has_traced_refl && p.dual_lobe_weight > 0.0)
+		float sec_fade = has_traced_refl && p.dual_lobe_weight > 0.0 && refl_lobe.matches_layer
 				? lumen_combine_reflections_alpha(p.secondary_perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
 				: 0.0;
-		float cc_fade = (has_traced_refl && refl_lobe.is_top_coat && p.clear_coat > 0.0)
+		float cc_fade = (has_traced_refl && refl_lobe.matches_layer && p.clear_coat > 0.0)
 				? lumen_combine_reflections_alpha(p.clear_coat_perceptual_roughness, params.reflection_max_roughness, params.reflection_fade_length)
 				: 0.0;
-		bool need_rough_spec = fade_alpha < 1.0 || (p.dual_lobe_weight > 0.0 && sec_fade < 1.0) || (p.clear_coat > 0.0 && cc_fade < 1.0);
-		float3 raw_rough_spec = need_rough_spec ? rough_specular_indirect.Load(local_px).rgb : float3(0.0);
-		float3 rough_specular = raw_rough_spec * specular_occlusion;
+		float3 rough_specular = fade_alpha < 1.0 ? rough_specular_indirect.Load(local_px).rgb * specular_occlusion : float3(0.0);
 		float3 reflection = (fade_alpha > 0.0 || sec_fade > 0.0 || cc_fade > 0.0)
 				? lumen_reflections.Load(local_px).rgb
 				: float3(0.0);
@@ -215,7 +212,8 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 			float sec_srao = params.use_short_range_ao != 0
 					? calculate_specular_occlusion(p.N, p.secondary_perceptual_roughness, srao_ao, p.V, srao_bent_normal)
 					: 1.0;
-			float3 secondary_lighting = (raw_rough_spec * sec_srao) * (1.0 - sec_fade) + reflection * sec_fade;
+			float3 sec_rough = sec_fade < 1.0 ? secondary_diffuse_indirect.Load(local_px).rgb : float3(0.0);
+			float3 secondary_lighting = lerp(sec_rough * sec_srao, reflection, sec_fade);
 			float sec_spec_ao = saturate(pow(p.NoV + surface.material_ao, exp2(-16.0 * p.secondary_roughness - 1.0)) - 1.0 + surface.material_ao);
 			specular = lerp(specular, secondary_lighting * secondary_response * sec_spec_ao, p.dual_lobe_weight);
 		}
@@ -231,7 +229,8 @@ Output::Targets evaluate_lumen_composite<Output : IOpaqueLightingOutput>(float4 
 					? calculate_specular_occlusion(p.clear_coat_normal, p.clear_coat_perceptual_roughness, srao_ao, p.V, srao_bent_normal)
 					: 1.0;
 			float cc_spec_ao = saturate(pow(p.clear_coat_NoV + surface.material_ao, exp2(-16.0 * p.clear_coat_roughness - 1.0)) - 1.0 + surface.material_ao);
-			float3 cc_lighting = (raw_rough_spec * cc_srao) * (1.0 - cc_fade) + reflection * cc_fade;
+			float3 cc_rough = cc_fade < 1.0 ? secondary_diffuse_indirect.Load(local_px).rgb : float3(0.0);
+			float3 cc_lighting = lerp(cc_rough * cc_srao, reflection, cc_fade);
 			float coat_trans = saturate(1.0 - p.clear_coat_response);
 			diffuse *= coat_trans;
 			specular = specular * coat_trans + cc_lighting * (p.clear_coat_response * cc_spec_ao);

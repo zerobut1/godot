@@ -496,6 +496,20 @@ func test_clustered_local_lights() -> void:
 		print("CUSTOM_FORWARD rt_refl rate=%d color=%s" % [rate, c_refl])
 		check(is_finite_color(c_refl) and c_refl.g > 0.5 and c_refl.g > c_refl.r * 2.0,
 				"Forward RT reflection rate=%d reflects emissive quad cleanly" % rate)
+	# The reflected quad is behind the camera. Its hit lighting must work without a screen sample.
+	refl_mat.set_shader_parameter("emissive_strength", 0.0)
+	refl_mat.set_shader_parameter("base_color", Color.WHITE)
+	omni.hide()
+	sky.sky_color = Color.WHITE
+	sky.sky_intensity = 1.0
+	var furnace := (await snapshot(5)).get_pixelv(CENTER)
+	check(absf(furnace.r - 1.0) < 0.02, "Forward RT off-screen white furnace preserves energy: %s" % furnace)
+	sky.sky_intensity = 0.0
+	omni.position = Vector3(0.0, 0.0, 1.5)
+	omni.show()
+	var local_hit := (await snapshot(5)).get_pixelv(CENTER)
+	check(local_hit.r > 0.05 and local_hit.r > 3.0 * local_hit.g, "Forward RT off-screen hit receives the red omni: %s" % local_hit)
+	omni.position = Vector3(0.5, 0.0, 0.5)
 	sky.forward_rt_reflection_rate = YutrelEnvironment.FORWARD_RT_REFLECTION_RATE_QUARTER
 	fwd_mat.set_shader_parameter("mode", 0)
 	var c_shadowed_q := (await snapshot(3)).get_pixelv(CENTER)

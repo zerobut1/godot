@@ -3,6 +3,7 @@ import common;
 import gbuffer;
 import hair_lighting;
 import pbr;
+import rt_reflection_common;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<float> scene_depth;
@@ -22,7 +23,7 @@ struct GuidesParams
 {
 	uint2 size;
 	uint hit_source_mode; // 0 = none, 1 = R channel (Lumen), 2 = A channel (RT reflection raw)
-	uint pad;
+	float reflection_max_roughness;
 };
 [[vk::push_constant]] ConstantBuffer<GuidesParams> params;
 
@@ -114,6 +115,18 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	}
 
 	float safe_hit = isfinite(hit_dist) ? min(max(hit_dist, 0.0), 65504.0) : 0.0;
+	if (safe_hit > 0.0 && (p.clear_coat > 0.0 || p.dual_lobe_weight > 0.0))
+	{
+		// The single hit distance belongs to the traced lobe, even if its
+		// contribution is smaller than the untraced layer's environment term.
+		ReflectionLobe lobe = resolve_reflection_lobe(p.shading_model_id, surface.roughness, p.N,
+				surface.custom_data, params.reflection_max_roughness);
+		if (lobe.traced)
+		{
+			normal_ws = lobe.normal;
+			roughness = max(lobe.roughness, MIN_PERCEPTUAL_ROUGHNESS);
+		}
+	}
 	out_diffuse_albedo[tid.xy] = float4(sanitize_finite(diffuse_albedo), 1.0);
 	out_specular_albedo[tid.xy] = float4(sanitize_finite(specular_albedo), 1.0);
 	out_normals_roughness[tid.xy] = float4(sanitize_finite(normal_ws), roughness);

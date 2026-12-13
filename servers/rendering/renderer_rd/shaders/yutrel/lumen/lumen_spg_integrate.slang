@@ -172,20 +172,50 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 			if (probes.weights[i] > 0.0)
 				moving += probe_moving.Load(int3(probes.coords[i], 0)) * probes.weights[i];
 	}
-	float rough_spec_roughness = surface.roughness;
-	if (shading_model_id == SHADING_SUBSURFACE_PROFILE)
-	{
-		SubsurfaceProfileData sss = unpack_subsurface_lobes(gbuffer_d.Load(p), surface.roughness);
-		if (sss.dual_lobe_weight > 0.0)
-			rough_spec_roughness = lerp(surface.roughness, sss.secondary_roughness, sss.dual_lobe_weight);
-	}
 	// Keep out_rough_specular free of material_ao; lumen_composite applies material_specular_ao once.
 	float3 specular = raw_diffuse;
-	float diffuse_lerp = lumen_rough_reflections_diffuse_lerp(rough_spec_roughness);
+	float diffuse_lerp = lumen_rough_reflections_diffuse_lerp(surface.roughness);
 	if (valid && diffuse_lerp < 1.0)
 	{
-		float roughness = max(rough_spec_roughness, SPG_ROUGH_SPECULAR_MIN_ROUGHNESS);
+		float roughness = max(surface.roughness, SPG_ROUGH_SPECULAR_MIN_ROUGHNESS);
 		specular = lerp(integrate_rough_specular(pixel, m, roughness, probes, ao, bent_normal, noise.b), raw_diffuse, diffuse_lerp);
+	}
+	// These models have no backface or iris irradiance. Reuse the second history
+	// for the other GGX convolution so either lobe can fall back independently.
+	bool layered = shading_model_id == SHADING_SUBSURFACE_PROFILE || shading_model_id == SHADING_CLEAR_COAT;
+	if (valid && layered)
+	{
+		float4 data = gbuffer_d.Load(p);
+		float secondary;
+		float weight;
+		ProbeMaterial layer = m;
+		if (shading_model_id == SHADING_CLEAR_COAT)
+		{
+			ClearCoatData coat = unpack_clear_coat(data);
+			secondary = coat.clear_coat_roughness;
+			weight = coat.clear_coat;
+			layer.normal = coat.clear_coat_normal_ws;
+		}
+		else
+		{
+			SubsurfaceProfileData sss = unpack_subsurface_lobes(data, surface.roughness);
+			secondary = sss.secondary_roughness;
+			weight = sss.dual_lobe_weight;
+		}
+		backface_diffuse = specular;
+		if (weight > 0.0 && (secondary != surface.roughness || any(layer.normal != m.normal)))
+		{
+			float mix_diffuse = lumen_rough_reflections_diffuse_lerp(secondary);
+			float3 layer_diffuse = raw_diffuse;
+			if (shading_model_id == SHADING_CLEAR_COAT && mix_diffuse > 0.0)
+				layer_diffuse = 4.0 * evaluate_probes_sh_irradiance(layer.normal, ao, probes);
+			backface_diffuse = layer_diffuse;
+			if (mix_diffuse < 1.0)
+			{
+				float r = max(secondary, SPG_ROUGH_SPECULAR_MIN_ROUGHNESS);
+				backface_diffuse = lerp(integrate_rough_specular(pixel, layer, r, probes, ao, bent_normal, noise.b), layer_diffuse, mix_diffuse);
+			}
+		}
 	}
 	// Keep albedo and material AO out of the live set during SH and GGX evaluation.
 	float4 ga = gbuffer_a.Load(p);
@@ -196,7 +226,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		backface_diffuse *= material_ao;
 	float random_scalar = sample_blue_noise_scalar(blue_noise, pixel, sp.frame_index_mod8);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
-	if (m.is_foliage || shading_model_id == SHADING_EYE)
+	if (m.is_foliage || shading_model_id == SHADING_EYE || layered)
 		out_backface_diffuse[pixel] = float4(quantize_for_float_render_target(backface_diffuse, random_scalar, sp.quantization_error), 0);
 	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
 	out_light_is_moving[pixel] = valid ? max(moving, 0.004) : 0.0;

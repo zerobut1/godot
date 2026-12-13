@@ -20,8 +20,8 @@ if __name__ == "__main__":
 
     shaders = FIXTURE.parents[2] / "servers/rendering/renderer_rd/shaders/yutrel"
     with tempfile.TemporaryDirectory() as work:
-        binary = Path(work) / "upsample.spv"
-        subprocess.run(["slangc", shaders / STAGES[-1], "-I", shaders, "-entry", "compute_main",
-                        "-target", "spirv", "-profile", "spirv_1_6", "-emit-spirv-directly", "-o", binary], check=True)
-        os.environ["YUTREL_REFLECTION_REGION_SPIRV"] = str(binary)
+        for source, binary in ((STAGES[-1], "upsample.spv"), ("dlss_rr_guides.slang", "guides.spv")):
+            subprocess.run(["slangc", shaders / source, "-I", shaders, "-entry", "compute_main",
+                            "-target", "spirv", "-profile", "spirv_1_6", "-emit-spirv-directly", "-o", Path(work) / binary], check=True)
+        os.environ["YUTREL_REFLECTION_REGION_SPIRV"] = str(Path(work) / "upsample.spv")
         verify_fixture(FIXTURE, __doc__, RELOAD_DEPENDENCIES, embedded_editor=True, compare_editor_image=True)

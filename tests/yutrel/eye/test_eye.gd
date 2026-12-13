@@ -130,6 +130,30 @@ func test_caustic_and_normals() -> void:
 	check(rgb_error(left_g) < 0.0001 and right_g.r > 0.05,
 			"Directional light illuminates iris when Ni.L > 0 even if Nc.L <= 0")
 
+	# The iris sees a direction behind the geometric plane. Keep a real TLAS
+	# caster present in both samples so the transparent ray path stays active.
+	var blocker := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.1, 1.0, 0.06)
+	blocker.mesh = box
+	blocker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	view.add_child(blocker)
+	sun.shadow_enabled = true
+	for transparent in [false, true]:
+		eye_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND if transparent else YutrelMaterial.ALPHA_MODE_OPAQUE
+		for mode in [YutrelEnvironment.SHADOW_MODE_CSM, YutrelEnvironment.SHADOW_MODE_RAY_TRACED]:
+			sky.shadow_mode = mode
+			blocker.position = Vector3(-0.2, 0.0, -0.04)
+			var open := column(await snapshot(), EDGE + 20)
+			check(open.r > 0.9 * right_g.r, "Unblocked iris stays lit with mode=%s transparent=%s" % [mode, transparent])
+			if mode == YutrelEnvironment.SHADOW_MODE_RAY_TRACED:
+				blocker.position.x = 0.36
+				check(column(await snapshot(), EDGE + 20).r < 0.01, "A real blocker shadows the iris with transparent=%s" % transparent)
+	blocker.free()
+	eye_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_OPAQUE
+	sun.shadow_enabled = false
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+
 	# 2. Caustic concavity response: convex cornea rim Nc=(+0.45,0,0.893) + flat Ni=(0,0,1)
 	# with opposite-side light L=(-0.75,0,0.661) steers Nk toward L for iris_distance > 0.
 	eye_mat.set_shader_parameter("split_iris_normal", false)

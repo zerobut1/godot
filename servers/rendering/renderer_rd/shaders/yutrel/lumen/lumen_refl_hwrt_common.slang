@@ -52,7 +52,7 @@ public bool accept_refl_candidate(uint instance, uint geometry, uint primitive, 
 public RayDesc primary_reflection_ray(uint2 px, out float3 world, out float solid_angle, out float dist, out bool use_rc)
 {
 	world = world_at(px);
-	float3 normal = normal_at(px);
+	float3 normal = reflection_lobe_at(px).normal;
 	float4 ray_sample = ray_buffer[px];
 	solid_angle = ray_sample.w;
 	dist = unpack_ray_trace_distance(ray_trace_distance[px], use_rc);
@@ -60,7 +60,8 @@ public RayDesc primary_reflection_ray(uint2 px, out float3 world, out float soli
 	float tmax = max(dist, 0.002);
 	if (tmin < tmax)
 		tmin = max(tmin - 0.08, 0.002);
-	RayDesc ray = { world + 0.002 * normal, tmin, normalize(ray_sample.xyz), tmax };
+	float3 direction = normalize(ray_sample.xyz);
+	RayDesc ray = { world + 0.002 * normal * saturate(dot(normal, direction)), tmin, direction, tmax };
 	return ray;
 }
 

@@ -20,11 +20,13 @@ import rt_reflection_common;
 [[vk::binding(14)]] Texture2D<float4> velocity;
 [[vk::binding(15)]] Texture2D<uint2> half_surface;
 [[vk::binding(16)]] Texture2D<float2> half_velocity;
+[[vk::binding(17)]] Texture2D<float4> gbuffer_d;
 
 struct ReprojectParams
 {
 	int2 full_size;
 	uint scale, has_history, stationary, has_half_geo;
+	float max_roughness;
 };
 [[vk::push_constant]] ConstantBuffer<ReprojectParams> params;
 
@@ -121,7 +123,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex, ui
 				N = reflection_normal(gbuffer_b.Load(coord));
 			}
 			float3 world = reconstruct_world_position(p + 0.5, depth, frame);
-			float r = gbuffer_c.Load(coord).r;
+			ReflectionLobe lobe = load_reflection_lobe(gbuffer_c.Load(coord), N, gbuffer_d, coord, params.max_roughness);
+			N = lobe.normal;
+			float r = lobe.roughness;
 			g = reflection_guide(N, linear_view_depth(world, frame), r);
 			if (r >= MIRROR_ROUGHNESS)
 			{

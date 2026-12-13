@@ -73,6 +73,15 @@ func direct() -> void:
 	wall.material_override = metal
 	var spec := await snapshot()
 	check(pixel(spec).r > center.r * 2 and pixel(spec).r > 4 * pixel(spec, 1.2).r and pixel(spec).b < 0.001, "Metal shows a colored specular highlight")
+	# The incident radiance is only 2e-4, but the narrow GGX peak is hundreds of times brighter.
+	metal.roughness = 0.10
+	omni.light_energy = 0.0003
+	omni.shadow_enabled = false
+	var dim := pixel(await snapshot()).r
+	omni.shadow_enabled = true
+	check(dim > 0.02 and absf(pixel(await snapshot()).r - dim) < 0.002,
+			"Enabling local RT visibility preserves a narrow highlight under dim illumination")
+	omni.light_energy = 4.0
 	wall.material_override = null
 	camera.cull_mask = 1
 	omni.layers = 2
@@ -133,6 +142,84 @@ func cone_and_shadow() -> void:
 	blocker.free()
 	spot.free()
 	omni.hide()
+
+
+func clear_coat() -> void:
+	var material := YutrelMaterial.new()
+	material.shader = load("res://clear_coat.slang")
+	check(material.shader != null and material.shader.get_last_error().is_empty(), "Compile ClearCoatSurface shader")
+	wall.material_override = material
+	var sun := DirectionalLight3D.new()
+	rig.add_child(sun)
+
+	# Isolate the base by subtracting the achromatic coat highlight. For F0=.04
+	# and r=.35 at normal incidence the double traversal gives T near .923.
+	var top := pixel(await snapshot()).r
+	material.set_shader_parameter("albedo", Vector3.ONE)
+	var covered := pixel(await snapshot()).r
+	material.set_shader_parameter("coverage", 0.0)
+	var bare := pixel(await snapshot()).r
+	check(bare > 0.9 and absf((covered - top) / bare - 0.923) < 0.01,
+			"Clear coat attenuates the direct underlayer on entry and exit")
+	material.set_shader_parameter("coverage", 0.5)
+	check(absf(pixel(await snapshot()).r - 0.5 * (covered + bare)) < 0.005, "Coverage blends complete layers")
+
+	# With L=(.6,0,-.8), H=N and Nc=+Z only the bottom lobe contributes.
+	# Snell refraction changes VoH from .316 to .775 before Schlick.
+	sun.look_at_from_position(rig.to_global(Vector3(0.6, 0.0, -0.8)), rig.global_position, Vector3.UP)
+	material.set_shader_parameter("base_normal", Vector3(3.0, 0.0, 1.0).normalized())
+	material.set_shader_parameter("albedo", Vector3.ZERO)
+	material.set_shader_parameter("specular", 0.5)
+	material.set_shader_parameter("coverage", 0.0)
+	var grazing := pixel(await snapshot()).r
+	material.set_shader_parameter("coverage", 1.0)
+	check(grazing > 0.1 and absf(pixel(await snapshot()).r / grazing - 0.203) < 0.015,
+			"Covered base uses the refracted half-angle at grazing incidence")
+
+	# Both lights have L=(.8,0,.6). Move the black base across its terminator
+	# while keeping the reflective top normal aligned with H.
+	var light_dir := Vector3(0.8, 0.0, 0.6)
+	sun.look_at_from_position(rig.to_global(light_dir), rig.global_position, Vector3.UP)
+	var old_opacity := omni.shadow_opacity
+	omni.position = light_dir * 2.0
+	omni.shadow_opacity = 1.0
+	material.set_shader_parameter("coat_normal", (Vector3.BACK + light_dir).normalized())
+	material.set_shader_parameter("specular", 0.0)
+	var blocker := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.5, 0.5, 0.5)
+	blocker.mesh = box
+	blocker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	rig.add_child(blocker)
+	var old_mode := sky.shadow_mode
+	for light: Light3D in [omni, sun]:
+		omni.visible = light == omni
+		sun.visible = light == sun
+		for transparent in [false, true]:
+			material.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND if transparent else YutrelMaterial.ALPHA_MODE_OPAQUE
+			var label := "%s transparent=%s" % [light.get_class(), transparent]
+			light.shadow_enabled = false
+			material.set_shader_parameter("base_normal", Vector3.BACK)
+			var front := pixel(await snapshot()).r
+			material.set_shader_parameter("base_normal", Vector3(-0.8, 0.0, 0.6))
+			var behind := pixel(await snapshot()).r
+			check(front > 0.1 and absf(behind - front) < 0.005, "Coat survives base terminator on " + label)
+			light.shadow_enabled = true
+			sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
+			blocker.position = Vector3.UP * 2.0
+			check(absf(pixel(await snapshot()).r - front) < 0.005, "RT traces an open coat-only ray on " + label)
+			blocker.position = light_dir
+			check(pixel(await snapshot()).r < 0.005, "RT blocks a coat-only ray on " + label)
+			if light == sun:
+				sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+				blocker.position = Vector3.UP * 2.0
+				check(pixel(await snapshot()).r > 0.95 * front, "CSM biases the lit coat on " + label)
+	sky.shadow_mode = old_mode
+	omni.shadow_opacity = old_opacity
+	omni.position = Vector3(0, 0, 2)
+	wall.material_override = null
+	blocker.free()
+	sun.free()
 
 
 func scaling(perspective: bool) -> void:
@@ -256,6 +343,7 @@ func run() -> void:
 		omni.shadow_enabled = shadows
 	await direct()
 	await cone_and_shadow()
+	await clear_coat()
 	await scaling(false)
 	await scaling(true)
 	await secondary()

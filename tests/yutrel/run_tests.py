@@ -610,12 +610,13 @@ def prepare_helper_spirvs(spirv_dir: Path, suites: list[str]) -> dict[str, str]:
     jobs = []
     env_extra: dict[str, str] = {}
     if "rt_reflection" in suites:
-        out = spirv_dir / "upsample.spv"
-        if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
-            jobs.append(["slangc", str(SHADERS_DIR / "rt_reflection_upsample.slang"), "-I", str(SHADERS_DIR),
-                         "-entry", "compute_main", "-target", "spirv", "-profile", "spirv_1_6",
-                         "-emit-spirv-directly", "-o", str(out)])
-        env_extra["YUTREL_REFLECTION_REGION_SPIRV"] = str(out)
+        for shader, binary in (("rt_reflection_upsample", "upsample.spv"), ("dlss_rr_guides", "guides.spv")):
+            out = spirv_dir / binary
+            if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
+                jobs.append(["slangc", str(SHADERS_DIR / f"{shader}.slang"), "-I", str(SHADERS_DIR),
+                             "-entry", "compute_main", "-target", "spirv", "-profile", "spirv_1_6",
+                             "-emit-spirv-directly", "-o", str(out)])
+        env_extra["YUTREL_REFLECTION_REGION_SPIRV"] = str(spirv_dir / "upsample.spv")
     if "upscaler" in suites:
         vel_dir = spirv_dir / "velocity"
         vel_dir.mkdir(parents=True, exist_ok=True)

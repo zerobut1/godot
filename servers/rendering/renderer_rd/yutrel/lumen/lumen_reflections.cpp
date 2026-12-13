@@ -289,8 +289,11 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		}
 	}
 	const auto &settings = p_inputs.environment.lumen;
-	// Hit lighting also samples GBuffer C and the DFG LUT alongside the bindless material table.
-	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(10);
+	// Depth, GBuffer B/C/D, sky, blue noise, two cache textures and three probe textures.
+	if (!RayTracingScene::is_supported(11)) {
+		return false;
+	}
+	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(12);
 	if (!pool->prepare(hit_lighting)) {
 		return false;
 	}
@@ -369,7 +372,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	const RD::Uniform depth = texture(8, pool->ray_depth), rays = texture(9, pool->ray_buffer);
 	if (params.screen_traces_enabled) {
 		RENDER_TIMESTAMP("Yutrel Lumen Refl Screen Trace");
-		if (!pool->dispatch(TRACE_SCREEN, { rf, frame, z, b, tiles, counts, depth, rays, texture(10, pool->ray_trace_distance), out_radiance, out_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, history.prev_scene_color), texture(17, history.prev_scene_depth), texture(18, targets.velocity), sampler(19, pool->hzb_sampler) }, ACTIVE_TILES)) {
+		if (!pool->dispatch(TRACE_SCREEN, { rf, frame, z, d, b, tiles, counts, c, depth, rays, texture(10, pool->ray_trace_distance), out_radiance, out_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, history.prev_scene_color), texture(17, history.prev_scene_depth), texture(18, targets.velocity), sampler(19, pool->hzb_sampler) }, ACTIVE_TILES)) {
 			return false;
 		}
 	}
@@ -399,7 +402,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	}
 	const auto feedback_params = feedback.get_params(r_scene.get_update_frame_index());
 	LocalVector<RD::Uniform> hwrt_uniforms = {
-		rf, frame, z, b, counts, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit,
+		rf, frame, z, d, b, counts, c, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit,
 		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear),
 		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : r_scene.get_mesh_buffer()), stbn,
 		buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true))
@@ -451,6 +454,7 @@ bool LumenReflections::render_debug_view(const IndirectLightingInputs &p_inputs)
 	const RID specular = ready ? pool->final_specular : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	const RD::Uniform debug_uniforms[] = {
 		texture(0, targets.scene_depth),
+		texture(1, targets.gbuffer_d),
 		texture(2, targets.gbuffer_b),
 		texture(3, targets.gbuffer_c),
 		texture(4, specular),

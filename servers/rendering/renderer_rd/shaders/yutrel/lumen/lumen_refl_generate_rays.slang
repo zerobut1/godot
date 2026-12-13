@@ -18,7 +18,7 @@ void generate_rays(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 		return;
 	out_trace_radiance[px] = 0;
 	out_trace_hit[px] = encode_ray_distance(0, false);
-	LumenReflectionLobe lobe = reflection_lobe_at(px);
+	ReflectionLobe lobe = reflection_lobe_at(px);
 	if (scene_depth[rf.viewport_origin + px] <= 0.0 || !lobe.traced)
 	{
 		out_ray_depth[px] = -1;

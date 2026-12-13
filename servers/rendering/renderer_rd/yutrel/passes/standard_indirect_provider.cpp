@@ -135,7 +135,7 @@ void StandardIndirectProvider::_prepare_screen_space(History &r_history, const I
 		RENDER_TIMESTAMP("> Yutrel RT Reflection");
 		reflection_ready = rt_reflection_pass.render(r_history.rt_reflection_history, p_geometry.half_geo.curr_surface.is_valid() ? &p_geometry.half_geo : nullptr,
 				p_inputs.targets, p_inputs.frame_buffer, p_inputs.frame, p_inputs.environment, p_inputs.light_snapshot,
-				p_inputs.ibl_pass, p_inputs.sky_params, r_outputs.world_gi, p_inputs.rt_scene, time_step,
+				p_inputs.dfg_lut, p_inputs.ibl_pass, p_inputs.sky_params, r_outputs.world_gi, p_inputs.rt_scene, time_step,
 				p_inputs.bypass_reflection_denoiser);
 		RENDER_TIMESTAMP("< Yutrel RT Reflection");
 	}

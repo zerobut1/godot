@@ -174,6 +174,23 @@ func test_ibl_furnace_and_lumen() -> void:
 	check(absf(fc.r - 1.0) < 0.03 and absf(fr.r - 1.0) < 0.03,
 			"IBL white furnace is energy-conserving at both center and grazing rim")
 
+	# With nonzero GGX energy, the underlying diffuse and specular must
+	# share the same fuzz transmission. White fuzz returns the lost energy.
+	cloth_mat.set_shader_parameter("specular", 1.0)
+	cloth_mat.set_shader_parameter("cloth_weight", 0.5)
+	var half_white := await snapshot()
+	cloth_mat.set_shader_parameter("fuzz_color", Vector3.ZERO)
+	var half_black := await snapshot()
+	cloth_mat.set_shader_parameter("cloth_weight", 1.0)
+	var full_black := await snapshot()
+	for pixel in [CENTER, RIM_RIGHT]:
+		var white := half_white.get_pixelv(pixel).r
+		var partial := half_black.get_pixelv(pixel).r
+		var full := full_black.get_pixelv(pixel).r
+		check(absf(white - 1.0) < 0.03 and partial < white and full < partial
+				and absf(partial - 0.5 * (white + full)) < 0.01,
+				"Partial cloth coverage attenuates the complete GGX and diffuse base at %s" % pixel)
+
 	# 2. Dark velvet directional-albedo IBL rim (not flat Legacy ambient lift).
 	cloth_mat.set_shader_parameter("albedo", Vector3(0.01, 0.01, 0.01))
 	cloth_mat.set_shader_parameter("specular", 0.0)

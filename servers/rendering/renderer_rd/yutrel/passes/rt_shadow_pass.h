@@ -62,6 +62,8 @@ class RTShadowPass {
 	};
 
 public:
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 5; // Work surface, depth and G-buffers B/C/D.
+
 	struct History {
 		HashMap<RID, LightHistory> lights;
 		RID raw_shadow, tile_minmax, tile_visibility, denoise_temp, filtered_shadow;

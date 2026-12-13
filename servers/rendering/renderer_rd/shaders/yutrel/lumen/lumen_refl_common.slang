@@ -69,10 +69,6 @@ public float3 world_from_uv(float2 uv, float z)
 	return reconstruct_world_position(rf.viewport_origin + uv * rf.viewport_size, z, frame);
 }
 public float3 world_at(int2 px) { return world_from_uv(pixel_uv(px), scene_depth[px + rf.viewport_origin]); }
-public float3 normal_at(int2 px)
-{
-	return normalize_or(gbuffer_b[px + rf.viewport_origin].xyz * 2.0 - 1.0, float3(0, 1, 0));
-}
 public float view_depth(float3 world) { return dot(frame.camera_position.xyz - world, frame.camera_forward.xyz); }
 public float3 view_dir(float3 world)
 {
@@ -87,27 +83,14 @@ public bool reflective(uint2 px, out float roughness)
 		roughness = 1.0;
 		return false;
 	}
-	float4 c = gbuffer_c[pos];
-	uint shading_model_id = decode_shading_model_id(c.a);
-	float4 gd = (shading_model_id == SHADING_CLEAR_COAT || shading_model_id == SHADING_SUBSURFACE_PROFILE)
-			? gbuffer_d[pos]
-			: float4(0.0);
-	bool traced, is_top_coat;
-	roughness = lumen_resolve_reflection_roughness(shading_model_id, c.r, gd,
-			rf.max_roughness_to_trace, rcp(rf.inv_roughness_fade_length), traced, is_top_coat);
-	return traced;
+	ReflectionLobe lobe = load_reflection_lobe(gbuffer_c[pos], float3(0, 0, 1), gbuffer_d, int3(pos, 0), rf.max_roughness_to_trace);
+	roughness = lobe.roughness;
+	return lobe.traced;
 }
-public LumenReflectionLobe reflection_lobe_at(uint2 px)
+public ReflectionLobe reflection_lobe_at(uint2 px)
 {
 	uint2 pos = rf.viewport_origin + px;
-	float4 c = gbuffer_c[pos];
-	uint shading_model_id = decode_shading_model_id(c.a);
-	float3 base_n = normalize_or(gbuffer_b[pos].xyz * 2.0 - 1.0, float3(0, 1, 0));
-	float4 gd = (shading_model_id == SHADING_CLEAR_COAT || shading_model_id == SHADING_SUBSURFACE_PROFILE)
-			? gbuffer_d[pos]
-			: float4(0.0);
-	return lumen_resolve_reflection_lobe(shading_model_id, c.r, base_n, gd,
-			rf.max_roughness_to_trace, rcp(rf.inv_roughness_fade_length));
+	return load_reflection_lobe(gbuffer_c[pos], reflection_normal(gbuffer_b[pos]), gbuffer_d, int3(pos, 0), rf.max_roughness_to_trace);
 }
 public static const float3 INVALID_LIGHTING = float3(65024.0, 65024.0, 64512.0);
 public bool is_lighting_valid(float3 color) { return all(color < 64000.0); }

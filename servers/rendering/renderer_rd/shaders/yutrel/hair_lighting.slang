@@ -11,9 +11,10 @@ public static const uint HAIR_COMPONENT_ALL = HAIR_COMPONENT_R | HAIR_COMPONENT_
 // Clamped Gaussian longitudinal scattering matching UE 5.8.4 HairBsdf.ush:Hair_g.
 float hair_g(float B, float theta)
 {
-	float b = max(B, 1e-4);
-	float denom_b = max(b, 0.01);
-	return exp(-0.5 * theta * theta / (b * b)) / (sqrt(2.0 * PI) * denom_b);
+	// Clamp the peak independently of the width. TT at minimum roughness
+	// has B = 0.5 / 255^2, and the separable R lobe can be narrower still.
+	float theta_over_b = theta / max(B, 1e-8);
+	return exp(-0.5 * theta_over_b * theta_over_b) / (sqrt(2.0 * PI) * max(B, 0.01));
 }
 
 // Keratin cuticle Schlick Fresnel (IOR = 1.55) matching UE 5.8.4 HairBsdf.ush:Hair_F.
@@ -26,7 +27,9 @@ float hair_fresnel(float cos_theta)
 
 float3 hair_pow_safe(float3 base, float exponent)
 {
-	return select(base > 0.0, pow(max(base, float3(1e-6)), exponent), float3(0.0));
+	// Avoid log(0) without raising the absorption floor of near-black channels.
+	float3 positive = select(base > 0.0, base, float3(1.0));
+	return select(base > 0.0, pow(positive, exponent), float3(0.0));
 }
 
 // Multiple scattering approximation for hair cards matching UE 5.8.4 KajiyaKayDiffuseAttenuation.
@@ -39,7 +42,7 @@ public float3 hair_kajiya_kay_diffuse(float3 base_color, float scatter, float3 T
 	float3 c = max(base_color, float3(0.0));
 	float luma = dot(c, float3(0.2126390059, 0.7151686788, 0.0721923154));
 	float3 base_over_luma = c / max(luma, 1e-4);
-	float3 scatter_tint = shadow < 1.0 ? pow(max(base_over_luma, float3(1e-4)), 1.0 - saturate(shadow)) : float3(1.0);
+	float3 scatter_tint = shadow < 1.0 ? hair_pow_safe(base_over_luma, 1.0 - saturate(shadow)) : float3(1.0);
 	return sqrt(c) * diffuse_scatter * scatter_tint;
 }
 

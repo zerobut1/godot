@@ -4,6 +4,7 @@ import common;
 import gbuffer;
 import ibl_common;
 import ibl_lighting;
+import rt_reflection_common;
 import world_gi;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
@@ -47,7 +48,8 @@ Output::Targets evaluate_ibl_pass<Output : IOpaqueLightingOutput>(float4 positio
 	ShadingData p = Output::prepare(surface, frame, world, dfg_lut, linear_clamp);
 	WorldGIResources gi_res = world_gi_resources(probe_irradiance, probe_distance, probe_data, linear_clamp);
 	float ao = surface.material_ao * load_viewport_ao(ao_texture, pixel.xy - int2(frame.viewport_origin));
-	LightingContribution lighting = evaluate_ibl(p, ao, params, prefilter_cubemap, cube_sampler, sh,
+	ReflectionLobe lobe = resolve_reflection_lobe(p.shading_model_id, surface.roughness, p.N, surface.custom_data, params.max_roughness);
+	LightingContribution lighting = evaluate_ibl(p, ao, params, prefilter_cubemap, cube_sampler, sh, lobe,
 			world, gi_data, gi_res, load_viewport_reflection(rt_reflection_texture, pixel.xy - int2(frame.viewport_origin)), p.is_subsurface);
 	return Output::pack(lighting, 0.0);
 }

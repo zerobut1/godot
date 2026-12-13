@@ -62,10 +62,10 @@ Output::Targets evaluate_directional_light<Output : IOpaqueLightingOutput>(float
 		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
 		lighting = evaluate_two_sided_foliage_direct(p, L, light.radiance, visibility);
 	}
-	else if (NoL > 0.0)
+	else if (NoL > 0.0 || clear_coat_faces_light(p, L))
 	{
 		float visibility = light.has_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
-		lighting = direct_light_contribution(p, L, NoL, light.radiance, NoL * visibility, p.is_subsurface);
+		lighting = direct_light_contribution(p, L, NoL, light.radiance, visibility, p.is_subsurface);
 	}
 	return Output::pack(lighting, -65504.0);
 }

@@ -31,6 +31,11 @@ func snapshot(view: Viewport) -> Image:
 	return view.get_texture().get_image()
 
 
+func linear_red(view: Viewport, pixel: Vector2i) -> float:
+	var color := (await snapshot(view)).get_pixelv(pixel)
+	return color.r if view.use_hdr_2d else color.srgb_to_linear().r
+
+
 # Measure the center of a single irradiance sphere against the black backing screen.
 func sphere_center(image: Image, region: Rect2i) -> Vector2:
 	var total := Vector2.ZERO
@@ -111,6 +116,48 @@ func run() -> void:
 	scene.add_child(screen)
 	screen.global_transform = Transform3D(camera.global_basis, volume.global_position - camera.global_basis.z * 2)
 	var center := Vector2i(camera.unproject_position(volume.global_position))
+
+	# Keep a white receiver 0.5 m from the center probe. Its half diagonal
+	# plus the 0.1 m ray limit is below 0.5 m, so every probe sees only sky.
+	var receiver := StandardMaterial3D.new()
+	receiver.roughness = 0.2
+	receiver.metallic_specular = 0.0
+	screen.material_override = receiver
+	mesh.size = Vector2(0.3, 0.3)
+	screen.global_position = volume.global_position - camera.global_basis.z * 0.5
+	popup.id_pressed.emit(11)
+	var matte := await linear_red(view, center)
+	receiver.metallic_specular = 1.0
+	var glossy := await linear_red(view, center)
+	# F0 = 0.08 leaves ~0.92 linear diffuse for the smooth lobe.
+	check(matte > 0.96 and absf(glossy - 0.92 * matte) < 0.025,
+			"DDGI Indirect subtracts energy reflected by the dielectric interface")
+	# Indirect-only skips the diffusion pass. It must still honor both GGX lobes.
+	var shader := YutrelShader.new()
+	shader.code = """import yutrel_material;
+public struct MaterialParams { public float weight = 0.0; };
+public SubsurfaceProfileSurface evaluate_material(SurfaceInput input, MaterialParams params)
+{
+	SubsurfaceProfileSurface s = default_subsurface_profile(input);
+	s.specular = 1.0;
+	s.roughness = 0.2;
+	s.secondary_roughness = 1.0;
+	s.dual_lobe_weight = params.weight;
+	return s;
+}
+"""
+	check(shader.get_last_error().is_empty(), "Compile dual-lobe DDGI receiver")
+	var skin := YutrelMaterial.new()
+	skin.shader = shader
+	screen.material_override = skin
+	var primary := await linear_red(view, center)
+	skin.set_shader_parameter("weight", 1.0)
+	var secondary := await linear_red(view, center)
+	check(absf(primary - glossy) < 0.012 and secondary > primary + 0.025 and absf(secondary - 0.97 * matte) < 0.02,
+			"DDGI Indirect uses the active profile lobe for diffuse energy preservation")
+	screen.material_override = null
+	mesh.size = Vector2(10, 10)
+	screen.global_position = volume.global_position - camera.global_basis.z * 2
 	popup.id_pressed.emit(0)
 	check((await snapshot(view)).get_pixelv(center).r < 0.01, "Final sees the black screen")
 	popup.id_pressed.emit(12)

@@ -19,7 +19,7 @@ void spatial(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	}
 	float3 center = rgb_to_denoiser_space(sample.rgb);
 	float lum = luma(center), std_dev = sqrt(max(sample.w - lum * lum, 0.0));
-	LumenReflectionLobe lobe = reflection_lobe_at(px);
+	ReflectionLobe lobe = reflection_lobe_at(px);
 	float roughness = lobe.roughness;
 	float radius = REFLECTION_SPATIAL_KERNEL_RADIUS * saturate(roughness * 8.0);
 	float max_frames = get_max_frames_accumulated(REFLECTION_TEMPORAL_MAX_FRAMES, roughness);
@@ -45,7 +45,7 @@ void spatial(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 			neighbor = rgb_to_denoiser_space(neighbor);
 			float rel_depth = dot(world_at(tap) - world, n) / depth;
 			float weight = exp2(-REFLECTION_SPATIAL_DEPTH_WEIGHT_SCALE * rel_depth * rel_depth);
-			weight *= 1.0 - saturate(acos(saturate(dot(n, normal_at(tap)))) / angle);
+			weight *= 1.0 - saturate(acos(saturate(dot(n, reflection_lobe_at(tap).normal))) / angle);
 			float neighbor_luma = luma(neighbor);
 			weight *= lerp(exp2(-abs(neighbor_luma - lum) / max(std_dev, 0.001)), 1.0, disocclusion);
 			sum += neighbor * (weight / (1.0 + disocclusion * neighbor_luma));

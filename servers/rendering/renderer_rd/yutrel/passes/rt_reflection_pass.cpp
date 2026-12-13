@@ -163,7 +163,7 @@ bool RTReflectionPass::History::ensure_size(Size2i p_full_size, Size2i p_work_si
 }
 
 bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_half_geo, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
-		const EnvironmentSettings &p_environment, const LightSnapshot &p_lights, const IBLPass &p_ibl,
+		const EnvironmentSettings &p_environment, const LightSnapshot &p_lights, RID p_dfg_lut, const IBLPass &p_ibl,
 		const SkyParams &p_sky, const WorldGIBindings &p_world_gi, RayTracingScene &p_scene, double p_time_step,
 		bool p_bypass_denoiser) {
 	const bool half_res = !p_bypass_denoiser && p_environment.rt_reflection_half_resolution;
@@ -224,12 +224,14 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 	const Uniform depth(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth);
 	const Uniform raw(RD::UNIFORM_TYPE_IMAGE, 3, h.raw_reflection);
 	const Uniform roughness(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.gbuffer_c);
+	const Uniform custom_data(RD::UNIFORM_TYPE_TEXTURE, 17, p_targets.gbuffer_d);
 	const Uniform classify_uniforms[] = {
 		frame, depth, raw, roughness,
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, h.ray_list),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, h.indirect_buffer),
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 8, h.quad_offset),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, h.mirror_flags),
+		custom_data,
 	};
 	const RID scene_set = p_scene.get_uniform_set(trace.shader.get_shader());
 	ERR_FAIL_COND_V(scene_set.is_null(), false);
@@ -242,7 +244,9 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_ibl.get_prefilter_cubemap()),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 9, p_ibl.get_cube_sampler()),
 		Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, p_ibl.get_sh_buffer()),
-		Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_lights.local_uniform(16), Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
+		Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, linear_clamp), p_lights.local_uniform(16), custom_data,
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, p_dfg_lut),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, h.quad_offset),
 	};
 	p_world_gi.append_uniforms(trace_uniforms, 11);
 	const Uniform prev_frame(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, prev_frame_ubo);
@@ -263,6 +267,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, p_targets.velocity),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, has_half_geo ? p_half_geo->curr_surface : dummy_surface),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, has_half_geo ? p_half_geo->velocity : dummy_velocity),
+		custom_data,
 	};
 	const Uniform prefilter_uniforms[] = {
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, h.raw_reflection),
@@ -299,13 +304,15 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 		SkyParams sky;
 		float max_mip;
 		uint32_t local_count;
-	} trace_params = { full_size, pixel_scale, dispatch_rows, uint32_t(p_environment.rt_reflection_samples), frame_index, p_lights.get_directional_count(), p_sky, p_ibl.get_prefilter_max_mip(), p_lights.get_local_count() };
+		float max_roughness;
+	} trace_params = { full_size, pixel_scale, dispatch_rows, uint32_t(p_environment.rt_reflection_samples), frame_index, p_lights.get_directional_count(), p_sky, p_ibl.get_prefilter_max_mip(), p_lights.get_local_count(), p_environment.rt_reflection_max_roughness };
 	const bool same_scene = reuse && h.last_scene_hash == p_scene.get_scene_hash();
 	const bool stationary = reuse && memcmp(p_frame.unjittered_view_projection, h.prev_frame.unjittered_view_projection, sizeof(p_frame.unjittered_view_projection)) == 0;
 	struct ReprojectParams {
 		Size2i full_size;
 		uint32_t scale, has_history, stationary, has_half_geo;
-	} reproject_params = { full_size, pixel_scale, reuse, stationary, has_half_geo };
+		float max_roughness;
+	} reproject_params = { full_size, pixel_scale, reuse, stationary, has_half_geo, p_environment.rt_reflection_max_roughness };
 	struct ResolveParams {
 		Size2i size;
 		float dt_scale;
@@ -314,7 +321,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 		float max_roughness;
 		uint32_t index, has_history, stationary, scene_changed, curr_slot;
 	} upsample_params = { p_environment.rt_reflection_max_roughness, frame_index, reuse, stationary, !same_scene, curr };
-	static_assert(sizeof(ClassifyParams) == 32 && sizeof(TraceParams) == 48 && sizeof(ReprojectParams) == 24 && sizeof(ResolveParams) == 12 && sizeof(UpsampleParams) == 24);
+	static_assert(sizeof(ClassifyParams) == 32 && sizeof(TraceParams) == 52 && sizeof(ReprojectParams) == 28 && sizeof(ResolveParams) == 12 && sizeof(UpsampleParams) == 24);
 
 	// RD tracks indirect and shader reads separately. Keep the count in ray_list[0]
 	// so trace can read it while the command processor consumes the indirect buffer.
@@ -356,6 +363,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 				Uniform(RD::UNIFORM_TYPE_IMAGE, 12, h.mirror_guide[curr]),
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, p_targets.velocity),
 				Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 14, h.mirror_flags),
+				custom_data,
 			};
 			RENDER_TIMESTAMP("Yutrel RT Reflection Upsample");
 			dispatch_push("RT Reflection Upsample", upsample.pipeline, upsample_uniforms, upsample_params, full_size, RID(), label_color);

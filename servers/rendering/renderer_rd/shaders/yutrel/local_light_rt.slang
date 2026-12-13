@@ -14,11 +14,11 @@ struct PrimaryRTLocalLightShadows : ILocalLightShadows
 	{
 		if ((light.flags & HAS_SHADOW) == 0 || light.shadow_opacity <= 0)
 			return 1;
-		float NoL = dot(N, L);
-		if (NoL <= 0.0)
-			return 1 - light.shadow_opacity;
+		// The caller already tested both shading normals. Bias a coat-only hit
+		// along the geometric normal instead of a base normal facing away.
+		float3 bias_normal = dot(N, L) > 0.0 ? N : Ng;
 		float avoid_dist = clamp(cam_dist * 0.01, 0.015, 0.04);
-		float3 origin = primary_shadow_origin(world, N, NoL, cam_dist, frame);
+		float3 origin = primary_shadow_origin(world, bias_normal, dot(bias_normal, L), cam_dist, frame);
 		float t_max = dist - dot(origin - world, L);
 		if (t_max > 0.0 && trace_shadow_ray(origin, L, 0.0, t_max, avoid_dist))
 			return 1 - light.shadow_opacity;

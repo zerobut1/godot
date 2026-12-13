@@ -137,6 +137,34 @@ func test_edge_cases() -> void:
 				"Hair BSDF stays finite and non-negative for edge case %s" % [cfg])
 
 
+func test_transparent_hair_precision() -> void:
+	# Forward blending preserves the exact transverse tangent and sub-UNORM albedo.
+	# With V = +Z the backlit TT peak is at sin(theta_L) = 0.035.
+	reset_hair()
+	hair_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	hair_mat.set_shader_parameter("albedo", Vector3(1.0, 6.25e-8, 0.0))
+	hair_mat.set_shader_parameter("roughness", 0.008)
+	hair_mat.set_shader_parameter("specular", 0.0)
+	hair_mat.set_shader_parameter("scatter", 0.0)
+	hair_mat.set_shader_parameter("backlit", 1.0)
+	sky.sky_intensity = 0.0
+	sun.shadow_enabled = false
+	sun.light_energy = 0.01
+	sun.show()
+	set_sun_dir(Vector3(0.0, 0.035, -sqrt(1.0 - 0.035 * 0.035)))
+	var peak := center_pixel(await snapshot())
+	set_sun_dir(Vector3(0.0, 0.0351, -sqrt(1.0 - 0.0351 * 0.0351)))
+	var wing := center_pixel(await snapshot())
+	# B = 0.5 * 0.008^2. The 0.01 normalization clamp cancels in this ratio.
+	var expected := exp(-0.5 * pow(0.0001 / (0.5 * 0.008 * 0.008), 2.0))
+	check(peak.r > 0.1 and absf(wing.r / peak.r - expected) < 0.003,
+			"Transparent TT preserves sub-0.0001 longitudinal widths")
+	check(peak.r > 0.1 and absf(peak.g / peak.r - 0.00025) < 0.00004 and peak.b == 0.0,
+			"Backlit TT preserves near-black absorption and exact zero")
+	sun.light_energy = 1.0
+	hair_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_OPAQUE
+
+
 func test_two_sided_shadows_and_blocker() -> void:
 	reset_hair()
 	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
@@ -163,6 +191,22 @@ func test_two_sided_shadows_and_blocker() -> void:
 	print("HAIR csm_backlit open=%s blocked=%s" % [csm_open, csm_blocked])
 	check(csm_open.r > 0.05 and rgb_max(csm_blocked) < 0.001,
 			"CSM delivers backlit hair transmittance and solid blocker stops light leak")
+
+	# A half-opaque shadow makes sqrt(C) * pow(C / luma, 1 - visibility)
+	# proportional to C. Use forward blending to preserve the small green channel.
+	hair_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	hair_mat.set_shader_parameter("albedo", Vector3(1.0, 5e-6, 0.0))
+	hair_mat.set_shader_parameter("backlit", 0.0)
+	sun.shadow_opacity = 0.5
+	sun.light_energy = 128.0
+	var tinted := center_pixel(await snapshot())
+	check(tinted.r > 1.0 and absf(tinted.g / tinted.r - 5e-6) < 1e-6,
+			"Half-shadowed Kajiya-Kay preserves the albedo channel ratio")
+	sun.shadow_opacity = 1.0
+	sun.light_energy = 1.0
+	hair_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_OPAQUE
+	hair_mat.set_shader_parameter("albedo", Vector3(0.8, 0.5, 0.3))
+	hair_mat.set_shader_parameter("backlit", 1.0)
 
 	# 2. RT directional shadow two-sided receive + solid blocker zero-leak.
 	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
@@ -340,6 +384,7 @@ func run_test() -> void:
 
 	await test_marschner_lobes()
 	await test_edge_cases()
+	await test_transparent_hair_precision()
 	await test_two_sided_shadows_and_blocker()
 	await test_indirect_and_lumen()
 	await test_temporal_dither()

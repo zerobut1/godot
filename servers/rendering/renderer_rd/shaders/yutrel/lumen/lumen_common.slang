@@ -30,8 +30,7 @@
 
 import common;
 import brdf;
-import shading_models;
-import subsurface_common;
+__exported import rt_reflection_common;
 
 // UE 5.8.4 Epic settings. Keep in sync with lumen_constants.h.
 // World units
@@ -494,78 +493,6 @@ public uint2 lumen_screen_tile_jitter(uint temporal_index, uint downsample_facto
 	// UE6 (59b50e1c9211) rank-1 lattice (i, 3i mod 8) indexed by bit-reversed temporal index mod 8.
 	uint i = reversebits(temporal_index & 7u) >> 29u;
 	return uint2((i * downsample_factor) / 8u, (((3u * i) & 7u) * downsample_factor) / 8u);
-}
-
-public struct LumenReflectionLobe
-{
-	public float roughness;
-	public float3 normal;
-	public bool traced;
-	public bool is_top_coat;
-};
-
-// Shared classification between Lumen Reflections passes and Lumen Composite so
-// composite never reads untraced zero pixels for dual-lobe or clear-coat layers.
-public float lumen_resolve_reflection_roughness(uint shading_model_id, float primary_roughness, float4 custom_data,
-		float max_roughness, float fade_length, out bool traced, out bool is_top_coat)
-{
-	traced = false;
-	is_top_coat = false;
-	if (!is_lit_shading_model(shading_model_id) || shading_model_id == SHADING_HAIR)
-		return primary_roughness;
-
-	if (shading_model_id == SHADING_CLEAR_COAT)
-	{
-		ClearCoatData cc = unpack_clear_coat(custom_data);
-		if (cc.clear_coat > 0.0 && lumen_combine_reflections_alpha(cc.clear_coat_roughness, max_roughness, fade_length) > 0.0)
-		{
-			traced = true;
-			is_top_coat = true;
-			return cc.clear_coat_roughness;
-		}
-		traced = lumen_combine_reflections_alpha(primary_roughness, max_roughness, fade_length) > 0.0;
-		return primary_roughness;
-	}
-
-	if (shading_model_id == SHADING_SUBSURFACE_PROFILE)
-	{
-		SubsurfaceProfileData sss = unpack_subsurface_lobes(custom_data, primary_roughness);
-		float primary_alpha = lumen_combine_reflections_alpha(primary_roughness, max_roughness, fade_length);
-		if (sss.dual_lobe_weight > 0.0)
-		{
-			float sec_alpha = lumen_combine_reflections_alpha(sss.secondary_roughness, max_roughness, fade_length);
-			if (primary_alpha <= 0.0)
-			{
-				traced = sec_alpha > 0.0;
-				return sss.secondary_roughness;
-			}
-			if (sec_alpha > 0.0)
-			{
-				traced = true;
-				return lerp(primary_roughness, sss.secondary_roughness, sss.dual_lobe_weight);
-			}
-		}
-		traced = primary_alpha > 0.0;
-		return primary_roughness;
-	}
-
-	traced = lumen_combine_reflections_alpha(primary_roughness, max_roughness, fade_length) > 0.0;
-	return primary_roughness;
-}
-
-public LumenReflectionLobe lumen_resolve_reflection_lobe(uint shading_model_id, float primary_roughness, float3 base_normal,
-		float4 custom_data, float max_roughness, float fade_length)
-{
-	LumenReflectionLobe lobe;
-	lobe.roughness = lumen_resolve_reflection_roughness(shading_model_id, primary_roughness, custom_data,
-			max_roughness, fade_length, lobe.traced, lobe.is_top_coat);
-	lobe.normal = base_normal;
-	if (lobe.is_top_coat)
-	{
-		ClearCoatData cc = unpack_clear_coat(custom_data);
-		lobe.normal = normalize_or(cc.clear_coat_normal_ws, base_normal);
-	}
-	return lobe;
 }
 
 public uint2 octahedral_map_wrap_border(uint2 coord, uint res, uint border)

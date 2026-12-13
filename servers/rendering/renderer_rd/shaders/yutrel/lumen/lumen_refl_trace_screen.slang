@@ -125,7 +125,7 @@ void trace_screen(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	float2 uv = pixel_uv(px);
 	float z = scene_depth[rf.viewport_origin + px];
 	float3 world = world_from_uv(uv, z);
-	float3 origin = apply_screen_space_ray_bias(world, normal_at(px), uv, z);
+	float3 origin = apply_screen_space_ray_bias(world, reflection_lobe_at(px).normal, uv, z);
 	float4 clip = mul_4x4(frame.view_projection, float4(origin,1));
 	if (clip.w <= 0 || any(abs(clip.xy) > clip.w))
 		return;

@@ -10,6 +10,7 @@ import rt_reflection_common;
 [[vk::binding(8, 0)]] [[vk::image_format("r8ui")]] RWTexture2D<uint> quad_offset;
 
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> mirror_flags;
+[[vk::binding(17, 0)]] Texture2D<float4> gbuffer_d;
 
 struct ClassifyParams
 {
@@ -37,9 +38,9 @@ bool classify_texel(int2 texel, out uint chosen, out bool mirror)
 		float4 c = gbuffer_c.Load(coord);
 		if (scene_depth.Load(coord) <= 0 || c.a == 0)
 			return false;
-		float r = c.r;
-		mirror = r < MIRROR_ROUGHNESS;
-		return r < params.max_roughness;
+		ReflectionLobe lobe = load_reflection_lobe(c, float3(0, 0, 1), gbuffer_d, coord, params.max_roughness);
+		mirror = lobe.traced && lobe.roughness < MIRROR_ROUGHNESS;
+		return lobe.traced;
 	}
 
 	int2 base = texel * 2;
@@ -55,10 +56,12 @@ bool classify_texel(int2 texel, out uint chosen, out bool mirror)
 		float4 c = gbuffer_c.Load(coord);
 		if (scene_depth.Load(coord) <= 0 || c.a == 0)
 			continue;
-		float r = c.r;
+		ReflectionLobe lobe = load_reflection_lobe(c, float3(0, 0, 1), gbuffer_d, coord, params.max_roughness);
+		if (!lobe.traced)
+			continue;
+		float r = lobe.roughness;
 		mirror = mirror || r < MIRROR_ROUGHNESS;
-		if (r < params.max_roughness)
-			active_mask |= 1u << i;
+		active_mask |= 1u << i;
 		if (r < best_roughness)
 		{
 			best_roughness = r;

@@ -149,6 +149,15 @@ func short_range_ao() -> void:
 	print("LUMEN AO contact=%.4f->%.4f open=%.4f->%.4f" % [before, after, open_before, open_after])
 	check(before > 0.05 and after < before * 0.96, "Short-range AO darkens the floor touching the box")
 	check(open_before > 0.2 and absf(open_after - open_before) < 0.08 * open_before, "Open floor retains its illumination")
+	var floor_mesh: MeshInstance3D = room.get_node("Floor")
+	var leaf := YutrelMaterial.new()
+	leaf.shader = load("res://layer_probe.slang")
+	leaf.set_shader_parameter("mode", 2)
+	floor_mesh.material_override = leaf
+	var foliage := Samples.crevice(await snapshot(32), camera)
+	check(absf(foliage - 0.5 * (before + after)) < 0.06 * before,
+			"Foliage halves the contact loss after diffuse multibounce: %f" % foliage)
+	floor_mesh.material_override = null
 	room.get_node("Cavity").show()
 	room.get_node("Panels").show()
 	room.get_node("Emitter").show()
@@ -355,6 +364,88 @@ func translucency_gi() -> void:
 	sky.lumen_radiance_cache_enabled = old_cache
 
 
+func layered_indirect() -> void:
+	var old_camera := camera.transform
+	var old_distance := sky.lumen_max_trace_distance
+	var old_rc := sky.lumen_radiance_cache_enabled
+	var old_tv := sky.lumen_translucency_volume_enabled
+	var old_refl := sky.lumen_reflections_enabled
+	var sun: DirectionalLight3D = room.get_node("Cavity/Sun")
+	var was_visible := sun.visible
+	sun.hide()
+	camera.transform = Transform3D(Basis.IDENTITY, Vector3(32, 0, 0))
+	var fixture := Node3D.new()
+	camera.add_child(fixture)
+	sky.lumen_radiance_cache_enabled = false
+	sky.lumen_reflections_enabled = false
+	sky.lumen_translucency_volume_enabled = true
+	sky.lumen_max_trace_distance = 21.0
+	var emitter := StandardMaterial3D.new()
+	emitter.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	emitter.albedo_color = Color.BLACK
+	emitter.emission_enabled = true
+	emitter.emission = Color.RED
+	emitter.emission_energy_multiplier = 4.0
+	var source := reflection_quad(fixture, Vector2(5, 5), Vector3(0, 0, 3), PI, emitter)
+	var receiver := reflection_quad(fixture, Vector2(8, 5), Vector3(0, 0, -3), 0, StandardMaterial3D.new())
+	var mat := YutrelMaterial.new()
+	mat.shader = load("res://layer_probe.slang")
+	mat.subsurface_profile = YutrelSubsurfaceProfile.new()
+	receiver.material_override = mat
+
+	# Interleaved columns share one probe field. A mixture of two convolutions
+	# is linear in coverage even when specular tracing is turned off.
+	var opaque := await snapshot(40)
+	var sss := Vector3.ZERO
+	for x in range(108, 147):
+		for y in range(56, 88):
+			sss[x % 3] += opaque.get_pixel(x, y).r
+	sss /= 13.0 * 32.0
+	check(finite_hdr(opaque) and sss.z > sss.x + 0.05 and absf(sss.y - 0.5 * (sss.x + sss.z)) < 0.06 * sss.z,
+			"SPG resolves independent primary and secondary roughnesses: %s" % sss)
+
+	# At 21 m trace range, the volume ends at 8.4 m (13 logarithmic slices).
+	# At slice 12.75, a white rough metal and a white Lambertian both get 50% of
+	# the same irradiance. A black base cannot steer the coat's normal.
+	source.scale = Vector3(3, 3, 1)
+	receiver.position.z = -(pow(2.0, 12.75 / 4.0) - 1.0)
+	mat.set_shader_parameter("mode", 1)
+	mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	var transparent := await snapshot(48)
+	var tv := Vector4.ZERO
+	for x in range(96, 160):
+		for y in range(56, 88):
+			tv[x % 4] += transparent.get_pixel(x, y).r
+	tv /= 16.0 * 32.0
+	check(finite_hdr(transparent) and tv.x > 0.01 and absf(tv.y - tv.x) < 0.06 * tv.x,
+			"Translucency fallback fades irradiance once: %s" % tv)
+	check(tv.z > 0.0001 and absf(tv.w - tv.z) < 0.06 * tv.z, "Coat fallback uses its own normal: %s" % tv)
+	var old_color := sky.sky_color
+	var old_mode := sky.sky_mode
+	var old_intensity := sky.sky_intensity
+	sky.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
+	sky.sky_color = Color.BLUE
+	sky.sky_intensity = 1.0
+	var with_sky := await snapshot(48)
+	var red := Vector2.ZERO
+	for x in range(96, 160):
+		if (x & 2) == 0:
+			for y in range(56, 88):
+				red[x % 2] += with_sky.get_pixel(x, y).r
+	check(red.x > 0.01 and absf(red.y - red.x) < 0.06 * red.x, "Sky and volume blend once at the boundary: %s" % red)
+	sky.sky_color = old_color
+	sky.sky_mode = old_mode
+	sky.sky_intensity = old_intensity
+
+	fixture.free()
+	camera.transform = old_camera
+	sun.visible = was_visible
+	sky.lumen_max_trace_distance = old_distance
+	sky.lumen_radiance_cache_enabled = old_rc
+	sky.lumen_translucency_volume_enabled = old_tv
+	sky.lumen_reflections_enabled = old_refl
+
+
 func switch_modes() -> void:
 	room.get_node("Emitter").hide()
 	for mode in [YutrelEnvironment.GI_MODE_DDGI, YutrelEnvironment.GI_MODE_OFF, YutrelEnvironment.GI_MODE_LUMEN]:
@@ -391,6 +482,7 @@ func run() -> void:
 	await short_range_ao()
 	await reflections()
 	await translucency_gi()
+	await layered_indirect()
 	await switch_modes()
 	print("LUMEN RUNTIME PASS" if failures == 0 else "LUMEN RUNTIME FAIL")
 	quit(failures)

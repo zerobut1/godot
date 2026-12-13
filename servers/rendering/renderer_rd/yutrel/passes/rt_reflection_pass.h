@@ -54,8 +54,8 @@ class RTReflectionPass {
 	RID dummy_surface, dummy_velocity;
 
 public:
-	// Trace samples G-buffer B/C, depth, the quad offset, two sky maps and the world GI textures.
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 6 + WorldGIBindings::TEXTURE_COUNT;
+	// Trace samples G-buffer B/C/D, depth, the quad offset, DFG, two sky maps and the world GI textures.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 8 + WorldGIBindings::TEXTURE_COUNT;
 
 	struct History {
 		RID quad_offset, raw_reflection, reprojected, variance, average, filtered;
@@ -91,7 +91,7 @@ public:
 	~RTReflectionPass();
 	RID get_fallback_reflection();
 	bool render(History &r_history, const RTGeometryHistoryPass::View *p_half_geo, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
-			const EnvironmentSettings &p_environment, const LightSnapshot &p_lights, const IBLPass &p_ibl,
+			const EnvironmentSettings &p_environment, const LightSnapshot &p_lights, RID p_dfg_lut, const IBLPass &p_ibl,
 			const SkyParams &p_sky, const WorldGIBindings &p_world_gi, RayTracingScene &p_scene, double p_time_step,
 			bool p_bypass_denoiser = false);
 };

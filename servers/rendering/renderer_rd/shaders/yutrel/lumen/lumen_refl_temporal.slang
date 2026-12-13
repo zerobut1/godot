@@ -113,7 +113,8 @@ void temporal(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint inde
 		float2 uv = pixel_uv(px);
 		float3 world = world_from_uv(uv, z), v = view_dir(world);
 		float3 motion = velocity[pos].xyz;
-		float roughness = reflection_lobe_at(px).roughness;
+		ReflectionLobe lobe = reflection_lobe_at(px);
+		float roughness = lobe.roughness;
 		HistorySample surface = {}, hit = {};
 		LumenHistoryReprojection surf_reproj = lumen_reproject_history_uvz(uv, z, z, motion,
 				float2(rf.viewport_origin), float2(rf.viewport_size), frame);
@@ -121,7 +122,7 @@ void temporal(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint inde
 		{
 			float depth = previous_view_depth(surf_reproj.uv, surf_reproj.device_z);
 			float noise = lumen_interleaved_gradient_noise(float2(px), rf.frame_index_mod8);
-			float tolerance = depth * REFLECTION_HISTORY_DISTANCE_THRESHOLD * lerp(0.5, 1.5, noise) / clamp(dot(normal_at(px), v), 0.1, 1.0);
+			float tolerance = depth * REFLECTION_HISTORY_DISTANCE_THRESHOLD * lerp(0.5, 1.5, noise) / clamp(dot(lobe.normal, v), 0.1, 1.0);
 			surface = gather_history(surf_reproj.uv, true, depth, tolerance);
 		}
 		float hit_dist = resolved_hit_distance[px];

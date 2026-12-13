@@ -1,6 +1,7 @@
 import common;
 import ibl_common;
 import ibl_lighting;
+import rt_reflection_common;
 import world_gi;
 import pbr;
 import transparent_lighting;
@@ -18,6 +19,7 @@ public struct StandardTransparentIndirect : ITransparentIndirect
 			return 0;
 		IBLParams sky = { draw.sky_intensity, draw.sky_sin_rot, draw.sky_cos_rot, draw.prefilter_max_mip, 0, 0, 1 };
 		WorldGIResources gi_res = world_gi_resources(probe_irradiance, probe_distance, probe_data, linear_clamp);
-		return evaluate_ibl(p, material_ao, sky, prefilter_cubemap, cube_sampler, sh, world, gi_data, gi_res, float4(0)).scene_color;
+		ReflectionLobe no_trace = {};
+		return evaluate_ibl(p, material_ao, sky, prefilter_cubemap, cube_sampler, sh, no_trace, world, gi_data, gi_res, float4(0)).scene_color;
 	}
 };

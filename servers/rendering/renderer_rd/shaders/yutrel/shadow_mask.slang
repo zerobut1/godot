@@ -1,6 +1,7 @@
 import common;
 import csm;
 import gbuffer;
+import shading_models;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<float4> gbuffer_a;
@@ -40,7 +41,10 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 		return float4(shade * lerp(float3(0.23), lerp(colors[cascade.index], colors[cascade.next], cascade.blend), cascade.strength * 0.8), 1);
 	}
 	float3 bias_normal = surface.normal_ws;
-	if ((surface.shading_model_id == SHADING_HAIR || surface.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+	if (surface.shading_model_id == SHADING_CLEAR_COAT && surface.custom_data.r > 0.0
+			&& dot(bias_normal, csm_light_direction(csm)) <= 0.0)
+		bias_normal = unpack_clear_coat(surface.custom_data).clear_coat_normal_ws;
+	if ((surface.shading_model_id == SHADING_HAIR || surface.shading_model_id == SHADING_TWO_SIDED_FOLIAGE || surface.shading_model_id == SHADING_EYE)
 			&& dot(bias_normal, csm_light_direction(csm)) < 0.0)
 		bias_normal = -bias_normal;
 	return float4(evaluate_csm_shadow(csm, csm_shadow_array, comparison_sampler, cascade, world, bias_normal, float2(pixel.xy)));

@@ -6,6 +6,7 @@ import rt_reflection_common;
 import rt_scene;
 import local_lights;
 import local_light_ray;
+import pbr;
 import rtao_common;
 
 struct DirectionalLight
@@ -32,6 +33,8 @@ struct DirectionalLight
 [[vk::binding(13, 0)]] Texture2DArray<float2> distance_atlas;
 [[vk::binding(14, 0)]] Texture2DArray<float4> probe_data;
 [[vk::binding(15, 0)]] SamplerState linear_clamp;
+[[vk::binding(17, 0)]] Texture2D<float4> gbuffer_d;
+[[vk::binding(18, 0)]] Texture2D<float2> dfg_lut;
 [[vk::binding(20, 0)]] [[vk::image_format("r8ui")]] Texture2D<uint> quad_offset;
 
 struct TraceParams
@@ -41,6 +44,7 @@ struct TraceParams
 	uint samples, frame_index, light_count;
 	float sky_intensity, sin_rot, cos_rot, max_mip;
 	uint local_count;
+	float max_roughness;
 };
 [[vk::push_constant]] ConstantBuffer<TraceParams> params;
 
@@ -61,21 +65,26 @@ float3 incoming_radiance(float3 origin, float3 dir, float t_min, float r, float2
 	float3 N = dot(hit.surface.normal_ws, -dir) > MIN_N_DOT_V ? hit.surface.normal_ws : hit.geometric_normal;
 	float NoV = max(dot(N, -dir), MIN_N_DOT_V);
 	float3 f0 = standard_f0(hit.surface.base_color, hit.surface.metallic, hit.surface.specular);
-	float3 fresnel = F_Schlick(f0, saturate(dot(f0, float3(16.5))), NoV);
-	float3 diffuse = hit.surface.base_color * (1 - hit.surface.metallic) * (1 - fresnel);
+	float roughness = max(MIN_PERCEPTUAL_ROUGHNESS, hit.surface.roughness);
+	float2 dfg = dfg_lut.SampleLevel(linear_clamp, float2(NoV, roughness), 0);
+	float3 compensation = energy_compensation(f0, dfg.y);
+	float3 response = specular_response(dfg, f0, standard_f90(f0), compensation);
+	float3 diffuse = hit.surface.base_color * (1 - hit.surface.metallic) * saturate(1 - response);
 	float3 hit_origin = offset_ray_origin(hit.world_pos, hit.geometric_normal);
 	float hit_t_min = max(0.002, hit.t * 0.0005);
-	float roughness = max(MIN_PERCEPTUAL_ROUGHNESS, hit.surface.roughness);
 	float3 radiance = hit.surface.emissive;
 	for (uint i = 0; i < params.light_count; ++i)
 	{
 		float3 L = lights[i].direction.xyz;
 		float NoL = dot(N, L);
-		if (NoL <= 0 || dot(hit.geometric_normal, L) <= 0 || trace_shadow_ray(hit_origin, L, hit_t_min, 1e20))
+		if (NoL <= 0 || dot(hit.geometric_normal, L) <= 0)
 			continue;
+		float visibility = 1.0;
+		if (lights[i].has_shadow != 0 && trace_shadow_ray(hit_origin, L, hit_t_min, 1e20))
+			visibility = 1.0 - saturate(float(lights[i].has_shadow) / 255.0);
 		float3 H = normalize_or(L - dir, N);
-		radiance += evaluate_brdf(diffuse, f0, roughness * roughness, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), 1)
-				* lights[i].radiance * NoL;
+		radiance += evaluate_brdf(diffuse, f0, roughness * roughness, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), compensation)
+				* lights[i].radiance * (NoL * visibility);
 	}
 	LocalLightRay shadow = { hit_origin, hit.geometric_normal, hit_t_min };
 	for (uint i = 0; i < params.local_count; ++i)
@@ -86,7 +95,7 @@ float3 incoming_radiance(float3 origin, float3 dir, float t_min, float r, float2
 		if (any(incident != 0))
 		{
 			float3 H = normalize_or(L - dir, N);
-			radiance += incident * evaluate_brdf(diffuse, f0, roughness * roughness, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), 1);
+			radiance += incident * evaluate_brdf(diffuse, f0, roughness * roughness, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), compensation);
 		}
 	}
 	IBLParams sky = { params.sky_intensity, params.sin_rot, params.cos_rot, params.max_mip, 0, 0, 1 };
@@ -95,19 +104,20 @@ float3 incoming_radiance(float3 origin, float3 dir, float t_min, float r, float2
 	float3 gi_diffuse;
 	float3 indirect = sample_world_indirect(hit.world_pos, hit.geometric_normal, N, dir, hit.t * 0.5,
 			sky, sh, gi_data, gi_res, visibility, gi_diffuse, hit.surface.metallic > 0.01);
+	// Keep the low-frequency dielectric fallback, with the same integrated
+	// response and energy budget as the prefiltered metallic fallback.
+	float3 specular = indirect;
 	if (hit.surface.metallic > 0.01)
-	{
-		float3 R = inverse_sky_rotation(reflect(dir, N), params.sin_rot, params.cos_rot);
-		float mip = params.max_mip * roughness * (2 - roughness);
-		radiance += prefilter_cubemap.SampleLevel(cube_sampler, R, mip).rgb * f0 * params.sky_intensity * visibility;
-	}
-	else
-	{
-		// Reuse low-frequency incident light for the dielectric Fresnel term.
-		// Dropping it would darken white surfaces reflected at grazing angles.
-		diffuse += fresnel;
-	}
-	return radiance + diffuse * indirect;
+		specular = sample_prefiltered_specular(prefilter_cubemap, cube_sampler, N, -dir, roughness,
+				params.sin_rot, params.cos_rot, params.max_mip) * (params.sky_intensity * visibility);
+	float ao = hit.surface.material_ao;
+	float specular_ao = saturate(pow(NoV + ao, exp2(-16.0 * roughness * roughness - 1.0)) - 1.0 + ao);
+	return radiance + diffuse * indirect * ao + specular * response * specular_ao;
+}
+
+ReflectionLobe trace_lobe(int3 coord)
+{
+	return load_reflection_lobe(gbuffer_c.Load(coord), reflection_normal(gbuffer_b.Load(coord)), gbuffer_d, coord, params.max_roughness);
 }
 
 float ray_differential(int2 pixel, int2 axis, float3 world, float3 R, float footprint)
@@ -120,7 +130,7 @@ float ray_differential(int2 pixel, int2 axis, float3 world, float3 R, float foot
 	float3 p = reconstruct_world_position(neighbor + 0.5, z, frame);
 	if (z <= 0 || length(p - world) > 16 * footprint)
 		return 0;
-	float3 N = reflection_normal(gbuffer_b.Load(int3(neighbor, 0)));
+	float3 N = trace_lobe(int3(neighbor, 0)).normal;
 	return length(reflect(-reflection_view(p, frame), N) - R);
 }
 
@@ -136,9 +146,10 @@ void compute_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 	int2 pixel = reflection_sample_pixel(int2(texel), params.pixel_scale, quad_offset.Load(int3(texel, 0)), params.full_size) + int2(frame.viewport_origin);
 	int3 coord = int3(pixel, 0);
 	float depth = scene_depth.Load(coord);
-	float r = gbuffer_c.Load(coord).r;
+	ReflectionLobe lobe = trace_lobe(coord);
+	float r = lobe.roughness;
 	float3 world = reconstruct_world_position(pixel + 0.5, depth, frame);
-	float3 N = reflection_normal(gbuffer_b.Load(coord));
+	float3 N = lobe.normal;
 	float3 Ng = geometric_normal(scene_depth, frame, pixel, params.full_size, depth, world, N);
 	float3 V = reflection_view(world, frame);
 	float footprint = max(length(reconstruct_world_position(pixel + float2(0.5, 1.5), depth, frame) - world), 1e-7);

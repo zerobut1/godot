@@ -298,6 +298,101 @@ func check_shared_scene() -> void:
 	check(probes >= 0 and probes < reflection and reflection < stages.find("Yutrel IBL / Indirect"), "Reflections read updated probes before deferred IBL")
 
 
+func layered_reflections() -> void:
+	var shader := YutrelShader.new()
+	shader.code = """import yutrel_material;
+public struct MaterialParams
+{
+	public int layer = 0;
+	public float weight = 1.0;
+	public float primary = 0.85;
+	public float secondary = 0.0;
+	public float tilt = 0.12;
+};
+public SurfaceData evaluate_material(SurfaceInput input, MaterialParams params)
+{
+	if (params.layer == 0 || params.layer == 3)
+	{
+		ClearCoatSurface coat = default_clear_coat(input);
+		coat.metallic = params.layer == 3 ? 1.0 : 0.0;
+		coat.base_color = coat.metallic;
+		coat.specular = 0;
+		coat.roughness = params.primary;
+		coat.clear_coat_roughness = params.secondary;
+		coat.clear_coat_normal_ws = normalize(float3(params.layer == 3 ? 0.0 : params.tilt, 0, 1));
+		return coat.to_surface_data();
+	}
+	if (params.layer == 1)
+	{
+		SubsurfaceProfileSurface skin = default_subsurface_profile(input);
+		skin.base_color = 0;
+		skin.roughness = params.primary;
+		skin.secondary_roughness = params.secondary;
+		skin.dual_lobe_weight = params.weight;
+		return skin.to_surface_data();
+	}
+	EyeSurface eye = default_eye(input);
+	eye.base_color = 0;
+	eye.roughness = 0;
+	eye.iris_mask = 1;
+	eye.iris_normal_ws = normalize(float3(0.4, 0, 1));
+	return eye.to_surface_data();
+}
+"""
+	check(shader.get_last_error().is_empty(), "Layered reflection shader compiles: %s" % shader.get_last_error())
+	var mat := YutrelMaterial.new()
+	mat.shader = shader
+	mat.subsurface_profile = YutrelSubsurfaceProfile.new()
+	wall.material_override = mat
+	var old_gi := sky.gi_mode
+	sky.sky_intensity = 0
+	sky.lumen_surface_cache_atlas_size = 1024
+	sky.lumen_reflections_enabled = true
+	sky.lumen_screen_traces_enabled = false
+	sky.lumen_reflection_hit_lighting = true
+	sky.lumen_reflection_max_bounces = 1
+	for mode in ["native", "half", "lumen"]:
+		sky.rt_reflection_half_resolution = mode == "half"
+		sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN if mode == "lumen" else old_gi
+		mat.set_shader_parameter("layer", 0)
+		mat.set_shader_parameter("primary", 0.85)
+		mat.set_shader_parameter("secondary", 0.0)
+		var coated := await snapshot(12)
+		# x = -6 tan(2 atan(0.12)) centers the off-screen emitter in the tilted coat.
+		var shifted := probe(coated, -1.46)
+		check(absf(shifted.r - 0.12) < 0.025 and probe(coated).r < 0.01, "%s traces the tilted polished coat over a rough substrate" % mode)
+		mat.set_shader_parameter("layer", 1)
+		mat.set_shader_parameter("weight", 1.0)
+		var secondary := probe(await snapshot(8))
+		check(absf(secondary.r - 0.12) < 0.025, "%s classifies the smooth secondary lobe even with a rough primary" % mode)
+		if mode == "lumen":
+			# DebugViewMode::LUMEN_REFLECTIONS in viewport_settings.h reports incident radiance.
+			YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 34)
+			var debug_radiance := probe(await snapshot(8))
+			YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 0)
+			check(debug_radiance.r > 0.4 and debug_radiance.g < 0.05, "Lumen reflection visualization uses the same lobe eligibility as tracing")
+		else:
+			# Black sky leaves exactly one half-strength reflection when the other lobe uses IBL.
+			mat.set_shader_parameter("primary", 0.3)
+			mat.set_shader_parameter("weight", 0.5)
+			var mixed := probe(await snapshot(6))
+			mat.set_shader_parameter("primary", 0.0)
+			mat.set_shader_parameter("secondary", 0.3)
+			var swapped := probe(await snapshot(6))
+			check(absf(mixed.r - 0.06) < 0.008 and absf(swapped.r - mixed.r) < 0.002, "%s assigns the traced sample only to the matching lobe" % mode)
+			mat.set_shader_parameter("secondary", 0.0)
+			check(absf(probe(await snapshot(6)).r - secondary.r) < 0.002, "%s equal lobes share one sample without dimming" % mode)
+			mat.set_shader_parameter("layer", 3)
+			mat.set_shader_parameter("primary", 0.3)
+			check(absf(probe(await snapshot(6)).r - 0.12) < 0.01, "%s a glossy metal substrate cannot reuse the sharp coat sample" % mode)
+			mat.set_shader_parameter("primary", 0.0)
+			check(absf(probe(await snapshot(6)).r - 3.0) < 0.02, "%s matching metal and coat distributions reuse incident radiance" % mode)
+		mat.set_shader_parameter("layer", 2)
+		check(absf(probe(await snapshot(8)).r - 0.12) < 0.025, "%s traces the cornea independently of the iris normal" % mode)
+	sky.gi_mode = old_gi
+	wall.material_override = null
+
+
 func hit_lighting() -> void:
 	# The reflected wall is inside the room, while the mirror stays outside the volume.
 	var volume := YutrelDDGIVolume.new()
@@ -348,6 +443,18 @@ func hit_lighting() -> void:
 	rig.add_child(blocker)
 	var shadowed := probe(await snapshot())
 	check(sunlit.r > 0.15 and shadowed.r < 0.01, "The reflected panel receives shadowed direct illumination")
+	sun.shadow_opacity = 0.5
+	var partial := probe(await snapshot())
+	sun.shadow_enabled = false
+	var restored := probe(await snapshot())
+	check(absf(partial.r - 0.5 * sunlit.r) < 0.015 and absf(restored.r - sunlit.r) < 0.01, "RT hit lighting honors 8-bit shadow opacity and disabled shadows")
+	# At normal incidence and alpha = 1, the integrated Smith visibility is 1 - ln(2).
+	# White metal with irradiance PI gives PI * D * V * compensation = 1 / (4 * visibility).
+	sun.rotation.y = PI
+	white.metallic = 1
+	white.roughness = 1
+	var compensated := probe(await snapshot(5))
+	check(absf(compensated.r - 0.25 / (1.0 - log(2.0))) < 0.03, "Reflected rough metal uses DFG multiple-scattering compensation")
 	sun.free()
 	blocker.free()
 	volume.hide()
@@ -357,6 +464,13 @@ func hit_lighting() -> void:
 	sky.sky_intensity = 1
 	var metal := probe(await snapshot(8))
 	check(metal.r > 0.98 and metal.g > 0.98, "A reflected metal receives prefiltered environment specular")
+	var ao := Image.create_empty(2, 2, true, Image.FORMAT_RGBA8)
+	ao.fill(Color.BLACK)
+	ao.generate_mipmaps()
+	white.ao_texture = ImageTexture.create_from_image(ao)
+	white.ao_enabled = true
+	check(probe(await snapshot(5)).r < 0.01, "Material AO suppresses occluded environment light at a secondary hit")
+	white.ao_enabled = false
 	volume.show()
 	volume.intensity = 0
 	var occluded := probe(await snapshot(20))
@@ -411,6 +525,7 @@ func run() -> void:
 	await moving_camera()
 	await curved_reflectors()
 	await furnace()
+	await layered_reflections()
 	await hit_lighting()
 	print("RT_REFLECTION IMAGE ", digest.finish().hex_encode())
 	print("RT_REFLECTION RUNTIME PASS" if failures == 0 else "RT_REFLECTION RUNTIME FAIL")

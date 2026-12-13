@@ -1,5 +1,6 @@
 import common;
 import brdf;
+import ibl_common;
 import pbr;
 import rt_scene_core;
 import yutrel_forward;
@@ -10,6 +11,14 @@ public bool yutrel_rt_has_scene()
 {
 	return true;
 }
+
+struct ForwardHitShadows : IShadowRayTracer
+{
+	static bool trace_shadow(float3 origin, float3 dir, float t_min, float t_max)
+	{
+		return yutrel_rt_scene.trace_shadow_ray(origin, dir, t_min, t_max);
+	}
+};
 
 bool trace_reflection_ray(ForwardInput fin, float3 origin, float3 dir, float t_min, float t_max,
 		out float3 out_radiance, out float out_hit_t)
@@ -72,9 +81,15 @@ bool trace_reflection_ray(ForwardInput fin, float3 origin, float3 dir, float t_m
 	if (hit.surface.shading_model_id != SHADING_UNLIT)
 	{
 		float3 N = dot(hit.surface.normal_ws, -dir) > MIN_N_DOT_V ? hit.surface.normal_ws : hit.geometric_normal;
+		// RTScene exposes the Standard/Unlit proxy at secondary hits. Evaluate
+		// the same compensated GGX response as the deferred reflection pass.
+		float NoV = max(dot(N, -dir), MIN_N_DOT_V);
+		float r = max(hit.surface.roughness, MIN_PERCEPTUAL_ROUGHNESS);
 		float3 f0 = standard_f0(hit.surface.base_color, hit.surface.metallic, hit.surface.specular);
-		float3 diffuse = hit.surface.base_color * (1.0 - hit.surface.metallic);
-		bool two_sided_foliage = hit.surface.shading_model_id == SHADING_TWO_SIDED_FOLIAGE;
+		float2 dfg = yutrel_dfg_lut.SampleLevel(yutrel_linear_clamp, float2(NoV, r), 0);
+		float3 compensation = energy_compensation(f0, dfg.y);
+		float3 response = specular_response(dfg, f0, standard_f90(f0), compensation);
+		float3 diffuse = hit.surface.base_color * (1.0 - hit.surface.metallic) * saturate(1.0 - response);
 		float3 hit_origin = offset_ray_origin(hit.world_pos, hit.geometric_normal);
 		float hit_t_min = max(0.004, hit.t * 0.001);
 
@@ -82,39 +97,41 @@ bool trace_reflection_ray(ForwardInput fin, float3 origin, float3 dir, float t_m
 		{
 			ForwardDirectionalLight dl = yutrel_directional_lights[i];
 			float3 L = dl.direction;
-			float ndl = dot(N, L);
-			float geom_ndl = dot(hit.geometric_normal, L);
-			if (ndl > 0.0 && geom_ndl > 0.0)
+			float NoL = dot(N, L);
+			if (NoL <= 0.0 || dot(hit.geometric_normal, L) <= 0.0)
+				continue;
+			float vis = 1.0;
+			if (dl.shadow_index != 0xffffffffu && dl.shadow_opacity > 0.0 && yutrel_rt_scene.trace_shadow_ray(hit_origin, L, hit_t_min, 1e20))
+				vis -= dl.shadow_opacity;
+			float3 H = normalize_or(L - dir, N);
+			analytical += evaluate_brdf(diffuse, f0, r * r, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), compensation)
+					* dl.radiance * (NoL * vis);
+		}
+
+		// An off-screen hit has no valid camera cluster.
+		LocalLightShadowRay<ForwardHitShadows> shadow = { hit_origin, hit.geometric_normal, hit_t_min };
+		for (uint i = 0; i < yutrel_local_light_count(); ++i)
+		{
+			float3 L;
+			float NoL;
+			float3 incident = shadow.incident_light(yutrel_clustered_lights.lights[i], hit.world_pos, N, L, NoL);
+			if (any(incident != 0))
 			{
-				if (!yutrel_rt_scene.trace_shadow_ray(hit_origin, L, hit_t_min, 1e20))
-				{
-					analytical += (diffuse * Fd_Lambert()) * dl.radiance * ndl;
-				}
-			}
-			else if (two_sided_foliage && ndl < 0.0)
-			{
-				float3 back_origin = offset_ray_origin(hit.world_pos, -hit.geometric_normal);
-				if (!yutrel_rt_scene.trace_shadow_ray(back_origin, L, hit_t_min, 1e20))
-				{
-					float wrap = saturate((-ndl + 0.5) / 2.25) * 0.75;
-					float3 sss_col = hit.surface.custom_data.a > 0.0 ? (hit.surface.custom_data.rgb * hit.surface.custom_data.a) : (diffuse * 0.5);
-					analytical += (sss_col * Fd_Lambert()) * dl.radiance * wrap;
-				}
+				float3 H = normalize_or(L - dir, N);
+				analytical += incident * evaluate_brdf(diffuse, f0, r * r, NoV, NoL, saturate(dot(N, H)), saturate(dot(L, H)), compensation);
 			}
 		}
 
 		if (fin.has_ibl && fin.sky_intensity > 0.0)
 		{
 			float3 sky_amb = yutrel_evaluate_ambient_sh(N, fin.sky_sin_rot, fin.sky_cos_rot, fin.sky_intensity);
-			// Modulate ambient sky modestly by upward visibility so shaded overhangs aren't over-bright.
-			float hemi = 0.35 + 0.65 * saturate(N.y * 0.5 + 0.5);
-			analytical += diffuse * sky_amb * (hemi * hit.surface.material_ao);
-			if (hit.surface.metallic > 0.01)
-			{
-				float3 R = reflect(dir, N);
-				float mip = fin.prefilter_max_mip * hit.surface.roughness * (2.0 - hit.surface.roughness);
-				analytical += yutrel_sample_ibl_prefilter(R, mip, fin.sky_sin_rot, fin.sky_cos_rot, fin.sky_intensity) * f0;
-			}
+			float3 specular = hit.surface.metallic > 0.01
+					? sample_prefiltered_specular(yutrel_prefilter_cubemap, yutrel_cube_sampler, N, -dir, r,
+							fin.sky_sin_rot, fin.sky_cos_rot, fin.prefilter_max_mip) * fin.sky_intensity
+					: sky_amb;
+			float ao = hit.surface.material_ao;
+			float specular_ao = saturate(pow(NoV + ao, exp2(-16.0 * r * r - 1.0)) - 1.0 + ao);
+			analytical += diffuse * sky_amb * ao + specular * response * specular_ao;
 		}
 	}
 
