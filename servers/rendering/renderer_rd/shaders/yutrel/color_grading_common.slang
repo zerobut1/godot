@@ -22,6 +22,9 @@ public struct OutputUniforms
 	public float2 origin, inv_size;
 	public uint use_alpha_source, _alpha_pad;
 	public float2 alpha_uv_offset;
+	public float2 hdr_origin, hdr_size;
+	public float lens_flare_intensity, chromatic_aberration, film_grain_intensity, film_grain_size;
+	public uint frame_index, _post_pad0, _post_pad1, _post_pad2;
 };
 
 public float3 linear_to_lut_uvw(float3 c)

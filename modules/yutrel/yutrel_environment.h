@@ -492,6 +492,72 @@ public:
 	void set_bloom_scatter(float p_value);
 	float get_bloom_scatter() const { return bloom_scatter; }
 
+	void set_dof_enabled(bool p_value);
+	bool get_dof_enabled() const { return dof.enabled; }
+
+	void set_dof_focus_distance(float p_value);
+	float get_dof_focus_distance() const { return dof.focus_distance; }
+
+	void set_dof_fstop(float p_value);
+	float get_dof_fstop() const { return dof.fstop; }
+
+	void set_dof_sensor_height_mm(float p_value);
+	float get_dof_sensor_height_mm() const { return dof.sensor_height_mm; }
+
+	void set_dof_max_blur_radius(float p_value);
+	float get_dof_max_blur_radius() const { return dof.max_blur_radius; }
+
+	void set_dof_blade_count(int p_value);
+	int get_dof_blade_count() const { return dof.blade_count; }
+
+	void set_dof_blade_rotation(float p_value);
+	float get_dof_blade_rotation() const { return dof.blade_rotation; }
+
+	void set_motion_blur_enabled(bool p_value);
+	bool get_motion_blur_enabled() const { return motion_blur.enabled; }
+
+	void set_motion_blur_amount(float p_value);
+	float get_motion_blur_amount() const { return motion_blur.amount; }
+
+	void set_motion_blur_max_velocity_percent(float p_value);
+	float get_motion_blur_max_velocity_percent() const { return motion_blur.max_velocity_percent; }
+
+	void set_motion_blur_sample_count(int p_value);
+	int get_motion_blur_sample_count() const { return motion_blur.sample_count; }
+
+	void set_lens_flare_enabled(bool p_value);
+	bool get_lens_flare_enabled() const { return lens_effects.flare_enabled; }
+
+	void set_lens_flare_intensity(float p_value);
+	float get_lens_flare_intensity() const { return lens_effects.flare_intensity; }
+
+	void set_lens_flare_threshold(float p_value);
+	float get_lens_flare_threshold() const { return lens_effects.flare_threshold; }
+
+	void set_lens_flare_ghost_count(int p_value);
+	int get_lens_flare_ghost_count() const { return lens_effects.flare_ghost_count; }
+
+	void set_lens_flare_ghost_dispersal(float p_value);
+	float get_lens_flare_ghost_dispersal() const { return lens_effects.flare_ghost_dispersal; }
+
+	void set_lens_flare_halo_intensity(float p_value);
+	float get_lens_flare_halo_intensity() const { return lens_effects.flare_halo_intensity; }
+
+	void set_lens_flare_halo_radius(float p_value);
+	float get_lens_flare_halo_radius() const { return lens_effects.flare_halo_radius; }
+
+	void set_lens_flare_chromatic_shift(float p_value);
+	float get_lens_flare_chromatic_shift() const { return lens_effects.flare_chromatic_shift; }
+
+	void set_lens_chromatic_aberration(float p_value);
+	float get_lens_chromatic_aberration() const { return lens_effects.chromatic_aberration; }
+
+	void set_lens_film_grain_intensity(float p_value);
+	float get_lens_film_grain_intensity() const { return lens_effects.film_grain_intensity; }
+
+	void set_lens_film_grain_size(float p_value);
+	float get_lens_film_grain_size() const { return lens_effects.film_grain_size; }
+
 	void set_grading_temperature(float p_value);
 	float get_grading_temperature() const { return grading_temperature; }
 
@@ -647,6 +713,9 @@ private:
 	float bloom_threshold = 1.0f;
 	float bloom_soft_knee = 0.5f;
 	float bloom_scatter = 0.65f;
+	yutrel::DepthOfFieldSettings dof;
+	yutrel::MotionBlurSettings motion_blur;
+	yutrel::LensEffectsSettings lens_effects;
 	float grading_temperature = 0.0f;
 	float grading_tint = 0.0f;
 	float grading_contrast = 1.0f;

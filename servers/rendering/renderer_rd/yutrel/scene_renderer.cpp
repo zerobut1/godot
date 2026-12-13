@@ -80,8 +80,11 @@ public:
 	uint64_t pt_state_hash = 0;
 	uint32_t pt_sample_count = 0;
 
+	DepthOfFieldPass::History dof_history;
+	MotionBlurPass::History motion_blur_history;
 	AutoExposurePass::History auto_exposure_history;
 	BloomPass::History bloom_history;
+	LensFlarePass::History lens_flare_history;
 	TonemapPass::LutCache grading_lut;
 	UpscalerPass::History upscaler_history;
 	bool has_prev_camera = false;
@@ -152,8 +155,11 @@ public:
 		frame_history.clear();
 		hzb_history.clear();
 		indirect_frame_passes.unref();
+		dof_history.clear();
+		motion_blur_history.clear();
 		auto_exposure_history.clear();
 		bloom_history.clear();
+		lens_flare_history.clear();
 		grading_lut.clear();
 		upscaler_history.clear();
 		path_tracer_accum = RID();
@@ -712,6 +718,9 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	const Ref<YutrelRenderBufferData> &custom = r_frame.custom;
 	const RenderSceneDataRD &scene = *render_data.scene_data;
 	r_state.auto_exposure_debug = r_state.debug_view == DebugViewMode::AUTO_EXPOSURE;
+	r_state.draw_probes = r_state.debug_view == DebugViewMode::DDGI_PROBES;
+	r_state.indirect_only = r_state.debug_view == DebugViewMode::DDGI_INDIRECT;
+	r_state.final_view = r_state.debug_view == DebugViewMode::FINAL || r_state.auto_exposure_debug || r_state.draw_probes;
 	const bool pt_accumulate = environment.gi_mode == GIMode::PATH_TRACING && environment.path_tracing.accumulate && r_state.active_provider == ExternalIndirectProviderRegistry::get_path_tracer_provider();
 	const bool enable_upscaler = !pt_accumulate && environment.upscaler_mode != UpscalerMode::OFF && (r_state.debug_view == DebugViewMode::FINAL || r_state.auto_exposure_debug) && !scene.cam_orthogonal;
 	const bool dlss_rr_want = enable_upscaler && environment.upscaler_mode == UpscalerMode::DLSS && environment.dlss_ray_reconstruction;
@@ -759,6 +768,15 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 			custom->prev_upscaler_active != r_state.upscaler_active || ((special_view || is_rt_surface_debug_view(custom->prev_view) ||
 					custom->prev_view == DebugViewMode::PATH_TRACER) && r_state.debug_view != custom->prev_view);
 	const bool history_valid = !r_state.reset_history && !special_view;
+	if (!r_state.final_view || !environment.dof.enabled) {
+		custom->dof_history.clear();
+	}
+	if (!r_state.final_view || !history_valid || !environment.motion_blur.enabled || environment.motion_blur.amount <= 0.0f) {
+		custom->motion_blur_history.clear();
+	}
+	if (!r_state.final_view || !environment.lens_effects.flare_enabled || environment.lens_effects.flare_intensity <= 0.0f) {
+		custom->lens_flare_history.clear();
+	}
 	if (!history_valid) {
 		custom->frame_history.invalidate();
 	}
@@ -918,7 +936,7 @@ void SceneRenderer::_render_path_tracer_path(const PipelineState &p_state, Frame
 	ERR_FAIL_COND(targets.path_tracer_accum.is_null() || !rt_scene.update(render_data, material_system));
 	RENDER_TIMESTAMP("Yutrel Path Tracer");
 	ERR_FAIL_COND(!path_tracer_pass.render(targets, frame_buffer, frame, light_snapshot, environment, ibl_pass, rt_scene, custom->pt_state_hash, custom->pt_sample_count));
-	tonemap_pass.render(targets, environment, targets.path_tracer_accum);
+	tonemap_pass.render(targets, environment, targets.path_tracer_accum, targets.output_region, frame.frame_index);
 #ifdef TOOLS_ENABLED
 	if (Engine::get_singleton()->is_editor_hint()) {
 		RENDER_TIMESTAMP("Yutrel Editor Gizmos");
@@ -945,9 +963,6 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	}
 	RENDER_TIMESTAMP("Yutrel Collect Geometry");
 	_collect_geometry(render_data);
-	r_state.draw_probes = r_state.debug_view == DebugViewMode::DDGI_PROBES;
-	r_state.indirect_only = r_state.debug_view == DebugViewMode::DDGI_INDIRECT;
-	r_state.final_view = r_state.debug_view == DebugViewMode::FINAL || r_state.auto_exposure_debug || r_state.draw_probes;
 	r_state.fog_active = environment.fog.enabled && r_state.final_view && !r_state.rt_surface_debug;
 	r_state.fog_volumetric_active = r_state.fog_active && environment.fog.volumetric_enabled;
 	if (r_state.fog_volumetric_active) {
@@ -1464,22 +1479,41 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 	}
 
 	if (p_state.final_view || p_state.indirect_only) {
-		const RID hdr = p_state.upscaler_active ? targets.upscaled_color : targets.scene_color;
-		RID exposure;
-		if (p_state.final_view && (environment.auto_exposure_enabled || p_state.auto_exposure_debug)) {
-			ERR_FAIL_COND(!auto_exposure_pass.render(custom->auto_exposure_history, hdr, targets.output_region, environment, render_data.scene_data->time_step));
-			if (environment.auto_exposure_enabled) {
-				exposure = custom->auto_exposure_history.get_exposure_texture();
+		RID hdr = p_state.upscaler_active ? targets.upscaled_color : targets.scene_color;
+		Rect2i hdr_region = targets.output_region;
+		RID exposure, bloom, lens_flare;
+		if (p_state.final_view) {
+			// Post intermediates start at zero. Depth and velocity remain in
+			// the jittered render region, at the internal resolution.
+			if (environment.dof.enabled) {
+				hdr = dof_pass.render(custom->dof_history, hdr, hdr_region, targets, frame_buffer, environment.dof);
+				ERR_FAIL_COND(hdr.is_null());
+				hdr_region.position = Point2i();
+			}
+			if (environment.motion_blur.enabled && environment.motion_blur.amount > 0.0f && r_frame.frame_data.history_valid != 0) {
+				hdr = motion_blur_pass.render(custom->motion_blur_history, hdr, hdr_region, targets, frame_buffer, environment.motion_blur);
+				ERR_FAIL_COND(hdr.is_null());
+				hdr_region.position = Point2i();
+			}
+			if (environment.auto_exposure_enabled || p_state.auto_exposure_debug) {
+				ERR_FAIL_COND(!auto_exposure_pass.render(custom->auto_exposure_history, hdr, hdr_region, environment, render_data.scene_data->time_step));
+				if (environment.auto_exposure_enabled) {
+					exposure = custom->auto_exposure_history.get_exposure_texture();
+				}
+			}
+			if (environment.bloom_enabled && environment.bloom_intensity > 0.0f) {
+				// Sample resolved highlights across the output, but size the pyramid from the render region.
+				bloom = bloom_pass.render(custom->bloom_history, hdr, exposure, hdr_region, targets.region.size, environment);
+				ERR_FAIL_COND(bloom.is_null());
+			}
+			if (environment.lens_effects.flare_enabled && environment.lens_effects.flare_intensity > 0.0f) {
+				lens_flare = lens_flare_pass.render(custom->lens_flare_history, hdr, hdr_region, exposure, environment);
+				ERR_FAIL_COND(lens_flare.is_null());
 			}
 		}
-		RID bloom;
-		if (p_state.final_view && environment.bloom_enabled && environment.bloom_intensity > 0.0f) {
-			// Sample resolved highlights across the output, but size the pyramid from the render region.
-			bloom = bloom_pass.render(custom->bloom_history, hdr, exposure, targets.output_region, targets.region.size, environment);
-			ERR_FAIL_COND(bloom.is_null());
-		}
 		const RID alpha_source = (p_state.upscaler_active && render_data.transparent_bg) ? targets.scene_color : RID();
-		tonemap_pass.render(targets, environment, hdr, p_state.final_view ? &custom->grading_lut : nullptr, exposure, bloom, alpha_source, r_frame.jitter_uv);
+		tonemap_pass.render(targets, environment, hdr, hdr_region, r_frame.frame_data.frame_index,
+				p_state.final_view ? &custom->grading_lut : nullptr, exposure, bloom, lens_flare, alpha_source, r_frame.jitter_uv);
 		p_state.active_provider->draw_debug_overlay(*custom->indirect_history, p_inputs, indirect_outputs);
 		if (p_state.auto_exposure_debug) {
 			auto_exposure_pass.draw_debug_overlay(custom->auto_exposure_history, targets, environment);

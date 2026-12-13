@@ -265,6 +265,37 @@ struct PathTracingSettings {
 	float firefly_clamp = 20.0f;
 };
 
+struct DepthOfFieldSettings {
+	bool enabled = false;
+	float focus_distance = 5.0f;
+	float fstop = 2.8f;
+	float sensor_height_mm = 24.0f;
+	float max_blur_radius = 16.0f; // Output pixels at 1080p height.
+	int blade_count = 0; // 0-2 circular, 3-9 polygonal.
+	float blade_rotation = 0.0f;
+};
+
+struct MotionBlurSettings {
+	bool enabled = false;
+	float amount = 0.5f; // Shutter angle divided by 360 degrees.
+	float max_velocity_percent = 5.0f;
+	int sample_count = 8; // Symmetric pairs, plus one center tap.
+};
+
+struct LensEffectsSettings {
+	bool flare_enabled = false;
+	float flare_intensity = 0.2f;
+	float flare_threshold = 8.0f;
+	int flare_ghost_count = 4;
+	float flare_ghost_dispersal = 0.4f;
+	float flare_halo_intensity = 0.25f;
+	float flare_halo_radius = 0.55f;
+	float flare_chromatic_shift = 0.01f;
+	float chromatic_aberration = 0.0f;
+	float film_grain_intensity = 0.0f;
+	float film_grain_size = 1.0f;
+};
+
 struct EnvironmentSettings {
 	ToneMappingMode tone_mapping = ToneMappingMode::AGX_PUNCHY;
 	float exposure = 1.0f;
@@ -316,6 +347,9 @@ struct EnvironmentSettings {
 	float bloom_threshold = 1.0f;
 	float bloom_soft_knee = 0.5f;
 	float bloom_scatter = 0.65f;
+	DepthOfFieldSettings dof;
+	MotionBlurSettings motion_blur;
+	LensEffectsSettings lens_effects;
 	float grading_temperature = 0.0f;
 	float grading_tint = 0.0f;
 	float grading_contrast = 1.0f;

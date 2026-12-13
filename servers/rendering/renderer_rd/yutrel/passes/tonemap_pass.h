@@ -54,8 +54,8 @@ public:
 
 	~TonemapPass();
 	bool prepare();
-	void render(const SceneTextures &p_targets, const EnvironmentSettings &p_environment, RID p_hdr,
-			LutCache *p_full_post = nullptr, RID p_exposure = RID(), RID p_bloom = RID(),
+	void render(const SceneTextures &p_targets, const EnvironmentSettings &p_environment, RID p_hdr, Rect2i p_hdr_region, uint32_t p_frame_index,
+			LutCache *p_full_post = nullptr, RID p_exposure = RID(), RID p_bloom = RID(), RID p_lens_flare = RID(),
 			RID p_alpha_source = RID(), Vector2 p_alpha_uv_offset = Vector2());
 };
 

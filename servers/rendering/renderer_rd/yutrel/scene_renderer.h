@@ -41,13 +41,16 @@
 #include "passes/debug_view_pass.h"
 #include "passes/decal_pass.h"
 #include "passes/directional_light_pass.h"
+#include "passes/dof_pass.h"
 #include "passes/fog_pass.h"
 #include "passes/forward_pass.h"
 #include "passes/frame_history_pass.h"
 #include "passes/hzb_pass.h"
 #include "passes/ibl_pass.h"
+#include "passes/lens_flare_pass.h"
 #include "passes/light_function_pass.h"
 #include "passes/local_light_pass.h"
+#include "passes/motion_blur_pass.h"
 #include "passes/particle_pass.h"
 #include "passes/path_tracer_pass.h"
 #include "passes/rt_geometry_history_pass.h"
@@ -145,8 +148,11 @@ class SceneRenderer : public RendererSceneRenderRD {
 	VolumetricFogPass volumetric_fog_pass;
 	FogPass fog_pass;
 	TransparentPass transparent_pass;
+	DepthOfFieldPass dof_pass;
+	MotionBlurPass motion_blur_pass;
 	AutoExposurePass auto_exposure_pass;
 	BloomPass bloom_pass;
+	LensFlarePass lens_flare_pass;
 	TonemapPass tonemap_pass;
 	UpscalerPass upscaler_pass;
 	ShaderProgram depth_copy_shader;

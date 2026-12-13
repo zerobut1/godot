@@ -627,6 +627,78 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_bloom_scatter"), &YutrelEnvironment::get_bloom_scatter);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bloom_scatter", PROPERTY_HINT_RANGE, "0.05,0.95,0.02"), "set_bloom_scatter", "get_bloom_scatter");
 
+	ADD_GROUP("Depth of Field", "dof_");
+	ClassDB::bind_method(D_METHOD("set_dof_enabled", "value"), &YutrelEnvironment::set_dof_enabled);
+	ClassDB::bind_method(D_METHOD("get_dof_enabled"), &YutrelEnvironment::get_dof_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dof_enabled"), "set_dof_enabled", "get_dof_enabled");
+	ClassDB::bind_method(D_METHOD("set_dof_focus_distance", "value"), &YutrelEnvironment::set_dof_focus_distance);
+	ClassDB::bind_method(D_METHOD("get_dof_focus_distance"), &YutrelEnvironment::get_dof_focus_distance);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dof_focus_distance", PROPERTY_HINT_RANGE, "0.05,10000.0,0.01,suffix:m"), "set_dof_focus_distance", "get_dof_focus_distance");
+	ClassDB::bind_method(D_METHOD("set_dof_fstop", "value"), &YutrelEnvironment::set_dof_fstop);
+	ClassDB::bind_method(D_METHOD("get_dof_fstop"), &YutrelEnvironment::get_dof_fstop);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dof_fstop", PROPERTY_HINT_RANGE, "0.7,32.0,0.01"), "set_dof_fstop", "get_dof_fstop");
+	ClassDB::bind_method(D_METHOD("set_dof_sensor_height_mm", "value"), &YutrelEnvironment::set_dof_sensor_height_mm);
+	ClassDB::bind_method(D_METHOD("get_dof_sensor_height_mm"), &YutrelEnvironment::get_dof_sensor_height_mm);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dof_sensor_height_mm", PROPERTY_HINT_RANGE, "4.0,70.0,0.1,suffix:mm"), "set_dof_sensor_height_mm", "get_dof_sensor_height_mm");
+	ClassDB::bind_method(D_METHOD("set_dof_max_blur_radius", "value"), &YutrelEnvironment::set_dof_max_blur_radius);
+	ClassDB::bind_method(D_METHOD("get_dof_max_blur_radius"), &YutrelEnvironment::get_dof_max_blur_radius);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dof_max_blur_radius", PROPERTY_HINT_RANGE, "1.0,48.0,0.1,suffix:px"), "set_dof_max_blur_radius", "get_dof_max_blur_radius");
+	ClassDB::bind_method(D_METHOD("set_dof_blade_count", "value"), &YutrelEnvironment::set_dof_blade_count);
+	ClassDB::bind_method(D_METHOD("get_dof_blade_count"), &YutrelEnvironment::get_dof_blade_count);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "dof_blade_count", PROPERTY_HINT_RANGE, "0,9,1"), "set_dof_blade_count", "get_dof_blade_count");
+	ClassDB::bind_method(D_METHOD("set_dof_blade_rotation", "value"), &YutrelEnvironment::set_dof_blade_rotation);
+	ClassDB::bind_method(D_METHOD("get_dof_blade_rotation"), &YutrelEnvironment::get_dof_blade_rotation);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dof_blade_rotation", PROPERTY_HINT_RANGE, "-180.0,180.0,0.1,suffix:°"), "set_dof_blade_rotation", "get_dof_blade_rotation");
+
+	ADD_GROUP("Motion Blur", "motion_blur_");
+	ClassDB::bind_method(D_METHOD("set_motion_blur_enabled", "value"), &YutrelEnvironment::set_motion_blur_enabled);
+	ClassDB::bind_method(D_METHOD("get_motion_blur_enabled"), &YutrelEnvironment::get_motion_blur_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "motion_blur_enabled"), "set_motion_blur_enabled", "get_motion_blur_enabled");
+	ClassDB::bind_method(D_METHOD("set_motion_blur_amount", "value"), &YutrelEnvironment::set_motion_blur_amount);
+	ClassDB::bind_method(D_METHOD("get_motion_blur_amount"), &YutrelEnvironment::get_motion_blur_amount);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "motion_blur_amount", PROPERTY_HINT_RANGE, "0.0,2.0,0.01"), "set_motion_blur_amount", "get_motion_blur_amount");
+	ClassDB::bind_method(D_METHOD("set_motion_blur_max_velocity_percent", "value"), &YutrelEnvironment::set_motion_blur_max_velocity_percent);
+	ClassDB::bind_method(D_METHOD("get_motion_blur_max_velocity_percent"), &YutrelEnvironment::get_motion_blur_max_velocity_percent);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "motion_blur_max_velocity_percent", PROPERTY_HINT_RANGE, "0.5,15.0,0.1,suffix:%"), "set_motion_blur_max_velocity_percent", "get_motion_blur_max_velocity_percent");
+	ClassDB::bind_method(D_METHOD("set_motion_blur_sample_count", "value"), &YutrelEnvironment::set_motion_blur_sample_count);
+	ClassDB::bind_method(D_METHOD("get_motion_blur_sample_count"), &YutrelEnvironment::get_motion_blur_sample_count);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "motion_blur_sample_count", PROPERTY_HINT_RANGE, "4,16,1"), "set_motion_blur_sample_count", "get_motion_blur_sample_count");
+
+	ADD_GROUP("Lens Effects", "lens_");
+	ClassDB::bind_method(D_METHOD("set_lens_flare_enabled", "value"), &YutrelEnvironment::set_lens_flare_enabled);
+	ClassDB::bind_method(D_METHOD("get_lens_flare_enabled"), &YutrelEnvironment::get_lens_flare_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lens_flare_enabled"), "set_lens_flare_enabled", "get_lens_flare_enabled");
+	ClassDB::bind_method(D_METHOD("set_lens_flare_intensity", "value"), &YutrelEnvironment::set_lens_flare_intensity);
+	ClassDB::bind_method(D_METHOD("get_lens_flare_intensity"), &YutrelEnvironment::get_lens_flare_intensity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_flare_intensity", PROPERTY_HINT_RANGE, "0.0,4.0,0.01"), "set_lens_flare_intensity", "get_lens_flare_intensity");
+	ClassDB::bind_method(D_METHOD("set_lens_flare_threshold", "value"), &YutrelEnvironment::set_lens_flare_threshold);
+	ClassDB::bind_method(D_METHOD("get_lens_flare_threshold"), &YutrelEnvironment::get_lens_flare_threshold);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_flare_threshold", PROPERTY_HINT_RANGE, "0.0,64.0,0.05"), "set_lens_flare_threshold", "get_lens_flare_threshold");
+	ClassDB::bind_method(D_METHOD("set_lens_flare_ghost_count", "value"), &YutrelEnvironment::set_lens_flare_ghost_count);
+	ClassDB::bind_method(D_METHOD("get_lens_flare_ghost_count"), &YutrelEnvironment::get_lens_flare_ghost_count);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lens_flare_ghost_count", PROPERTY_HINT_RANGE, "1,8,1"), "set_lens_flare_ghost_count", "get_lens_flare_ghost_count");
+	ClassDB::bind_method(D_METHOD("set_lens_flare_ghost_dispersal", "value"), &YutrelEnvironment::set_lens_flare_ghost_dispersal);
+	ClassDB::bind_method(D_METHOD("get_lens_flare_ghost_dispersal"), &YutrelEnvironment::get_lens_flare_ghost_dispersal);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_flare_ghost_dispersal", PROPERTY_HINT_RANGE, "0.05,1.0,0.01"), "set_lens_flare_ghost_dispersal", "get_lens_flare_ghost_dispersal");
+	ClassDB::bind_method(D_METHOD("set_lens_flare_halo_intensity", "value"), &YutrelEnvironment::set_lens_flare_halo_intensity);
+	ClassDB::bind_method(D_METHOD("get_lens_flare_halo_intensity"), &YutrelEnvironment::get_lens_flare_halo_intensity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_flare_halo_intensity", PROPERTY_HINT_RANGE, "0.0,2.0,0.01"), "set_lens_flare_halo_intensity", "get_lens_flare_halo_intensity");
+	ClassDB::bind_method(D_METHOD("set_lens_flare_halo_radius", "value"), &YutrelEnvironment::set_lens_flare_halo_radius);
+	ClassDB::bind_method(D_METHOD("get_lens_flare_halo_radius"), &YutrelEnvironment::get_lens_flare_halo_radius);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_flare_halo_radius", PROPERTY_HINT_RANGE, "0.1,0.9,0.01"), "set_lens_flare_halo_radius", "get_lens_flare_halo_radius");
+	ClassDB::bind_method(D_METHOD("set_lens_flare_chromatic_shift", "value"), &YutrelEnvironment::set_lens_flare_chromatic_shift);
+	ClassDB::bind_method(D_METHOD("get_lens_flare_chromatic_shift"), &YutrelEnvironment::get_lens_flare_chromatic_shift);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_flare_chromatic_shift", PROPERTY_HINT_RANGE, "0.0,0.1,0.001"), "set_lens_flare_chromatic_shift", "get_lens_flare_chromatic_shift");
+	ClassDB::bind_method(D_METHOD("set_lens_chromatic_aberration", "value"), &YutrelEnvironment::set_lens_chromatic_aberration);
+	ClassDB::bind_method(D_METHOD("get_lens_chromatic_aberration"), &YutrelEnvironment::get_lens_chromatic_aberration);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_chromatic_aberration", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_lens_chromatic_aberration", "get_lens_chromatic_aberration");
+	ClassDB::bind_method(D_METHOD("set_lens_film_grain_intensity", "value"), &YutrelEnvironment::set_lens_film_grain_intensity);
+	ClassDB::bind_method(D_METHOD("get_lens_film_grain_intensity"), &YutrelEnvironment::get_lens_film_grain_intensity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_film_grain_intensity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_lens_film_grain_intensity", "get_lens_film_grain_intensity");
+	ClassDB::bind_method(D_METHOD("set_lens_film_grain_size", "value"), &YutrelEnvironment::set_lens_film_grain_size);
+	ClassDB::bind_method(D_METHOD("get_lens_film_grain_size"), &YutrelEnvironment::get_lens_film_grain_size);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_film_grain_size", PROPERTY_HINT_RANGE, "0.5,4.0,0.05"), "set_lens_film_grain_size", "get_lens_film_grain_size");
+
 	ADD_GROUP("Tone Mapping & Color Grading", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "tone_mapping", PROPERTY_HINT_ENUM, "AgX:0,AgX Punchy:1,ACES:2,ACES (Narkowicz):4,None:3"), "set_tone_mapping", "get_tone_mapping");
 	ADD_SUBGROUP("Color Grading", "grading_");
@@ -816,6 +888,18 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 	}
 
 	if (!bloom_enabled && name.string().begins_with("bloom_") && name != SNAME("bloom_enabled")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
+	if (!dof.enabled && name.string().begins_with("dof_") && name != SNAME("dof_enabled")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
+	if (!motion_blur.enabled && name.string().begins_with("motion_blur_") && name != SNAME("motion_blur_enabled")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
+	if (!lens_effects.flare_enabled && name.string().begins_with("lens_flare_") && name != SNAME("lens_flare_enabled")) {
 		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 	}
 
@@ -1941,6 +2025,176 @@ void YutrelEnvironment::set_bloom_scatter(float p_value) {
 	_publish_settings();
 }
 
+void YutrelEnvironment::set_dof_enabled(bool p_value) {
+	if (dof.enabled == p_value) {
+		return;
+	}
+	dof.enabled = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_dof_focus_distance(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	dof.focus_distance = CLAMP(p_value, 0.05f, 10000.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_dof_fstop(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	dof.fstop = CLAMP(p_value, 0.7f, 32.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_dof_sensor_height_mm(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	dof.sensor_height_mm = CLAMP(p_value, 4.0f, 70.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_dof_max_blur_radius(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	dof.max_blur_radius = CLAMP(p_value, 1.0f, 48.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_dof_blade_count(int p_value) {
+	dof.blade_count = CLAMP(p_value, 0, 9);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_dof_blade_rotation(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	dof.blade_rotation = CLAMP(p_value, -180.0f, 180.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_motion_blur_enabled(bool p_value) {
+	if (motion_blur.enabled == p_value) {
+		return;
+	}
+	motion_blur.enabled = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_motion_blur_amount(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	motion_blur.amount = CLAMP(p_value, 0.0f, 2.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_motion_blur_max_velocity_percent(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	motion_blur.max_velocity_percent = CLAMP(p_value, 0.5f, 15.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_motion_blur_sample_count(int p_value) {
+	motion_blur.sample_count = CLAMP(p_value, 4, 16);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_flare_enabled(bool p_value) {
+	if (lens_effects.flare_enabled == p_value) {
+		return;
+	}
+	lens_effects.flare_enabled = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_flare_intensity(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.flare_intensity = CLAMP(p_value, 0.0f, 4.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_flare_threshold(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.flare_threshold = CLAMP(p_value, 0.0f, 64.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_flare_ghost_count(int p_value) {
+	lens_effects.flare_ghost_count = CLAMP(p_value, 1, 8);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_flare_ghost_dispersal(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.flare_ghost_dispersal = CLAMP(p_value, 0.05f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_flare_halo_intensity(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.flare_halo_intensity = CLAMP(p_value, 0.0f, 2.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_flare_halo_radius(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.flare_halo_radius = CLAMP(p_value, 0.1f, 0.9f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_flare_chromatic_shift(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.flare_chromatic_shift = CLAMP(p_value, 0.0f, 0.1f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_chromatic_aberration(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.chromatic_aberration = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_film_grain_intensity(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.film_grain_intensity = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lens_film_grain_size(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	lens_effects.film_grain_size = CLAMP(p_value, 0.5f, 4.0f);
+	_publish_settings();
+}
+
 void YutrelEnvironment::set_grading_temperature(float p_value) {
 	if (!Math::is_finite(p_value)) {
 		return;
@@ -2146,6 +2400,9 @@ void YutrelEnvironment::_publish_settings() {
 		settings.bloom_threshold = bloom_threshold;
 		settings.bloom_soft_knee = bloom_soft_knee;
 		settings.bloom_scatter = bloom_scatter;
+		settings.dof = dof;
+		settings.motion_blur = motion_blur;
+		settings.lens_effects = lens_effects;
 		settings.grading_temperature = grading_temperature;
 		settings.grading_tint = grading_tint;
 		settings.grading_contrast = grading_contrast;

@@ -206,6 +206,20 @@ SUITES = {
             )
         },
     },
+    "cinematic_post": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "CINEMATIC_POST PASS",
+        "image_pattern": r"^CINEMATIC_POST IMAGE ([0-9a-f]{64})$",
+        "expected_images": 1,
+        "reload_deps": {
+            "camera_post_common.slang": ["dof_coc.slang", "motion_blur_tile_max.slang", "motion_blur_gather.slang"],
+            **{m: [m] for m in (
+                "dof_coc.slang", "dof_setup.slang", "dof_dilate.slang", "dof_gather.slang", "dof_combine.slang",
+                "motion_blur_tile_max.slang", "motion_blur_neighbor_max.slang", "motion_blur_gather.slang",
+                "lens_flare_prefilter.slang", "lens_flare_generate.slang", "lens_flare_blur.slang", "output.slang",
+            )},
+        },
+    },
     "upscaler": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": False,
         "reload_deps": {
