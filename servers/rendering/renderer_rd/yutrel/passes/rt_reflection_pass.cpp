@@ -46,6 +46,31 @@ namespace yutrel {
 using namespace ScreenSpaceCompute;
 using Uniform = RD::Uniform;
 
+// The denoiser clips reprojected radiance against the current neighborhood.
+// Keep that history and the ray sequence across moving lights, animated skies
+// and cloud advection. Only changes to the lighting sources invalidate it.
+static uint64_t reflection_lighting_layout_hash(const EnvironmentSettings &p_environment, const LightSnapshot &p_lights, const WorldGIBindings &p_world_gi) {
+	uint64_t hash = hash_djb2_one_64(uint32_t(p_environment.sky_mode), p_world_gi.get_hash());
+	if (p_environment.sky_mode == SkyMode::HDRI) {
+		hash = hash_djb2_one_64(p_environment.sky_texture_rid.get_id(), hash);
+		hash = hash_djb2_one_64(p_environment.sky_texture_revision, hash);
+	} else if (p_environment.sky_mode == SkyMode::CUSTOM_SHADER) {
+		hash = hash_djb2_one_64(p_environment.sky_material_rid.get_id(), hash);
+	}
+	const VolumetricCloudSettings &clouds = p_environment.clouds;
+	const bool reflect_clouds = clouds.enabled && clouds.reflection_enabled;
+	hash = hash_djb2_one_64(reflect_clouds, hash);
+	if (reflect_clouds) {
+		hash = hash_djb2_one_64(clouds.weather_map_rid.get_id(), hash);
+		hash = hash_djb2_one_64(clouds.weather_map_revision, hash);
+	}
+	hash = hash_djb2_one_64(p_lights.get_directional_count(), hash);
+	for (const DirectionalLightItem &light : p_lights.directional_lights) {
+		hash = hash_djb2_one_64(light.instance.get_id(), hash);
+	}
+	return hash_djb2_one_64(p_lights.get_local_count(), hash);
+}
+
 RID RTReflectionPass::get_fallback_reflection() {
 	if (fallback_reflection.is_null()) {
 		const ScopedGpuLabel label("Yutrel Empty RT Reflection Upload");
@@ -165,12 +190,25 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 		ERR_FAIL_COND_V(dummy_surface.is_null() || dummy_velocity.is_null(), false);
 	}
 	const uint64_t version = (has_half_geo ? p_half_geo->shader_version : 0) + classify.shader.get_version() + trace.shader.get_version() + (p_bypass_denoiser ? 0 : temporal.shader.get_version() + reproject.shader.get_version() + prefilter.shader.get_version()) + (half_res ? upsample.shader.get_version() : 0);
-	uint64_t lighting_hash = rt_hash_bytes(p_lights.combined_hash, &p_sky, sizeof(p_sky));
-	lighting_hash = rt_hash_bytes(lighting_hash, &p_environment.linear_sky_color, sizeof(Color));
-	lighting_hash = hash_djb2_one_64(uint32_t(p_environment.sky_mode), lighting_hash);
-	lighting_hash = hash_djb2_one_64(p_environment.sky_texture_rid.get_id(), lighting_hash);
-	lighting_hash = hash_djb2_one_64(p_world_gi.get_hash(), lighting_hash);
-	const bool reuse = !p_bypass_denoiser && !h.last_bypass_denoiser && h.has_history && h.lighting_hash == lighting_hash && h.shader_version == version && h.last_half_resolution == half_res &&
+	const uint64_t layout_hash = reflection_lighting_layout_hash(p_environment, p_lights, p_world_gi);
+	// Match Lumen's UE 5.8.4 global lighting cut threshold (>4x or <0.25x): keep temporal history
+	// across smooth Time-of-Day/cloud animation, but flush immediately on abrupt lighting cuts.
+	float sky_brightness = MAX(p_sky.intensity, 0.0f);
+	if (p_environment.sky_mode == SkyMode::CONSTANT_COLOR) {
+		const Color &c = p_environment.linear_sky_color;
+		sky_brightness *= MAX(c.r, MAX(c.g, MAX(c.b, 0.0f)));
+	}
+	float dir_brightness = 0.0f;
+	for (const DirectionalLightItem &light : p_lights.directional_lights) {
+		dir_brightness = MAX(dir_brightness, MAX(light.params.radiance[0], MAX(light.params.radiance[1], MAX(light.params.radiance[2], 0.0f))));
+	}
+	bool lighting_cut = false;
+	if (h.has_history) {
+		const float sky_ratio = MAX(h.last_sky_brightness, 1e-5f) / MAX(sky_brightness, 1e-5f);
+		const float dir_ratio = MAX(h.last_dir_brightness, 1e-5f) / MAX(dir_brightness, 1e-5f);
+		lighting_cut = sky_ratio > 4.0f || sky_ratio < 0.25f || dir_ratio > 4.0f || dir_ratio < 0.25f;
+	}
+	const bool reuse = !lighting_cut && !p_bypass_denoiser && !h.last_bypass_denoiser && h.has_history && h.lighting_layout_hash == layout_hash && h.shader_version == version && h.last_half_resolution == half_res &&
 			h.last_samples == p_environment.rt_reflection_samples && h.last_max_roughness == p_environment.rt_reflection_max_roughness;
 	const uint32_t prev = h.history_slot;
 	const uint32_t curr = 1 - prev;
@@ -325,7 +363,10 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 	}
 #ifdef TOOLS_ENABLED
 	if (Engine::get_singleton()->is_editor_hint()) {
-		h.converged_frames = stationary && same_scene ? MIN(h.converged_frames + 1, 32u) : 0;
+		// Lighting edits still need redraws while the new radiance converges.
+		const uint64_t lighting_hash = hash_djb2_one_64(p_ibl.get_bake_input_hash(), rt_hash_bytes(p_lights.combined_hash, &p_sky, sizeof(p_sky)));
+		h.converged_frames = stationary && same_scene && h.last_lighting_hash == lighting_hash ? MIN(h.converged_frames + 1, 32u) : 0;
+		h.last_lighting_hash = lighting_hash;
 		if (h.converged_frames < 32 && DisplayServer::get_singleton() && DisplayServer::get_singleton()->window_is_focused()) {
 			RenderingServerDefault::redraw_request();
 		}
@@ -334,7 +375,9 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 	h.last_scene_hash = p_scene.get_scene_hash();
 	h.prev_frame = p_frame;
 	h.shader_version = version;
-	h.lighting_hash = lighting_hash;
+	h.lighting_layout_hash = layout_hash;
+	h.last_sky_brightness = sky_brightness;
+	h.last_dir_brightness = dir_brightness;
 	h.last_samples = p_environment.rt_reflection_samples;
 	h.last_max_roughness = p_environment.rt_reflection_max_roughness;
 	h.last_half_resolution = half_res;

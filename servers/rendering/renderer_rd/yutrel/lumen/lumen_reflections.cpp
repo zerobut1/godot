@@ -390,7 +390,9 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, r_scene, lighting_atlas);
 	const RID rc_set = p_radiance_cache.get_read_uniform_set(hwrt_shader, p_radiance_cache_enabled);
 	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null() || rc_set.is_null(), false);
-	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_prefilter_cubemap() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
+	// The reflection ray already samples the material lobe. Use incident sky
+	// radiance on a miss, preserving the full resolution for smooth surfaces.
+	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_cubemap() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	LumenSurfaceCacheFeedback &feedback = r_scene.get_feedback();
 	if (!(p_allow_feedback_submit ? feedback.begin(size, r_scene.page_count()) : feedback.ensure_resources(size, r_scene.page_count()))) {
 		return false;

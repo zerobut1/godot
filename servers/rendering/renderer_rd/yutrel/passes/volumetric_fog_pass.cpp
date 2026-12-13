@@ -34,6 +34,7 @@
 #include "ibl_pass.h"
 #include "local_light_pass.h"
 #include "sky_atmosphere_pass.h"
+#include "volumetric_cloud_pass.h"
 
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -192,6 +193,7 @@ VolumetricFogPass::~VolumetricFogPass() {
 	if (RD *rd = RD::get_singleton()) {
 		const RID rids[] = {
 			dummy_heightmap_2d,
+			dummy_cloud_shadow,
 			dummy_hzb_2d,
 			dummy_sampled_black_3d,
 			dummy_sampled_white_3d,
@@ -253,6 +255,9 @@ bool VolumetricFogPass::_initialize_dummies() {
 		fmt.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
 		dummy_heightmap_2d = rd->texture_create(fmt, {}, { Vector<uint8_t>{ 0, 0, 0, 255 } });
 		ERR_FAIL_COND_V(dummy_heightmap_2d.is_null(), false);
+		dummy_cloud_shadow = rd->texture_create(fmt, {}, { Vector<uint8_t>{ 255, 255, 255, 255 } });
+		ERR_FAIL_COND_V(dummy_cloud_shadow.is_null(), false);
+		rd->set_resource_name(dummy_cloud_shadow, "Yutrel VolFog White Cloud Shadow");
 	}
 	{
 		RD::TextureFormat fmt;
@@ -856,7 +861,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 
 			const WorldGIBindings &wgi = p_inputs.indirect.world_gi;
 			LocalVector<Uniform> set0_uniforms;
-			set0_uniforms.reserve(22);
+			set0_uniforms.reserve(23);
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, r_fog_pass.get_uniforms_buffer()));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.blue_noise));
@@ -883,6 +888,8 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_SAMPLER, 19, linear_clamp_sampler));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_SAMPLER, 20, cmp_smp));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 21, furthest_hzb));
+			const CloudShadowProjection cloud_projection = p_inputs.clouds ? p_inputs.clouds->get_shadow_projection() : CloudShadowProjection{};
+			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 22, p_inputs.clouds ? p_inputs.clouds->get_shadow_map() : dummy_cloud_shadow));
 
 			const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, set0_uniforms);
 			RID set1;
@@ -911,6 +918,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 				if (use_rt_shadows) {
 					rd->compute_list_bind_uniform_set(list, set2, 2);
 				}
+				rd->compute_list_set_push_constant(list, &cloud_projection, sizeof(cloud_projection));
 				rd->compute_list_dispatch(list, groups_x, groups_y, groups_z);
 				rd->compute_list_end();
 			}

@@ -125,6 +125,8 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(SKY_MODE_CUSTOM_SHADER);
 	BIND_ENUM_CONSTANT(SKY_CUSTOM_IBL_UPDATE_ON_CHANGE);
 	BIND_ENUM_CONSTANT(SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME);
+	BIND_ENUM_CONSTANT(CLOUD_TRACE_QUARTER);
+	BIND_ENUM_CONSTANT(CLOUD_TRACE_FULL);
 	BIND_ENUM_CONSTANT(GI_MODE_OFF);
 	BIND_ENUM_CONSTANT(GI_MODE_DDGI);
 	BIND_ENUM_CONSTANT(GI_MODE_LUMEN);
@@ -252,6 +254,102 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective_view_distance_scale", PROPERTY_HINT_RANGE, "0.0,10.0,0.05,or_greater"), "set_atmosphere_aerial_perspective_view_distance_scale", "get_atmosphere_aerial_perspective_view_distance_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective_start_depth_km", PROPERTY_HINT_RANGE, "0.0,10.0,0.005,or_greater,suffix:km"), "set_atmosphere_aerial_perspective_start_depth_km", "get_atmosphere_aerial_perspective_start_depth_km");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective_max_distance_km", PROPERTY_HINT_RANGE, "1.0,256.0,1.0,or_greater,suffix:km"), "set_atmosphere_aerial_perspective_max_distance_km", "get_atmosphere_aerial_perspective_max_distance_km");
+
+	ClassDB::bind_method(D_METHOD("set_cloud_enabled", "value"), &YutrelEnvironment::set_cloud_enabled);
+	ClassDB::bind_method(D_METHOD("get_cloud_enabled"), &YutrelEnvironment::get_cloud_enabled);
+	ClassDB::bind_method(D_METHOD("set_cloud_layer_bottom_km", "value"), &YutrelEnvironment::set_cloud_layer_bottom_km);
+	ClassDB::bind_method(D_METHOD("get_cloud_layer_bottom_km"), &YutrelEnvironment::get_cloud_layer_bottom_km);
+	ClassDB::bind_method(D_METHOD("set_cloud_layer_height_km", "value"), &YutrelEnvironment::set_cloud_layer_height_km);
+	ClassDB::bind_method(D_METHOD("get_cloud_layer_height_km"), &YutrelEnvironment::get_cloud_layer_height_km);
+	ClassDB::bind_method(D_METHOD("set_cloud_coverage", "value"), &YutrelEnvironment::set_cloud_coverage);
+	ClassDB::bind_method(D_METHOD("get_cloud_coverage"), &YutrelEnvironment::get_cloud_coverage);
+	ClassDB::bind_method(D_METHOD("set_cloud_type", "value"), &YutrelEnvironment::set_cloud_type);
+	ClassDB::bind_method(D_METHOD("get_cloud_type"), &YutrelEnvironment::get_cloud_type);
+	ClassDB::bind_method(D_METHOD("set_cloud_density", "value"), &YutrelEnvironment::set_cloud_density);
+	ClassDB::bind_method(D_METHOD("get_cloud_density"), &YutrelEnvironment::get_cloud_density);
+	ClassDB::bind_method(D_METHOD("set_cloud_erosion_strength", "value"), &YutrelEnvironment::set_cloud_erosion_strength);
+	ClassDB::bind_method(D_METHOD("get_cloud_erosion_strength"), &YutrelEnvironment::get_cloud_erosion_strength);
+	ClassDB::bind_method(D_METHOD("set_cloud_shape_scale", "value"), &YutrelEnvironment::set_cloud_shape_scale);
+	ClassDB::bind_method(D_METHOD("get_cloud_shape_scale"), &YutrelEnvironment::get_cloud_shape_scale);
+	ClassDB::bind_method(D_METHOD("set_cloud_detail_scale", "value"), &YutrelEnvironment::set_cloud_detail_scale);
+	ClassDB::bind_method(D_METHOD("get_cloud_detail_scale"), &YutrelEnvironment::get_cloud_detail_scale);
+	ClassDB::bind_method(D_METHOD("set_cloud_albedo", "value"), &YutrelEnvironment::set_cloud_albedo);
+	ClassDB::bind_method(D_METHOD("get_cloud_albedo"), &YutrelEnvironment::get_cloud_albedo);
+	ClassDB::bind_method(D_METHOD("set_cloud_multi_scattering_contribution", "value"), &YutrelEnvironment::set_cloud_multi_scattering_contribution);
+	ClassDB::bind_method(D_METHOD("get_cloud_multi_scattering_contribution"), &YutrelEnvironment::get_cloud_multi_scattering_contribution);
+	ClassDB::bind_method(D_METHOD("set_cloud_multi_scattering_occlusion", "value"), &YutrelEnvironment::set_cloud_multi_scattering_occlusion);
+	ClassDB::bind_method(D_METHOD("get_cloud_multi_scattering_occlusion"), &YutrelEnvironment::get_cloud_multi_scattering_occlusion);
+	ClassDB::bind_method(D_METHOD("set_cloud_multi_scattering_eccentricity", "value"), &YutrelEnvironment::set_cloud_multi_scattering_eccentricity);
+	ClassDB::bind_method(D_METHOD("get_cloud_multi_scattering_eccentricity"), &YutrelEnvironment::get_cloud_multi_scattering_eccentricity);
+	ClassDB::bind_method(D_METHOD("set_cloud_phase_g1", "value"), &YutrelEnvironment::set_cloud_phase_g1);
+	ClassDB::bind_method(D_METHOD("get_cloud_phase_g1"), &YutrelEnvironment::get_cloud_phase_g1);
+	ClassDB::bind_method(D_METHOD("set_cloud_phase_g2", "value"), &YutrelEnvironment::set_cloud_phase_g2);
+	ClassDB::bind_method(D_METHOD("get_cloud_phase_g2"), &YutrelEnvironment::get_cloud_phase_g2);
+	ClassDB::bind_method(D_METHOD("set_cloud_phase_blend", "value"), &YutrelEnvironment::set_cloud_phase_blend);
+	ClassDB::bind_method(D_METHOD("get_cloud_phase_blend"), &YutrelEnvironment::get_cloud_phase_blend);
+	ClassDB::bind_method(D_METHOD("set_cloud_powder_strength", "value"), &YutrelEnvironment::set_cloud_powder_strength);
+	ClassDB::bind_method(D_METHOD("get_cloud_powder_strength"), &YutrelEnvironment::get_cloud_powder_strength);
+	ClassDB::bind_method(D_METHOD("set_cloud_ambient_intensity", "value"), &YutrelEnvironment::set_cloud_ambient_intensity);
+	ClassDB::bind_method(D_METHOD("get_cloud_ambient_intensity"), &YutrelEnvironment::get_cloud_ambient_intensity);
+	ClassDB::bind_method(D_METHOD("set_cloud_ground_bounce_intensity", "value"), &YutrelEnvironment::set_cloud_ground_bounce_intensity);
+	ClassDB::bind_method(D_METHOD("get_cloud_ground_bounce_intensity"), &YutrelEnvironment::get_cloud_ground_bounce_intensity);
+	ClassDB::bind_method(D_METHOD("set_cloud_wind_velocity", "value"), &YutrelEnvironment::set_cloud_wind_velocity);
+	ClassDB::bind_method(D_METHOD("get_cloud_wind_velocity"), &YutrelEnvironment::get_cloud_wind_velocity);
+	ClassDB::bind_method(D_METHOD("set_cloud_weather_map", "value"), &YutrelEnvironment::set_cloud_weather_map);
+	ClassDB::bind_method(D_METHOD("get_cloud_weather_map"), &YutrelEnvironment::get_cloud_weather_map);
+	ClassDB::bind_method(D_METHOD("set_cloud_weather_scale_km", "value"), &YutrelEnvironment::set_cloud_weather_scale_km);
+	ClassDB::bind_method(D_METHOD("get_cloud_weather_scale_km"), &YutrelEnvironment::get_cloud_weather_scale_km);
+	ClassDB::bind_method(D_METHOD("set_cloud_max_trace_distance_km", "value"), &YutrelEnvironment::set_cloud_max_trace_distance_km);
+	ClassDB::bind_method(D_METHOD("get_cloud_max_trace_distance_km"), &YutrelEnvironment::get_cloud_max_trace_distance_km);
+	ClassDB::bind_method(D_METHOD("set_cloud_tracing_resolution", "value"), &YutrelEnvironment::set_cloud_tracing_resolution);
+	ClassDB::bind_method(D_METHOD("get_cloud_tracing_resolution"), &YutrelEnvironment::get_cloud_tracing_resolution);
+	ClassDB::bind_method(D_METHOD("set_cloud_temporal_reprojection", "value"), &YutrelEnvironment::set_cloud_temporal_reprojection);
+	ClassDB::bind_method(D_METHOD("get_cloud_temporal_reprojection"), &YutrelEnvironment::get_cloud_temporal_reprojection);
+	ClassDB::bind_method(D_METHOD("set_cloud_temporal_blend_weight", "value"), &YutrelEnvironment::set_cloud_temporal_blend_weight);
+	ClassDB::bind_method(D_METHOD("get_cloud_temporal_blend_weight"), &YutrelEnvironment::get_cloud_temporal_blend_weight);
+	ClassDB::bind_method(D_METHOD("set_cloud_reflection_enabled", "value"), &YutrelEnvironment::set_cloud_reflection_enabled);
+	ClassDB::bind_method(D_METHOD("get_cloud_reflection_enabled"), &YutrelEnvironment::get_cloud_reflection_enabled);
+	ClassDB::bind_method(D_METHOD("set_cloud_shadow_enabled", "value"), &YutrelEnvironment::set_cloud_shadow_enabled);
+	ClassDB::bind_method(D_METHOD("get_cloud_shadow_enabled"), &YutrelEnvironment::get_cloud_shadow_enabled);
+	ClassDB::bind_method(D_METHOD("set_cloud_shadow_strength", "value"), &YutrelEnvironment::set_cloud_shadow_strength);
+	ClassDB::bind_method(D_METHOD("get_cloud_shadow_strength"), &YutrelEnvironment::get_cloud_shadow_strength);
+	ClassDB::bind_method(D_METHOD("set_cloud_shadow_extent_km", "value"), &YutrelEnvironment::set_cloud_shadow_extent_km);
+	ClassDB::bind_method(D_METHOD("get_cloud_shadow_extent_km"), &YutrelEnvironment::get_cloud_shadow_extent_km);
+	ClassDB::bind_method(D_METHOD("set_cloud_aerial_perspective_scale", "value"), &YutrelEnvironment::set_cloud_aerial_perspective_scale);
+	ClassDB::bind_method(D_METHOD("get_cloud_aerial_perspective_scale"), &YutrelEnvironment::get_cloud_aerial_perspective_scale);
+
+	ADD_GROUP("Volumetric Clouds", "cloud_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cloud_enabled"), "set_cloud_enabled", "get_cloud_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_layer_bottom_km", PROPERTY_HINT_RANGE, "0.1,20.0,0.01,suffix:km"), "set_cloud_layer_bottom_km", "get_cloud_layer_bottom_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_layer_height_km", PROPERTY_HINT_RANGE, "0.2,20.0,0.01,suffix:km"), "set_cloud_layer_height_km", "get_cloud_layer_height_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_coverage", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_coverage", "get_cloud_coverage");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_type", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_type", "get_cloud_type");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_density", PROPERTY_HINT_RANGE, "0.0,0.5,0.001"), "set_cloud_density", "get_cloud_density");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_erosion_strength", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_erosion_strength", "get_cloud_erosion_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_shape_scale", PROPERTY_HINT_RANGE, "0.1,10.0,0.01"), "set_cloud_shape_scale", "get_cloud_shape_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_detail_scale", PROPERTY_HINT_RANGE, "0.1,10.0,0.01"), "set_cloud_detail_scale", "get_cloud_detail_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "cloud_albedo", PROPERTY_HINT_COLOR_NO_ALPHA), "set_cloud_albedo", "get_cloud_albedo");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_multi_scattering_contribution", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_multi_scattering_contribution", "get_cloud_multi_scattering_contribution");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_multi_scattering_occlusion", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_multi_scattering_occlusion", "get_cloud_multi_scattering_occlusion");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_multi_scattering_eccentricity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_multi_scattering_eccentricity", "get_cloud_multi_scattering_eccentricity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_phase_g1", PROPERTY_HINT_RANGE, "0.0,0.95,0.01"), "set_cloud_phase_g1", "get_cloud_phase_g1");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_phase_g2", PROPERTY_HINT_RANGE, "-0.95,0.0,0.01"), "set_cloud_phase_g2", "get_cloud_phase_g2");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_phase_blend", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_phase_blend", "get_cloud_phase_blend");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_powder_strength", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_powder_strength", "get_cloud_powder_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_ambient_intensity", PROPERTY_HINT_RANGE, "0.0,4.0,0.01"), "set_cloud_ambient_intensity", "get_cloud_ambient_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_ground_bounce_intensity", PROPERTY_HINT_RANGE, "0.0,2.0,0.01"), "set_cloud_ground_bounce_intensity", "get_cloud_ground_bounce_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "cloud_wind_velocity"), "set_cloud_wind_velocity", "get_cloud_wind_velocity");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "cloud_weather_map", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D"), "set_cloud_weather_map", "get_cloud_weather_map");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_weather_scale_km", PROPERTY_HINT_RANGE, "2.0,200.0,0.1,suffix:km"), "set_cloud_weather_scale_km", "get_cloud_weather_scale_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_max_trace_distance_km", PROPERTY_HINT_RANGE, "10.0,400.0,1.0,suffix:km"), "set_cloud_max_trace_distance_km", "get_cloud_max_trace_distance_km");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "cloud_tracing_resolution", PROPERTY_HINT_ENUM, "Quarter,Full"), "set_cloud_tracing_resolution", "get_cloud_tracing_resolution");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cloud_temporal_reprojection"), "set_cloud_temporal_reprojection", "get_cloud_temporal_reprojection");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_temporal_blend_weight", PROPERTY_HINT_RANGE, "0.0,0.98,0.01"), "set_cloud_temporal_blend_weight", "get_cloud_temporal_blend_weight");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cloud_reflection_enabled"), "set_cloud_reflection_enabled", "get_cloud_reflection_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cloud_shadow_enabled"), "set_cloud_shadow_enabled", "get_cloud_shadow_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_shadow_strength", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_cloud_shadow_strength", "get_cloud_shadow_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_shadow_extent_km", PROPERTY_HINT_RANGE, "2.0,100.0,0.1,suffix:km"), "set_cloud_shadow_extent_km", "get_cloud_shadow_extent_km");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cloud_aerial_perspective_scale", PROPERTY_HINT_RANGE, "0.0,2.0,0.01"), "set_cloud_aerial_perspective_scale", "get_cloud_aerial_perspective_scale");
 
 	ClassDB::bind_method(D_METHOD("set_fog_enabled", "value"), &YutrelEnvironment::set_fog_enabled);
 	ClassDB::bind_method(D_METHOD("get_fog_enabled"), &YutrelEnvironment::get_fog_enabled);
@@ -640,6 +738,16 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 	}
 
+	if (!clouds.enabled && name.string().begins_with("cloud_") && name != SNAME("cloud_enabled")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+	if (!clouds.temporal_reprojection && name == SNAME("cloud_temporal_blend_weight")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+	if (!clouds.shadow_enabled && (name == SNAME("cloud_shadow_strength") || name == SNAME("cloud_shadow_extent_km"))) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+
 	if (!fog_enabled) {
 		if (name.string().begins_with("fog_") && name != SNAME("fog_enabled")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
@@ -1021,6 +1129,213 @@ void YutrelEnvironment::set_atmosphere_aerial_perspective_start_depth_km(float p
 void YutrelEnvironment::set_atmosphere_aerial_perspective_max_distance_km(float p_value) {
 	ERR_FAIL_COND(!Math::is_finite(p_value));
 	atmosphere_aerial_perspective_max_distance_km = MAX(p_value, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_enabled(bool p_value) {
+	if (clouds.enabled == p_value) {
+		return;
+	}
+	clouds.enabled = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_layer_bottom_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.layer_bottom_km = CLAMP(p_value, 0.1f, 20.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_layer_height_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.layer_height_km = CLAMP(p_value, 0.2f, 20.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_coverage(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.coverage = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_type(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.type = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_density(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.density = CLAMP(p_value, 0.0f, 0.5f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_erosion_strength(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.erosion_strength = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_shape_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.shape_scale = CLAMP(p_value, 0.1f, 10.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_detail_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.detail_scale = CLAMP(p_value, 0.1f, 10.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_albedo(const Color &p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value.r) || !Math::is_finite(p_value.g) || !Math::is_finite(p_value.b));
+	cloud_albedo = Color(CLAMP(p_value.r, 0.0f, 1.0f), CLAMP(p_value.g, 0.0f, 1.0f), CLAMP(p_value.b, 0.0f, 1.0f));
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_multi_scattering_contribution(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.multi_scattering_contribution = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_multi_scattering_occlusion(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.multi_scattering_occlusion = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_multi_scattering_eccentricity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.multi_scattering_eccentricity = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_phase_g1(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.phase_g1 = CLAMP(p_value, 0.0f, 0.95f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_phase_g2(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.phase_g2 = CLAMP(p_value, -0.95f, 0.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_phase_blend(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.phase_blend = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_powder_strength(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.powder_strength = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_ambient_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.ambient_intensity = CLAMP(p_value, 0.0f, 4.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_ground_bounce_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.ground_bounce_intensity = CLAMP(p_value, 0.0f, 2.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_wind_velocity(const Vector2 &p_value) {
+	ERR_FAIL_COND(!p_value.is_finite());
+	clouds.wind_velocity = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::_cloud_weather_map_changed() {
+	++clouds.weather_map_revision;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_weather_map(const Ref<Texture2D> &p_value) {
+	if (cloud_weather_map == p_value) {
+		return;
+	}
+	if (cloud_weather_map.is_valid()) {
+		cloud_weather_map->disconnect_changed(callable_mp(this, &YutrelEnvironment::_cloud_weather_map_changed));
+	}
+	cloud_weather_map = p_value;
+	if (cloud_weather_map.is_valid()) {
+		cloud_weather_map->connect_changed(callable_mp(this, &YutrelEnvironment::_cloud_weather_map_changed));
+	}
+	_cloud_weather_map_changed();
+}
+
+void YutrelEnvironment::set_cloud_weather_scale_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.weather_scale_km = CLAMP(p_value, 2.0f, 200.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_max_trace_distance_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.max_trace_distance_km = CLAMP(p_value, 10.0f, 400.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_tracing_resolution(CloudTraceResolution p_value) {
+	ERR_FAIL_COND(p_value < CLOUD_TRACE_QUARTER || p_value > CLOUD_TRACE_FULL);
+	clouds.tracing_resolution = yutrel::CloudTraceResolution(p_value);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_temporal_reprojection(bool p_value) {
+	if (clouds.temporal_reprojection == p_value) {
+		return;
+	}
+	clouds.temporal_reprojection = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_temporal_blend_weight(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.temporal_blend_weight = CLAMP(p_value, 0.0f, 0.98f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_reflection_enabled(bool p_value) {
+	clouds.reflection_enabled = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_shadow_enabled(bool p_value) {
+	if (clouds.shadow_enabled == p_value) {
+		return;
+	}
+	clouds.shadow_enabled = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_shadow_strength(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.shadow_strength = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_shadow_extent_km(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.shadow_extent_km = CLAMP(p_value, 2.0f, 100.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_cloud_aerial_perspective_scale(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	clouds.aerial_perspective_scale = CLAMP(p_value, 0.0f, 2.0f);
 	_publish_settings();
 }
 
@@ -1751,6 +2066,9 @@ void YutrelEnvironment::_publish_settings() {
 		settings.atmosphere.aerial_perspective_view_distance_scale = atmosphere_aerial_perspective_view_distance_scale;
 		settings.atmosphere.aerial_perspective_start_depth_km = atmosphere_aerial_perspective_start_depth_km;
 		settings.atmosphere.aerial_perspective_max_distance_km = atmosphere_aerial_perspective_max_distance_km;
+		settings.clouds = clouds;
+		settings.clouds.linear_albedo = cloud_albedo.srgb_to_linear();
+		settings.clouds.weather_map_rid = cloud_weather_map.is_valid() ? cloud_weather_map->get_rid() : RID();
 		settings.fog.enabled = fog_enabled;
 		settings.fog.primary.density = fog_density;
 		settings.fog.primary.height_falloff = fog_height_falloff;
@@ -1900,6 +2218,9 @@ int YutrelEnvironment::get_viewport_debug_view(RID p_viewport) {
 }
 
 YutrelEnvironment::~YutrelEnvironment() {
+	if (cloud_weather_map.is_valid()) {
+		cloud_weather_map->disconnect_changed(callable_mp(this, &YutrelEnvironment::_cloud_weather_map_changed));
+	}
 	if (sky_texture.is_valid()) {
 		sky_texture->disconnect_changed(callable_mp(this, &YutrelEnvironment::_sky_texture_changed));
 	}

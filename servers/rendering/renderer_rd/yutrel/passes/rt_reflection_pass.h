@@ -69,13 +69,16 @@ public:
 		uint32_t history_slot = 0;
 		Size2i full_size, work_size;
 		uint64_t shader_version = 0;
-		uint64_t lighting_hash = 0;
+		uint64_t lighting_layout_hash = 0;
+		float last_sky_brightness = 0.0f;
+		float last_dir_brightness = 0.0f;
 		float last_max_roughness = 0;
 		int last_samples = 0;
 		bool last_half_resolution = true;
 		bool last_bypass_denoiser = false;
 		uint64_t last_scene_hash = 0;
 #ifdef TOOLS_ENABLED
+		uint64_t last_lighting_hash = 0;
 		uint32_t converged_frames = 0;
 #endif
 

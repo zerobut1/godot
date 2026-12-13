@@ -50,6 +50,7 @@ class CSMShadowPass;
 class IBLPass;
 class LocalLightPass;
 class SkyAtmospherePass;
+class VolumetricCloudPass;
 class MaterialSystem;
 class RayTracingScene;
 
@@ -86,6 +87,7 @@ class VolumetricFogPass {
 
 	// Fallback resources so every descriptor binding is valid even when optional subsystems are off.
 	RID dummy_heightmap_2d;
+	RID dummy_cloud_shadow;
 	RID dummy_hzb_2d;
 	RID dummy_sampled_black_3d;
 	RID dummy_sampled_white_3d;
@@ -111,7 +113,7 @@ class VolumetricFogPass {
 	bool _prepare_custom_material(RID p_material_rid, MaterialSystem &p_bridge, CustomShaderProgram *&r_program, RID &r_param_buffer);
 
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 16; // Conservative count for RT descriptor budget when tracing shadows in compute.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 17; // Includes the cloud shadow texture even when the white fallback is bound.
 
 	struct History {
 		uint32_t width = 0;
@@ -169,6 +171,7 @@ public:
 		bool atmosphere_ready = false;
 		bool want_aerial_perspective = false;
 		bool reset = false;
+		const VolumetricCloudPass *clouds = nullptr;
 	};
 
 	~VolumetricFogPass();

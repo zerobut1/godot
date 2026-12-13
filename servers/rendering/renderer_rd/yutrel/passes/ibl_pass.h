@@ -43,11 +43,13 @@ namespace yutrel {
 
 class CustomSkyPass;
 class SkyAtmospherePass;
+class VolumetricCloudPass;
 class MaterialSystem;
 
 class IBLPass {
 	static constexpr uint32_t SOURCE_SIZE = 512;
 	static constexpr uint32_t SOURCE_MIPS = 10;
+	static constexpr uint32_t CLOUD_SIZE = SOURCE_SIZE / 2;
 	static constexpr uint32_t PREFILTER_SIZE = 256;
 	static constexpr uint32_t PREFILTER_MIPS = 7;
 	static constexpr uint32_t SH_SOURCE_MIP = 3;
@@ -59,13 +61,14 @@ class IBLPass {
 		uint64_t panorama_revision = 0;
 		uint64_t atmosphere_hash = 0;
 		uint64_t custom_sky_hash = 0;
-		std::array<uint64_t, 4> shader_versions = {};
+		uint64_t cloud_hash = 0;
+		std::array<uint64_t, 5> shader_versions = {};
 
 		bool operator==(const BakeKey &p_other) const {
 			return mode == p_other.mode && color == p_other.color && panorama == p_other.panorama &&
 					panorama_revision == p_other.panorama_revision &&
 					atmosphere_hash == p_other.atmosphere_hash && custom_sky_hash == p_other.custom_sky_hash &&
-					shader_versions == p_other.shader_versions;
+					cloud_hash == p_other.cloud_hash && shader_versions == p_other.shader_versions;
 		}
 	};
 
@@ -81,10 +84,13 @@ class IBLPass {
 	LightingPipeline lighting[2];
 	ComputePipeline equirect;
 	ComputePipeline cube_to_equirect;
+	ComputePipeline composite_clouds;
 	ComputePipeline downsample;
 	ComputePipeline prefilter;
 	ComputePipeline convolve_sh;
 	Cube source;
+	Cube clear_sky;
+	Cube cloud_layer;
 	Cube filtered;
 	RID panorama_sampler;
 	RID cube_sampler;
@@ -98,14 +104,18 @@ class IBLPass {
 	uint64_t bake_version = 0;
 
 	bool _initialize_resources();
-	bool _bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge);
+	bool _bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge, const VolumetricCloudPass *p_clouds);
 
 public:
 	~IBLPass();
 
 	bool prepare_environment(const EnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere = nullptr,
-			const CustomSkyPass *p_custom_sky = nullptr, MaterialSystem *p_bridge = nullptr);
+			const CustomSkyPass *p_custom_sky = nullptr, MaterialSystem *p_bridge = nullptr, const VolumetricCloudPass *p_clouds = nullptr);
 	RID get_source_cubemap() const { return baked ? source.texture : RID(); }
+	RID get_skybox_cubemap() const {
+		// The main view composites its own depth-aware clouds after drawing the background.
+		return baked && baked_key.cloud_hash && (baked_key.mode == SkyMode::HDRI || baked_key.mode == SkyMode::CONSTANT_COLOR) ? clear_sky.texture : get_source_cubemap();
+	}
 	RID get_source_equirect();
 	uint64_t get_bake_version() const { return bake_version; }
 	// The shared cubemap can be rebaked when switching between editor worlds.
@@ -116,6 +126,9 @@ public:
 		hash = hash_djb2_one_64(baked_key.panorama_revision, hash);
 		hash = hash_djb2_one_64(baked_key.atmosphere_hash, hash);
 		hash = hash_djb2_one_64(baked_key.custom_sky_hash, hash);
+		if (baked_key.cloud_hash) {
+			hash = hash_djb2_one_64(baked_key.cloud_hash, hash);
+		}
 		for (uint64_t version : baked_key.shader_versions) {
 			hash = hash_djb2_one_64(version, hash);
 		}

@@ -57,6 +57,12 @@ RTAO_STAGES = (
     "rtao_trace.slang", "rtao_temporal.slang",
     "rtao_denoise.slang", "rtao_upsample.slang",
 )
+VOLUMETRIC_CLOUD_STAGES = (
+    "volumetric_cloud_noise_bake.slang", "volumetric_cloud_shadow.slang",
+    "volumetric_cloud_shadow_apply.slang", "volumetric_cloud_render.slang",
+    "volumetric_cloud_reproject.slang", "volumetric_cloud_composite.slang",
+    "volumetric_cloud_to_cube.slang", "volumetric_cloud_cube_composite.slang",
+)
 
 # Ordered to maximize SPIR-V cache reuse and keep pathtracer toggle clean.
 SUITES = {
@@ -93,6 +99,21 @@ SUITES = {
             ],
             "sky_atmosphere_sky.slang": ["sky_atmosphere_sky.slang"],
             "sky_atmosphere_aerial_apply.slang": ["sky_atmosphere_aerial_apply.slang"],
+        },
+    },
+    "volumetric_cloud": {
+        "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
+        "pass_marker": "VOLUMETRIC_CLOUD PASS",
+        "image_pattern": r"^IMAGE (?:noon|sunset|overcast) [0-9a-f]{64}$",
+        "expected_images": 3,
+        "reload_deps": {
+            "volumetric_cloud_common.slang": [
+                "volumetric_cloud_render.slang", "volumetric_cloud_reproject.slang",
+                "volumetric_cloud_shadow.slang", "volumetric_cloud_to_cube.slang",
+            ],
+            "volumetric_cloud_view.slang": ["volumetric_cloud_render.slang", "volumetric_cloud_reproject.slang"],
+            "volumetric_cloud_shadow_common.slang": ["volumetric_cloud_shadow.slang", "volumetric_cloud_shadow_apply.slang"],
+            **{name: [name] for name in VOLUMETRIC_CLOUD_STAGES},
         },
     },
     "custom_sky": {
@@ -889,6 +910,10 @@ def run_consolidated_godot(
             active = sec.split("LIVE SKY CHANGES BEGIN", 1)[1].split("LIVE SKY CHANGES END", 1)[0]
             if IBL_BAKE_MARKER in active:
                 raise RuntimeError(f"[{label}] ibl: changing sky rotation/intensity triggered a bake. See {log}")
+        if not editor and s == "volumetric_cloud":
+            stationary = sec.split("CLOUD STATIC IBL BEGIN", 1)[1].split("CLOUD STATIC IBL END", 1)[0]
+            if IBL_BAKE_MARKER in stationary:
+                raise RuntimeError(f"[{label}] volumetric_cloud: stationary clouds triggered an IBL rebake. See {log}")
         if s == "postprocess":
             warnings = re.findall(r"^.*(?:Validation Warning|WARNING:|Vulkan[^\n]*WARNING).*$", sec, re.M | re.I)
             if warnings:

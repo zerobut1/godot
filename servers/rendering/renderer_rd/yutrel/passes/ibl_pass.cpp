@@ -35,8 +35,11 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/custom_sky_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/sky_atmosphere_pass.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/volumetric_cloud_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
+#include "servers/rendering/rendering_server_globals.h"
+#include "servers/rendering/storage/utilities.h"
 
 namespace yutrel {
 
@@ -56,6 +59,7 @@ struct PrefilterParams {
 	uint32_t size;
 	float mip_fraction;
 	float source_texel_solid_angle;
+	uint32_t sample_count;
 };
 
 struct SHParams {
@@ -71,7 +75,7 @@ struct IBLParams {
 };
 
 static_assert(sizeof(EquirectParams) == 24);
-static_assert(sizeof(PrefilterParams) == 16);
+static_assert(sizeof(PrefilterParams) == 20);
 static_assert(sizeof(SHParams) == 8);
 static_assert(sizeof(IBLParams) == 28);
 
@@ -175,17 +179,18 @@ bool IBLPass::_initialize_resources() {
 }
 
 bool IBLPass::prepare_environment(const EnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere,
-		const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge) {
+		const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge, const VolumetricCloudPass *p_clouds) {
 	// Poll all bake shaders independently, including imported Slang modules.
 	const bool equirect_ready = equirect.prepare("ibl_equirect_to_cube.slang", nullptr, 0);
 	const bool downsample_ready = downsample.prepare("ibl_downsample_cube.slang", nullptr, 0);
 	const bool prefilter_ready = prefilter.prepare("ibl_prefilter_specular.slang", nullptr, 0);
 	const bool sh_ready = convolve_sh.prepare("ibl_convolve_sh.slang", nullptr, 0);
+	const bool clouds_ready = !p_clouds || composite_clouds.prepare("volumetric_cloud_cube_composite.slang", nullptr, 0);
 	lighting[0].prepare("ibl.slang", false, nullptr, true, "vertex_main", 0);
 	if (lighting[1].shader.is_loaded()) {
 		lighting[1].prepare("ibl.slang", true, nullptr, true, "vertex_main", 0);
 	}
-	if (!equirect_ready || !downsample_ready || !prefilter_ready || !sh_ready) {
+	if (!equirect_ready || !downsample_ready || !prefilter_ready || !sh_ready || !clouds_ready) {
 		return false;
 	}
 
@@ -222,19 +227,23 @@ bool IBLPass::prepare_environment(const EnvironmentSettings &p_environment, cons
 		effective_mode == SkyMode::HDRI ? p_environment.sky_texture_revision : 0,
 		atmosphere_hash,
 		custom_sky_hash,
-		{ equirect.shader.get_version(), downsample.shader.get_version(), prefilter.shader.get_version(), convolve_sh.shader.get_version() },
+		p_clouds ? p_clouds->get_ibl_bake_hash() : 0,
+		{ equirect.shader.get_version(), downsample.shader.get_version(), prefilter.shader.get_version(), convolve_sh.shader.get_version(), p_clouds ? composite_clouds.shader.get_version() : 0 },
 	};
 	if (baked && key == baked_key) {
 		return true;
 	}
-	if (!_initialize_resources()) {
+	if (!_initialize_resources() || (p_clouds && !cloud_layer.initialize(CLOUD_SIZE, 1, "Yutrel IBL Cloud Layer"))) {
 		return false;
 	}
 
 	RD *rd = RD::get_singleton();
+	RENDER_TIMESTAMP("> Yutrel IBL Bake");
+	RENDER_TIMESTAMP("Yutrel IBL Sky Capture");
 	rd->draw_command_begin_label("Yutrel IBL Bake", Color(0.35, 0.6, 0.85));
-	baked = _bake(key, p_atmosphere, p_custom_sky, p_bridge);
+	baked = _bake(key, p_atmosphere, p_custom_sky, p_bridge, p_clouds);
 	rd->draw_command_end_label();
+	RENDER_TIMESTAMP("< Yutrel IBL Bake");
 	if (baked) {
 		baked_key = key;
 		++bake_version;
@@ -243,7 +252,7 @@ bool IBLPass::prepare_environment(const EnvironmentSettings &p_environment, cons
 	return baked;
 }
 
-bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge) {
+bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere, const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge, const VolumetricCloudPass *p_clouds) {
 	const Color label_color(0.35, 0.6, 0.85);
 	if (p_key.mode == SkyMode::ATMOSPHERE) {
 		if (!p_atmosphere || !p_atmosphere->bake_to_cubemap(source.faces, SOURCE_SIZE)) {
@@ -258,8 +267,16 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 		const RID panorama = use_panorama ? p_key.panorama : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		const Color color = p_key.color;
 		const ScopedGpuLabel stage_label("IBL Equirect to Cube", label_color);
+		// SkyboxPass samples mip zero directly. Keep a separate clear background only
+		// when adding clouds to a panorama/constant sky, and reuse it across wind updates.
+		const bool refresh_background = p_clouds && (!baked || !baked_key.cloud_hash || baked_key.mode != p_key.mode ||
+				baked_key.color != p_key.color || baked_key.panorama != p_key.panorama || baked_key.panorama_revision != p_key.panorama_revision ||
+				baked_key.shader_versions[0] != p_key.shader_versions[0]);
+		if (refresh_background && !clear_sky.initialize(SOURCE_SIZE, 1, "Yutrel Clear Skybox")) {
+			return false;
+		}
 		for (uint32_t face = 0; face < 6; face++) {
-			const Uniform uniforms[] = {
+			Uniform uniforms[] = {
 				Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, panorama),
 				Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, panorama_sampler),
 				Uniform(RD::UNIFORM_TYPE_IMAGE, 2, source.face(0, face)),
@@ -268,9 +285,34 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 			if (!dispatch(equirect.pipeline, uniforms, params, SOURCE_SIZE, SOURCE_SIZE)) {
 				return false;
 			}
+			if (refresh_background) {
+				uniforms[2] = Uniform(RD::UNIFORM_TYPE_IMAGE, 2, clear_sky.face(0, face));
+				dispatch(equirect.pipeline, uniforms, params, SOURCE_SIZE, SOURCE_SIZE);
+			}
 		}
 	}
 
+	if (p_clouds) {
+		// All six faces use one atmosphere and advection time. Finish the
+		// half-width cloud cube before any cross-face reads. The full-size
+		// source, its mips, GGX and SH are then ready in the same frame.
+		if (!p_clouds->capture_to_cubemap(cloud_layer.faces, CLOUD_SIZE)) {
+			return false;
+		}
+		RENDER_TIMESTAMP("Yutrel IBL Cloud Composite");
+		const ScopedGpuLabel stage_label("IBL Cloud Composite", label_color);
+		for (uint32_t face = 0; face < 6; ++face) {
+			const Uniform uniforms[] = {
+				Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, cloud_layer.texture),
+				Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, cube_sampler),
+				Uniform(RD::UNIFORM_TYPE_IMAGE, 2, source.face(0, face)),
+			};
+			const uint32_t params[] = { face, SOURCE_SIZE };
+			dispatch(composite_clouds.pipeline, uniforms, params, SOURCE_SIZE, SOURCE_SIZE);
+		}
+	}
+
+	RENDER_TIMESTAMP("Yutrel IBL Downsample");
 	{
 		const ScopedGpuLabel stage_label("IBL Downsample Cube", label_color);
 		for (uint32_t mip = 1; mip < SOURCE_MIPS; mip++) {
@@ -288,18 +330,22 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 	}
 
 	constexpr float texel_solid_angle = 4.0f * Math::PI / (6.0f * SOURCE_SIZE * SOURCE_SIZE);
+	RENDER_TIMESTAMP("Yutrel IBL Prefilter");
 	{
 		const ScopedGpuLabel stage_label("IBL Prefilter Specular", label_color);
 		for (uint32_t mip = 0; mip < PREFILTER_MIPS; mip++) {
 			const uint32_t size = PREFILTER_SIZE >> mip;
 			const float mip_fraction = float(mip) / (PREFILTER_MIPS - 1);
+			// The two narrowest non-mirror lobes sample an already band-limited
+			// cloud layer. Keep the full sequence for the wider lobes.
+			const uint32_t samples = p_clouds && mip <= 2 ? 32u : 128u;
 			for (uint32_t face = 0; face < 6; face++) {
 				const Uniform uniforms[] = {
 					Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, source.texture),
 					Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, cube_sampler),
 					Uniform(RD::UNIFORM_TYPE_IMAGE, 2, filtered.face(mip, face)),
 				};
-				const PrefilterParams params = { face, size, mip_fraction, texel_solid_angle };
+				const PrefilterParams params = { face, size, mip_fraction, texel_solid_angle, samples };
 				if (!dispatch(prefilter.pipeline, uniforms, params, size, size)) {
 					return false;
 				}
@@ -307,6 +353,7 @@ bool IBLPass::_bake(const BakeKey &p_key, const SkyAtmospherePass *p_atmosphere,
 		}
 	}
 
+	RENDER_TIMESTAMP("Yutrel IBL Convolve SH");
 	const ScopedGpuLabel stage_label("IBL Convolve SH", label_color);
 	const RID point = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const Uniform sh_uniforms[] = {

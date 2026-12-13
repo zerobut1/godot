@@ -211,7 +211,7 @@ void FogPass::update_uniforms(const FogUniformsGPU &p_uniforms, RID p_inscatter_
 	is_disabled_state = false;
 }
 
-void FogPass::render(const SceneTextures &p_targets, RID p_frame_buffer) {
+void FogPass::render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_aerial_perspective_applied) {
 	if (!_initialize_resources() || !_prepare_shaders()) {
 		return;
 	}
@@ -230,7 +230,9 @@ void FogPass::render(const SceneTextures &p_targets, RID p_frame_buffer) {
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, active_inscatter_3d),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, active_transmittance_3d),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, active_ap_3d),
+		// Use the identity volume only for the fullscreen pass. Transparent
+		// materials still sample aerial perspective at their own depth.
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_aerial_perspective_applied ? dummy_ap_3d : active_ap_3d),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, linear_clamp_sampler),
 	};
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms);

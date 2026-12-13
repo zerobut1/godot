@@ -61,6 +61,7 @@
 #include "passes/tonemap_pass.h"
 #include "passes/transparent_pass.h"
 #include "passes/upscaler_pass.h"
+#include "passes/volumetric_cloud_pass.h"
 #include "passes/volumetric_fog_pass.h"
 #include "rd_helpers.h"
 #include "scene_textures.h"
@@ -138,6 +139,7 @@ class SceneRenderer : public RendererSceneRenderRD {
 	SubsurfacePass subsurface_pass;
 	CustomSkyPass custom_sky_pass;
 	SkyAtmospherePass sky_atmosphere_pass;
+	VolumetricCloudPass volumetric_cloud_pass;
 	SkyboxPass skybox_pass;
 	LumenBlueNoise fog_blue_noise;
 	VolumetricFogPass volumetric_fog_pass;

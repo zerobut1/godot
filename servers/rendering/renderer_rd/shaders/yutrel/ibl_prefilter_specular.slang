@@ -11,6 +11,7 @@ struct PrefilterParams
 	uint size;
 	float mip_fraction;
 	float source_texel_solid_angle;
+	uint sample_count;
 };
 [[vk::push_constant]] ConstantBuffer<PrefilterParams> params;
 
@@ -37,7 +38,7 @@ void compute_main(uint3 id : SV_DispatchThreadID)
 	float3 up = abs(N.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
 	float3 tangent = normalize(cross(up, N));
 	float3 bitangent = cross(N, tangent);
-	const uint sample_count = 128;
+	uint sample_count = params.sample_count;
 	float3 sum = float3(0.0);
 	float weight = 0.0;
 

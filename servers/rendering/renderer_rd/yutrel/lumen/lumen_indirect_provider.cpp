@@ -319,7 +319,7 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	float prev_sky_brightness = 0.0f;
 	float prev_dir_brightness = 0.0f;
 	SkyMode prev_sky_mode = SkyMode::CONSTANT_COLOR;
-	uint64_t prev_sky_bake_hash = 0;
+	uint64_t prev_panorama_hash = 0;
 
 	TransparentIndirectExtension prepare(const IndirectLightingInputs &p_inputs, bool p_lighting, LumenMeshCardsCache &p_mesh_cards_cache);
 
@@ -519,7 +519,10 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 		// Match UE 5.8.4 LumenSceneRendering.cpp:2489-2538: detect global sky/directional lighting cuts (>4x or <0.25x)
 		// and invalidate SPG, Radiance Cache, Reflections, and Translucency Volume history immediately.
 		float sky_brightness = 0.0f;
-		const uint64_t sky_bake_hash = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_bake_input_hash() : 0;
+		// A moving cloud layer changes the IBL every frame, even over a fixed
+		// panorama. Only replacing or editing the panorama is an HDRI cut.
+		const uint64_t panorama_hash = p_inputs.ibl_ready && p_inputs.environment.sky_mode == SkyMode::HDRI ?
+				hash_djb2_one_64(p_inputs.environment.sky_texture_rid.get_id(), p_inputs.environment.sky_texture_revision) : 0;
 		if (p_inputs.ibl_ready) {
 			const float sky_intensity = MAX(p_inputs.sky_params.intensity, 0.0f);
 			if (p_inputs.environment.sky_mode == SkyMode::CONSTANT_COLOR) {
@@ -539,8 +542,7 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 			const float dir_ratio = MAX(prev_dir_brightness, 1e-5f) / MAX(dir_brightness, 1e-5f);
 			// Mode switches and HDRI texture changes force an immediate cut; smooth ATMOSPHERE
 			// sun movement relies on the >4x / <0.25x brightness cut above so Time-of-Day stays stable.
-			const bool sky_content_changed = p_inputs.environment.sky_mode != prev_sky_mode ||
-					(p_inputs.environment.sky_mode == SkyMode::HDRI && sky_bake_hash != prev_sky_bake_hash);
+			const bool sky_content_changed = p_inputs.environment.sky_mode != prev_sky_mode || panorama_hash != prev_panorama_hash;
 			if (sky_ratio > 4.0f || sky_ratio < 0.25f || dir_ratio > 4.0f || dir_ratio < 0.25f || sky_content_changed) {
 				global_lighting_cut = true;
 			}
@@ -549,7 +551,7 @@ TransparentIndirectExtension LumenIndirectProvider::Resources::prepare(const Ind
 		prev_sky_brightness = sky_brightness;
 		prev_dir_brightness = dir_brightness;
 		prev_sky_mode = p_inputs.environment.sky_mode;
-		prev_sky_bake_hash = sky_bake_hash;
+		prev_panorama_hash = panorama_hash;
 
 		IndirectLightingInputs view_inputs = p_inputs;
 		if (global_lighting_cut) {

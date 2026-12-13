@@ -7,22 +7,43 @@ from shutil import which
 Import("env")
 
 shader_dir = Path(env.Dir(".").abspath)
+# Include shared modules as well as entry points in the embedded Slang filesystem.
+cloud_modules = {
+    "volumetric_cloud_common.slang",
+    "volumetric_cloud_view.slang",
+    "volumetric_cloud_shadow_common.slang",
+}
+cloud_stages = {
+    "volumetric_cloud_noise_bake.slang": ("compute",),
+    "volumetric_cloud_shadow.slang": ("compute",),
+    "volumetric_cloud_shadow_apply.slang": ("compute",),
+    "volumetric_cloud_render.slang": ("compute",),
+    "volumetric_cloud_reproject.slang": ("compute",),
+    "volumetric_cloud_composite.slang": ("vertex", "fragment"),
+    "volumetric_cloud_to_cube.slang": ("compute",),
+    "volumetric_cloud_cube_composite.slang": ("compute",),
+}
+shader_paths = {path for path in shader_dir.rglob("*.slang") if path.is_file()}
+shader_paths.update(shader_dir / name for name in cloud_modules | cloud_stages.keys())
 slang_files = [
     env.File(str(path))
-    for path in sorted(shader_dir.rglob("*.slang"))
-    if path.is_file() and (env.editor_build or path.name != "editor_gizmo.slang")
+    for path in sorted(shader_paths)
+    if env.editor_build or path.name != "editor_gizmo.slang"
 ]
 embedded_header = env.SLANG_EMBEDDED_HEADER("yutrel_embedded_shaders.gen.h", slang_files)
 env.Depends(embedded_header, "#slang_builders.py")
 
-# The embedder stores source. Compile the opaque depth prepass stages in dev builds with the Vulkan SDK.
+# The embedder stores source. Compile these entry points in dev builds with the Vulkan SDK.
 if env.dev_build and (slangc := which("slangc")):
-    for stage in ("vertex", "fragment"):
-        spirv = env.Command(
-            f"#bin/obj/servers/rendering/renderer_rd/shaders/yutrel/depth_prepass.{stage}.spv",
-            "depth_prepass.slang",
-            f'"{slangc}" "$SOURCE" -I "{shader_dir}" -entry {stage}_main -stage {stage} '
-            '-target spirv -profile spirv_1_6 -emit-spirv-directly -o "$TARGET"',
-        )
-        env.Depends(spirv, ["common.slang"])
-        env.Requires(embedded_header, spirv)
+    for shader, stages in {"depth_prepass.slang": ("vertex", "fragment"), **cloud_stages}.items():
+        for stage in stages:
+            spirv = env.Command(
+                f"#bin/obj/servers/rendering/renderer_rd/shaders/yutrel/{Path(shader).stem}.{stage}.spv",
+                shader,
+                f'"{slangc}" "$SOURCE" -I "{shader_dir}" -entry {stage}_main -stage {stage} '
+                '-target spirv -profile spirv_1_6 -emit-spirv-directly -o "$TARGET"',
+            )
+            env.Depends(spirv, ["common.slang"])
+            if shader in cloud_stages:
+                env.Depends(spirv, [*sorted(cloud_modules), "sky_atmosphere_common.slang", "ibl_common.slang"])
+            env.Requires(embedded_header, spirv)

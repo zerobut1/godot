@@ -5,6 +5,7 @@ import ddgi_common;
 import fog_common;
 import ibl_common;
 import local_lights;
+import volumetric_cloud_shadow_common;
 import world_gi;
 
 static const float3 VF_TV_LUMINANCE = float3(0.212639, 0.715169, 0.072192);
@@ -67,6 +68,8 @@ public struct VolFogLumenTVUniforms
 [[vk::binding(19, 0)]] SamplerState linear_clamp;
 [[vk::binding(20, 0)]] SamplerComparisonState comparison_sampler;
 [[vk::binding(21, 0)]] Texture2D<float> furthest_hzb;
+[[vk::binding(22, 0)]] Texture2D<float2> cloud_shadow_map;
+[[vk::push_constant]] ConstantBuffer<CloudShadowProjection> cloud_projection;
 
 [[vk::binding(0, 1)]] ParameterBlock<ClusteredLocalLights> clustered_lights;
 
@@ -198,6 +201,7 @@ public void run_volumetric_fog_light<T : IVolFogShadowTracer>(uint3 cell, T trac
 				float lf = light_function_3d.Load(int4(cell, 0));
 				vis *= lerp(1.0, saturate(lf), lf_weight);
 			}
+			vis *= sample_cloud_shadow(world_pos, cloud_projection, cloud_shadow_map, linear_clamp);
 			if (vis > 0.0)
 			{
 				float cos_sun = dot(view_dir, sun_dir);

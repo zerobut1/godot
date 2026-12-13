@@ -202,9 +202,16 @@ bool RTShadowPass::render(History &h, const RTGeometryHistoryPass::View &p_geo, 
 			}
 		}
 		const uint64_t version = p_geo.shader_version + trace.shader.get_version() + temporal.shader.get_version() + denoise.shader.get_version() + (resolve ? upsample.shader.get_version() : 0);
+		// Keep sub-penumbra sun motion in the temporal filter. Limit motion
+		// over the accumulation window to one angular radius. The chord of
+		// the unit directions is accurate even at very small angles.
+		constexpr float max_history = 16.0f;
+		const float max_motion = trace_params.direction[3] / max_history;
+		const Vector3 previous(light.direction[0], light.direction[1], light.direction[2]);
+		const Vector3 current(trace_params.direction[0], trace_params.direction[1], trace_params.direction[2]);
 		const bool reuse = h.has_history && p_geo.has_history && light.shader_version == version && light.samples == p_environment.shadow_rt_samples &&
-				light.fade_start == fade_start && light.max_distance == max_distance &&
-				memcmp(light.direction, trace_params.direction, sizeof(light.direction)) == 0;
+				light.fade_start == fade_start && light.max_distance == max_distance && light.direction[3] == trace_params.direction[3] &&
+				previous.distance_squared_to(current) <= max_motion * max_motion;
 		trace_params.frame_index = reuse ? light.frame_index : 0;
 		const Uniform temporal_uniforms[] = {
 			frame,
@@ -225,7 +232,7 @@ bool RTShadowPass::render(History &h, const RTGeometryHistoryPass::View &p_geo, 
 		dispatch_push("RT Shadow Trace", trace.pipeline, trace_uniforms, trace_params, size, scene_set, label_color);
 		RENDER_TIMESTAMP("Yutrel RT Shadow Temporal");
 		const float dt_scale = p_time_step > 0 ? CLAMP(float(p_time_step * 60.0), 1.0f / 60.0f, 4.0f) : 1.0f;
-		dispatch_push("RT Shadow Temporal", temporal.pipeline, temporal_uniforms, TemporalParams{ grid, reuse, 16.0f, dt_scale }, size, RID(), label_color);
+		dispatch_push("RT Shadow Temporal", temporal.pipeline, temporal_uniforms, TemporalParams{ grid, reuse, max_history, dt_scale }, size, RID(), label_color);
 		RENDER_TIMESTAMP("Yutrel RT Shadow Denoise");
 		static constexpr Span<char> denoise_labels[] = { "RT Shadow Denoise 0", "RT Shadow Denoise 1", "RT Shadow Denoise 2" };
 		for (int i = 0; i < 3; ++i) {
@@ -242,7 +249,7 @@ bool RTShadowPass::render(History &h, const RTGeometryHistoryPass::View &p_geo, 
 		}
 #ifdef TOOLS_ENABLED
 		if (Engine::get_singleton()->is_editor_hint() && DisplayServer::get_singleton() && DisplayServer::get_singleton()->window_is_focused()) {
-			const bool stationary = reuse && light.last_scene_hash == p_scene.get_scene_hash() &&
+			const bool stationary = reuse && previous == current && light.last_scene_hash == p_scene.get_scene_hash() &&
 					memcmp(p_frame.unjittered_view_projection, p_geo.prev_frame->unjittered_view_projection, sizeof(p_frame.unjittered_view_projection)) == 0;
 			light.converged_frames = stationary ? MIN(light.converged_frames + 1, 16u) : 0;
 			if (light.converged_frames < 16) {

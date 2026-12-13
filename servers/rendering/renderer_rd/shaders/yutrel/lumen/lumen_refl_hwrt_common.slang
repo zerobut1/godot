@@ -9,7 +9,7 @@ import ibl_common;
 [[vk::binding(10)]] [[vk::image_format("r16ui")]] public RWTexture2D<uint> ray_trace_distance;
 [[vk::binding(11)]] public RWTexture2D<float4> out_trace_radiance;
 [[vk::binding(12)]] [[vk::image_format("r32f")]] public RWTexture2D<float> out_trace_hit;
-[[vk::binding(26)]] public TextureCube<float4> prefilter_cubemap;
+[[vk::binding(26)]] public TextureCube<float4> source_cubemap;
 [[vk::binding(27)]] public SamplerState sky_sampler;
 [[vk::binding(28)]] public StructuredBuffer<float4> sky_sh;
 [[vk::binding(0, 2)]] public ParameterBlock<LumenSurfaceLookup> surface_cache;
@@ -133,5 +133,5 @@ public float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, i
 		}
 	}
 	dir = inverse_sky_rotation(dir, rf.sky_params.y, rf.sky_params.z);
-	return prefilter_cubemap.SampleLevel(sky_sampler, dir, 0).rgb * rf.sky_params.x;
+	return source_cubemap.SampleLevel(sky_sampler, dir, 0).rgb * rf.sky_params.x;
 }

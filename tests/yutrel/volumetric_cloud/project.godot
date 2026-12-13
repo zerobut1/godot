@@ -1,0 +1,11 @@
+config_version=5
+
+[application]
+config/name="Yutrel Volumetric Cloud verification"
+
+[display]
+window/size/viewport_width=384
+window/size/viewport_height=216
+
+[rendering]
+renderer/rendering_method="yutrel"

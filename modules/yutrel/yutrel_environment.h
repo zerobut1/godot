@@ -86,6 +86,11 @@ public:
 		SKY_CUSTOM_IBL_UPDATE_EVERY_FRAME,
 	};
 
+	enum CloudTraceResolution {
+		CLOUD_TRACE_QUARTER,
+		CLOUD_TRACE_FULL,
+	};
+
 	enum GIMode {
 		GI_MODE_OFF,
 		GI_MODE_DDGI,
@@ -191,6 +196,69 @@ public:
 	float get_atmosphere_aerial_perspective_start_depth_km() const { return atmosphere_aerial_perspective_start_depth_km; }
 	void set_atmosphere_aerial_perspective_max_distance_km(float p_value);
 	float get_atmosphere_aerial_perspective_max_distance_km() const { return atmosphere_aerial_perspective_max_distance_km; }
+
+	void set_cloud_enabled(bool p_value);
+	bool get_cloud_enabled() const { return clouds.enabled; }
+	void set_cloud_layer_bottom_km(float p_value);
+	float get_cloud_layer_bottom_km() const { return clouds.layer_bottom_km; }
+	void set_cloud_layer_height_km(float p_value);
+	float get_cloud_layer_height_km() const { return clouds.layer_height_km; }
+	void set_cloud_coverage(float p_value);
+	float get_cloud_coverage() const { return clouds.coverage; }
+	void set_cloud_type(float p_value);
+	float get_cloud_type() const { return clouds.type; }
+	void set_cloud_density(float p_value);
+	float get_cloud_density() const { return clouds.density; }
+	void set_cloud_erosion_strength(float p_value);
+	float get_cloud_erosion_strength() const { return clouds.erosion_strength; }
+	void set_cloud_shape_scale(float p_value);
+	float get_cloud_shape_scale() const { return clouds.shape_scale; }
+	void set_cloud_detail_scale(float p_value);
+	float get_cloud_detail_scale() const { return clouds.detail_scale; }
+	void set_cloud_albedo(const Color &p_value);
+	Color get_cloud_albedo() const { return cloud_albedo; }
+	void set_cloud_multi_scattering_contribution(float p_value);
+	float get_cloud_multi_scattering_contribution() const { return clouds.multi_scattering_contribution; }
+	void set_cloud_multi_scattering_occlusion(float p_value);
+	float get_cloud_multi_scattering_occlusion() const { return clouds.multi_scattering_occlusion; }
+	void set_cloud_multi_scattering_eccentricity(float p_value);
+	float get_cloud_multi_scattering_eccentricity() const { return clouds.multi_scattering_eccentricity; }
+	void set_cloud_phase_g1(float p_value);
+	float get_cloud_phase_g1() const { return clouds.phase_g1; }
+	void set_cloud_phase_g2(float p_value);
+	float get_cloud_phase_g2() const { return clouds.phase_g2; }
+	void set_cloud_phase_blend(float p_value);
+	float get_cloud_phase_blend() const { return clouds.phase_blend; }
+	void set_cloud_powder_strength(float p_value);
+	float get_cloud_powder_strength() const { return clouds.powder_strength; }
+	void set_cloud_ambient_intensity(float p_value);
+	float get_cloud_ambient_intensity() const { return clouds.ambient_intensity; }
+	void set_cloud_ground_bounce_intensity(float p_value);
+	float get_cloud_ground_bounce_intensity() const { return clouds.ground_bounce_intensity; }
+	void set_cloud_wind_velocity(const Vector2 &p_value);
+	Vector2 get_cloud_wind_velocity() const { return clouds.wind_velocity; }
+	void set_cloud_weather_map(const Ref<Texture2D> &p_value);
+	Ref<Texture2D> get_cloud_weather_map() const { return cloud_weather_map; }
+	void set_cloud_weather_scale_km(float p_value);
+	float get_cloud_weather_scale_km() const { return clouds.weather_scale_km; }
+	void set_cloud_max_trace_distance_km(float p_value);
+	float get_cloud_max_trace_distance_km() const { return clouds.max_trace_distance_km; }
+	void set_cloud_tracing_resolution(CloudTraceResolution p_value);
+	CloudTraceResolution get_cloud_tracing_resolution() const { return CloudTraceResolution(clouds.tracing_resolution); }
+	void set_cloud_temporal_reprojection(bool p_value);
+	bool get_cloud_temporal_reprojection() const { return clouds.temporal_reprojection; }
+	void set_cloud_temporal_blend_weight(float p_value);
+	float get_cloud_temporal_blend_weight() const { return clouds.temporal_blend_weight; }
+	void set_cloud_reflection_enabled(bool p_value);
+	bool get_cloud_reflection_enabled() const { return clouds.reflection_enabled; }
+	void set_cloud_shadow_enabled(bool p_value);
+	bool get_cloud_shadow_enabled() const { return clouds.shadow_enabled; }
+	void set_cloud_shadow_strength(float p_value);
+	float get_cloud_shadow_strength() const { return clouds.shadow_strength; }
+	void set_cloud_shadow_extent_km(float p_value);
+	float get_cloud_shadow_extent_km() const { return clouds.shadow_extent_km; }
+	void set_cloud_aerial_perspective_scale(float p_value);
+	float get_cloud_aerial_perspective_scale() const { return clouds.aerial_perspective_scale; }
 
 	void set_fog_enabled(bool p_value);
 	bool get_fog_enabled() const { return fog_enabled; }
@@ -503,6 +571,10 @@ private:
 	float atmosphere_aerial_perspective_view_distance_scale = 1.0f;
 	float atmosphere_aerial_perspective_start_depth_km = 0.01f;
 	float atmosphere_aerial_perspective_max_distance_km = 64.0f;
+	yutrel::VolumetricCloudSettings clouds;
+	Color cloud_albedo = Color(0.95f, 0.95f, 0.96f);
+	Ref<Texture2D> cloud_weather_map;
+	void _cloud_weather_map_changed();
 	bool fog_enabled = false;
 	float fog_density = 0.02f;
 	float fog_height_falloff = 0.2f;
@@ -600,5 +672,6 @@ VARIANT_ENUM_CAST(YutrelEnvironment::ShadowMode);
 VARIANT_ENUM_CAST(YutrelEnvironment::ToneMapping);
 VARIANT_ENUM_CAST(YutrelEnvironment::SkyMode);
 VARIANT_ENUM_CAST(YutrelEnvironment::SkyCustomIBLUpdate);
+VARIANT_ENUM_CAST(YutrelEnvironment::CloudTraceResolution);
 VARIANT_ENUM_CAST(YutrelEnvironment::GIMode);
 VARIANT_ENUM_CAST(YutrelEnvironment::ForwardRTReflectionRate);

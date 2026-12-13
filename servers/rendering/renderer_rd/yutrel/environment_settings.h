@@ -65,6 +65,11 @@ enum class SkyCustomIBLUpdateMode : uint32_t {
 	EVERY_FRAME,
 };
 
+enum class CloudTraceResolution : uint32_t {
+	QUARTER,
+	FULL,
+};
+
 enum class GIMode : uint32_t {
 	OFF,
 	DDGI,
@@ -136,6 +141,45 @@ struct SkyAtmosphereSettings {
 	float aerial_perspective_view_distance_scale = 1.0f;
 	float aerial_perspective_start_depth_km = 0.01f;
 	float aerial_perspective_max_distance_km = 64.0f;
+};
+
+struct VolumetricCloudSettings {
+	bool enabled = false;
+	float layer_bottom_km = 1.5f;
+	float layer_height_km = 4.0f;
+	float coverage = 0.52f;
+	float type = 0.45f; // Stratus (0), cumulus (0.5), cumulonimbus (1).
+	float density = 0.045f;
+	float erosion_strength = 0.38f;
+	float shape_scale = 1.0f;
+	float detail_scale = 1.0f;
+	Color linear_albedo = Color(0.890005f, 0.890005f, 0.911408f);
+
+	float multi_scattering_contribution = 0.55f;
+	float multi_scattering_occlusion = 0.5f;
+	float multi_scattering_eccentricity = 0.5f;
+	float phase_g1 = 0.8f;
+	float phase_g2 = -0.3f;
+	float phase_blend = 0.5f;
+	float powder_strength = 0.35f;
+	float ambient_intensity = 1.0f;
+	float ground_bounce_intensity = 0.35f;
+
+	Vector2 wind_velocity = Vector2(18.0f, 6.0f); // World XZ, m/s.
+	RID weather_map_rid; // R = coverage, G = density, B = cloud type.
+	uint64_t weather_map_revision = 0;
+	float weather_scale_km = 40.0f;
+
+	float max_trace_distance_km = 150.0f;
+	CloudTraceResolution tracing_resolution = CloudTraceResolution::QUARTER;
+	bool temporal_reprojection = true;
+	float temporal_blend_weight = 0.9f;
+
+	bool reflection_enabled = true;
+	bool shadow_enabled = true;
+	float shadow_strength = 0.75f;
+	float shadow_extent_km = 20.0f;
+	float aerial_perspective_scale = 1.0f;
 };
 
 struct FogLayerSettings {
@@ -233,6 +277,7 @@ struct EnvironmentSettings {
 	float sky_intensity = 1.0f;
 	float sky_rotation_radians = 0.0f;
 	SkyAtmosphereSettings atmosphere;
+	VolumetricCloudSettings clouds;
 	FogSettings fog;
 	ShadowMode shadow_mode = ShadowMode::RAY_TRACED;
 	int shadow_resolution = 2048;

@@ -122,7 +122,7 @@ public:
 	void update_disabled();
 	void update_uniforms(const FogUniformsGPU &p_uniforms, RID p_inscatter_3d, RID p_transmittance_3d, RID p_ap_3d, bool p_colored_transmittance);
 
-	void render(const SceneTextures &p_targets, RID p_frame_buffer);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_aerial_perspective_applied);
 
 	// Appends fog bindings at set 0 bindings 27..30 for TransparentPass & ForwardPass.
 	void append_inline_uniforms(LocalVector<RD::Uniform> &r_uniforms) const;
