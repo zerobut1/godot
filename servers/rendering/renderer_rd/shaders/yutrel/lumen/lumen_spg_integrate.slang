@@ -1,6 +1,7 @@
 import lumen_spg_irradiance_common;
 import brdf;
 import shading_models;
+import subsurface_common;
 
 [[vk::binding(15)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(16)]] Texture2D<float> probe_moving;
@@ -109,7 +110,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	float4 gc = gbuffer_c.Load(p);
 	uint shading_model_id = decode_shading_model_id(gc.a);
 	// Temporal reads these transient images only at this pixel, with the same
-	// lit/foliage predicates. Its persistent history still needs explicit zeros.
+	// lit and secondary-diffuse predicates. Its persistent history still needs explicit zeros.
 	if (device_z <= 0.0 || !is_lit_shading_model(shading_model_id))
 		return;
 	SurfaceData surface = decode_gbuffer(float4(0), gbuffer_b.Load(p), gc);
@@ -142,19 +143,12 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		}
 		else if (shading_model_id == SHADING_EYE)
 		{
+			// Keep both irradiances unmasked through temporal reprojection. The
+			// backface target is available here because eye and foliage are exclusive.
 			ProbeLightingSH probe_sh = interpolate_probe_sh(probes);
 			EyeData eye = unpack_eye(gbuffer_d.Load(p));
-			float3 sclera_irr = 4.0 * evaluate_sh_irradiance(lighting_normal, ao, probe_sh);
-			float iris_mask = saturate(eye.iris_mask);
-			if (iris_mask > 0.0)
-			{
-				float3 iris_irr = 4.0 * evaluate_sh_irradiance(eye.iris_normal_ws, ao, probe_sh);
-				diffuse = lerp(sclera_irr, iris_irr, iris_mask);
-			}
-			else
-			{
-				diffuse = sclera_irr;
-			}
+			diffuse = 4.0 * evaluate_sh_irradiance(lighting_normal, ao, probe_sh);
+			backface_diffuse = 4.0 * evaluate_sh_irradiance(eye.iris_normal_ws, ao, probe_sh);
 		}
 		else if (shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
 		{
@@ -181,7 +175,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	float rough_spec_roughness = surface.roughness;
 	if (shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
-		SubsurfaceProfileData sss = unpack_subsurface_profile(gbuffer_d.Load(p));
+		SubsurfaceProfileData sss = unpack_subsurface_lobes(gbuffer_d.Load(p), surface.roughness);
 		if (sss.dual_lobe_weight > 0.0)
 			rough_spec_roughness = lerp(surface.roughness, sss.secondary_roughness, sss.dual_lobe_weight);
 	}
@@ -196,10 +190,13 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	// Keep albedo and material AO out of the live set during SH and GGX evaluation.
 	float4 ga = gbuffer_a.Load(p);
 	float3 albedo = ga.rgb * (1.0 - surface.metallic);
-	diffuse *= ao_multi_bounce(min(albedo, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), ga.a);
+	float3 material_ao = ao_multi_bounce(min(albedo, SPG_MAX_AO_MULTIBOUNCE_ALBEDO), ga.a);
+	diffuse *= material_ao;
+	if (shading_model_id == SHADING_EYE)
+		backface_diffuse *= material_ao;
 	float random_scalar = sample_blue_noise_scalar(blue_noise, pixel, sp.frame_index_mod8);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
-	if (m.is_foliage)
+	if (m.is_foliage || shading_model_id == SHADING_EYE)
 		out_backface_diffuse[pixel] = float4(quantize_for_float_render_target(backface_diffuse, random_scalar, sp.quantization_error), 0);
 	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
 	out_light_is_moving[pixel] = valid ? max(moving, 0.004) : 0.0;

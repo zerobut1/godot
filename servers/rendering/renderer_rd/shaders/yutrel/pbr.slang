@@ -4,6 +4,7 @@ import common;
 import eye_lighting;
 import hair_lighting;
 import shading_models;
+import subsurface_common;
 
 public struct ShadingData
 {
@@ -81,7 +82,7 @@ public ShadingData prepare_shading(SurfaceData surface, FrameData frame, float3 
 			float3(0.0) };
 	if (enable_subsurface && surface.shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
-		SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
+		SubsurfaceProfileData sss = unpack_subsurface_lobes(surface.custom_data, surface.roughness);
 		p.dual_lobe_weight = sss.dual_lobe_weight;
 		if (p.dual_lobe_weight > 0.0)
 		{

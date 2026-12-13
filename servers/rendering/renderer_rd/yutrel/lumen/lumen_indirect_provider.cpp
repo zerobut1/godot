@@ -90,21 +90,13 @@ struct LumenCompositeParams {
 	uint32_t use_screen_probe_gather;
 	uint32_t use_short_range_ao;
 	uint32_t use_lumen_reflections;
-	uint32_t sp_view_size[2];
-	uint32_t sp_atlas_size[2];
-	uint32_t sp_downsample_factor;
-	uint32_t sp_frame_index_mod8;
 };
-static_assert(sizeof(LumenCompositeParams) == 64);
+static_assert(sizeof(LumenCompositeParams) == 40);
 static_assert(offsetof(LumenCompositeParams, prefilter_max_mip) == 12);
 static_assert(offsetof(LumenCompositeParams, reflection_fade_length) == 24);
 static_assert(offsetof(LumenCompositeParams, use_screen_probe_gather) == 28);
 static_assert(offsetof(LumenCompositeParams, use_short_range_ao) == 32);
 static_assert(offsetof(LumenCompositeParams, use_lumen_reflections) == 36);
-static_assert(offsetof(LumenCompositeParams, sp_view_size) == 40);
-static_assert(offsetof(LumenCompositeParams, sp_atlas_size) == 48);
-static_assert(offsetof(LumenCompositeParams, sp_downsample_factor) == 56);
-static_assert(offsetof(LumenCompositeParams, sp_frame_index_mod8) == 60);
 
 struct CacheViewParams {
 	Rect2i region;
@@ -641,10 +633,6 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 	const RID sky_sh = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : gather.get_outputs()->brdf_pdf_sh;
 	const RID short_range_ao = use_srao ? gather.get_short_range_ao() : gather.get_inactive_short_range_ao();
 	ERR_FAIL_COND(short_range_ao.is_null());
-	const LumenScreenProbeGather::Outputs *spg_outputs = use_spg ? gather.get_outputs() : nullptr;
-	const RID sp_probe_pos = (spg_outputs && spg_outputs->screen_probe_world_position.is_valid()) ? spg_outputs->screen_probe_world_position : black;
-	const RID sp_sh_ambient = (spg_outputs && gather.get_sh_ambient().is_valid()) ? gather.get_sh_ambient() : black;
-	const RID sp_sh_directional = (spg_outputs && gather.get_sh_directional().is_valid()) ? gather.get_sh_directional() : black;
 	const Uniform composite_uniforms[] = {
 		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.gbuffer_a),
@@ -661,10 +649,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, short_range_ao),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, use_refl ? reflections.get_specular_indirect() : black),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, targets.gbuffer_d),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, sp_probe_pos),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, sp_sh_ambient),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 17, sp_sh_directional),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 18, use_spg ? gather.get_backface_diffuse_indirect() : black),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, use_spg ? gather.get_backface_diffuse_indirect() : black),
 	};
 	const LumenSettings &settings = p_inputs.environment.lumen;
 	const LumenCompositeParams params = {
@@ -676,10 +661,6 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 		use_spg,
 		use_srao,
 		use_refl,
-		{ spg_outputs ? uint32_t(spg_outputs->view_size.x) : 0u, spg_outputs ? uint32_t(spg_outputs->view_size.y) : 0u },
-		{ spg_outputs ? uint32_t(spg_outputs->atlas_size.x) : 0u, spg_outputs ? uint32_t(spg_outputs->atlas_size.y) : 0u },
-		spg_outputs ? spg_outputs->downsample_factor : 0u,
-		p_inputs.frame.frame_index & 7u,
 	};
 	RENDER_TIMESTAMP("Yutrel Lumen Composite");
 	draw_fullscreen_push("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.get_lighting_framebuffer(), resources.composite[split].pipeline, composite_uniforms, &params, sizeof(params));

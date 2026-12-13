@@ -48,12 +48,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 			: 1.0;
 	float3 Ng = geometric_normal(scene_depth, frame, pixel, params.grid.full_size, depth, world, N);
 	uint model = decode_shading_model_id(gbuffer_c.Load(int3(pixel, 0)).a);
-	bool is_two_sided = model == SHADING_HAIR || model == SHADING_TWO_SIDED_FOLIAGE;
+	// The iris can face the light behind the cornea terminator. Trace visibility
+	// on either side without applying a second diffusion disk to the eye.
+	bool is_two_sided = model == SHADING_HAIR || model == SHADING_TWO_SIDED_FOLIAGE || model == SHADING_EYE;
 	float shadow_wrap = 0.0;
 	if (model == SHADING_FORWARD_LIT || model == SHADING_UNLIT)
 		shadow_wrap = gbuffer_b.Load(int3(pixel, 0)).a;
-	else if (model == SHADING_EYE)
-		shadow_wrap = 0.35;
 	float3 L = params.direction.xyz;
 	float radius = params.direction.w;
 	if (!is_two_sided && dot(N, L) <= -shadow_wrap - sin(radius))
@@ -63,23 +63,19 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	}
 	float cam_dist = length(frame.camera_position.xyz - world);
 	float NoL = dot(N, L);
-	// Purely smooth-N outward bias (never steps inward into opaque meshes, avoiding
-	// skull/cavity self-intersections while eliminating flat-triangle Ng discontinuities).
-	float grazing = 1.0 - saturate(NoL);
-	float g3 = grazing * grazing * grazing;
-	float normal_bias = lerp(max(0.0005, cam_dist * 0.0001), max(0.004, cam_dist * 0.001), g3);
-	float t_min = max(0.002, cam_dist * 0.0005);
-	if (!is_two_sided && shadow_wrap > 0.0 && NoL < 0.0)
+	float3 origin = primary_shadow_origin(world, N, NoL, cam_dist, frame);
+	float t_min = 0.0;
+	if (shadow_wrap > 0.0)
 	{
-		// Subsurface wrapped-terminator offset: smoothly steps along outward N and forward along L
-		// (t_min) toward the sunlit terminator where lateral subsurface light enters, staying strictly
-		// outside the mesh (dot(offset, N) > 0) with zero peter-panning at NoL = 0.
-		float wrap_t = saturate(-NoL / max(shadow_wrap, 1e-4));
+		// Explicit forward wrap can extend beyond the geometric terminator.
+		float grazing = 1.0 - saturate(NoL);
+		float normal_bias = lerp(max(0.0005, cam_dist * 0.0001), max(0.004, cam_dist * 0.001), grazing * grazing * grazing);
+		float wrap_t = saturate(-NoL / shadow_wrap);
 		float scale = max(1.0, cam_dist * 0.4);
 		normal_bias += 0.016 * scale * wrap_t;
-		t_min += 0.022 * scale * wrap_t;
+		t_min = max(0.002, cam_dist * 0.0005) + 0.022 * scale * wrap_t;
+		origin = offset_ray_origin(world + N * normal_bias, N);
 	}
-	float3 origin = offset_ray_origin(world + N * normal_bias, N);
 	float3 back_origin = is_two_sided ? offset_ray_origin(world, -Ng) : origin;
 	float avoid_dist = clamp(cam_dist * 0.01, 0.015, 0.04);
 	if (radius <= 0)
@@ -93,9 +89,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	float footprint = length(reconstruct_world_position(pixel + float2(1.5, 0.5), depth, frame) - world);
 	float tan_radius = tan(radius);
 	float penumbra_scale = tan_radius / max(footprint * params.grid.pixel_scale, 1e-6);
-	// Subsurface scatter disk sampling for wrapped materials (shadow_wrap > 0): physically softens
-	// ultra-sharp contact edges and pore-normal jitter across the lateral skin scatter radius
-	// using the existing temporal/denoise pipeline at zero extra ray cost.
+	// Only explicit forward shadow wrap uses this disk. Profile diffusion
+	// operates on the diffuse buffer after shadowing, leaving specular sharp.
 	float sss_radius = (!is_two_sided && shadow_wrap > 0.0) ? (0.008 * shadow_wrap) : 0.0;
 	float sss_penumbra = sss_radius > 0.0
 			? min(14.0, (sss_radius * 1.5) / max(footprint * params.grid.pixel_scale, 1e-6))

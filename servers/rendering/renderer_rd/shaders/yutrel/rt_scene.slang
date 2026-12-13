@@ -3,6 +3,15 @@ __exported import rt_scene_core;
 
 [[vk::binding(0, 1)]] public ParameterBlock<RTScene> rt_scene;
 
+// UE ApplyCameraRelativeDepthBias, in meters. Use a biased origin with TMin=0
+// so direct lighting still sees thin blockers in contact with the receiver.
+public float3 primary_shadow_origin(float3 world, float3 N, float NoL, float cam_dist, FrameData frame)
+{
+	float3 V = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - world, N);
+	float bias = max(0.001, cam_dist * 1e-4);
+	return world + V * bias + N * lerp(bias, 0.0001, saturate(NoL));
+}
+
 public Triangle load_triangle(RTSurface s, uint primitive, float2 bary)
 {
 	return rt_scene.load_triangle(s, primitive, bary);

@@ -222,7 +222,7 @@ public struct ClusteredLocalLights
 			{
 				if (NoL > 0 || (p.iris_mask > 0 && dot(p.iris_normal, L) > 0))
 				{
-					float vis = atten * shadows.local_visibility(light, L, dist);
+					float vis = atten * shadows.local_visibility_two_sided(light, L, dist, world);
 					LightingContribution value = evaluate_eye_direct(p, L, light.radiance, vis, split_diffuse);
 					sum.scene_color += value.scene_color;
 					sum.sss_diffuse += value.sss_diffuse;

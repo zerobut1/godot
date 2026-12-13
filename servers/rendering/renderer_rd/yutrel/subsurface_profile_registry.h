@@ -35,13 +35,13 @@
 
 namespace yutrel {
 
-// std430 layout shared with subsurface_burley.slang. RGB values are linear.
+// std430 layout shared with subsurface_common.slang. RGB values are linear.
 struct alignas(16) SubsurfaceProfileGPU {
 	float mean_free_path_color[3] = { 1.0f, 0.25f, 0.12f };
-	float mean_free_path_distance = 1.2f; // Centimeters.
+	float mean_free_path_distance = 1.2f; // Diffuse mean free path in centimeters.
 	float scatter_tint[3] = { 1.0f, 1.0f, 1.0f };
 	float world_unit_scale = 1.0f;
-	float transmission_tint[3] = { 1.0f, 0.18f, 0.08f };
+	float transmission_tint[3] = { 1.0f, 1.0f, 1.0f };
 	float transmission_strength = 0.0f;
 };
 

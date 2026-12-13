@@ -31,6 +31,7 @@
 import common;
 import brdf;
 import shading_models;
+import subsurface_common;
 
 // UE 5.8.4 Epic settings. Keep in sync with lumen_constants.h.
 // World units
@@ -528,7 +529,7 @@ public float lumen_resolve_reflection_roughness(uint shading_model_id, float pri
 
 	if (shading_model_id == SHADING_SUBSURFACE_PROFILE)
 	{
-		SubsurfaceProfileData sss = unpack_subsurface_profile(custom_data);
+		SubsurfaceProfileData sss = unpack_subsurface_lobes(custom_data, primary_roughness);
 		float primary_alpha = lumen_combine_reflections_alpha(primary_roughness, max_roughness, fade_length);
 		if (sss.dual_lobe_weight > 0.0)
 		{

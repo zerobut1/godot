@@ -40,7 +40,7 @@ class YutrelSubsurfaceProfile : public Resource {
 	float mean_free_path_distance = 1.2f;
 	float world_unit_scale = 1.0f;
 	Color scatter_tint = Color(1, 1, 1);
-	Color transmission_tint = Color(1.0f, 0.18f, 0.08f).linear_to_srgb();
+	Color transmission_tint = Color(1, 1, 1);
 	float transmission_strength = 0.0f;
 
 	void _publish();

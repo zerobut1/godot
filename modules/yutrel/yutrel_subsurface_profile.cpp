@@ -122,12 +122,13 @@ void YutrelSubsurfaceProfile::set_transmission_strength(float p_value) {
 }
 
 void YutrelSubsurfaceProfile::_publish() {
-	const Color mfp = mean_free_path_color.srgb_to_linear();
-	const Color scatter = scatter_tint.srgb_to_linear();
-	const Color transmission = transmission_tint.srgb_to_linear();
+	// Inspector colors are sRGB. The GPU expects linear DMFP ratios and bounded blend/tint factors.
+	const Color dmfp = mean_free_path_color.clamp().srgb_to_linear();
+	const Color scatter = scatter_tint.clamp().srgb_to_linear();
+	const Color transmission = transmission_tint.clamp().srgb_to_linear();
 	yutrel::SubsurfaceProfileGPU data;
 	for (int i = 0; i < 3; i++) {
-		data.mean_free_path_color[i] = mfp[i];
+		data.mean_free_path_color[i] = dmfp[i];
 		data.scatter_tint[i] = scatter[i];
 		data.transmission_tint[i] = transmission[i];
 	}

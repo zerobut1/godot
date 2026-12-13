@@ -1,15 +1,6 @@
 import gbuffer;
+import subsurface_common;
 import yutrel_material;
-
-struct SubsurfaceProfileGPU
-{
-	float3 mean_free_path_color;
-	float mean_free_path_distance;
-	float3 scatter_tint;
-	float world_unit_scale;
-	float3 transmission_tint;
-	float transmission_strength;
-};
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] Texture2D<float4> gbuffer_a;
@@ -52,7 +43,7 @@ float invert_disk_cdf(float u)
 void recombine(int2 px, float3 blurred, float3 post_albedo)
 {
 	float4 scene = scene_color[px];
-	scene.rgb = min(scene.rgb + clamp(sanitize_finite(blurred * post_albedo), 0.0, 65504.0), 65504.0);
+	scene.rgb = clamp(scene.rgb + sanitize_finite(blurred * post_albedo), -65504.0, 65504.0);
 	scene_color[px] = scene;
 }
 
@@ -72,8 +63,7 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 		return;
 
 	bool is_eye = model == SHADING_EYE;
-	float4 b = is_eye ? gbuffer_b.Load(coord) : float4(0.0);
-	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(coord), b, c, gbuffer_d.Load(coord));
+	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(coord), gbuffer_b.Load(coord), c, gbuffer_d.Load(coord));
 	uint profile_id;
 	float sss_opacity;
 	float center_sclera = 1.0;
@@ -95,37 +85,37 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 
 	SubsurfaceProfileGPU profile = profiles[min(profile_id, 255u)];
 	float3 diffuse_albedo = is_eye ? surface.base_color : surface.base_color * (1.0 - surface.metallic);
-	float3 post_albedo = sqrt(max(diffuse_albedo, 0.0)) * profile.scatter_tint;
+	float3 post_albedo = sqrt(max(diffuse_albedo, 0.0));
 	float3 center = sss_diffuse.Load(coord).rgb;
-	float3 A = clamp(diffuse_albedo, 0.001, 0.999);
-	float3 s = max(1.9 - A + 3.5 * (A - 0.8) * (A - 0.8), 0.1);
-	float3 mfp = max(profile.mean_free_path_color * profile.mean_free_path_distance * 0.01 * profile.world_unit_scale, 1e-6);
-	float3 d = (mfp / s) * saturate(sss_opacity);
+	float3 d = burley_diffusion_length(profile, diffuse_albedo) * saturate(sss_opacity);
+	float3 blend = profile.scatter_tint * burley_opacity_blend(sss_opacity);
 	float d_max = max(d.r, max(d.g, d.b));
-	if (sss_opacity <= 0.001 || d_max <= 1e-6)
+	if (!any(blend > 0.0) || d_max <= 0.0)
 	{
 		recombine(px, center, post_albedo);
 		return;
 	}
 
-	float2 pixel_center = float2(px) + 0.5;
-	float3 world = reconstruct_world_position(pixel_center, depth, frame);
-	float2 pixel_size = max(float2(
-			length(reconstruct_world_position(pixel_center + float2(1, 0), depth, frame) - world),
-			length(reconstruct_world_position(pixel_center + float2(0, 1), depth, frame) - world)), 1e-6);
-	float center_radius = 0.5 * sqrt(pixel_size.x * pixel_size.y);
-	float max_radius = min(5.0 * d_max, 64.0 * min(pixel_size.x, pixel_size.y));
-	if (max_radius <= center_radius)
+	// Measure the inscribed disk without subtracting nearly equal world positions.
+	float2 ndc = pixel_center_to_ndc(float2(px) + 0.5, frame);
+	float clip_w = rcp(dot(frame.inv_view_projection[3], float4(ndc, depth, 1.0)));
+	float2 pixel_size = abs(2.0 * clip_w * frame.inv_viewport_size / float2(frame.projection[0].x, frame.projection[1].y));
+	float center_radius = 0.5 * min(pixel_size.x, pixel_size.y);
+	float max_radius = 64.0 * min(pixel_size.x, pixel_size.y);
+	float u_min = disk_cdf(center_radius / d_max).x;
+	float u_max = disk_cdf(max_radius / d_max).x;
+	// Below this mass the last midpoint may round to 1, making log(e) singular.
+	if (u_max - u_min <= 1e-5)
 	{
 		recombine(px, center, post_albedo);
 		return;
 	}
 
 	static const uint SAMPLE_COUNT = 24;
-	float u_min = disk_cdf(center_radius / d_max).x;
-	float u_max = disk_cdf(max_radius / d_max).x;
+	d = max(d, 1e-9);
 	float mass_per_sample = (u_max - u_min) / float(SAMPLE_COUNT);
-	float angle_offset = 6.28318531 * interleaved_gradient_noise(px, params.temporal_jitter != 0 ? frame.frame_index : 0u);
+	uint phase = params.temporal_jitter != 0 ? (frame.frame_index & 63u) : 0u;
+	float angle_offset = 6.28318531 * interleaved_gradient_noise(px, phase);
 	float3 center_unit = is_eye ? center / center_sclera : center;
 	float3 weight_sum = disk_cdf(center_radius / d) * center_sclera;
 	// Center-relative accumulation reproduces constant incident light exactly, including
@@ -137,34 +127,43 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 		float r_2d = -3.0 * d_max * log(e);
 		float theta = float(i) * 2.39996323 + angle_offset;
 		int2 neighbor = px + int2(round(r_2d * float2(cos(theta), sin(theta)) / pixel_size));
-		if (all(neighbor == px) || any(neighbor < params.origin) || any(neighbor >= params.origin + params.size))
+		if (any(neighbor < params.origin) || any(neighbor >= params.origin + params.size))
 			continue;
 		int3 nc = int3(neighbor, 0);
 		float neighbor_depth = scene_depth.Load(nc);
 		if (neighbor_depth <= 0.0 || decode_shading_model_id(gbuffer_c.Load(nc).a) != model)
 			continue;
+		float4 neighbor_b = gbuffer_b.Load(nc);
+		float4 neighbor_d = gbuffer_d.Load(nc);
 		float neighbor_sclera = 1.0;
 		if (is_eye)
 		{
-			if (unpack_eye_profile_id(gbuffer_b.Load(nc).a) != profile_id)
+			if (unpack_eye_profile_id(neighbor_b.a) != profile_id)
 				continue;
-			neighbor_sclera = 1.0 - saturate(gbuffer_d.Load(nc).b);
+			neighbor_sclera = 1.0 - saturate(neighbor_d.b);
 			if (neighbor_sclera <= 0.0)
 				continue;
 		}
-		else if (unpack_subsurface_profile(gbuffer_d.Load(nc)).profile_id != profile_id)
+		else
 		{
-			continue;
+			SubsurfaceProfileData other = unpack_subsurface_profile(neighbor_d);
+			if (other.profile_id != profile_id || burley_opacity_blend(other.opacity) <= 0.0)
+				continue;
 		}
 
-		float3 neighbor_world = reconstruct_world_position(float2(neighbor) + 0.5, neighbor_depth, frame);
-		float r_3d = max(length(neighbor_world - world), center_radius);
+		// Keep the continuous proposal radius even when a tap rounds to the center pixel.
+		// Inverting z_clip/w_clip as a difference works for perspective and orthographic views.
+		float dz = (neighbor_depth - depth) * clip_w / (frame.projection[2].z - neighbor_depth * frame.projection[3].z);
+		float r_3d = sqrt(r_2d * r_2d + dz * dz);
+		float3 neighbor_normal = normalize_or(neighbor_b.rgb * 2.0 - 1.0, surface.normal_ws);
+		float normal_weight = sqrt(saturate(0.5 + 0.5 * dot(surface.normal_ws, neighbor_normal)));
 		float3 kernel_e = exp(-r_3d / (3.0 * d));
 		// R_rgb(r_3d) / p(r_2d); the common 1/(8*pi) cancels.
-		float3 weight = mass_per_sample * (d_max / d) * (r_2d / r_3d)
+		float3 weight = mass_per_sample * normal_weight * (d_max / d) * (r_2d / r_3d)
 				* kernel_e * (1.0 + kernel_e * kernel_e) / (e * (1.0 + e * e));
 		weight_sum += weight * neighbor_sclera;
 		delta_sum += weight * (sss_diffuse.Load(nc).rgb - neighbor_sclera * center_unit);
 	}
-	recombine(px, center + center_sclera * (delta_sum / max(weight_sum, 1e-6)), post_albedo);
+	// Tint controls the per-channel mix with unfiltered lighting, never its DC gain.
+	recombine(px, center + blend * center_sclera * (delta_sum / max(weight_sum, 1e-6)), post_albedo);
 }

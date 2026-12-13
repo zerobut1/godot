@@ -15,21 +15,12 @@ struct PrimaryRTLocalLightShadows : ILocalLightShadows
 		if ((light.flags & HAS_SHADOW) == 0 || light.shadow_opacity <= 0)
 			return 1;
 		float NoL = dot(N, L);
-		if (NoL <= -0.35)
+		if (NoL <= 0.0)
 			return 1 - light.shadow_opacity;
-		float t_min = max(0.002, cam_dist * 0.0005);
 		float avoid_dist = clamp(cam_dist * 0.01, 0.015, 0.04);
-		float grazing = 1.0 - saturate(NoL);
-		float normal_bias = lerp(max(0.0005, cam_dist * 0.0001), max(0.004, cam_dist * 0.001), grazing * grazing * grazing);
-		if (NoL < 0.0)
-		{
-			float wrap_t = saturate(-NoL / 0.35);
-			float scale = max(1.0, cam_dist * 0.4);
-			normal_bias += 0.012 * scale * wrap_t;
-			t_min += 0.016 * scale * wrap_t;
-		}
-		float3 origin = offset_ray_origin(world + N * normal_bias, N);
-		if (trace_shadow_ray(origin, L, t_min, max(t_min, dist - 0.01), avoid_dist))
+		float3 origin = primary_shadow_origin(world, N, NoL, cam_dist, frame);
+		float t_max = dist - dot(origin - world, L);
+		if (t_max > 0.0 && trace_shadow_ray(origin, L, 0.0, t_max, avoid_dist))
 			return 1 - light.shadow_opacity;
 		return 1;
 	}
@@ -38,9 +29,9 @@ struct PrimaryRTLocalLightShadows : ILocalLightShadows
 	{
 		if ((light.flags & HAS_SHADOW) == 0 || light.shadow_opacity <= 0)
 			return 1;
-		float t_min = max(0.002, cam_dist * 0.0005);
-		float3 ray_origin = dot(Ng, L) < 0 ? offset_ray_origin(surface_world, -Ng) : offset_ray_origin(surface_world, Ng);
-		if (trace_shadow_ray(ray_origin, L, t_min, max(t_min, dist - 0.01), clamp(cam_dist * 0.01, 0.015, 0.04)))
+		float3 ray_origin = dot(Ng, L) < 0 ? offset_ray_origin(surface_world, -Ng) : primary_shadow_origin(surface_world, N, dot(N, L), cam_dist, frame);
+		float t_max = dist - dot(ray_origin - surface_world, L);
+		if (t_max > 0.0 && trace_shadow_ray(ray_origin, L, 0.0, t_max, clamp(cam_dist * 0.01, 0.015, 0.04)))
 			return 1 - light.shadow_opacity;
 		return 1;
 	}

@@ -51,6 +51,7 @@ func column(image: Image, x: int) -> Color:
 
 func test_resource() -> void:
 	var other := YutrelSubsurfaceProfile.new()
+	check(other.transmission_tint == Color.WHITE, "Default transmission has no extra spectral filter")
 	var id := other.get_profile_id()
 	check(id > 0 and id <= 255 and id != profile.get_profile_id(), "Profiles have distinct 8-bit IDs")
 	other = null
@@ -75,9 +76,10 @@ func test_resource() -> void:
 	var saved := ResourceLoader.load(path, "YutrelSubsurfaceProfile", ResourceLoader.CACHE_MODE_IGNORE) as YutrelSubsurfaceProfile
 	check(saved != null and saved.mean_free_path_color.is_equal_approx(profile.mean_free_path_color)
 			and saved.mean_free_path_distance == profile.mean_free_path_distance
+			and saved.transmission_tint == Color.RED and is_equal_approx(saved.transmission_strength, 0.7)
 			and saved.get_profile_id() != profile.get_profile_id(), "Reloaded profile preserves parameters and receives its own live slot")
 	profile.transmission_strength = 0.0
-	profile.transmission_tint = Color(1.0, 0.46, 0.31, 1.0)
+	profile.transmission_tint = Color.WHITE
 
 
 func test_uniform() -> void:
@@ -90,17 +92,70 @@ func test_uniform() -> void:
 	material.set_shader_parameter("surface_mode", 1)
 	for opacity: float in [0.0, 0.25, 1.0]:
 		material.set_shader_parameter("opacity", opacity)
-		var error := image_error(reference, await snapshot())
-		print("SUBSURFACE uniform opacity=%s max_rgb_error=%.7f" % [opacity, error])
-		check(error < 0.001, "Flat plane matches StandardSurface at opacity %s" % opacity)
+		var flat := await snapshot()
+		var error := image_error(reference, flat)
+		var gain := column(flat, EDGE).get_luminance() / center.get_luminance()
+		print("SUBSURFACE uniform opacity=%s max_rgb_error=%.7f gain=%.6f" % [opacity, error, gain])
+		check(error < 0.001 and absf(gain - 1.0) < 0.002, "Flat plane matches StandardSurface at opacity %s" % opacity)
 	profile.scatter_tint = Color(0.5, 1, 1)
-	var tinted := (await snapshot()).get_pixelv(SIZE / 2)
-	check(absf(tinted.r - center.r * profile.scatter_tint.srgb_to_linear().r) < 0.001 and
-			absf(tinted.g - center.g) < 0.001, "Bound profile slot uploads the edited sRGB tint as linear")
+	check(image_error(reference, await snapshot()) < 0.001, "Scatter tint preserves uniform diffuse radiance")
 	material.subsurface_profile = null
 	check(image_error(reference, await snapshot()) < 0.001, "Unbound materials use immutable white-tinted skin slot zero")
 	material.subsurface_profile = profile
 	profile.scatter_tint = Color.WHITE
+
+
+func test_searchlight_width() -> void:
+	# At 1 mm/pixel the area under the normalized dark-side step response
+	# is E[max(X, 0)] = E[r]/pi = (0.25*d + 0.75*3*d)/pi, in mm.
+	camera.size = SIZE.y * 0.001
+	sun.look_at_from_position(Vector3.RIGHT, Vector3.ZERO, Vector3.UP)
+	profile.mean_free_path_distance = 1.2
+	profile.mean_free_path_color = Color(1.0, 0.57, 0.467)
+	material.set_shader_parameter("albedo", Vector3(0.72, 0.37, 0.25))
+	material.set_shader_parameter("grazing_step", true)
+	material.set_shader_parameter("opacity", 0.0)
+	var lit := column(await snapshot(), EDGE + 3)
+	check(lit.b > 0.005, "Tangent light resolves the lit side of the step")
+	for opacity: float in [0.5, 1.0]:
+		material.set_shader_parameter("opacity", opacity)
+		var step := await snapshot()
+		var area := Color(0, 0, 0, 0)
+		for x in EDGE:
+			area += column(step, x)
+		var d_mm := Vector3(area.r / lit.r, area.g / lit.g, area.b / lit.b) * (PI / 2.5)
+		print("SUBSURFACE SearchLight opacity=%s inferred_d_mm=%s" % [opacity, d_mm])
+		# SearchLight gives (2.07, 0.976, 0.633) before GBuffer quantization.
+		# Allow 20% for the finite 24-tap disk, pixel grid and truncated tail.
+		check(absf(d_mm.x / opacity - 2.07) < 0.41 and absf(d_mm.y / opacity - 0.976) < 0.195,
+				"The DMFP and opacity set the physical diffusion length")
+		if opacity == 1.0:
+			var edge := column(step, EDGE - 3)
+			var red := edge.r / lit.r
+			var green := edge.g / lit.g
+			print("SUBSURFACE normalized step at 2.5 mm red=%.5f green=%.5f" % [red, green])
+			check(red > 0.14 and red < 0.26 and red > 1.5 * green and red < 2.6 * green
+					and absf(d_mm.z - 0.633) < 0.127, "Terminator is warm without saturated red spill")
+
+	# Match the radius using the profile scale, isolating the near-cutoff opacity blend.
+	var low_opacity := 38.0 / 255.0
+	material.set_shader_parameter("opacity", low_opacity)
+	var fading := column(await snapshot(), EDGE - 1)
+	material.set_shader_parameter("opacity", 1.0)
+	profile.world_unit_scale = low_opacity
+	var scaled := column(await snapshot(), EDGE - 1)
+	check(scaled.r > 0.001 and absf(fading.r / scaled.r - (low_opacity - 0.1) * 10.0) < 0.01,
+			"Opacity fades the scattered delta near the cutoff at equal physical radii")
+	profile.world_unit_scale = 1.0
+	profile.mean_free_path_color = Color(0.0, 0.57, 0.467)
+	var zero_red := column(await snapshot(), EDGE - 1)
+	check(absf(zero_red.r) < 0.0001 and zero_red.g > 0.001, "Zero red DMFP leaves that channel sharp")
+	profile.mean_free_path_color = Color(1.0, 0.57, 0.467)
+	camera.size = 0.5
+	sun.transform = Transform3D.IDENTITY
+	profile.mean_free_path_distance = 6.0
+	material.set_shader_parameter("grazing_step", false)
+	material.set_shader_parameter("albedo", Vector3(0.5, 0.4, 0.3))
 
 
 func test_terminator() -> void:
@@ -117,6 +172,13 @@ func test_terminator() -> void:
 	check(bleed.r > 0.01 and bleed.r / lit.r > 1.5 * bleed.g / lit.g and bleed.g > bleed.b,
 			"Longer red mean free path carries warm light across the terminator")
 	check(scattered.get_data() == (await snapshot()).get_data(), "Disabled upscaling produces deterministic taps")
+	profile.scatter_tint = Color(0.5, 1, 1)
+	var tinted := column(await snapshot(), EDGE - 3)
+	check(absf(tinted.r - bleed.r * profile.scatter_tint.srgb_to_linear().r) < 0.001
+			and absf(tinted.g - bleed.g) < 0.001, "Scatter tint blends only the diffused delta in linear space")
+	profile.scatter_tint = Color.BLACK
+	check(image_error(hard, await snapshot()) < 0.001, "Black scatter tint restores unblurred lighting")
+	profile.scatter_tint = Color.WHITE
 	# Keep identical screen coverage and profile IDs, but pull the dark half forward
 	# by 60 cm. Only the reconstructed 3D distance distinguishes the two surfaces.
 	var foreground := MeshInstance3D.new()
@@ -135,13 +197,16 @@ func test_terminator() -> void:
 		check(image_error(hard, await snapshot()) < 0.001, "No bleed or edge darkening at material boundary %d" % mode)
 	material.set_shader_parameter("surface_mode", 1)
 
-	# Isolate both GGX lobes with black scatter tint, then compare their profile with the
+	# Isolate both GGX lobes with zero diffuse albedo, then compare their profile with the
 	# highlight measured by subtracting diffuse-only from the fully scattered frame.
 	material.set_shader_parameter("highlight", 0.5)
-	profile.scatter_tint = Color.BLACK
+	material.set_shader_parameter("albedo", Vector3.ZERO)
 	var primary := await snapshot()
 	material.set_shader_parameter("lobe_weight", 1.0)
 	var secondary := await snapshot()
+	material.set_shader_parameter("opacity", 0.0)
+	check(image_error(primary, await snapshot()) < 0.001, "Zero opacity restores the primary GGX lobe")
+	material.set_shader_parameter("opacity", 1.0)
 	material.set_shader_parameter("lobe_weight", 0.4)
 	var spec := await snapshot()
 	var peak := column(spec, EDGE + 2)
@@ -149,7 +214,7 @@ func test_terminator() -> void:
 	var b := column(secondary, EDGE + 2)
 	check(a.r > b.r + 0.05 and rgb_error(peak - a.lerp(b, 0.4)) < 0.005,
 			"Dual-lobe GGX interpolates distinct primary and secondary responses")
-	profile.scatter_tint = Color.WHITE
+	material.set_shader_parameter("albedo", Vector3(0.5, 0.4, 0.3))
 	var combined := await snapshot()
 	var outside_error := 0.0
 	for y in SIZE.y:
@@ -158,7 +223,9 @@ func test_terminator() -> void:
 			outside_error = maxf(outside_error, rgb_error(response - spec.get_pixel(x, y)))
 	var stripe_diff_loss := column(scattered, EDGE + 2).r - (column(combined, EDGE + 2).r - peak.r)
 	print("SUBSURFACE separated highlight peak=%s outside_error=%.7f stripe_energy_preservation=%.7f" % [peak, outside_error, stripe_diff_loss])
-	check(outside_error < 0.003 and stripe_diff_loss > 0.001 and stripe_diff_loss < 0.01 and rgb_error(column(spec, EDGE - 1)) < 0.0001,
+	# A dielectric F0 of 0.04 bounds the diffuse energy removed inside the highlight.
+	check(outside_error < 0.003 and stripe_diff_loss > 0.005 * lit.r and stripe_diff_loss < 0.045 * lit.r
+			and rgb_error(column(spec, EDGE - 1)) < 0.0001,
 			"Scattering preserves the sharp specular stripe with direct diffuse energy preservation")
 
 	# Different SSS profile IDs across the terminator must not bleed into each other (P1 #12).
@@ -230,6 +297,7 @@ func test_transmission(plane: MeshInstance3D) -> void:
 	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 0.5
+	camera.far = 3.0 # Preserve sub-millimeter depth precision for the thin slabs.
 	camera.position = Vector3(0.0, 0.0, 1.0)
 	camera.rotation = Vector3.ZERO
 	material.set_shader_parameter("light_step", false)
@@ -241,7 +309,7 @@ func test_transmission(plane: MeshInstance3D) -> void:
 	profile.mean_free_path_distance = 1.2
 	profile.world_unit_scale = 1.0
 	profile.scatter_tint = Color.WHITE
-	profile.transmission_tint = Color(1.0, 0.46, 0.31, 1.0)
+	profile.transmission_tint = Color.WHITE
 
 	var slab := MeshInstance3D.new()
 	var slab_mesh := BoxMesh.new()
@@ -273,6 +341,20 @@ func test_transmission(plane: MeshInstance3D) -> void:
 	print("SUBSURFACE transmission front_diff=%.6f" % rgb_error(front_on - front_off))
 	check(rgb_error(front_on - front_off) < 0.0005, "Front-lit skin has zero backlit transmission leak")
 
+	# An opaque caster 1.5 mm from the front face lies inside the old 2 mm ray minimum.
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
+	sun.shadow_enabled = true
+	wall_mesh.size.z = 0.0005
+	blocker.position.z = 0.00575
+	blocker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	blocker.show()
+	check(rgb_error((await snapshot()).get_pixelv(SIZE / 2)) < 0.0005, "RT visibility retains a close front blocker")
+	blocker.hide()
+	blocker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	wall_mesh.size.z = 0.05
+	blocker.position.z = -0.2
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+
 	# 2. Backlit 8mm slab: strength=0 is dark; strength=1 transmits warm red glow.
 	sun.look_at_from_position(Vector3(0.0, 0.0, -1.0), Vector3.ZERO, Vector3.UP)
 	sun.shadow_enabled = true
@@ -284,6 +366,27 @@ func test_transmission(plane: MeshInstance3D) -> void:
 	check(rgb_error(back_off) < 0.0005, "transmission_strength=0 disables backlit glow")
 	check(back_8mm.r > 0.015 and back_8mm.r > back_8mm.g * 2.5 and back_8mm.g > back_8mm.b * 1.5,
 			"Backlit 8mm slab transmits warm red-dominant Burley glow")
+
+	# Both paths must include albedo once, so it divides out of the back/front ratio.
+	# The forward phase relative to 1/pi is (1+g)/(4*(1-g)^2) with g=0.35.
+	slab_mesh.size = Vector3(0.6, 0.6, 0.002)
+	var back_2mm := (await snapshot()).get_pixelv(SIZE / 2)
+	var dmfp_mm := profile.mean_free_path_color.srgb_to_linear() * 12.0
+	var albedo := Vector3(0.5, 0.4, 0.3)
+	for channel: int in 3:
+		var d := float(dmfp_mm[channel]) / (3.5 + 100.0 * pow(albedo[channel] - 0.33, 4.0))
+		var e := exp(-2.0 / (3.0 * d))
+		var predicted := float(front_on[channel]) * (1.35 / (4.0 * 0.65 * 0.65)) * 0.25 * (e * e * e + 3.0 * e)
+		check(absf(float(back_2mm[channel]) - predicted) < 0.05 * predicted, "2mm neutral Burley transmission channel %d" % channel)
+	profile.transmission_tint = Color(1.0, 0.32, 0.2)
+	var tinted := (await snapshot()).get_pixelv(SIZE / 2)
+	check(rgb_error(tinted - back_2mm * profile.transmission_tint.srgb_to_linear()) < 0.001,
+			"An authored transmission tint is applied exactly once")
+	profile.transmission_tint = Color.WHITE
+	slab_mesh.size = Vector3(0.6, 0.6, 0.0005)
+	var thin := (await snapshot()).get_pixelv(SIZE / 2)
+	print("SUBSURFACE transmission back_0.5mm=%s back_2mm=%s tinted=%s" % [thin, back_2mm, tinted])
+	check(thin.g > back_2mm.g and back_2mm.g > back_8mm.g, "A 0.5mm closed slab survives the entry bias")
 
 	# 3. Thickness attenuation (24mm vs 8mm) & thick 150mm skull rejection.
 	slab_mesh.size = Vector3(0.6, 0.6, 0.024)
@@ -297,6 +400,24 @@ func test_transmission(plane: MeshInstance3D) -> void:
 			"Thicker slab shifts transmission further toward red")
 	check(rgb_error(back_150mm) < 0.0005, "Thick 150mm object rejects transmission with zero light leak")
 
+	# An open sheet cannot use a nearby, unrelated front face as its exit.
+	slab.hide()
+	plane.show()
+	blocker.position.z = -0.027
+	blocker.show()
+	sun.shadow_enabled = false
+	check(rgb_error((await snapshot()).get_pixelv(SIZE / 2)) < 0.0005, "Open sheet rejects a false exit 2mm behind it")
+	blocker.mesh = plane.mesh
+	blocker.rotation.y = PI
+	blocker.position.z = -0.002
+	check(rgb_error((await snapshot()).get_pixelv(SIZE / 2)) < 0.0005, "Another mesh's back face cannot close an open sheet")
+	blocker.rotation.y = 0.0
+	blocker.mesh = wall_mesh
+	sun.shadow_enabled = true
+	blocker.position.z = -0.2
+	plane.hide()
+	slab.show()
+
 	# 4. External shadow blocker behind 8mm slab extinguishes directional backlit glow,
 	# and directional shadow_opacity=0.0 lets light pass cleanly (P1 #11).
 	slab_mesh.size = Vector3(0.6, 0.6, 0.008)
@@ -309,6 +430,11 @@ func test_transmission(plane: MeshInstance3D) -> void:
 	print("SUBSURFACE transmission sun_blocked=%s sun_zero_opacity=%s" % [sun_blocked, sun_zero_opacity])
 	check(rgb_error(sun_blocked) < 0.0005, "Opaque blocker behind thin slab shadows directional transmission")
 	check(rgb_error(sun_zero_opacity - back_8mm) < 0.0005, "Directional shadow_opacity=0 passes through blocker")
+	wall_mesh.size.z = 0.0005
+	blocker.position.z = -0.0045
+	check(rgb_error((await snapshot()).get_pixelv(SIZE / 2)) < 0.0005, "Exit bias preserves a blocker 0.25mm behind the slab")
+	wall_mesh.size.z = 0.05
+	blocker.position.z = -0.2
 
 	# 4b. Oblique backlit slab (mu = 0.5 -> 2x true ray thickness = 16mm vs 8mm perpendicular, P0 #2).
 	blocker.hide()
@@ -318,7 +444,7 @@ func test_transmission(plane: MeshInstance3D) -> void:
 	check(back_oblique.r > 0.001 and back_oblique.r < back_8mm.r * 0.25,
 			"Oblique backlit ray measures true path thickness h/mu along L")
 
-	# 5. Local SpotLight3D backlit transmission + blocker occlusion (Tifa RimLight case).
+	# 5. Local SpotLight3D backlit transmission and blocker occlusion.
 	sun.hide()
 	blocker.hide()
 	var spot := SpotLight3D.new()
@@ -380,6 +506,7 @@ func run_test() -> void:
 	plane.material_override = material
 	view.add_child(plane)
 	await test_uniform()
+	await test_searchlight_width()
 	await test_terminator()
 	await test_lighting_paths()
 	await test_transmission(plane)

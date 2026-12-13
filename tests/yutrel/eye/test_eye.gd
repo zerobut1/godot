@@ -189,14 +189,21 @@ func test_sclera_sss_and_isolation() -> void:
 	check(rgb_error(i_dark) < 0.0001 and i_lit.r > 0.05,
 			"Pure iris stays unblurred with zero SSS bleed")
 
-	# 3. Iris <-> Sclera boundary: lit sclera never bleeds into adjacent dark iris.
+	# 3. Check every boundary pixel in both directions. The dark half must
+	# remain black, and the lit half must not lose energy near the seam.
 	eye_mat.set_shader_parameter("split_iris_sclera", true)
-	var bound := await snapshot()
-	var b_iris := column(bound, EDGE - 1)
-	var b_sclera := column(bound, EDGE + 3)
-	print("EYE iris_sclera_boundary iris=%s sclera=%s" % [b_iris, b_sclera])
-	check(rgb_error(b_iris) < 0.0001 and b_sclera.r > 0.05,
-			"Lit sclera does not bleed into adjacent pure iris")
+	for left_mask: float in [1.0, 0.0]:
+		eye_mat.set_shader_parameter("iris_mask", left_mask)
+		var bound := await snapshot()
+		var lit := column(bound, EDGE + 48)
+		var leak := 0.0
+		var seam := 0.0
+		for y in SIZE.y:
+			for x in range(EDGE - 8, EDGE):
+				leak = maxf(leak, rgb_error(bound.get_pixel(x, y)))
+				seam = maxf(seam, rgb_error(bound.get_pixel(SIZE.x - 1 - x, y) - lit))
+		print("EYE iris_sclera_boundary left_mask=%s max_leak=%.7f max_seam=%.7f" % [left_mask, leak, seam])
+		check(lit.r > 0.05 and leak < 0.0001 and seam < 0.001, "No iris/sclera leakage or dark fringe")
 
 	# 4. Limbus gradient energy conservation under uniform hemisphere (IBL) lighting.
 	reset_eye_params()
@@ -215,17 +222,17 @@ func test_sclera_sss_and_isolation() -> void:
 	# 5. GBuffer_B.a profile ID round-trip + cross-profile isolation.
 	reset_eye_params()
 	eye_mat.set_shader_parameter("specular", 0.0)
-	eye_mat.set_shader_parameter("split_profile_test", true)
-	profile_b.scatter_tint = Color(0.5, 1.0, 1.0)
-	var tinted_split := await snapshot()
-	var left_tint := column(tinted_split, EDGE - 20)
-	var right_tint := column(tinted_split, EDGE + 20)
-	var expected_r := right_tint.r * profile_b.scatter_tint.srgb_to_linear().r
-	print("EYE profile_id_roundtrip left=%s right=%s expected_r=%.5f" % [left_tint, right_tint, expected_r])
-	check(absf(left_tint.r - expected_r) < 0.002 and absf(left_tint.g - right_tint.g) < 0.002,
-			"GBuffer_B.a Eye profile ID selects the distinct profile slot per pixel")
-	profile_b.scatter_tint = Color.WHITE
 	eye_mat.set_shader_parameter("light_step", true)
+	eye_mat.subsurface_profile = profile_b
+	profile_b.scatter_tint = Color(0.5, 1.0, 1.0)
+	var tinted := column(await snapshot(), EDGE - 3)
+	var expected_r := s_bleed.r * profile_b.scatter_tint.srgb_to_linear().r
+	print("EYE profile_id_roundtrip tinted=%s expected_r=%.5f" % [tinted, expected_r])
+	check(absf(tinted.r - expected_r) < 0.001 and absf(tinted.g - s_bleed.g) < 0.001,
+			"GBuffer_B.a Eye profile ID selects the correct scatter blend")
+	profile_b.scatter_tint = Color.WHITE
+	eye_mat.subsurface_profile = profile_a
+	eye_mat.set_shader_parameter("split_profile_test", true)
 	var cross_prof := await snapshot()
 	var cross_bleed := column(cross_prof, EDGE - 3)
 	print("EYE cross_profile_isolation bleed=%s" % [cross_bleed])
@@ -302,6 +309,17 @@ func test_lighting_paths() -> void:
 	print("EYE lumen_spg_iris_normal toward=%s away=%s" % [iris_toward, iris_away])
 	check(iris_toward.r > iris_away.r * 1.4 and iris_toward.r > 0.02,
 			"Lumen SPG evaluates Eye iris diffuse along iris_normal_ws")
+	# Hold the sclera normal fixed and change only the iris normal at the
+	# center. At the limbus, half coverage should halve the sharp contrast.
+	eye_mat.set_shader_parameter("split_iris_normal", true)
+	var pure := await snapshot(32)
+	eye_mat.set_shader_parameter("iris_mask", 0.5)
+	var mixed := await snapshot(12)
+	var iris_delta := column(pure, EDGE).r - column(pure, EDGE - 1).r
+	var mixed_delta := column(mixed, EDGE).r - column(mixed, EDGE - 1).r
+	print("EYE lumen_limbus iris_delta=%.6f mixed_delta=%.6f" % [iris_delta, mixed_delta])
+	check(iris_delta > 0.01 and absf(mixed_delta - 0.5 * iris_delta) < 0.17 * iris_delta,
+			"Lumen keeps iris detail out of sclera diffusion at partial coverage")
 	emitter.free()
 
 	# 3. Perspective + FSR2 Native AA on scattered sclera.

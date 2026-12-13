@@ -5,16 +5,9 @@ import local_lights;
 import rt_scene;
 import rtao_common;
 import shading_models;
+import subsurface_common;
 
-struct SubsurfaceProfileGPU
-{
-	float3 mean_free_path_color;
-	float mean_free_path_distance;
-	float3 scatter_tint;
-	float world_unit_scale;
-	float3 transmission_tint;
-	float transmission_strength;
-};
+static const float MAX_TRANSMISSION_DISTANCE = 0.05; // UE profile cutoff, 5 cm in meters.
 
 struct DirectionalLightRecord
 {
@@ -43,65 +36,83 @@ struct TransmissionParams
 };
 [[vk::push_constant]] ConstantBuffer<TransmissionParams> params;
 
-// UE 5.8.4 BurleyNormalizedSSSCommon.ush:GetPerpendicularScalingFactor3D.
-float3 burley_perpendicular_scale(float3 albedo)
-{
-	float3 v = abs(albedo - 0.8);
-	return max(1.85 - albedo + 7.0 * v * v * v, 0.1);
-}
-
-// Henyey-Greenstein forward-scattering phase normalized to unit spherical mean.
-float hg_phase_normalized(float cos_theta, float g)
+// Henyey-Greenstein normalized over solid angle.
+float hg_phase(float cos_theta, float g)
 {
 	float g2 = g * g;
 	float denom = max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4);
-	return (1.0 - g2) / (denom * sqrt(denom));
+	return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
 }
 
-bool trace_backlit_thickness(float3 world, float3 Ng, float3 L, float light_dist, bool has_shadow, float shadow_opacity,
-		float max_dist, float inward_bias, out float thickness_m, out float outer_vis)
+bool trace_backlit_thickness(float3 world, float3 Ng, float3 L, float light_dist, float shadow_opacity,
+		float inward_bias, inout uint receiver_id, out float thickness_m, out float outer_vis)
 {
-	thickness_m = max_dist;
+	thickness_m = MAX_TRANSMISSION_DISTANCE;
 	outer_vis = 0.0;
 	float mu = -dot(Ng, L);
 	if (mu <= 0.0)
 		return false;
 
-	// Offset strictly along L so inside_origin stays on the exact light ray (world + t * L),
-	// making thickness_m = ray_offset + hit_t geometrically exact on both flat slabs and curved surfaces.
-	float ray_offset = min(inward_bias / max(mu, 0.25), max_dist * 0.5);
-	float3 inside_origin = world + L * ray_offset;
-	float t_min = 0.0002;
-	float trace_max = min(max_dist - ray_offset, max(light_dist - ray_offset - 0.005, t_min));
+	// Keep both queries on the same ray so hit.t is the full oblique thickness.
+	// Surface visibility is independent of the receiver's cast-shadow setting.
+	float t_min = inward_bias / max(mu, 0.25);
+	float trace_max = min(MAX_TRANSMISSION_DISTANCE, light_dist);
 	if (trace_max <= t_min)
 		return false;
-	float hit_t;
-	if (!trace_shadow_ray_distance(inside_origin, L, t_min, trace_max, hit_t))
+	RTGeometryHit hit;
+	if (!rt_scene.trace_surface_geometry(world, L, t_min, trace_max, hit, true))
 		return false;
 
-	thickness_m = hit_t + ray_offset;
-	outer_vis = 1.0;
-	if (has_shadow && shadow_opacity > 0.0)
+	// An entering face behind an open sheet cannot be a tissue exit.
+	// trace_surface_geometry already corrects mirrored winding.
+	RTInstance inst = rt_scene.instances[hit.instance_id];
+	RTSurface surface = rt_scene.surfaces[inst.first_surface + hit.geometry_index];
+	bool reversed = (rt_scene.materials[surface.material_id].flags & CULL_FRONT) != 0;
+	if (hit.is_front_face != reversed)
+		return false;
+
+	// A different mesh behind an open surface can also present a back face.
+	// Recover the visible instance once, only for pixels with a candidate exit.
+	if (receiver_id == 0xffffffffu)
 	{
-		float exit_eps = max(0.0015, thickness_m * 0.02);
-		float outer_start = hit_t + exit_eps;
-		float outer_t_max = light_dist - (ray_offset + outer_start) - 0.01;
-		if (outer_t_max > 0.001 && trace_shadow_ray(inside_origin + L * outer_start, L, 0.0, outer_t_max))
+		float3 V = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - world, Ng);
+		RTGeometryHit receiver;
+		if (!rt_scene.trace_surface_geometry(world + V * inward_bias, -V, 0.0, 2.0 * inward_bias, receiver))
+			return false;
+		receiver_id = receiver.instance_id;
+	}
+	if (hit.instance_id != receiver_id)
+		return false;
+
+	thickness_m = hit.t;
+	outer_vis = 1.0;
+	if (shadow_opacity > 0.0)
+	{
+		// Continue just beyond the same intersection without skipping close occluders.
+		float outer_start = hit.t + 1e-5;
+		if (outer_start < light_dist && trace_shadow_ray(world, L, outer_start, light_dist))
 			outer_vis = 1.0 - saturate(shadow_opacity);
 	}
 	return outer_vis > 0.0;
 }
 
-float3 evaluate_burley_transmission(float3 L, float3 N, float3 Ng, float3 refr_v, float thickness_m, float max_dist,
-		float3 mfp_m, float3 s_perp, float3 sqrt_albedo, SubsurfaceProfileGPU profile, float opacity)
+float3 evaluate_burley_transmission(float3 world, float3 L, float3 N, float3 Ng, float3 refr_v,
+		float light_dist, float shadow_opacity, float inward_bias, float3 d, inout uint receiver_id)
 {
-	// Through-tissue extinction is steeper than lateral epidermal diffusion (dermis/cartilage/blood).
-	float3 r = (thickness_m * 2.4) / mfp_m;
-	float3 burley_profile = 0.25 * (exp(-s_perp * r) + 3.0 * exp(-s_perp * r / 3.0));
-	float dist_fade = 1.0 - smoothstep(0.65 * max_dist, max_dist, thickness_m);
 	float backlit_weight = smoothstep(0.0, 0.20, -dot(Ng, L)) * saturate(-dot(N, L));
-	float phase = (1.0 / (4.0 * PI)) * hg_phase_normalized(dot(-L, refr_v), 0.35);
-	return sqrt_albedo * burley_profile * profile.transmission_tint * (profile.transmission_strength * opacity * dist_fade * backlit_weight * phase);
+	if (backlit_weight <= 0.0)
+		return 0.0;
+	float thickness_m, outer_vis;
+	if (!trace_backlit_thickness(world, Ng, L, light_dist, shadow_opacity, inward_bias, receiver_id, thickness_m, outer_vis))
+		return 0.0;
+
+	// UE ComputeTransmissionProfileBurley uses SearchLight DMFP and white
+	// albedo. Its integrated tail is 1 - CDF(h/d), with the last LUT tap black.
+	float3 e = exp(-thickness_m / (3.0 * max(d, 1e-9)));
+	float3 burley_profile = 0.25 * e * (3.0 + e * e);
+	float dist_fade = saturate(31.0 * (1.0 - thickness_m / MAX_TRANSMISSION_DISTANCE));
+	float phase = hg_phase(dot(-L, refr_v), 0.35);
+	return burley_profile * (outer_vis * dist_fade * backlit_weight * phase);
 }
 
 [shader("compute")]
@@ -121,18 +132,14 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(coord), gbuffer_b.Load(coord), c, gbuffer_d.Load(coord));
 	SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
 	SubsurfaceProfileGPU profile = profiles[min(sss.profile_id, 255u)];
-	if (sss.opacity <= 0.001 || profile.transmission_strength <= 0.0)
+	float opacity = burley_opacity_blend(sss.opacity);
+	if (opacity <= 0.0 || profile.transmission_strength <= 0.0)
 		return;
 
 	float3 diffuse_albedo = surface.base_color * (1.0 - surface.metallic);
-	float3 A = clamp(diffuse_albedo, 0.001, 0.999);
-	float3 sqrt_albedo = sqrt(max(diffuse_albedo, 0.0));
-	float3 s_perp = burley_perpendicular_scale(A);
-	float3 mfp_m = max(profile.mean_free_path_color * profile.mean_free_path_distance * 0.01 * profile.world_unit_scale, 1e-6);
-	float max_mfp = max(mfp_m.r, max(mfp_m.g, mfp_m.b));
-	if (max_mfp <= 1e-6)
+	float3 d = burley_diffusion_length(profile, diffuse_albedo);
+	if (!any(d > 0.0))
 		return;
-	float max_dist = clamp(3.2 * max_mfp, 0.015, 0.05);
 
 	float2 pixel_center = float2(px) + 0.5;
 	float3 world = reconstruct_world_position(pixel_center, depth, frame);
@@ -142,28 +149,28 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	float3 V = frame.camera_forward.w != 0.0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - world, N);
 	// Guarantee dot(V, -N_refr) < 0 so HLSL refract() never receives a back-facing normal from normal maps.
 	float3 N_refr = dot(N, V) > 0.0 ? N : (dot(Ng, V) > 0.0 ? Ng : V);
-	float3 refr_v = refract(V, -N_refr, 1.0 / 1.4);
+	float3 refr_v = refract(V, -N_refr, 1.0 / 1.55);
 	if (dot(refr_v, refr_v) < 1e-6)
 		refr_v = V;
 	else
 		refr_v = normalize(refr_v);
 
-	float cam_dist = length(frame.camera_position.xyz - world);
-	float inward_bias = clamp(cam_dist * 0.0003, 0.0005, 0.0015);
+	// Allow for world reconstruction precision, including orthographic depth
+	// quantization, without discarding sub-millimeter slabs at close range.
+	float world_scale = max(length(frame.camera_position.xyz - world), length(world));
+	float inward_bias = max(5e-5, world_scale * 1e-6);
+	if (frame.camera_forward.w != 0.0)
+		inward_bias = max(inward_bias, (frame.z_far - frame.z_near) * 1.1920929e-7);
 
+	uint receiver_id = 0xffffffffu;
 	float3 transmitted = float3(0.0);
 
 	for (uint i = 0; i < params.directional_count; ++i)
 	{
 		DirectionalLightRecord light = directional_lights[i];
-		float3 L = light.direction.xyz;
-		float thickness_m;
-		float outer_vis;
 		float dir_shadow_opacity = saturate(float(light.has_shadow) / 255.0);
-		if (trace_backlit_thickness(world, Ng, L, 1e20, light.has_shadow != 0, dir_shadow_opacity, max_dist, inward_bias, thickness_m, outer_vis))
-		{
-			transmitted += light.radiance * outer_vis * evaluate_burley_transmission(L, N, Ng, refr_v, thickness_m, max_dist, mfp_m, s_perp, sqrt_albedo, profile, sss.opacity);
-		}
+		transmitted += light.radiance * evaluate_burley_transmission(world, light.direction.xyz, N, Ng, refr_v,
+				1e20, dir_shadow_opacity, inward_bias, d, receiver_id);
 	}
 
 	if (clustered_lights.params.light_count > 0)
@@ -179,20 +186,19 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 			float atten = evaluate_local_light_attenuation(light, world, L, dist);
 			if (atten <= 0.0)
 				continue;
-			float thickness_m;
-			float outer_vis;
-			bool shadowed = (light.flags & HAS_SHADOW) != 0;
-			if (trace_backlit_thickness(world, Ng, L, dist, shadowed, light.shadow_opacity, max_dist, inward_bias, thickness_m, outer_vis))
-			{
-				transmitted += light.radiance * (atten * outer_vis) * evaluate_burley_transmission(L, N, Ng, refr_v, thickness_m, max_dist, mfp_m, s_perp, sqrt_albedo, profile, sss.opacity);
-			}
+			float shadow_opacity = (light.flags & HAS_SHADOW) != 0 ? light.shadow_opacity : 0.0;
+			transmitted += light.radiance * atten * evaluate_burley_transmission(world, L, N, Ng, refr_v,
+					dist, shadow_opacity, inward_bias, d, receiver_id);
 		}
 	}
 
-	if (any(transmitted > 0.0))
+	if (any(transmitted != 0.0))
 	{
+		// Recombination supplies the other sqrt(A). An explicit artist tint
+		// multiplies the spectral profile once, independently of scatter tint.
+		transmitted *= sqrt(max(diffuse_albedo, 0.0)) * profile.transmission_tint * (profile.transmission_strength * opacity);
 		float4 prev = sss_diffuse[px];
-		prev.rgb = min(prev.rgb + clamp(sanitize_finite(transmitted), 0.0, 65504.0), 65504.0);
+		prev.rgb = clamp(prev.rgb + sanitize_finite(transmitted), -65504.0, 65504.0);
 		sss_diffuse[px] = prev;
 	}
 }

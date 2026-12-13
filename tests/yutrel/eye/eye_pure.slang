@@ -35,7 +35,7 @@ public EyeSurface evaluate_material(SurfaceInput input, MaterialParams params)
 	}
 	else if (params.split_iris_sclera)
 	{
-		s.iris_mask = left ? 1.0 : 0.0;
+		s.iris_mask = left ? params.iris_mask : 1.0 - params.iris_mask;
 		s.iris_normal_ws = nc;
 		s.iris_distance = 0.0;
 	}

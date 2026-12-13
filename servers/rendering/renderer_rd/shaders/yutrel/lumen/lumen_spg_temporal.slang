@@ -148,7 +148,7 @@ int2 clamped_history_tap(int2 base, uint corner, int2 max_coord)
 	return clamp(base + int2(corner & 1u, corner >> 1), int2(0), max_coord);
 }
 
-bool validate_history_taps(uint2 pixel, ProbeMaterial m, float random_scalar,
+bool validate_history_taps(uint2 pixel, ProbeMaterial m, float random_scalar, float history_tag,
 		out float2 reproj_uv, out int2 base, out float2 gather_uv, out bool4 valid, out float4 nw4)
 {
 	reproj_uv = 0;
@@ -194,11 +194,12 @@ bool validate_history_taps(uint2 pixel, ProbeMaterial m, float random_scalar,
 	float4 n1 = depth_ok.y ? history_normal.Load(int3(clamped_history_tap(base, 1, max_coord), 0)) : float4(0.0);
 	float4 n2 = depth_ok.z ? history_normal.Load(int3(clamped_history_tap(base, 2, max_coord), 0)) : float4(0.0);
 	float4 n3 = depth_ok.w ? history_normal.Load(int3(clamped_history_tap(base, 3, max_coord), 0)) : float4(0.0);
+	bool4 compatible = abs(float4(n0.a, n1.a, n2.a, n3.a) - history_tag) < 0.125;
 	valid = bool4(
-			depth_ok.x && n0.a > 0.5 && dot(normalize_or(n0.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
-			depth_ok.y && n1.a > 0.5 && dot(normalize_or(n1.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
-			depth_ok.z && n2.a > 0.5 && dot(normalize_or(n2.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
-			depth_ok.w && n3.a > 0.5 && dot(normalize_or(n3.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD);
+			compatible.x && dot(normalize_or(n0.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
+			compatible.y && dot(normalize_or(n1.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
+			compatible.z && dot(normalize_or(n2.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD,
+			compatible.w && dot(normalize_or(n3.xyz * 2.0 - 1.0, float3(0.0)), m.normal) >= SPG_TEMPORAL_NORMAL_COS_THRESHOLD);
 
 	float4 w4 = select(valid, weights, float4(0.0));
 	float weight_sum = dot(w4, float4(1.0));
@@ -221,7 +222,9 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 	}
 	if (any(pixel >= sp.viewport_size))
 		return;
-	ProbeMaterial m = read_probe_material(pixel);
+	int3 p = int3(pixel + sp.viewport_origin, 0);
+	SurfaceData surface = decode_gbuffer(float4(0), gbuffer_b.Load(p), gbuffer_c.Load(p));
+	ProbeMaterial m = make_probe_material((float2(pixel) + 0.5) / float2(sp.viewport_size), scene_depth.Load(p), surface);
 	if (!m.valid)
 	{
 		out_diffuse[pixel] = 0;
@@ -233,7 +236,11 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 			out_short_range_ao[pixel] = pack_shared_short_range_ao(float4(0, 1, 0, 1));
 		return;
 	}
-	out_normal_history[pixel] = float4(saturate(m.normal * 0.5 + 0.5), 1.0);
+	// Tag eyes in RGBA8 normal history to reject stale foliage backface or
+	// missing iris data. Both valid tags stay above the probe's 0.5 threshold.
+	bool is_eye = surface.shading_model_id == SHADING_EYE;
+	float history_tag = is_eye ? 0.75 : 1.0;
+	out_normal_history[pixel] = float4(saturate(m.normal * 0.5 + 0.5), history_tag);
 	uint raw_srao_packed = 0;
 	if (sp.srao_enabled != 0)
 	{
@@ -251,7 +258,7 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 	bool4 valid = false;
 	float4 nw4 = 0;
 	bool has_history = sp.temporal_history_valid != 0 &&
-			validate_history_taps(pixel, m, random_scalar, reproj_uv, base, gather_uv, valid, nw4);
+			validate_history_taps(pixel, m, random_scalar, history_tag, reproj_uv, base, gather_uv, valid, nw4);
 
 	// Phase 2: Fast-update / frame-count blend factor and write-out.
 	float alpha = 1.0;
@@ -280,7 +287,7 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 		out_fast_update_num_frames[pixel] = 0.0;
 	}
 
-	// Phase 3: Diffuse, backface diffuse (foliage), and rough-specular blend and write-out.
+	// Phase 3: Diffuse, secondary diffuse (foliage backface or iris), and rough specular.
 	float3 diffuse = in_diffuse.Load(int3(pixel, 0)).rgb;
 	float3 specular = in_rough_specular.Load(int3(pixel, 0)).rgb;
 	float exposure_corr = frame.exposure / max(frame.prev_exposure, 1e-6);
@@ -313,7 +320,7 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 	specular = max(sanitize_finite(specular), 0.0);
 	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
 	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
-	if (m.is_foliage)
+	if (m.is_foliage || is_eye)
 	{
 		float3 backface = in_backface_diffuse.Load(int3(pixel, 0)).rgb;
 		if (has_history)

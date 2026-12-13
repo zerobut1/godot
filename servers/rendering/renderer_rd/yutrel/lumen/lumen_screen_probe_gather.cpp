@@ -601,14 +601,6 @@ bool LumenScreenProbeGather::integrate_and_temporal(const IndirectLightingInputs
 	return true;
 }
 
-RID LumenScreenProbeGather::get_sh_ambient() const {
-	return pool ? pool->sh_ambient : RID();
-}
-
-RID LumenScreenProbeGather::get_sh_directional() const {
-	return pool ? pool->sh_directional : RID();
-}
-
 bool LumenScreenProbeGather::render_debug_view(const IndirectLightingInputs &p_inputs) {
 	if (!filter_ready) {
 		return false;
