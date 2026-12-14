@@ -1219,8 +1219,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 					mask |= transparent ? MASK_TRANSLUCENT : MASK_SURFACE;
 					// A profile shader may use the built-in slot zero. Include mixed
 					// shader models and let the walk filter individual mesh surfaces.
-					constexpr uint32_t profile_model = MaterialSystem::shading_model_bit(MaterialSystem::SHADING_SUBSURFACE_PROFILE);
-					if (!transparent && (frame_materials.possible_shading_models[id] & profile_model) != 0) {
+					if (!transparent && (frame_materials.possible_shading_models[id] & MaterialSystem::SHADING_SSS_MODELS) != 0) {
 						mask |= MASK_SUBSURFACE;
 						surface_flags |= RTSurface::SUBSURFACE;
 					}

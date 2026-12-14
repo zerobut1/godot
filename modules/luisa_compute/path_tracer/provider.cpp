@@ -132,6 +132,7 @@ struct LuisaPathTracerState::Impl {
 	CachedTarget<float> cached_gbuffer_c;
 	CachedTarget<float> cached_gbuffer_d;
 	CachedTarget<float> cached_dfg;
+	CachedTarget<float> cached_blue_noise;
 	CachedTarget<float> cached_scene_color;
 	CachedTarget<float> cached_spec_hit;
 
@@ -145,6 +146,7 @@ struct LuisaPathTracerState::Impl {
 		std::shared_ptr<lcompute::Image<float>> gbuffer_c;
 		std::shared_ptr<lcompute::Image<float>> gbuffer_d;
 		std::shared_ptr<lcompute::Image<float>> dfg;
+		std::shared_ptr<lcompute::Image<float>> blue_noise;
 		uint64_t sky_hash = 0;
 		std::shared_ptr<lcompute::Image<float>> scene_color;
 		std::shared_ptr<lcompute::Image<float>> spec_hit;
@@ -186,6 +188,7 @@ struct LuisaPathTracerState::Impl {
 					job->dfg ? *job->dfg : *s.dummy_dfg,
 					profiles,
 					*sky_cdf,
+					job->blue_noise ? *job->blue_noise : *s.dummy_dfg,
 					job->params)
 							.dispatch(job->dispatch_size);
 
@@ -330,6 +333,7 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 	impl->prune_target(p_inputs.targets.gbuffer_c, impl->cached_gbuffer_c);
 	impl->prune_target(p_inputs.targets.gbuffer_d, impl->cached_gbuffer_d);
 	impl->prune_target(p_inputs.dfg_lut, impl->cached_dfg);
+	impl->prune_target(p_inputs.blue_noise, impl->cached_blue_noise);
 	impl->prune_target(p_inputs.targets.scene_color, impl->cached_scene_color);
 	impl->prune_target(p_specular_hit_distance, impl->cached_spec_hit);
 	impl->scene_bridge.prune_stale_images(sky_equirect, p_inputs.light_snapshot.area_light_atlas);
@@ -349,6 +353,7 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 	job->gbuffer_c = impl->wrap_target<float>(p_inputs.targets.gbuffer_c, lcompute::PixelStorage::BYTE4, impl->cached_gbuffer_c);
 	job->gbuffer_d = impl->wrap_target<float>(p_inputs.targets.gbuffer_d, lcompute::PixelStorage::BYTE4, impl->cached_gbuffer_d);
 	job->dfg = impl->wrap_target<float>(p_inputs.dfg_lut, lcompute::PixelStorage::HALF2, impl->cached_dfg);
+	job->blue_noise = impl->wrap_target<float>(p_inputs.blue_noise, lcompute::PixelStorage::BYTE4, impl->cached_blue_noise);
 	job->scene_color = impl->wrap_target<float>(p_inputs.targets.scene_color, lcompute::PixelStorage::HALF4, impl->cached_scene_color);
 	job->spec_hit = impl->wrap_target<float>(p_specular_hit_distance, lcompute::PixelStorage::HALF1, impl->cached_spec_hit);
 	if (!job->curr_surface || !job->gbuffer_a || !job->gbuffer_b || !job->gbuffer_c || !job->gbuffer_d || !job->scene_color || !job->spec_hit) {
@@ -430,7 +435,8 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 			(p_inputs.debug_view == yutrel::DebugViewMode::LIGHTING ? 4u : 0u) |
 			((p_inputs.has_transparent_draws && job->scene.has_tlas) ? 8u : 0u) |
 			(draw_sky_bg ? 16u : 0u) |
-			(job->dfg ? 32u : 0u);
+			(job->dfg ? 32u : 0u) |
+			(job->blue_noise ? 64u : 0u);
 	p.flags = luisa::make_uint4(cur_frame, cur_sample, accumulate ? 1u : 0u, bitflags);
 	job->dispatch_size = luisa::make_uint2(uint32_t(region.size.x), uint32_t(region.size.y));
 
@@ -453,6 +459,9 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 	add_sampled_target(p_inputs.targets.gbuffer_d, job->gbuffer_d);
 	if (job->dfg) {
 		add_sampled_target(p_inputs.dfg_lut, job->dfg);
+	}
+	if (job->blue_noise) {
+		add_sampled_target(p_inputs.blue_noise, job->blue_noise);
 	}
 	add_storage_target(p_inputs.targets.scene_color, job->scene_color);
 	add_storage_target(p_specular_hit_distance, job->spec_hit);

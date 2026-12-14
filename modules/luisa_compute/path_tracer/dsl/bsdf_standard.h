@@ -40,7 +40,8 @@ BSDFEval evaluate_standard_only(const StandardParams &s, Expr<float3> V, Expr<fl
 BSDFSample sample_standard_only(const StandardParams &s, Expr<float3> V, UInt &rng) noexcept;
 
 // Standard also supplies the GGX lobes for skin and cornea.
-BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> L) noexcept;
-void sample_standard(const SurfaceParams &s, Expr<float3> V, Expr<float> choice, Expr<float2> u, BSDFSample &sample) noexcept;
+BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, const BSDFSample *split_sample) noexcept;
+void sample_standard(const SurfaceParams &s, Expr<float3> V, Expr<float> choice, Expr<float2> u,
+		Expr<float> p_layer, Expr<float> p_spec, BSDFSample &sample) noexcept;
 
 } // namespace luisa_pt

@@ -44,9 +44,28 @@ struct SssExit {
 struct SssWalk {
 	Bool valid = false; // False keeps the entry BSDF. A valid walk with zero weight was absorbed.
 	SssExit diffuse; // The actual progressive exit, or the interactive reflection site.
+	Float3 local_normal; // Smooth entry frame for diffuse scattering only.
+	Float3 local_weight = make_float3(0.0f); // Interactive reflection retained at the entry.
 	SssExit transmission; // Only the interactive approximation splits direct lighting.
+	Float3 transmission_phase_weight = make_float3(0.0f); // Part of transmission.weight subject to HG.
 	Float p_transmit = 0.0f; // Conditional probability for the single diffuse continuation.
 };
+
+constexpr float kSssTransmissionAnisotropy = 0.35f;
+
+// Match subsurface_transmission.slang at the actual light direction. The walk
+// already reserved the peak transmission, so use HG(cos theta) / HG(1).
+inline Float sss_transmission_phase(Expr<float3> front, Expr<float3> view, Expr<float3> L) noexcept {
+	constexpr float eta = 1.0f / 1.55f;
+	constexpr float g = kSssTransmissionAnisotropy;
+	auto n = ite(dot(front, view) > 0.0f, front, view);
+	auto nv = saturate(dot(n, view));
+	auto refr_v = eta * view + (sqrt(1.0f - eta * eta * (1.0f - nv * nv)) - eta * nv) * n;
+	auto cosine = clamp(dot(-L, refr_v), -1.0f, 1.0f);
+	auto inv = rsqrt(1.0f + (2.0f * g / ((1.0f - g) * (1.0f - g))) * (1.0f - cosine));
+	auto back = saturate(-5.0f * dot(front, L));
+	return back * back * (3.0f - 2.0f * back) * inv * inv * inv;
+}
 
 // UE's path tracing bias in meters. The general 256-ULP offset can jump
 // across a millimeter-scale wall, or past a nearby occluder on exit.
@@ -58,6 +77,7 @@ inline Float3 sss_offset_origin(Expr<float3> world, Expr<float3> normal, Expr<fl
 }
 
 SssWalk sss_random_walk(const RTScene &scene, const Var<LcSubsurfaceProfile> &profile, Expr<float3> base_color,
-		Expr<float3> world, Expr<float3> view, Expr<float> tolerance, bool progressive, UInt &rng) noexcept;
+		Expr<float3> world, Expr<float3> view, Expr<float> tolerance, bool progressive, UInt &rng,
+		Expr<float2> cone_u, Expr<float2> disk_u) noexcept;
 
 } // namespace luisa_pt

@@ -31,6 +31,7 @@
 #include "bsdf_standard.h"
 
 #include "bsdf_character.h"
+#include "sss_random_walk.h"
 
 namespace luisa_pt {
 
@@ -163,8 +164,9 @@ ReflectionAngles reflection_angles(Expr<float3> N, Expr<float3> V, Expr<float3> 
 
 void finish_sample(BSDFSample &sample, const BSDFEval &result) noexcept {
 	sample.pdf = result.pdf;
-	sample.valid = (result.pdf > 0.0f) & any(result.f_cos > 0.0f);
-	sample.weight = sanitize_finite(result.f_cos / max(result.pdf, 1e-30f));
+	auto density = ite(result.sample_pdf < 0.0f, result.pdf, result.sample_pdf);
+	sample.valid = (density > 0.0f) & any(result.f_cos > 0.0f);
+	sample.weight = sanitize_finite(result.f_cos / max(density, 1e-30f));
 }
 
 } // namespace
@@ -202,6 +204,7 @@ BSDFSample sample_standard_only(const StandardParams &s, Expr<float3> V, UInt &r
 }
 
 void prepare_bsdf(SurfaceParams &s, Expr<float3> V, ImageFloat &dfg_lut, Expr<bool> has_dfg) noexcept {
+	s.diffuse_normal = s.N;
 	auto metallic = ite((s.model == kShadingEye) | (s.model == kShadingHair), 0.0f, s.metallic);
 	prepare_ggx(s, V, dfg_lut, has_dfg, metallic, s.model == kShadingEye);
 
@@ -246,7 +249,30 @@ void prepare_bsdf(SurfaceParams &s, Expr<float3> V, ImageFloat &dfg_lut, Expr<bo
 	};
 }
 
-BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> L) noexcept {
+Float2 prepare_proposals(SurfaceParams &s, bool split, Expr<float> local_probability) noexcept {
+	// First form the original probabilities, then normalize *within* each
+	// stratum. Coat and sheen join GGX, foliage transmission joins diffuse.
+	auto foliage = s.model == kShadingTwoSidedFoliage;
+	auto fiber = s.model == kShadingHair;
+	auto base_spec = (1.0f - s.p_layer) * s.p_spec;
+	auto base_diff = (1.0f - s.p_layer) * (1.0f - s.p_spec);
+	s.proposal = ite(fiber, make_float3(0.75f, 0.25f, 0.0f), make_float3(base_spec, base_diff, s.p_layer));
+	if (split) {
+		auto spec = base_spec + ite(foliage, 0.0f, s.p_layer);
+		auto diff = base_diff + ite(foliage, s.p_layer, 0.0f);
+		auto layer = s.p_layer / max(ite(foliage, diff, spec), 1e-8f);
+		auto has_color = any(s.base_color > 0.0f);
+		auto has_spec = ite(fiber, has_color | (s.specular > 0.0f), spec > 0.0f);
+		auto has_diff = ite(fiber, has_color & (s.custom.z > 0.0f), any(s.diffuse > 0.0f) | (foliage & (s.p_layer > 0.0f)));
+		auto rates = make_float2(ite(has_spec, 1.0f, 0.0f), ite(has_diff, local_probability, 0.0f));
+		s.proposal = make_float3(rates.x * ite(foliage, 1.0f, 1.0f - layer),
+				rates.y * ite(foliage, 1.0f - layer, 1.0f), layer);
+		return rates;
+	}
+	return make_float2(0.0f, 1.0f);
+}
+
+BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, const BSDFSample *split_sample) noexcept {
 	auto [nl, H, nh, lh] = reflection_angles(s.N, V, L);
 	auto fresnel = F_Schlick(s.f0, s.f90, lh);
 	$if(s.model == kShadingClearCoat) {
@@ -264,7 +290,8 @@ BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> 
 		spec.pdf = lerp(spec.pdf, second.pdf, s.dual_lobe_weight);
 	};
 
-	BSDFEval diffuse{ s.diffuse * (nl * kInvPi), nl * kInvPi };
+	auto diffuse_pdf = saturate(dot(s.diffuse_normal, L)) * kInvPi;
+	BSDFEval diffuse{ s.diffuse * diffuse_pdf, diffuse_pdf };
 	$if(s.model == kShadingEye) {
 		diffuse = evaluate_eye_diffuse(s, L);
 	}
@@ -272,22 +299,22 @@ BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> 
 		diffuse.f_cos *= lerp(1.0f, s.transmission, s.custom.x);
 	};
 
-	BSDFEval result;
-	result.f_cos = spec.f_cos + ite(s.specular_only, make_float3(0.0f), diffuse.f_cos);
-	result.pdf = lerp(diffuse.pdf, spec.pdf, ite(s.specular_only, 1.0f, s.p_spec));
+	spec.pdf *= s.proposal.x;
+	diffuse.pdf *= s.proposal.y;
 
 	$if(s.model == kShadingClearCoat) {
 		auto coat_nl = saturate(dot(s.custom_normal, L));
 		auto coat_nh = saturate(dot(s.custom_normal, H));
 		auto coat_f = F_Schlick(make_float3(0.04f), 1.0f, lh);
 		auto coat = evaluate_ggx(s.secondary_alpha, s.coat_nv, coat_nl, coat_nh, coat_f * s.secondary_compensation);
-		result.f_cos += s.custom.x * coat.f_cos;
-		result.pdf = lerp(result.pdf, coat.pdf, s.p_layer);
+		spec.f_cos += s.custom.x * coat.f_cos;
+		spec.pdf += s.proposal.z * coat.pdf;
 	}
 	$elif(s.model == kShadingCloth) {
 		auto pdf = sheen_pdf(s, V, L, nl);
-		result.f_cos = result.f_cos * s.transmission + s.layer_color * pdf;
-		result.pdf = lerp(result.pdf, pdf, s.p_layer);
+		spec.f_cos = spec.f_cos * s.transmission + s.layer_color * pdf;
+		diffuse.f_cos *= s.transmission;
+		spec.pdf += s.proposal.z * pdf;
 	}
 	$elif(s.model == kShadingTwoSidedFoliage) {
 		// Match TwoSidedBxDF's wrapped backlighting. Reflection samples also
@@ -295,14 +322,25 @@ BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> 
 		auto back = -dot(s.N, L);
 		auto wrap_nl = saturate((back + 0.5f) / 2.25f);
 		auto scatter = D_GGX(0.6f, saturate(-dot(V, L)));
-		result.f_cos += s.layer_color * (wrap_nl * scatter);
-		result.pdf = lerp(result.pdf, saturate(back) * kInvPi, s.p_layer);
+		diffuse.f_cos += s.layer_color * (wrap_nl * scatter);
+		diffuse.pdf += s.proposal.z * saturate(back) * kInvPi;
 	};
+	BSDFEval result{ spec.f_cos + diffuse.f_cos, spec.pdf + diffuse.pdf };
+	if (split_sample) {
+		// Keep the diffuse transport on the longer path. Foliage's wrapped
+		// transmission overlaps both hemispheres, so like hair it uses
+		// balance MIS between both proposals instead.
+		$if(s.model != kShadingTwoSidedFoliage) {
+			result.f_cos = ite(split_sample->is_specular, spec.f_cos, diffuse.f_cos);
+			result.sample_pdf = ite(split_sample->is_specular, spec.pdf, diffuse.pdf);
+		};
+	}
 	return result;
 }
 
-void sample_standard(const SurfaceParams &s, Expr<float3> V, Expr<float> choice, Expr<float2> u, BSDFSample &sample) noexcept {
-	$if(choice < s.p_layer) {
+void sample_standard(const SurfaceParams &s, Expr<float3> V, Expr<float> choice, Expr<float2> u,
+		Expr<float> p_layer, Expr<float> p_spec, BSDFSample &sample) noexcept {
+	$if(choice < p_layer) {
 		$if(s.model == kShadingClearCoat) {
 			sample.L = sample_ggx(s.custom_normal, V, s.coat_nv, s.secondary_alpha, u);
 			sample.is_specular = true;
@@ -317,8 +355,7 @@ void sample_standard(const SurfaceParams &s, Expr<float3> V, Expr<float> choice,
 		};
 	}
 	$else {
-		auto base_choice = (choice - s.p_layer) / max(1.0f - s.p_layer, 1e-8f);
-		auto p_spec = ite(s.specular_only, 1.0f, s.p_spec);
+		auto base_choice = min((choice - p_layer) / max(1.0f - p_layer, 1e-8f), 0.99999994f);
 		$if(base_choice < p_spec) {
 			auto alpha = ite(base_choice < p_spec * s.dual_lobe_weight, s.secondary_alpha, s.alpha);
 			sample.L = sample_ggx(s.N, V, s.nv, alpha, u);
@@ -327,47 +364,59 @@ void sample_standard(const SurfaceParams &s, Expr<float3> V, Expr<float> choice,
 		}
 		$else {
 			auto iris = (s.model == kShadingEye) & (base_choice < p_spec + (1.0f - p_spec) * s.custom.z);
-			sample.L = sample_cosine(ite(iris, s.custom_normal, s.N), u);
+			sample.L = sample_cosine(ite(iris, s.custom_normal, s.diffuse_normal), u);
 		};
 	};
 }
 
-BSDFEval bsdf_evaluate(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, Expr<float> visibility) noexcept {
+BSDFEval bsdf_evaluate(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, Expr<float> visibility,
+		const BSDFSample *split_sample) noexcept {
 	BSDFEval result;
 	$if(s.diffuse_only) {
 		result.pdf = saturate(dot(s.N, L)) * kInvPi;
-		result.f_cos = s.base_color * result.pdf;
+		Float3 color = s.base_color;
+		$if(any(s.phase_weight > 0.0f)) {
+			color -= s.phase_weight * (1.0f - sss_transmission_phase(s.custom_normal, V, L));
+		};
+		result.f_cos = max(color, 0.0f) * result.pdf;
 	}
 	$elif(s.model == kShadingHair) {
 		result = evaluate_hair(s, V, L, visibility);
 	}
 	$else {
-		result = evaluate_standard(s, V, L);
+		result = evaluate_standard(s, V, L, split_sample);
 	};
 	return result;
 }
 
-BSDFSample bsdf_sample(const SurfaceParams &s, Expr<float3> V, UInt &rng) noexcept {
-	auto choice = random_f(rng);
-	auto u1 = random_f(rng);
-	auto u2 = random_f(rng);
-	auto u = make_float2(u1, u2);
+BSDFSample bsdf_sample(const SurfaceParams &s, Expr<float3> V, Expr<float3> xi, bool split, Expr<bool> specular) noexcept {
+	Float choice = xi.z;
+	auto u = xi.xy();
 	BSDFSample sample;
 	sample.valid = true;
 	$if(s.diffuse_only) {
 		sample.L = sample_cosine(s.N, u);
 	}
 	$elif(s.model == kShadingHair) {
+		if (split) {
+			choice = ite(specular, choice * 0.75f, 0.75f);
+		}
 		sample_hair(s, V, choice, u, sample);
 	}
 	$else {
-		sample_standard(s, V, choice, u, sample);
+		Float layer = s.p_layer;
+		Float spec = s.p_spec;
+		if (split) {
+			layer = ite(specular != (s.model == kShadingTwoSidedFoliage), s.proposal.z, 0.0f);
+			spec = ite(specular, 1.0f, 0.0f);
+		}
+		sample_standard(s, V, choice, u, layer, spec, sample);
 	};
 
-	// Evaluate the full mixture at the sampled direction. Using the selected
-	// lobe alone here would give a different density to sky MIS on a miss.
+	// Both lobes use the same summed density for the sky heuristic. Thus
+	// their miss and NEE weights are complementary for each direction.
 	$if(sample.valid) {
-		finish_sample(sample, bsdf_evaluate(s, V, sample.L));
+		finish_sample(sample, bsdf_evaluate(s, V, sample.L, 1.0f, split ? &sample : nullptr));
 	};
 	return sample;
 }

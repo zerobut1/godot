@@ -107,7 +107,8 @@ Float3 Lighting::evaluate_rect_texture(Expr<uint> offset, Expr<uint> scale, Expr
 template <bool allow_sky_nee, bool standard_only>
 Float3 Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardParams, SurfaceParams> &surf,
 		Expr<float3> world, Expr<float3> ray_origin, Expr<float3> Ng,
-		Expr<float3> V, Expr<bool> has_bsdf_sample, Expr<float> bsdf_probability, UInt &rng) const noexcept {
+		Expr<float3> V, Expr<bool> has_bsdf_sample, Expr<float> bsdf_probability, UInt &rng,
+		const PrimarySampler *primary, Expr<uint> site) const noexcept {
 	Float3 direct = make_float3(0.0f);
 	auto dir_count = params.counts.x;
 	auto analytic_count = dir_count + params.counts.y;
@@ -129,13 +130,15 @@ Float3 Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardPa
 		Float shadow_opacity = 1.0f;
 		Float t_max = 1e20f;
 		Float sky_pdf = 0.0f;
+		// Reserve 0..15 for BSDF/SSS, 16..31 for sky, then one dimension
+		// per emitter and site (surface, diffusion, transmission).
+		auto light_dimension = 32u + i * 4u + site;
 		$if(i < dir_count) {
 			auto dl = dir_lights.read(i);
 			L = dl.direction.xyz();
 			$if(dl.direction.w > 0.0f) {
-				auto u1 = random_f(rng);
-				auto u2 = random_f(rng);
-				L = sample_sun_disk(dl.direction.xyz(), tan(dl.direction.w), make_float2(u1, u2));
+				auto u = sample_pair(rng, primary, light_dimension);
+				L = sample_sun_disk(dl.direction.xyz(), tan(dl.direction.w), u);
 			};
 			rad = dl.radiance_flags.xyz();
 			shadow_opacity = cast<float>(as<uint>(dl.radiance_flags.w)) * (1.0f / 255.0f);
@@ -162,10 +165,9 @@ Float3 Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardPa
 				$if(z <= 0.0f | nd2 >= 1.0f) {
 					$continue;
 				};
-				auto u1 = random_f(rng);
-				auto u2 = random_f(rng);
+				auto u = sample_pair(rng, primary, light_dimension);
 				Float inv_pdf;
-				auto point = sample_spherical_rect(center, z, extent, make_float2(u1, u2), inv_pdf);
+				auto point = sample_spherical_rect(center, z, extent, u, inv_pdf);
 				auto delta = point.x * tangent + point.y * bitangent - z * normal;
 				dist = length(delta);
 				L = delta / dist;
@@ -209,7 +211,7 @@ Float3 Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardPa
 		}
 		$else {
 			if constexpr (allow_sky_nee) {
-				L = sky.sample_sky_is(rng, sky_pdf);
+				L = sky.sample_sky_is(rng, sky_pdf, primary, 16u + site * 2u);
 				$if(sky_pdf <= 0.0f) {
 					$continue;
 				};
@@ -253,9 +255,9 @@ Float3 Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardPa
 	return direct;
 }
 
-template Float3 Lighting::evaluate_nee<true, false>(const SurfaceParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &) const noexcept;
-template Float3 Lighting::evaluate_nee<false, false>(const SurfaceParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &) const noexcept;
-template Float3 Lighting::evaluate_nee<true, true>(const StandardParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &) const noexcept;
-template Float3 Lighting::evaluate_nee<false, true>(const StandardParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &) const noexcept;
+template Float3 Lighting::evaluate_nee<true, false>(const SurfaceParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
+template Float3 Lighting::evaluate_nee<false, false>(const SurfaceParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
+template Float3 Lighting::evaluate_nee<true, true>(const StandardParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
+template Float3 Lighting::evaluate_nee<false, true>(const StandardParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
 
 } // namespace luisa_pt

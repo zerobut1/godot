@@ -67,10 +67,12 @@ struct SurfaceParams : StandardParams {
 	Float aux; // GBuffer B.a
 	Float4 custom; // GBuffer D
 
-	// When the integrator has already selected the SSS path, condition both
-	// evaluation and sampling on the entry specular or exit diffuse lobe.
-	Bool specular_only = false;
+	// Expected sample counts for base specular, base diffuse and layer.
+	// Their sum can exceed one when both primary proposals are traced.
+	Float3 proposal;
+	Float3 diffuse_normal;
 	Bool diffuse_only = false;
+	Float3 phase_weight = make_float3(0.0f);
 
 	Float dual_lobe_weight;
 	Float secondary_alpha; // Second skin lobe or clear coat.
@@ -86,22 +88,25 @@ struct SurfaceParams : StandardParams {
 };
 
 // f_cos includes each lobe's projected area (already built into the fiber
-// model). Both PDFs are mixture densities per steradian in world space.
+// model). Densities are per steradian in world space.
 struct BSDFEval {
 	Float3 f_cos;
 	Float pdf;
+	Float sample_pdf = -1.0f; // Conditional density when sampling a separate lobe.
 };
 
 struct BSDFSample {
 	Float3 L;
-	Float3 weight; // f_cos / pdf
-	Float pdf;
-	Bool is_specular;
-	Bool valid;
+	Float3 weight; // f_cos divided by the sampling density.
+	Float pdf = 0.0f; // Competing density for sky MIS.
+	Bool is_specular = false;
+	Bool valid = false;
 };
 
 void prepare_bsdf(SurfaceParams &s, Expr<float3> V, ImageFloat &dfg_lut, Expr<bool> has_dfg) noexcept;
-BSDFEval bsdf_evaluate(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, Expr<float> visibility = 1.0f) noexcept;
-BSDFSample bsdf_sample(const SurfaceParams &s, Expr<float3> V, UInt &rng) noexcept;
+BSDFEval bsdf_evaluate(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, Expr<float> visibility = 1.0f,
+		const BSDFSample *split_sample = nullptr) noexcept;
+Float2 prepare_proposals(SurfaceParams &s, bool split, Expr<float> local_probability) noexcept;
+BSDFSample bsdf_sample(const SurfaceParams &s, Expr<float3> V, Expr<float3> u, bool split, Expr<bool> specular) noexcept;
 
 } // namespace luisa_pt

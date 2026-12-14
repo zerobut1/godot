@@ -46,7 +46,7 @@ void prepare_eye(SurfaceParams &s) noexcept {
 }
 
 BSDFEval evaluate_eye_diffuse(const SurfaceParams &s, Expr<float3> L) noexcept {
-	auto sclera = saturate(dot(s.N, L));
+	auto sclera = saturate(dot(s.diffuse_normal, L));
 	auto iris = saturate(dot(s.custom_normal, L));
 	auto exponent = 12.0f - 11.0f * iris;
 	auto nk_l = saturate(dot(s.caustic_normal, L));
@@ -115,11 +115,11 @@ HairProposal hair_proposal(Expr<float> sin_v, Expr<float> roughness_sq) noexcept
 	return p;
 }
 
-Float hair_pdf(const HairProposal &p, Expr<float> sin_l, Expr<float> cos_phi) noexcept {
+Float hair_pdf(const HairProposal &p, Expr<float> sin_l, Expr<float> cos_phi, Expr<float2> counts) noexcept {
 	auto delta = sin_l - p.center;
 	auto longitudinal = p.width / (p.span * (p.width * p.width + delta * delta));
 	auto azimuth = (1.0f - p.rho * p.rho) / (kTwoPi * (1.0f + p.rho * p.rho - 2.0f * p.rho * cos_phi));
-	return dot(longitudinal * azimuth, make_float3(0.25f)) + kInvPi * (1.0f / 16.0f);
+	return dot(longitudinal * azimuth, make_float3(counts.x / 3.0f)) + counts.y * (0.25f * kInvPi);
 }
 
 } // namespace
@@ -167,7 +167,7 @@ BSDFEval evaluate_hair(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, E
 	// belongs to the fiber response only.
 	auto tangent = normalize_or(vp, onb_tangent(T));
 	auto cos_pdf = clamp(dot(tangent, normalize_or(lp, tangent)), -1.0f, 1.0f);
-	return { max(sanitize_finite(response), 0.0f), hair_pdf(hair_proposal(sin_v, r2), sin_l, cos_pdf) };
+	return { max(sanitize_finite(response), 0.0f), hair_pdf(hair_proposal(sin_v, r2), sin_l, cos_pdf, s.proposal.xy()) };
 }
 
 void sample_hair(const SurfaceParams &s, Expr<float3> V, Expr<float> choice, Expr<float2> u, BSDFSample &sample) noexcept {

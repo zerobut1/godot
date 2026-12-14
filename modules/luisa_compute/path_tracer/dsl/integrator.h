@@ -64,7 +64,8 @@ using PTShader = luisa::compute::Shader2D<
 		luisa::compute::Image<float>, // 21: dfg_lut (RG16F)
 		luisa::compute::Buffer<LcSubsurfaceProfile>, // 22: sss_profiles
 		luisa::compute::Buffer<float>, // 23: sky_cdf
-		LcPTParams>; // 24: params
+		luisa::compute::Image<float>, // 24: blue_noise (RGBA8_UNORM)
+		LcPTParams>; // 25: params
 
 PTShader compile_pt_shader(luisa::compute::Device &p_device, bool p_progressive, bool p_single_sample = false);
 

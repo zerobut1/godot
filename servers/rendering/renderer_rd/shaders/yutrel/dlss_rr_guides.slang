@@ -22,7 +22,7 @@ import rt_reflection_common;
 struct GuidesParams
 {
 	uint2 size;
-	uint hit_source_mode; // 0 = none, 1 = R channel (Lumen), 2 = A channel (RT reflection raw)
+	uint hit_source_mode; // 0 = none, 1 = Lumen R, 2 = raw RT reflection A, 3 = path tracer R
 	float reflection_max_roughness;
 };
 [[vk::push_constant]] ConstantBuffer<GuidesParams> params;
@@ -61,8 +61,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	float3 world = reconstruct_world_position(float2(coord.xy) + 0.5, depth, frame);
 	ShadingData p = prepare_shading(surface, frame, world, dfg_lut, linear_sampler, true);
 
-	float3 diffuse_albedo;
-	float3 specular_albedo;
+	bool path_tracing = params.hit_source_mode == 3u;
+	// Match the PT's directional diffuse budget, including the integrated
+	// dual-lobe skin response and the cornea above both iris and sclera.
+	float3 diffuse_albedo = path_tracing ? p.diffuse * saturate(1.0 - p.specular_albedo) : p.diffuse;
+	float3 specular_albedo = p.specular_albedo;
 	float3 normal_ws = normalize_or(p.N, float3(0.0, 1.0, 0.0));
 	float roughness = clamp(p.dual_lobe_weight > 0.0
 			? lerp(p.perceptual_roughness, p.secondary_perceptual_roughness, p.dual_lobe_weight)
@@ -72,21 +75,28 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		float3 env_L = normalize_or(p.V - p.hair_tangent * dot(p.V, p.hair_tangent), p.N);
 		float3 hair_spec_bsdf = evaluate_hair_bsdf(p.diffuse, p.hair_roughness, p.hair_specular, p.hair_scatter, 0.0,
 				p.hair_tangent, p.N, p.V, env_L, 1.0, 0.2, HAIR_COMPONENT_R | HAIR_COMPONENT_TRT);
-		diffuse_albedo = saturate(p.diffuse);
-		specular_albedo = saturate(2.0 * PI * hair_spec_bsdf);
+		diffuse_albedo = p.diffuse;
+		specular_albedo = 2.0 * PI * hair_spec_bsdf;
 		roughness = clamp(p.hair_roughness, 0.0, 1.0);
 	}
 	else if (p.cloth_weight > 0.0)
 	{
-		diffuse_albedo = saturate(p.diffuse * p.cloth_transmission + p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight));
-		specular_albedo = saturate(p.specular_albedo * p.cloth_transmission);
+		diffuse_albedo *= p.cloth_transmission;
+		specular_albedo *= p.cloth_transmission;
+		float3 sheen = p.cloth_fuzz_color * (p.cloth_dir_albedo * p.cloth_weight);
+		if (path_tracing)
+			specular_albedo += sheen;
+		else
+			diffuse_albedo += sheen;
 	}
 	else if (p.clear_coat > 0.0)
 	{
-		float coat_trans = saturate(1.0 - p.clear_coat_response);
+		float coat_trans = path_tracing
+				? lerp(1.0, p.clear_coat_direct_transmission, p.clear_coat)
+				: saturate(1.0 - p.clear_coat_response);
 		float3 base_spec = p.specular_albedo * coat_trans;
-		diffuse_albedo = saturate(p.diffuse * coat_trans);
-		specular_albedo = saturate(base_spec + float3(p.clear_coat_response));
+		diffuse_albedo *= coat_trans;
+		specular_albedo = base_spec + float3(p.clear_coat_response);
 		float base_spec_luma = dot(base_spec, float3(0.2126390059, 0.7151686788, 0.0721923154));
 		float w_coat = p.clear_coat_response / max(p.clear_coat_response + base_spec_luma, 1e-4);
 		normal_ws = normalize_or(lerp(normal_ws, p.clear_coat_normal, w_coat), normal_ws);
@@ -94,17 +104,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	}
 	else if (p.shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
 	{
-		diffuse_albedo = saturate(p.diffuse + p.foliage_subsurface * (1.0 / PI));
-		specular_albedo = saturate(p.specular_albedo);
-	}
-	else
-	{
-		diffuse_albedo = saturate(p.diffuse);
-		specular_albedo = saturate(p.specular_albedo);
+		diffuse_albedo += p.foliage_subsurface * (1.0 / PI);
 	}
 
 	float hit_dist = 0.0;
-	if (params.hit_source_mode == 1u)
+	if (params.hit_source_mode == 1u || path_tracing)
 	{
 		hit_dist = max(reflection_hit_tex.Load(int3(tid.xy, 0)).r, 0.0);
 	}
@@ -115,7 +119,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	}
 
 	float safe_hit = isfinite(hit_dist) ? min(max(hit_dist, 0.0), 65504.0) : 0.0;
-	if (safe_hit > 0.0 && (p.clear_coat > 0.0 || p.dual_lobe_weight > 0.0))
+	// PT samples the full specular mixture. Keep its stable blended guides
+	// independent of the stochastic lobe choice and reflection cutoffs.
+	if (!path_tracing && safe_hit > 0.0 && (p.clear_coat > 0.0 || p.dual_lobe_weight > 0.0))
 	{
 		// The single hit distance belongs to the traced lobe, even if its
 		// contribution is smaller than the untraced layer's environment term.
@@ -127,8 +133,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 			roughness = max(lobe.roughness, MIN_PERCEPTUAL_ROUGHNESS);
 		}
 	}
-	out_diffuse_albedo[tid.xy] = float4(sanitize_finite(diffuse_albedo), 1.0);
-	out_specular_albedo[tid.xy] = float4(sanitize_finite(specular_albedo), 1.0);
+	out_diffuse_albedo[tid.xy] = float4(sanitize_finite(saturate(diffuse_albedo)), 1.0);
+	out_specular_albedo[tid.xy] = float4(sanitize_finite(saturate(specular_albedo)), 1.0);
 	out_normals_roughness[tid.xy] = float4(sanitize_finite(normal_ws), roughness);
 	out_specular_hit_distance[tid.xy] = safe_hit;
 }

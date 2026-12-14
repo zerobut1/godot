@@ -30,6 +30,8 @@
 
 #include "sky_sampling.h"
 
+#include "dsl/primary_sampler.h"
+
 #include <luisa/dsl/shared.h>
 
 namespace luisa_pt {
@@ -204,19 +206,21 @@ Float SkyLight::sky_is_pdf(Expr<float3> dir) const noexcept {
 	return pdf;
 }
 
-Float3 SkyLight::sample_sky_is(UInt &rng, Float &r_pdf) const noexcept {
+Float3 SkyLight::sample_sky_is(UInt &rng, Float &r_pdf, const PrimarySampler *primary, Expr<uint> dimension) const noexcept {
 	r_pdf = 0.0f;
 	Float3 dir = make_float3(0.0f, 1.0f, 0.0f);
 	auto size = equirect.size();
 	auto total = cdf.read(size.y);
 	$if(total > 0.0f & params.sky_params.x > 0.0f) {
-		auto y = invert_cdf(0u, size.y, random_f(rng) * total);
+		auto select_uv = sample_pair(rng, primary, dimension);
+		auto y = invert_cdf(0u, size.y, select_uv.x * total);
 		auto base = row_base(size, y);
-		auto x = invert_cdf(base, size.x, random_f(rng) * cdf.read(base + size.x));
+		auto x = invert_cdf(base, size.x, select_uv.y * cdf.read(base + size.x));
 		r_pdf = texel_pdf(size, x, y, total);
-		auto phi = ((cast<float>(x) + random_f(rng)) / cast<float>(size.x) - 0.5f) * kTwoPi;
+		auto jitter = sample_pair(rng, primary, dimension + 1u);
+		auto phi = ((cast<float>(x) + jitter.x) / cast<float>(size.x) - 0.5f) * kTwoPi;
 		auto dtheta = kPi / cast<float>(size.y);
-		auto ct = lerp(cos(cast<float>(y) * dtheta), cos(cast<float>(y + 1u) * dtheta), random_f(rng));
+		auto ct = lerp(cos(cast<float>(y) * dtheta), cos(cast<float>(y + 1u) * dtheta), jitter.y);
 		auto st = sqrt(saturate(1.0f - ct * ct));
 		// Apply the inverse of direction_to_uv's world-to-sky rotation.
 		auto s = params.sky_params.y;

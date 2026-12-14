@@ -193,6 +193,8 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 			const RID linear_sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 			const RID black = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 			const bool has_hit = p_rr_inputs.specular_hit_texture.is_valid();
+			// Both providers store distance in R. Only Lumen chooses a fixed reflection lobe.
+			const uint32_t red_hit_mode = p_environment.gi_mode == GIMode::PATH_TRACING ? 3u : 1u;
 			const RD::Uniform uniforms[] = {
 				RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_rr_inputs.frame_buffer),
 				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.scene_depth),
@@ -214,7 +216,7 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 			} push = {
 				uint32_t(size.x),
 				uint32_t(size.y),
-				has_hit ? (p_rr_inputs.specular_hit_in_alpha ? 2u : 1u) : 0u,
+				has_hit ? (p_rr_inputs.specular_hit_in_alpha ? 2u : red_hit_mode) : 0u,
 				p_rr_inputs.specular_hit_in_alpha ? p_environment.rt_reflection_max_roughness : p_environment.lumen.reflection_max_roughness,
 			};
 			const RD::ComputeListID list = rd->compute_list_begin();

@@ -41,6 +41,8 @@
 
 namespace luisa_pt {
 
+struct PrimarySampler;
+
 // One LC-owned table contains H+1 marginal boundaries followed by H rows
 // of W+1 conditional boundaries. Each segment starts at zero and ends at
 // its unnormalized mass. A zero marginal total disables sky NEE.
@@ -65,7 +67,7 @@ struct SkyLight {
 	Var<LcPTParams> &params;
 
 	Float3 radiance(Expr<float3> dir) const noexcept;
-	Float3 sample_sky_is(UInt &rng, Float &r_pdf) const noexcept;
+	Float3 sample_sky_is(UInt &rng, Float &r_pdf, const PrimarySampler *primary, Expr<uint> dimension) const noexcept;
 	Float sky_is_pdf(Expr<float3> dir) const noexcept;
 
 private:

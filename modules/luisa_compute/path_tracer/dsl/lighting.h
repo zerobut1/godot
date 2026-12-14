@@ -31,6 +31,7 @@
 #pragma once
 
 #include "bsdf_standard.h"
+#include "primary_sampler.h"
 #include "rt_scene.h"
 
 #include "../sky_sampling.h"
@@ -52,7 +53,8 @@ struct Lighting {
 	template <bool allow_sky_nee = true, bool standard_only = false>
 	Float3 evaluate_nee(const std::conditional_t<standard_only, StandardParams, SurfaceParams> &surf,
 			Expr<float3> world, Expr<float3> ray_origin, Expr<float3> Ng,
-			Expr<float3> V, Expr<bool> has_bsdf_sample, Expr<float> bsdf_probability, UInt &rng) const noexcept;
+			Expr<float3> V, Expr<bool> has_bsdf_sample, Expr<float> bsdf_probability, UInt &rng,
+			const PrimarySampler *primary = nullptr, Expr<uint> site = 0u) const noexcept;
 
 private:
 	Float3 evaluate_rect_texture(Expr<uint> offset, Expr<uint> scale, Expr<float2> uv) const noexcept;

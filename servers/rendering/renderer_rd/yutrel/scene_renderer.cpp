@@ -985,6 +985,9 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	r_inputs.has_transparent_draws = gpu_scene.has_transparent_draws() && r_state.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
 	r_inputs.wants_volumetric_indirect = r_state.fog_volumetric_active && environment.fog.volumetric_indirect_intensity > 0.0f;
 	r_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
+	if (r_inputs.is_lighting_view() && !environment.path_tracing.accumulate && r_state.active_provider == ExternalIndirectProviderRegistry::get_path_tracer_provider()) {
+		r_inputs.blue_noise = fog_blue_noise.get_texture();
+	}
 	r_state.provider_debug = r_state.active_provider->handles_debug_view(r_state.debug_view);
 	r_state.any_provider_debug = r_state.provider_debug || _is_provider_debug_view(r_state.debug_view);
 	r_state.indirect_requirements = r_state.active_provider->get_requirements(r_inputs);
