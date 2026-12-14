@@ -74,14 +74,12 @@ private:
 	Slot slots[MAX_SLOTS];
 	uint32_t write_index = 0;
 	uint32_t pending = 0;
-	uint32_t frame_index = 0;
 	uint32_t jitter_index = 0;
-	uint64_t last_submit_frame = UINT64_MAX;
 	uint32_t buffer_size = 0;
 	uint32_t buffer_capacity = 0;
 	uint32_t page_capacity = 0;
 	RID allocator, feedback, keys, indices, counts, indirect_args, compacted;
-	RID last_used[2];
+	RID last_used;
 	ComputePipeline build_args, build_hash, compact_hash;
 
 public:
@@ -89,15 +87,13 @@ public:
 	bool ensure_resources(Size2i p_render_size, uint32_t p_pages);
 	bool begin(Size2i p_render_size, uint32_t p_pages);
 	bool submit(uint64_t p_card_generation = 0);
-	Result take_latest();
 	void take_ready(LocalVector<Result> &r_results);
 	Point2i get_tile_jitter() const;
 	Params get_params(uint32_t p_update_frame) const;
-	uint32_t get_frame_index() const { return frame_index; }
 	uint32_t get_page_capacity() const { return page_capacity; }
 	RID get_allocator() const { return allocator; }
 	RID get_feedback() const { return feedback; }
-	RID get_last_used(bool p_hi_res) const { return last_used[p_hi_res]; }
+	RID get_last_used() const { return last_used; }
 };
 
 } // namespace yutrel

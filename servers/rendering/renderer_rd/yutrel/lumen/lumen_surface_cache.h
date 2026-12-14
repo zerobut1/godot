@@ -45,11 +45,11 @@ public:
 private:
 	struct CardCopyRect {
 		int32_t src[2], dst[2], size[2];
-		uint32_t dilate = 0;
+		uint32_t padding = 0;
 		uint32_t has_history = 0;
 	};
 	static_assert(sizeof(CardCopyRect) == 32);
-	static_assert(offsetof(CardCopyRect, dilate) == 24);
+	static_assert(offsetof(CardCopyRect, has_history) == 28);
 
 	struct ResampleRect {
 		int32_t dst[2], size[2];

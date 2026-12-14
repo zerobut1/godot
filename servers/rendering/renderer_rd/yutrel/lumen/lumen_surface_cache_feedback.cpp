@@ -33,7 +33,6 @@
 #include "lumen_types.h"
 
 #include "core/object/callable_mp.h"
-#include "servers/rendering/renderer_compositor.h"
 
 namespace yutrel {
 
@@ -97,25 +96,18 @@ bool LumenSurfaceCacheFeedback::ensure_resources(Size2i p_render_size, uint32_t 
 	}
 	const uint32_t capacity = MAX(1u, p_pages);
 	if (capacity > page_capacity) {
-		RID next[2];
-		for (int i = 0; i < 2; ++i) {
-			next[i] = rd->storage_buffer_create(capacity * 4);
-			if (next[i].is_null() || rd->buffer_clear(next[i], 0, capacity * 4) != OK ||
-					(page_capacity && rd->buffer_copy(last_used[i], next[i], 0, 0, page_capacity * 4) != OK)) {
-				for (RID rid : next) {
-					if (rid.is_valid()) {
-						rd->free_rid(rid);
-					}
-				}
+		RID next;
+		if (!ensure_buffer(next, capacity * 4)) {
+			return false;
+		}
+		if (last_used.is_valid()) {
+			if (rd->buffer_copy(last_used, next, 0, 0, page_capacity * 4) != OK) {
+				rd->free_rid(next);
 				return false;
 			}
+			rd->free_rid(last_used);
 		}
-		for (int i = 0; i < 2; ++i) {
-			if (last_used[i].is_valid()) {
-				rd->free_rid(last_used[i]);
-			}
-			last_used[i] = next[i];
-		}
+		last_used = next;
 		page_capacity = capacity;
 	}
 	return true;
@@ -134,12 +126,6 @@ void LumenSurfaceCacheFeedback::ReadbackState::complete(const PackedByteArray &p
 	MutexLock lock(p_state->mutex);
 	p_state->result.data = p_data;
 	p_state->ready = true;
-}
-
-LumenSurfaceCacheFeedback::Result LumenSurfaceCacheFeedback::take_latest() {
-	LocalVector<Result> ready_results;
-	take_ready(ready_results);
-	return ready_results.is_empty() ? Result() : ready_results[ready_results.size() - 1];
 }
 
 void LumenSurfaceCacheFeedback::take_ready(LocalVector<Result> &r_results) {
@@ -213,16 +199,11 @@ bool LumenSurfaceCacheFeedback::submit(uint64_t p_card_generation) {
 	write_index = (write_index + 1) % MAX_SLOTS;
 	++pending;
 	++jitter_index;
-	const uint64_t engine_frame = RendererCompositor::get_singleton()->get_frame_number();
-	if (last_submit_frame != engine_frame) {
-		last_submit_frame = engine_frame;
-		++frame_index;
-	}
 	return true;
 }
 
 LumenSurfaceCacheFeedback::~LumenSurfaceCacheFeedback() {
-	for (RID rid : { allocator, feedback, keys, indices, counts, indirect_args, compacted, last_used[0], last_used[1] }) {
+	for (RID rid : { allocator, feedback, keys, indices, counts, indirect_args, compacted, last_used }) {
 		if (rid.is_valid()) {
 			RD::get_singleton()->free_rid(rid);
 		}

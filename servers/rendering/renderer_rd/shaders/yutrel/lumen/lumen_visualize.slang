@@ -38,14 +38,13 @@ import rt_scene;
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(1, 0)]] RWStructuredBuffer<uint> feedback_allocator;
 [[vk::binding(2, 0)]] RWStructuredBuffer<uint2> feedback_buffer;
-[[vk::binding(3, 0)]] RWStructuredBuffer<uint> card_page_last_used;
-[[vk::binding(4, 0)]] RWStructuredBuffer<uint> card_page_hi_res_last_used;
+[[vk::binding(3, 0)]] RWStructuredBuffer<uint> card_page_hi_res_last_used;
 [[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceCacheRead> surface_cache;
 
 struct CacheViewParams
 {
 	int2 render_origin, render_size, output_origin, output_size;
-	uint mode, output_linear, hi_res;
+	uint mode, output_linear;
 	LumenFeedbackParams feedback;
 };
 [[vk::push_constant]] ConstantBuffer<CacheViewParams> params;
@@ -88,14 +87,14 @@ float3 visualize_hit(float2 pixel, uint2 dither_coord, uint mode)
 	float3 n = tri.face_normal(instance, area);
 	n = dot(n, direction) > 0 ? -n : n;
 	float3 pos = origin + direction * query.CommittedRayT();
-	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(surface_cache, instance_id, pos, n, 0.10, params.hi_res != 0);
+	LumenSurfaceCacheHit hit = evaluate_surface_cache_hit(surface_cache, instance_id, pos, n, 0.10, true);
 	if (!hit.valid)
 		return hit.valid_mesh ? float3(1, 0, 1) : float3(1, 1, 0);
 	// One vertical pixel at the ray hit distance (a constant width for an orthographic view).
 	float pixel_width = 2.0 * frame.inv_viewport_size.y / length(frame.unjittered_view_projection[1].xyz);
 	float pixel_world_footprint = frame.camera_forward.w != 0 ? pixel_width : pixel_width * query.CommittedRayT();
 	write_surface_cache_feedback(params.feedback, dither_coord, hit, surface_cache.cards[hit.winning_card.card_index], pixel_world_footprint,
-			params.hi_res != 0, feedback_allocator, feedback_buffer, card_page_last_used, card_page_hi_res_last_used);
+			feedback_allocator, feedback_buffer, card_page_hi_res_last_used);
 	if (mode == 24)
 		return linear_to_srgb(hit.albedo);
 	if (mode == 25)

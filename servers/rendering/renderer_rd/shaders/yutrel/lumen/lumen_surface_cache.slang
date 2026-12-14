@@ -338,20 +338,15 @@ public uint2 compute_surface_cache_feedback(LumenCardData card, LumenCardSample 
 }
 
 public void write_surface_cache_feedback(LumenFeedbackParams params, uint2 dither_coord, LumenSurfaceCacheHit hit,
-		LumenCardData card, float sample_radius, bool hi_res, RWStructuredBuffer<uint> allocator,
-		RWStructuredBuffer<uint2> feedback, RWStructuredBuffer<uint> last_used, RWStructuredBuffer<uint> hi_res_last_used)
+		LumenCardData card, float sample_radius, RWStructuredBuffer<uint> allocator,
+		RWStructuredBuffer<uint2> feedback, RWStructuredBuffer<uint> hi_res_last_used)
 {
 	if (all((dither_coord & params.tile_wrap_mask) == uint2(params.jitter_x, params.jitter_y)) && params.buffer_size > 0 && hit.weight_sum > 0.1)
 	{
-		if (hi_res)
-		{
-			uint offset;
-			InterlockedAdd(allocator[0], 1, offset);
-			if (offset < params.buffer_size)
-				feedback[offset] = compute_surface_cache_feedback(card, hit.winning_card, sample_radius, params.res_level_bias);
-			InterlockedMax(hi_res_last_used[hit.winning_card.page_index], params.update_frame_index);
-		}
-		else
-			InterlockedMax(last_used[hit.winning_card.page_index], params.update_frame_index);
+		uint offset;
+		InterlockedAdd(allocator[0], 1, offset);
+		if (offset < params.buffer_size)
+			feedback[offset] = compute_surface_cache_feedback(card, hit.winning_card, sample_radius, params.res_level_bias);
+		InterlockedMax(hi_res_last_used[hit.winning_card.page_index], params.update_frame_index);
 	}
 }

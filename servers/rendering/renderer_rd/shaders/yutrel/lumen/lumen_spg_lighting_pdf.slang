@@ -89,12 +89,10 @@ void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, ui
 		if (sp.rc_enabled != 0)
 		{
 			float3 world = probe_position.Load(int3(atlas, 0)).xyz;
-			RadianceCacheCoverage coverage = rc_read.coverage(world, 0);
+			// Never shorten a ray at a clipmap boundary unless the sky pass can use its probes.
+			RadianceCacheCoverage coverage = rc_read.coverage_checked(world, 0);
 			if (coverage.valid)
-			{
-				bool allocated = radiance_cache_corners_valid(rc_read.rc, rc_read.indirection, world, coverage.clipmap);
-				packed = uint2(coverage.clipmap | (allocated ? PROBE_CORNERS_VALID : 0u), asuint(coverage.min_trace_distance_before_interpolation));
-			}
+				packed = uint2(coverage.clipmap, asuint(coverage.min_trace_distance_before_interpolation));
 		}
 		uint probe = probe_index(atlas);
 		uint2 tile = screen_tile(probe_pixel(probe));
@@ -112,7 +110,7 @@ void compute_lighting_pdf<let N : int, S : ISPGReductionScratch>(uint3 group, ui
 		if (transparency > 0)
 		{
 			float3 world = probe_position.Load(int3(atlas, 0)).xyz;
-			RadianceCacheCoverage coverage = unpack_probe_coverage(group_trace_data.xy, true);
+			RadianceCacheCoverage coverage = unpack_probe_coverage(group_trace_data.xy);
 			if (coverage.valid)
 			{
 				float3 direction = equi_area_spherical_mapping((lane.xy + asfloat(group_trace_data.zw)) / res);

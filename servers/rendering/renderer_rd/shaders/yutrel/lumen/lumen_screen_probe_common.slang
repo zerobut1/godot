@@ -140,24 +140,14 @@ public float2 get_probe_texel_center(uint2 tile, Texture2D<float4> stbn)
 {
 	return sample_blue_noise_vec2(stbn, tile, sp.ray_dir_frame_index);
 }
-public float2 get_probe_texel_center(uint2 tile)
-{
-	return hammersley16(sp.ray_dir_frame_index, 8, rand3d_pcg16(uint3(tile, 0)).xy);
-}
-public float2 get_probe_tracing_uv(uint ray_info, float2 center, out float cone_half_angle, out uint trace_resolution)
+public float2 get_probe_tracing_uv(uint ray_info, float2 center, out uint trace_resolution)
 {
 	uint2 coord;
 	uint level;
 	unpack_ray_info(ray_info, coord, level);
 	trace_resolution = (sp.tracing_oct_res * 2u) >> level;
 	float inv_res = 1.0 / float(trace_resolution);
-	cone_half_angle = acos_fast(1.0 - inv_res * inv_res);
 	return (coord + center) * inv_res;
-}
-public float2 get_probe_tracing_uv(uint ray_info, float2 center, out float cone_half_angle)
-{
-	uint trace_resolution;
-	return get_probe_tracing_uv(ray_info, center, cone_half_angle, trace_resolution);
 }
 public float get_screen_probe_depth(uint2 coord, Texture2D<uint> depth_texture) { return asfloat(depth_texture.Load(int3(coord, 0))); }
 public float3 get_screen_probe_normal(uint2 coord) { return unpack_octahedral_normal(probe_normal.Load(int3(coord, 0))); }

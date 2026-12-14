@@ -21,7 +21,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		if (params.clear_atlas == 0)
 		{
 			int2 pixel = rect.src + int2(4 * tid.xy + uint2(i % 4, i / 4));
-			CardMaterial material = read_capture(rect, pixel);
+			CardMaterial material = read_capture(pixel);
 			value = params.layer == 0 ? material.albedo.rgb : (params.layer == 1 ? float3(material.normal, 0) : material.emissive);
 		}
 		rgb[i] = params.layer == 2 ? clamp(value, 0.0, 65504.0) : value;

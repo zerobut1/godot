@@ -40,11 +40,12 @@ void BuildCardsUpdateListCS(uint i : SV_DispatchThreadID)
 		return;
 	LumenCardData card = cards[page.card_index];
 	LumenPageLightingState state = page_state[i];
+	// Match the histogram, which was built from the unmodified page state.
+	uint direct = priority_bucket(params, page, card, state.last_direct_lighting_update_frame_index, i, high_res_last_used);
+	uint indirect = priority_bucket(params, page, card, state.last_indirect_lighting_update_frame_index, i, high_res_last_used);
 	bool changed = params.indirect_history_valid == 0;
 	if (changed)
 		state.last_indirect_lighting_update_frame_index = 0;
-	uint direct = priority_bucket(params, page, card, state.last_direct_lighting_update_frame_index, i, high_res_last_used);
-	uint indirect = priority_bucket(params, page, card, state.last_indirect_lighting_update_frame_index, i, high_res_last_used);
 	uint offset;
 	if (allocate_page(0, direct, tiles))
 	{

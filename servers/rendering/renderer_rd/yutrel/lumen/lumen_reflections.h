@@ -4,9 +4,8 @@
 
 namespace yutrel {
 
+struct LumenCacheLookup;
 struct IndirectLightingInputs;
-class LumenScene;
-class LumenSurfaceCache;
 class LumenRadianceCache;
 
 class LumenReflections {
@@ -22,7 +21,7 @@ public:
 	LumenReflections &operator=(const LumenReflections &) = delete;
 	~LumenReflections() { disable(); }
 
-	bool render(const IndirectLightingInputs &p_inputs, LumenScene &r_scene, const LumenSurfaceCache &p_cache,
+	bool render(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache,
 			const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, bool p_allow_feedback_submit,
 			bool p_bypass_denoiser = false);
 	bool is_ready() const { return ready; }

@@ -2,8 +2,8 @@
 
 #include "lumen_constants.h"
 #include "lumen_radiance_cache.h"
-#include "lumen_scene.h"
-#include "lumen_surface_cache.h"
+#include "lumen_types.h"
+#include "lumen_world_cache.h"
 
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -201,7 +201,7 @@ void LumenTranslucencyVolume::disable() {
 	}
 }
 
-bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache) {
+bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache) {
 	ready = false;
 	const auto &frame = p_inputs.frame;
 	const auto &settings = p_inputs.environment.lumen;
@@ -219,7 +219,7 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 		}
 	}
 	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang", nullptr, 0) || !pool->build_visible.prepare("lumen/lumen_tv_build_visible.slang", nullptr, 0) ||
-			!pool->indirect_args.prepare("lumen/lumen_tv_indirect_args.slang", nullptr, 0) || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang", nullptr, 0) ||
+			!pool->indirect_args.prepare("lumen/lumen_tv_indirect_args.slang", nullptr, 0) || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang", p_cache.world ? "trace_world_cache" : "trace_surface_cache", 0) ||
 			!pool->filter.prepare("lumen/lumen_tv_spatial_filter.slang", nullptr, 0) || !pool->integrate.prepare("lumen/lumen_tv_integrate.slang", nullptr, 0)) {
 		return false;
 	}
@@ -273,7 +273,7 @@ bool LumenTranslucencyVolume::mark_radiance_probes(const IndirectLightingInputs 
 	return dispatch(pool->mark, { ubo(0, pool->active_uniform_buffer), texture(2, furthest_hzb(p_inputs)), sampler(3, pool->hzb_sampler), ubo(30, r_radiance_cache.get_uniform_buffer()), image(31, r_radiance_cache.get_current_indirection()) }, pool->froxel_groups);
 }
 
-TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, const LumenScene &p_scene) const {
+TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) const {
 	if (!is_ready()) {
 		return {};
 	}
@@ -288,17 +288,17 @@ TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(c
 			texture(22, pool->sh_history1[last_dst]),
 			ubo(23, rc_ubo),
 			texture(24, rc_indirection),
-			buffer(25, p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : p_scene.get_mesh_buffer()),
+			buffer(25, p_radiance_cache_enabled ? p_radiance_cache.get_world_offset() : p_radiance_cache.get_inactive_world_offset()),
 			texture(26, p_radiance_cache_enabled ? p_radiance_cache.get_final_radiance_atlas() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK)),
 	} };
 }
 
-bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
+bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache,
 		const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) {
 	const ScopedGpuLabel label("Lumen Translucency GI Volume");
 	const RID hwrt_shader = pool->hwrt.shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
-	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, p_scene, p_cache.get_final_lighting());
+	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader);
 	const RID rc_set = p_radiance_cache.get_read_uniform_set(hwrt_shader, p_radiance_cache_enabled);
 	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null() || rc_set.is_null(), false);
 	using TextureStorage = RendererRD::TextureStorage;

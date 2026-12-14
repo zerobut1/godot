@@ -140,7 +140,7 @@ bool LumenRadiosity::prepare(const LumenSurfaceCache &p_cache, uint32_t p_atlas_
 bool LumenRadiosity::prepare_dispatch(uint32_t p_max_tiles) {
 	const uint32_t max_probes = p_max_tiles * PROBES_PER_TILE_SIDE * PROBES_PER_TILE_SIDE;
 	return card_count.ensure(4) && card_tiles.ensure(p_max_tiles * 4) && card_args.ensure(2 * ARG_STRIDE, true) &&
-			probe_count.ensure(4) && probe_tiles.ensure(max_probes * 4) && probe_args.ensure(3 * ARG_STRIDE, true) &&
+			probe_count.ensure(4) && probe_tiles.ensure(max_probes * 4) && probe_args.ensure(2 * ARG_STRIDE, true) &&
 			shaders[BUILD_TILES].prepare("lumen/lumen_radiosity_build_tiles.slang", nullptr, 0) &&
 			shaders[INDIRECT_ARGS].prepare("lumen/lumen_radiosity_indirect_args.slang", nullptr, 0) &&
 			shaders[HWRT].prepare("lumen/lumen_radiosity_hwrt.slang", nullptr, 0) &&

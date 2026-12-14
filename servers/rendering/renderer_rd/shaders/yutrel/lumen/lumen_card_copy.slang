@@ -21,7 +21,7 @@ MaterialTargets fragment_main(CopyVertex input)
 {
 	CardCopyRect rect = rects[input.rect_index];
 	int2 src = rect.src + int2(input.position.xy) - rect.dst;
-	CardMaterial material = read_capture(rect, src);
+	CardMaterial material = read_capture(src);
 	MaterialTargets output = { material.albedo, material.normal, material.emissive, material.depth };
 	return output;
 }

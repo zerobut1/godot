@@ -4,9 +4,8 @@
 
 namespace yutrel {
 
+struct LumenCacheLookup;
 class LumenRadianceCache;
-class LumenScene;
-class LumenSurfaceCache;
 
 struct alignas(16) LumenTranslucencySampleUniformsGPU {
 	uint32_t grid_size[3], rc_enabled;
@@ -34,11 +33,11 @@ public:
 	LumenTranslucencyVolume &operator=(const LumenTranslucencyVolume &) = delete;
 	~LumenTranslucencyVolume() { disable(); }
 
-	bool prepare_frame(const IndirectLightingInputs &p_inputs, const LumenSurfaceCache &p_cache);
+	bool prepare_frame(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache);
 	bool mark_radiance_probes(const IndirectLightingInputs &p_inputs, LumenRadianceCache &r_radiance_cache);
-	bool render(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache,
+	bool render(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache,
 			const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled);
-	TransparentIndirectExtension get_transparent_indirect(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, const LumenScene &p_scene) const;
+	TransparentIndirectExtension get_transparent_indirect(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) const;
 	bool is_ready() const { return ready; }
 	void disable();
 };

@@ -4,7 +4,7 @@ import lumen_lighting_common;
 struct CaptureRect
 {
 	int2 src, dst, size;
-	uint dilate, has_history;
+	uint padding, has_history;
 };
 [[vk::binding(0)]] StructuredBuffer<CaptureRect> rects;
 [[vk::binding(1)]] Texture2D<float4> capture_albedo;

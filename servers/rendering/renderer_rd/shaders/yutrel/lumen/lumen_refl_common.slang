@@ -54,6 +54,11 @@ public float decode_ray_distance(float value, out bool hit)
 	hit = (asuint(value) & 0x80000000u) != 0;
 	return abs(value);
 }
+// Ray generation and HWRT miss shading must select the same clipmap at fade boundaries.
+public float reflection_rc_dither(uint2 px)
+{
+	return lumen_interleaved_gradient_noise(float2(px), rf.frame_index_mod8);
+}
 public uint pack_ray_trace_distance(float dist, bool use_rc)
 {
 	return (f32tof16(min(dist, 65504.0)) & 0x7fffu) | (use_rc ? 0x8000u : 0u);

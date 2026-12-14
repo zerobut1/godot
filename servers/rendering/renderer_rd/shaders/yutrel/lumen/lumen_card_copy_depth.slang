@@ -12,5 +12,5 @@ CopyVertex vertex_main(uint vertex_id : SV_VulkanVertexID, uint instance_id : SV
 float fragment_main(CopyVertex input) : SV_Target0
 {
 	CardCopyRect rect = rects[input.rect_index];
-	return read_capture(rect, rect.src + int2(input.position.xy) - rect.dst).depth;
+	return read_capture(rect.src + int2(input.position.xy) - rect.dst).depth;
 }

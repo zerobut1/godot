@@ -1,9 +1,8 @@
 import lumen_rc_update_common;
 import common;
-import rt_scene;
 import ibl_common;
 import lumen_lighting_common;
-import lumen_surface_cache;
+import lumen_world_cache_hwrt;
 
 [[vk::binding(1)]] StructuredBuffer<uint> tile_allocator;
 [[vk::binding(2)]] StructuredBuffer<uint2> tile_data;
@@ -13,9 +12,8 @@ import lumen_surface_cache;
 [[vk::binding(6)]] SamplerState sky_sampler;
 [[vk::binding(7)]] RWTexture2D<float4> radiance_probe_atlas;
 [[vk::binding(8)]] [[vk::image_format("r16ui")]] RWTexture2D<uint> depth_probe_atlas;
-[[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 
-float3 trace_probe_ray(RayDesc ray, uint resolution, out ProbeDepth depth)
+float3 trace_probe_ray<let UseWorldCache : bool>(RayDesc ray, uint resolution, out ProbeDepth depth)
 {
 	RayQuery<RAY_FLAG_NONE> query;
 	query.TraceRayInline(rt_scene.tlas, RAY_FLAG_NONE, MASK_SURFACE, ray);
@@ -46,8 +44,7 @@ float3 trace_probe_ray(RayDesc ray, uint resolution, out ProbeDepth depth)
 		if (depth.frontface || depth.two_sided)
 		{
 			float3 position = ray.Origin + ray.Direction * depth.hit_distance;
-			LumenSurfaceCacheHit hit = surface_cache.sample_lighting(instance_id, position, depth.frontface ? face : -face);
-			radiance = hit.valid ? hit.final_lighting : float3(0);
+			radiance = sample_probe_lighting<UseWorldCache>(instance_id, position, depth.frontface ? face : -face, 0.10);
 		}
 	}
 	else
@@ -60,9 +57,7 @@ float3 trace_probe_ray(RayDesc ray, uint resolution, out ProbeDepth depth)
 	return radiance;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void LumenRadianceCacheHardwareRayTracingCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+void LumenRadianceCacheHardwareRayTracingCS<let UseWorldCache : bool>(uint3 group, uint3 lane)
 {
 	uint tile_index = linear_group(group);
 	if (tile_index >= tile_allocator[0])
@@ -77,7 +72,7 @@ void LumenRadianceCacheHardwareRayTracingCS(uint3 group : SV_GroupID, uint3 lane
 	float tmin = rc.probe_tmin[probe.clipmap];
 	RayDesc ray = { rc.camera_position + (probe.center + world_offset[probe.probe_index].xyz), tmin, direction, max(rc.max_trace_distance, tmin) };
 	ProbeDepth depth;
-	float3 radiance = trace_probe_ray(ray, resolution, depth);
+	float3 radiance = trace_probe_ray<UseWorldCache>(ray, resolution, depth);
 	uint scale = RC_PROBE_RESOLUTION / resolution;
 	uint2 base = probe_atlas_coord(probe.probe_index) * RC_PROBE_RESOLUTION + texel * scale;
 	float3 lighting = quantize_for_float_render_target(radiance * SURFACE_CACHE_EXPOSURE, uint3(base / scale, rc.frame_index_mod8), rc.quantization_error);
@@ -88,4 +83,18 @@ void LumenRadianceCacheHardwareRayTracingCS(uint3 group : SV_GroupID, uint3 lane
 			radiance_probe_atlas[base + uint2(x, y)] = float4(lighting, 0);
 			depth_probe_atlas[base + uint2(x, y)] = encoded_depth;
 		}
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void trace_surface_cache(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+	LumenRadianceCacheHardwareRayTracingCS<false>(group, lane);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void trace_world_cache(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+	LumenRadianceCacheHardwareRayTracingCS<true>(group, lane);
 }

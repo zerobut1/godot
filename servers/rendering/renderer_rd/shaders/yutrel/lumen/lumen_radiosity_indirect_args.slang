@@ -17,5 +17,4 @@ void LumenRadiosityIndirectArgsCS()
 	card_args[1] = dispatch_groups(cards);
 	radiosity_args[0] = dispatch_groups((traces + 63) / 64);
 	radiosity_args[1] = dispatch_groups((probes + 63) / 64);
-	radiosity_args[2] = dispatch_groups((traces + 63) / 64);
 }

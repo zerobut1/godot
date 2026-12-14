@@ -1,7 +1,6 @@
 __exported import lumen_refl_common;
 __exported import lumen_radiance_cache_common;
-__exported import lumen_surface_cache;
-__exported import rt_scene;
+__exported import lumen_world_cache_hwrt;
 import ibl_common;
 
 [[vk::binding(8)]] public StructuredBuffer<uint> compact_data;
@@ -12,42 +11,8 @@ import ibl_common;
 [[vk::binding(26)]] public TextureCube<float4> source_cubemap;
 [[vk::binding(27)]] public SamplerState sky_sampler;
 [[vk::binding(28)]] public StructuredBuffer<float4> sky_sh;
-[[vk::binding(0, 2)]] public ParameterBlock<LumenSurfaceLookup> surface_cache;
 [[vk::binding(0, 3)]] public ParameterBlock<LumenRadianceCacheRead> rc_read;
 [[vk::binding(48)]] public Texture2D<float4> blue_noise;
-[[vk::binding(49)]] public RWStructuredBuffer<uint> feedback_allocator;
-[[vk::binding(50)]] public RWStructuredBuffer<uint2> feedback_data;
-[[vk::binding(51)]] public RWStructuredBuffer<uint> last_used;
-[[vk::binding(52)]] public RWStructuredBuffer<uint> last_used_hi_res;
-[[vk::push_constant]] public ConstantBuffer<LumenFeedbackParams> feedback_params;
-
-public float3 sample_card_lighting(uint instance, float3 world, float3 normal, uint2 tile, float radius, bool hi_res)
-{
-	LumenSurfaceCacheHit hit = surface_cache.sample_lighting(instance, world, normal, 0.10, hi_res);
-	if (!hit.valid)
-		return 0;
-	if (rf.write_feedback != 0)
-		write_surface_cache_feedback(feedback_params, tile, hit, surface_cache.cards[hit.winning_card.card_index], radius, hi_res,
-			feedback_allocator, feedback_data, last_used, last_used_hi_res);
-	return hit.final_lighting;
-}
-
-public bool accept_refl_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 direction, float t, float min_two_sided_t)
-{
-	if (!accept_candidate(instance, geometry, primitive, bary, direction, false, true))
-		return false;
-	if (t >= 0.05)
-		return true;
-	RTInstance inst = rt_scene.instances[instance];
-	RTSurface surface = rt_scene.surfaces[inst.first_surface + geometry];
-	uint flags = rt_scene.materials[surface.material_id].flags;
-	if ((flags & DOUBLE_SIDED) != 0)
-		return t >= min_two_sided_t;
-	Triangle tri = load_triangle(surface, primitive, bary);
-	float area;
-	bool front = dot(tri.face_normal(inst, area), direction) < 0;
-	return front != ((flags & CULL_FRONT) != 0);
-}
 
 public RayDesc primary_reflection_ray(uint2 px, out float3 world, out float solid_angle, out float dist, out bool use_rc)
 {
@@ -85,7 +50,7 @@ public bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_
 	query.TraceRayInline(rt_scene.tlas, ray_flags, MASK_SURFACE, ray);
 	while (query.Proceed())
 	{
-		if (accept_refl_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
+		if (accept_lumen_candidate(query.CandidateInstanceID(), query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex(),
 				query.CandidateTriangleBarycentrics(), ray.Direction, query.CandidateTriangleRayT(), min_two_sided_t))
 			query.CommitNonOpaqueTriangleHit();
 	}
@@ -117,11 +82,12 @@ public float3 skylight_leaking_for_reflections(float3 hit_normal)
 	return evaluate_sh3(sky_sh, rotated) * (rf.sky_params.x * rf.sky_light_leaking * REFLECTION_SKYLIGHT_LEAKING_AVERAGE_ALBEDO);
 }
 
-public float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, inout float dist, inout bool is_finite_hit)
+public float3 reflection_miss(float3 world, float3 dir, uint2 px, bool use_rc, out bool is_finite_hit)
 {
+	is_finite_hit = false;
 	if (use_rc && rf.rc_enabled != 0)
 	{
-		float dither = sample_blue_noise_scalar(blue_noise, px, rf.state_frame_index);
+		float dither = reflection_rc_dither(px);
 		RadianceCacheCoverage coverage = rc_read.coverage_checked(world, dither);
 		if (coverage.valid)
 		{

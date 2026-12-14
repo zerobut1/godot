@@ -3,7 +3,7 @@
 #include "lumen_constants.h"
 #include "lumen_radiance_cache.h"
 #include "lumen_scene.h"
-#include "lumen_surface_cache.h"
+#include "lumen_world_cache.h"
 
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -141,7 +141,7 @@ struct LumenReflections::Pool {
 		return own(RD::get_singleton()->texture_create(format, {}), p_name);
 	}
 
-	bool create(Size2i p_size, const LumenSurfaceCache &p_cache) {
+	bool create(Size2i p_size, const LumenCacheLookup &p_cache) {
 		size = p_size;
 		tile_grid_size = (size + Size2i(REFLECTION_TILE_SIZE - 1, REFLECTION_TILE_SIZE - 1)) / REFLECTION_TILE_SIZE;
 		const uint64_t pixels = uint64_t(size.x) * size.y;
@@ -207,15 +207,15 @@ struct LumenReflections::Pool {
 		return light_grids.upload(grids, "Lumen Reflection Light Grids");
 	}
 
-	bool prepare(bool p_hit_lighting) {
+	bool prepare(bool p_hit_lighting, bool p_world_cache) {
+		const char *entry = p_world_cache ? "trace_world_cache" : "trace_surface_cache";
 		return shaders[CLASSIFY].prepare("lumen/lumen_refl_classify_tiles.slang", nullptr, 0) &&
 				shaders[SETUP_ARGS].prepare("lumen/lumen_refl_hwrt_args.slang", nullptr, 0) &&
 				shaders[COMPACT].prepare("lumen/lumen_refl_compact.slang", nullptr, 0) &&
 				shaders[CLEAR_TILES].prepare("lumen/lumen_refl_clear_tiles.slang", nullptr, 0) &&
 				shaders[GENERATE_RAYS].prepare("lumen/lumen_refl_generate_rays.slang", nullptr, 0) &&
 				shaders[TRACE_SCREEN].prepare("lumen/lumen_refl_trace_screen.slang", nullptr, 0) &&
-				shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang", nullptr, 0) &&
-				(!p_hit_lighting || shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", nullptr, 0)) &&
+				(p_hit_lighting ? shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", entry, 0) : shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang", entry, 0)) &&
 				shaders[RESOLVE].prepare("lumen/lumen_refl_resolve.slang", nullptr, 0) &&
 				shaders[TEMPORAL].prepare("lumen/lumen_refl_temporal.slang", nullptr, 0) &&
 				shaders[SPATIAL].prepare("lumen/lumen_refl_spatial.slang", nullptr, 0);
@@ -274,7 +274,7 @@ RID LumenReflections::get_specular_hit_distance() const {
 	return ready ? pool->resolved_hit_distance : RID();
 }
 
-bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene &r_scene, const LumenSurfaceCache &p_cache,
+bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache,
 		const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, bool p_allow_feedback_submit,
 		bool p_bypass_denoiser) {
 	ready = false;
@@ -290,13 +290,14 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		}
 	}
 	const auto &settings = p_inputs.environment.lumen;
-	// Depth, GBuffer B/C/D, sky, blue noise, two cache textures and three probe textures.
-	if (!RayTracingScene::is_supported(11)) {
+	// Depth, GBuffer B/C/D, sky, blue noise and three probe textures. Card lookups add two textures.
+	const uint32_t pass_textures = p_cache.world ? 9 : 11;
+	if (!RayTracingScene::is_supported(pass_textures)) {
 		return false;
 	}
 	// Hit lighting adds DFG and the area light atlas.
-	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(13);
-	if (!pool->prepare(hit_lighting)) {
+	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(pass_textures + 2);
+	if (!pool->prepare(hit_lighting, p_cache.world != nullptr)) {
 		return false;
 	}
 
@@ -338,7 +339,8 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	params.one_over_tonemap_range = 1.0f / REFLECTION_DENOISER_TONEMAP_RANGE;
 	memcpy(params.prev_camera_forward, pool->prev_camera_forward, sizeof(params.prev_camera_forward));
 	params.max_hwrt_groups_x = uint32_t(rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_X));
-	params.write_feedback = p_allow_feedback_submit;
+	const bool use_feedback = !p_cache.world && !hit_lighting;
+	params.write_feedback = use_feedback && p_allow_feedback_submit;
 	params.screen_traces_enabled = continuous && settings.screen_traces_enabled && p_inputs.hzb.is_valid();
 	params.sky_light_leaking = MAX(settings.sky_light_leaking, 0.0f);
 	params.has_sky_sh = p_inputs.ibl_ready ? 1u : 0u;
@@ -390,25 +392,29 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
 	using TextureStorage = RendererRD::TextureStorage;
 	auto *textures = TextureStorage::get_singleton();
-	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-	const RID lighting_atlas = hit_lighting ? (settings.radiosity_enabled ? p_cache.get_indirect_lighting() : black) : p_cache.get_final_lighting();
-	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, r_scene, lighting_atlas);
+	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader, hit_lighting, settings.radiosity_enabled);
 	const RID rc_set = p_radiance_cache.get_read_uniform_set(hwrt_shader, p_radiance_cache_enabled);
 	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null() || rc_set.is_null(), false);
 	// The reflection ray already samples the material lobe. Use incident sky
 	// radiance on a miss, preserving the full resolution for smooth surfaces.
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_cubemap() : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
-	LumenSurfaceCacheFeedback &feedback = r_scene.get_feedback();
-	if (!(p_allow_feedback_submit ? feedback.begin(size, r_scene.page_count()) : feedback.ensure_resources(size, r_scene.page_count()))) {
-		return false;
-	}
-	const auto feedback_params = feedback.get_params(r_scene.get_update_frame_index());
 	LocalVector<RD::Uniform> hwrt_uniforms = {
 		rf, frame, z, d, b, counts, c, buffer(8, pool->compact_data), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit,
 		texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : trilinear),
-		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : r_scene.get_mesh_buffer()), stbn,
-		buffer(49, feedback.get_allocator()), buffer(50, feedback.get_feedback()), buffer(51, feedback.get_last_used(false)), buffer(52, feedback.get_last_used(true))
+		buffer(28, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_sh_buffer() : p_inputs.light_snapshot.local_buffer), stbn
 	};
+	LumenSurfaceCacheFeedback::Params feedback_params = {};
+	if (use_feedback) {
+		LumenSurfaceCacheFeedback &feedback = p_cache.scene->get_feedback();
+		const uint32_t pages = p_cache.scene->page_count();
+		if (!(p_allow_feedback_submit ? feedback.begin(size, pages) : feedback.ensure_resources(size, pages))) {
+			return false;
+		}
+		feedback_params = feedback.get_params(p_cache.scene->get_update_frame_index());
+		hwrt_uniforms.push_back(buffer(49, feedback.get_allocator()));
+		hwrt_uniforms.push_back(buffer(50, feedback.get_feedback()));
+		hwrt_uniforms.push_back(buffer(52, feedback.get_last_used()));
+	}
 	if (hit_lighting) {
 		hwrt_uniforms.push_back(p_inputs.light_snapshot.directional_uniform(13));
 		hwrt_uniforms.push_back(texture(14, p_inputs.dfg_lut));
@@ -418,8 +424,8 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, LumenScene
 		hwrt_uniforms.push_back(texture(18, p_inputs.light_snapshot.area_light_atlas));
 	}
 	RENDER_TIMESTAMP(hit_lighting ? "Yutrel Lumen Refl HWRT HitLight" : "Yutrel Lumen Refl HWRT");
-	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, sizeof(feedback_params), rt_set, cache_set, rc_set) ||
-			(p_allow_feedback_submit && !feedback.submit(r_scene.get_card_mapping_generation()))) {
+	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, &feedback_params, use_feedback ? sizeof(feedback_params) : 0, rt_set, cache_set, rc_set) ||
+			(params.write_feedback && !p_cache.scene->get_feedback().submit(p_cache.scene->get_card_mapping_generation()))) {
 		return false;
 	}
 

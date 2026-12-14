@@ -6,6 +6,8 @@
 
 namespace yutrel {
 
+struct LumenCacheLookup;
+
 // The shader uses translated world space. Both sets of corners use this frame's camera origin.
 struct alignas(16) LumenRadianceCacheUniformsGPU {
 	float clipmap_corner_and_cell_size[LumenConstants::RC_NUM_CLIPMAPS][4];
@@ -53,27 +55,26 @@ class LumenRadianceCache {
 	bool reuse_history = false;
 
 	bool ensure_inactive() const;
-	bool prepare(const LumenSurfaceCache &p_cache);
+	bool prepare(const LumenCacheLookup &p_cache);
 	bool dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x = 1, uint32_t p_y = 1, uint32_t p_z = 1,
 			RID p_args = RID(), RID p_rt_set = RID(), RID p_cache_set = RID(), const Rect2i *p_viewport = nullptr);
-	bool trace_and_filter(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache);
+	bool trace_and_filter(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache);
 
 public:
 	LumenRadianceCache() = default;
 	LumenRadianceCache(const LumenRadianceCache &) = delete;
 	LumenRadianceCache &operator=(const LumenRadianceCache &) = delete;
-	bool update(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache);
 	// Other producers can mark current_indirection after begin_mark and before update_after_mark.
-	bool begin_mark(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache);
+	bool begin_mark(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache);
 	bool mark_from_depth(const IndirectLightingInputs &p_inputs);
-	bool update_after_mark(const IndirectLightingInputs &p_inputs, const LumenScene &p_scene, const LumenSurfaceCache &p_cache);
+	bool update_after_mark(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache);
 	RID get_uniform_buffer() const;
 	RID get_current_indirection() const;
 	RID get_world_offset() const;
 	RID get_final_radiance_atlas() const;
-	RID get_depth_probe_atlas() const;
 	RID get_inactive_uniform_buffer() const;
 	RID get_inactive_indirection() const;
+	RID get_inactive_world_offset() const;
 	RID get_read_uniform_set(RID p_shader, bool p_enabled, uint32_t p_set = 3) const;
 	bool is_history_valid() const { return history_valid; }
 	bool render_debug_view(const IndirectLightingInputs &p_inputs);

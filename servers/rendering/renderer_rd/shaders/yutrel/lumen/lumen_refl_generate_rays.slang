@@ -34,7 +34,7 @@ void generate_rays(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
 	float rc_roughness = roughness + sample_blue_noise_scalar(blue_noise, px, rf.state_frame_index) * REFLECTION_RC_ROUGHNESS_FADE_LENGTH;
 	if (rf.rc_enabled != 0 && rc_roughness > REFLECTION_RC_MIN_ROUGHNESS)
 	{
-		float dither = lumen_interleaved_gradient_noise(float2(px), rf.frame_index_mod8);
+		float dither = reflection_rc_dither(px);
 		RadianceCacheCoverage coverage = get_radiance_cache_coverage_with_indirection(rc, rc_indirection, world, dither);
 		use_rc = coverage.valid;
 		if (use_rc)

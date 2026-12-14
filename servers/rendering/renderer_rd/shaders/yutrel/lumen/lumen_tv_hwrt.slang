@@ -1,8 +1,7 @@
 import lumen_tv_common;
 import lumen_radiance_cache_common;
-import rt_scene;
 import ibl_common;
-import lumen_surface_cache;
+import lumen_world_cache_hwrt;
 
 [[vk::binding(5)]] RWTexture3D<float4> out_trace_radiance;
 [[vk::binding(6)]] StructuredBuffer<uint> visible_count;
@@ -10,16 +9,9 @@ import lumen_surface_cache;
 [[vk::binding(26)]] TextureCube<float4> prefilter_cubemap;
 [[vk::binding(27)]] SamplerState sky_sampler;
 [[vk::binding(48)]] Texture2D<float4> blue_noise;
-[[vk::binding(0, 2)]] ParameterBlock<LumenSurfaceLookup> surface_cache;
 [[vk::binding(0, 3)]] ParameterBlock<LumenRadianceCacheRead> rc_read;
 
-float3 sample_card_lighting(uint instance, float3 world, float3 normal, float radius)
-{
-	LumenSurfaceCacheHit hit = surface_cache.sample_lighting(instance, world, normal, min(radius, 0.10));
-	return hit.valid ? hit.final_lighting : float3(0);
-}
-
-float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle, uint clipmap)
+float3 trace_volume_ray<let UseWorldCache : bool>(float3 world, float3 dir, float cone_half_angle, uint clipmap)
 {
 	RadianceCacheCoverage coverage = {};
 	if (clipmap < RC_NUM_CLIPMAPS)
@@ -55,7 +47,7 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle, uint cl
 			normal = -normal;
 		bool front = dot(normal, dir) < 0;
 		if (front || (flags & DOUBLE_SIDED) != 0)
-			radiance = sample_card_lighting(instance, world + dir * hit_dist, front ? normal : -normal, max(hit_dist * tan(cone_half_angle), 0.005));
+			radiance = sample_probe_lighting<UseWorldCache>(instance, world + dir * hit_dist, front ? normal : -normal, clamp(hit_dist * tan(cone_half_angle), 0.005, 0.10));
 	}
 	else if (coverage.valid)
 	{
@@ -78,9 +70,7 @@ float3 trace_volume_ray(float3 world, float3 dir, float cone_half_angle, uint cl
 	return radiance;
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void TraceTranslucencyVolumeCS(uint3 tid : SV_DispatchThreadID)
+void TraceTranslucencyVolumeCS<let UseWorldCache : bool>(uint3 tid)
 {
 	uint idx = tid.x;
 	if (idx >= visible_count[0])
@@ -96,7 +86,21 @@ void TraceTranslucencyVolumeCS(uint3 tid : SV_DispatchThreadID)
 	float2 jitter = sample_blue_noise_vec2(blue_noise, cell.xy, tv.direction_frame);
 	float3 dir = equi_area_spherical_mapping((oct + jitter) / TV_OCT_RESOLUTION);
 	float cone = acos(1.0 - 1.0 / (TV_OCT_RESOLUTION * TV_OCT_RESOLUTION));
-	float3 radiance = trace_volume_ray(world, dir, cone, packed >> 28) * frame.exposure;
+	float3 radiance = trace_volume_ray<UseWorldCache>(world, dir, cone, packed >> 28) * frame.exposure;
 	radiance *= TV_MAX_RAY_INTENSITY / max(TV_MAX_RAY_INTENSITY, max(radiance.x, max(radiance.y, radiance.z)));
 	out_trace_radiance[write_coord] = float4(quantize_for_float_render_target(radiance, volume_noise_seed(write_coord, write_coord.z), tv.quantization_error), 0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void trace_surface_cache(uint3 tid : SV_DispatchThreadID)
+{
+	TraceTranslucencyVolumeCS<false>(tid);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void trace_world_cache(uint3 tid : SV_DispatchThreadID)
+{
+	TraceTranslucencyVolumeCS<true>(tid);
 }

@@ -207,8 +207,7 @@ public uint2 depth_texel(float2 uv)
 public struct RadianceCacheSample
 {
 	public float3 radiance;
-	public float sky_visibility, trace_hit_distance;
-	public bool backface;
+	public float trace_hit_distance;
 };
 
 public struct RadianceCacheTextures
@@ -230,7 +229,6 @@ public RadianceCacheSample sample_radiance_cache_probe(uint probe_index, float3 
 		result.radiance = textures.final_radiance_atlas.SampleLevel(textures.linear_clamp, final_uv, 0) * INV_SURFACE_CACHE_EXPOSURE;
 		ProbeDepth depth = decode_probe_depth(textures.depth_probe_atlas.Load(int3(base * RC_PROBE_RESOLUTION + depth_texel(uv), 0)));
 		result.trace_hit_distance = depth.hit_distance;
-		result.backface = !depth.frontface && !depth.two_sided;
 	}
 	return result;
 }
@@ -269,7 +267,6 @@ public RadianceCacheSample lerp_probe_samples(RadianceCacheSample a, RadianceCac
 {
 	RadianceCacheSample result = {};
 	result.radiance = lerp(a.radiance, b.radiance, alpha);
-	result.sky_visibility = lerp(a.sky_visibility, b.sky_visibility, alpha);
 	result.trace_hit_distance = lerp(a.trace_hit_distance, b.trace_hit_distance, alpha);
 	return result;
 }
@@ -306,11 +303,6 @@ public struct LumenRadianceCacheRead
 	public Texture2D<float3> radiance;
 	[[vk::image_format("r16ui")]] public Texture2D<uint> depth;
 	public SamplerState linear_clamp;
-
-	public RadianceCacheCoverage coverage(float3 world_pos, float dither)
-	{
-		return get_radiance_cache_coverage(rc, world_pos, dither);
-	}
 
 	public RadianceCacheCoverage coverage_checked(float3 world_pos, float dither)
 	{

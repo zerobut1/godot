@@ -315,7 +315,7 @@ bool LumenSceneLighting::render(const IndirectLightingInputs &p_inputs, LumenSce
 	const RID history = p_cache.get_tile_shadow_history();
 	const auto &feedback = p_scene.get_feedback();
 	// The feedback stream is optional and may still have last frame's smaller capacity.
-	const RID last_used = feedback.get_last_used(true).is_valid() ? feedback.get_last_used(true) : card_count.rid;
+	const RID last_used = feedback.get_last_used().is_valid() ? feedback.get_last_used() : card_count.rid;
 
 	if (priority_uniform_buffer.get_size(0) == 0) {
 		priority_uniform_buffer.set_uniform_size(0, sizeof(PriorityUniformsGPU));

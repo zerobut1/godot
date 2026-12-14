@@ -351,6 +351,39 @@ public:
 	void set_gi_mode(GIMode p_mode);
 	GIMode get_gi_mode() const { return gi_mode; }
 
+	void set_lumen_world_cache_enabled(bool p_value);
+	bool get_lumen_world_cache_enabled() const { return lumen.world_cache_enabled; }
+
+	void set_lumen_world_cache_cell_density(float p_value);
+	float get_lumen_world_cache_cell_density() const { return lumen.world_cache_cell_density; }
+
+	void set_lumen_world_cache_path_downsample_factor(int p_value);
+	int get_lumen_world_cache_path_downsample_factor() const { return lumen.world_cache_path_downsample_factor; }
+
+	void set_lumen_world_cache_max_bounces(int p_value);
+	int get_lumen_world_cache_max_bounces() const { return lumen.world_cache_max_bounces; }
+
+	void set_lumen_world_cache_max_entries_log2(int p_value);
+	int get_lumen_world_cache_max_entries_log2() const { return lumen.world_cache_max_entries_log2; }
+
+	void set_lumen_world_cache_max_frames_accumulated(int p_value);
+	int get_lumen_world_cache_max_frames_accumulated() const { return lumen.world_cache_max_frames_accumulated; }
+
+	void set_lumen_world_cache_max_frames_unused(int p_value);
+	int get_lumen_world_cache_max_frames_unused() const { return lumen.world_cache_max_frames_unused; }
+
+	void set_lumen_world_cache_max_ray_intensity(float p_value);
+	float get_lumen_world_cache_max_ray_intensity() const { return lumen.world_cache_max_ray_intensity; }
+
+	void set_lumen_world_cache_max_local_light_candidate_samples(int p_value);
+	int get_lumen_world_cache_max_local_light_candidate_samples() const { return lumen.world_cache_max_local_light_candidate_samples; }
+
+	void set_lumen_world_cache_russian_roulette(bool p_value);
+	bool get_lumen_world_cache_russian_roulette() const { return lumen.world_cache_russian_roulette; }
+
+	void set_lumen_world_cache_filter_lookup(bool p_value);
+	bool get_lumen_world_cache_filter_lookup() const { return lumen.world_cache_filter_lookup; }
+
 	void set_lumen_surface_cache_atlas_size(int p_value);
 	int get_lumen_surface_cache_atlas_size() const { return lumen.surface_cache_atlas_size; }
 

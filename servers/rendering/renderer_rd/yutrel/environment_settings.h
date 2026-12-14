@@ -238,6 +238,17 @@ struct FogSettings {
 };
 
 struct LumenSettings {
+	bool world_cache_enabled = false;
+	float world_cache_cell_density = 20.0f;
+	int world_cache_path_downsample_factor = 8;
+	int world_cache_max_bounces = 3;
+	int world_cache_max_entries_log2 = 20;
+	int world_cache_max_frames_accumulated = 16;
+	int world_cache_max_frames_unused = 64;
+	float world_cache_max_ray_intensity = 40.0f;
+	int world_cache_max_local_light_candidate_samples = 16;
+	bool world_cache_russian_roulette = true;
+	bool world_cache_filter_lookup = true;
 	int surface_cache_atlas_size = 4096;
 	bool surface_cache_compress = true;
 	float max_trace_distance = 200.0f;

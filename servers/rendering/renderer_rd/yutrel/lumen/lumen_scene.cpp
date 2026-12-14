@@ -421,7 +421,7 @@ void LumenScene::map_page(uint32_t p_index, LumenSurfaceMipMap &r_mip) {
 	const Rect2i &rect = page.allocation.phys_atlas_rect;
 	mapped_tiles += uint32_t((rect.size.x / int(CARD_TILE_SIZE)) * (rect.size.y / int(CARD_TILE_SIZE)));
 	if (!r_mip.locked) {
-		unlocked_allocation_heap.add(feedback->get_frame_index(), p_index);
+		unlocked_allocation_heap.add(uniforms.update_frame_index, p_index);
 	}
 	last_captured_page_heap.add(uniforms.update_frame_index, p_index);
 	dirty_gpu_pages.add(p_index);
@@ -442,7 +442,7 @@ bool LumenScene::evict_oldest_allocation(uint32_t p_age) {
 		return false;
 	}
 	const uint32_t index = unlocked_allocation_heap.top();
-	if (feedback->get_frame_index() - unlocked_allocation_heap.get_key(index) < p_age) {
+	if (uniforms.update_frame_index - unlocked_allocation_heap.get_key(index) < p_age) {
 		return false;
 	}
 	unmap_page(index);
@@ -1013,7 +1013,7 @@ void LumenScene::update_surface_cache_feedback(Requests &r_requests) {
 			const uint32_t page = mip.page_table_offset + local;
 			if (mip.page_count && pages[page].allocation.phys_page_coord.x >= 0) {
 				if (!mip.locked) {
-					unlocked_allocation_heap.update(feedback->get_frame_index(), page);
+					unlocked_allocation_heap.update(uniforms.update_frame_index, page);
 				}
 			} else if (level > card.min_allocated_res_level) {
 				float distance = FLT_MAX;
@@ -1762,8 +1762,7 @@ bool LumenScene::upload_tables() {
 		struct ScatterParams {
 			uint32_t count;
 			uint32_t dwords_per_item;
-			uint32_t pad0;
-			uint32_t pad1;
+			uint32_t groups_x;
 		};
 		RD *rd = RD::get_singleton();
 		const ScopedGpuLabel label("Lumen Scene Scatter Upload", Color(0.35, 0.7, 0.75));
@@ -1776,10 +1775,11 @@ bool LumenScene::upload_tables() {
 				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_src),
 				RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_dst),
 			};
-			const ScatterParams sp = { p_count, dwords_per_item, 0, 0 };
+			const uint32_t groups = Math::division_round_up(p_count * dwords_per_item, 64u);
+			const ScatterParams sp = { p_count, dwords_per_item, MIN(groups, 65535u) };
 			rd->compute_list_push_descriptors(cl, uniforms, 0);
 			rd->compute_list_set_push_constant(cl, &sp, sizeof(sp));
-			rd->compute_list_dispatch(cl, (p_count * dwords_per_item + 63u) / 64u, 1, 1);
+			rd->compute_list_dispatch(cl, sp.groups_x, Math::division_round_up(groups, sp.groups_x), 1);
 		};
 		if (!mesh_indices.is_empty()) {
 			dispatch_scatter(mesh_buffer.upload_indices.get_buffer(), mesh_buffer.upload_data.get_buffer(), mesh_buffer.buffer, mesh_indices.size(), sizeof(LumenMeshCardsDataGPU));

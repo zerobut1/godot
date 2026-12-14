@@ -6,8 +6,7 @@ struct ScatterParams
 {
 	uint count;
 	uint dwords_per_item;
-	uint _pad0;
-	uint _pad1;
+	uint groups_x;
 };
 
 [[vk::push_constant]] ConstantBuffer<ScatterParams> params;
@@ -17,7 +16,7 @@ struct ScatterParams
 void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 {
 	uint total_dwords = params.count * params.dwords_per_item;
-	uint tid = tid_vec.x;
+	uint tid = tid_vec.x + tid_vec.y * (params.groups_x * 64u);
 	if (tid >= total_dwords)
 	{
 		return;

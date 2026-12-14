@@ -28,7 +28,7 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 	float4 clip = mul_4x4(frame.view_projection, float4(origin, 1));
 	if (clip.w <= 0 || any(abs(clip.xy) > clip.w))
 		return;
-	RadianceCacheCoverage coverage = unpack_probe_coverage(ray.coverage, false);
+	RadianceCacheCoverage coverage = unpack_probe_coverage(ray.coverage);
 	float limit = coverage.valid ? min(sp.max_trace_distance, coverage.min_trace_distance_before_interpolation) : sp.max_trace_distance;
 	ScreenTraceHit result = trace_hzb(origin, ray.direction, limit, SPG_SCREEN_TRACE_CERTAINTY_STEPS);
 	bool hit = result.hit && !result.uncertain;

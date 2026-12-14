@@ -44,7 +44,7 @@ public uint priority_bucket(ConstantBuffer<PriorityParams> params, LumenCardPage
 	if (page_index < params.feedback_capacity)
 	{
 		uint used = high_res_last_used[page_index];
-		if (used + 2 >= params.frame && used <= params.frame)
+		if (used != 0 && params.frame - used <= 2u)
 			speed = 4;
 	}
 	uint age = last_frame == 0 ? 2048u : params.frame - last_frame;

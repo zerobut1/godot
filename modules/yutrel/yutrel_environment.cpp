@@ -485,6 +485,28 @@ void YutrelEnvironment::_bind_methods() {
 
 	ADD_GROUP("Global Illumination", "gi_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "gi_mode", PROPERTY_HINT_ENUM, "Off,DDGI,Lumen,Path Tracing"), "set_gi_mode", "get_gi_mode");
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_enabled", "value"), &YutrelEnvironment::set_lumen_world_cache_enabled);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_enabled"), &YutrelEnvironment::get_lumen_world_cache_enabled);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_cell_density", "value"), &YutrelEnvironment::set_lumen_world_cache_cell_density);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_cell_density"), &YutrelEnvironment::get_lumen_world_cache_cell_density);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_path_downsample_factor", "value"), &YutrelEnvironment::set_lumen_world_cache_path_downsample_factor);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_path_downsample_factor"), &YutrelEnvironment::get_lumen_world_cache_path_downsample_factor);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_max_bounces", "value"), &YutrelEnvironment::set_lumen_world_cache_max_bounces);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_max_bounces"), &YutrelEnvironment::get_lumen_world_cache_max_bounces);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_max_entries_log2", "value"), &YutrelEnvironment::set_lumen_world_cache_max_entries_log2);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_max_entries_log2"), &YutrelEnvironment::get_lumen_world_cache_max_entries_log2);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_max_frames_accumulated", "value"), &YutrelEnvironment::set_lumen_world_cache_max_frames_accumulated);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_max_frames_accumulated"), &YutrelEnvironment::get_lumen_world_cache_max_frames_accumulated);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_max_frames_unused", "value"), &YutrelEnvironment::set_lumen_world_cache_max_frames_unused);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_max_frames_unused"), &YutrelEnvironment::get_lumen_world_cache_max_frames_unused);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_max_ray_intensity", "value"), &YutrelEnvironment::set_lumen_world_cache_max_ray_intensity);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_max_ray_intensity"), &YutrelEnvironment::get_lumen_world_cache_max_ray_intensity);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_max_local_light_candidate_samples", "value"), &YutrelEnvironment::set_lumen_world_cache_max_local_light_candidate_samples);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_max_local_light_candidate_samples"), &YutrelEnvironment::get_lumen_world_cache_max_local_light_candidate_samples);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_russian_roulette", "value"), &YutrelEnvironment::set_lumen_world_cache_russian_roulette);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_russian_roulette"), &YutrelEnvironment::get_lumen_world_cache_russian_roulette);
+	ClassDB::bind_method(D_METHOD("set_lumen_world_cache_filter_lookup", "value"), &YutrelEnvironment::set_lumen_world_cache_filter_lookup);
+	ClassDB::bind_method(D_METHOD("get_lumen_world_cache_filter_lookup"), &YutrelEnvironment::get_lumen_world_cache_filter_lookup);
 	ClassDB::bind_method(D_METHOD("set_lumen_surface_cache_atlas_size", "value"), &YutrelEnvironment::set_lumen_surface_cache_atlas_size);
 	ClassDB::bind_method(D_METHOD("get_lumen_surface_cache_atlas_size"), &YutrelEnvironment::get_lumen_surface_cache_atlas_size);
 	ClassDB::bind_method(D_METHOD("set_lumen_surface_cache_compress", "value"), &YutrelEnvironment::set_lumen_surface_cache_compress);
@@ -537,6 +559,18 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_reflection_fade_length", PROPERTY_HINT_RANGE, "0.001,1,0.001"), "set_lumen_reflection_fade_length", "get_lumen_reflection_fade_length");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_reflection_hit_lighting"), "set_lumen_reflection_hit_lighting", "get_lumen_reflection_hit_lighting");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_reflection_max_bounces", PROPERTY_HINT_RANGE, "1,4,1"), "set_lumen_reflection_max_bounces", "get_lumen_reflection_max_bounces");
+	ADD_SUBGROUP("World Cache", "lumen_world_cache_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_world_cache_enabled"), "set_lumen_world_cache_enabled", "get_lumen_world_cache_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_world_cache_cell_density", PROPERTY_HINT_RANGE, "1,63,0.1"), "set_lumen_world_cache_cell_density", "get_lumen_world_cache_cell_density");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_world_cache_path_downsample_factor", PROPERTY_HINT_RANGE, "1,1024,1"), "set_lumen_world_cache_path_downsample_factor", "get_lumen_world_cache_path_downsample_factor");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_world_cache_max_bounces", PROPERTY_HINT_RANGE, "1,32,1"), "set_lumen_world_cache_max_bounces", "get_lumen_world_cache_max_bounces");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_world_cache_max_entries_log2", PROPERTY_HINT_RANGE, "4,23,1"), "set_lumen_world_cache_max_entries_log2", "get_lumen_world_cache_max_entries_log2");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_world_cache_max_frames_accumulated", PROPERTY_HINT_RANGE, "1,255,1"), "set_lumen_world_cache_max_frames_accumulated", "get_lumen_world_cache_max_frames_accumulated");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_world_cache_max_frames_unused", PROPERTY_HINT_RANGE, "1,255,1"), "set_lumen_world_cache_max_frames_unused", "get_lumen_world_cache_max_frames_unused");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lumen_world_cache_max_ray_intensity", PROPERTY_HINT_RANGE, "0.01,1000,0.01"), "set_lumen_world_cache_max_ray_intensity", "get_lumen_world_cache_max_ray_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_world_cache_max_local_light_candidate_samples", PROPERTY_HINT_RANGE, "1,256,1"), "set_lumen_world_cache_max_local_light_candidate_samples", "get_lumen_world_cache_max_local_light_candidate_samples");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_world_cache_russian_roulette"), "set_lumen_world_cache_russian_roulette", "get_lumen_world_cache_russian_roulette");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_world_cache_filter_lookup"), "set_lumen_world_cache_filter_lookup", "get_lumen_world_cache_filter_lookup");
 	ADD_SUBGROUP("Surface Cache & Volumes", "lumen_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "lumen_surface_cache_atlas_size", PROPERTY_HINT_ENUM, "1024:1024,2048:2048,4096:4096"), "set_lumen_surface_cache_atlas_size", "get_lumen_surface_cache_atlas_size");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lumen_surface_cache_compress"), "set_lumen_surface_cache_compress", "get_lumen_surface_cache_compress");
@@ -851,6 +885,10 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 
 	if (gi_mode == GI_MODE_LUMEN) {
 		if (name.string().begins_with("rtao_") || name.string().begins_with("rt_reflection_") || name.string().begins_with("pt_")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		} else if (!lumen.world_cache_enabled && name != "lumen_world_cache_enabled" && name.string().begins_with("lumen_world_cache_")) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		} else if (lumen.world_cache_enabled && (name.string().begins_with("lumen_surface_cache_") || name == "lumen_radiosity_enabled" || name == "lumen_scene_lighting_update_speed")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		} else if (!lumen.reflections_enabled && name.string().begins_with("lumen_reflection_")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
@@ -1727,6 +1765,67 @@ void YutrelEnvironment::set_pt_accumulate(bool p_enabled) {
 void YutrelEnvironment::set_pt_firefly_clamp(float p_value) {
 	ERR_FAIL_COND(!Math::is_finite(p_value) || p_value < 0.0f);
 	path_tracing.firefly_clamp = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_enabled(bool p_value) {
+	if (lumen.world_cache_enabled == p_value) {
+		return;
+	}
+	lumen.world_cache_enabled = p_value;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_cell_density(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.world_cache_cell_density = CLAMP(p_value, 1.0f, 63.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_path_downsample_factor(int p_value) {
+	lumen.world_cache_path_downsample_factor = CLAMP(p_value, 1, 1024);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_max_bounces(int p_value) {
+	lumen.world_cache_max_bounces = CLAMP(p_value, 1, 32);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_max_entries_log2(int p_value) {
+	lumen.world_cache_max_entries_log2 = CLAMP(p_value, 4, 23);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_max_frames_accumulated(int p_value) {
+	lumen.world_cache_max_frames_accumulated = CLAMP(p_value, 1, 255);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_max_frames_unused(int p_value) {
+	lumen.world_cache_max_frames_unused = CLAMP(p_value, 1, 255);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_max_ray_intensity(float p_value) {
+	ERR_FAIL_COND(!Math::is_finite(p_value));
+	lumen.world_cache_max_ray_intensity = CLAMP(p_value, 0.01f, 1000.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_max_local_light_candidate_samples(int p_value) {
+	lumen.world_cache_max_local_light_candidate_samples = CLAMP(p_value, 1, 256);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_russian_roulette(bool p_value) {
+	lumen.world_cache_russian_roulette = p_value;
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_lumen_world_cache_filter_lookup(bool p_value) {
+	lumen.world_cache_filter_lookup = p_value;
 	_publish_settings();
 }
 
