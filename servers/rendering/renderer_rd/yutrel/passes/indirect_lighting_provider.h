@@ -124,6 +124,9 @@ struct IndirectLightingRequirements {
 	bool replaces_direct_lighting = false;
 	bool replaces_transparent = false;
 	bool needs_storage_scene_color = false;
+	// A replacement for direct lighting can supply the split diffuse input to
+	// Burley. Alpha carries visible primary coverage after camera transparency.
+	bool uses_screen_space_subsurface = false;
 	uint32_t transparent_rt_textures = WorldGIBindings::TEXTURE_COUNT;
 
 	bool needs_rt_scene() const { return rt_scene; }

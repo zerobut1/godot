@@ -30,8 +30,6 @@
 
 #include "sss_random_walk.h"
 
-#include <memory>
-
 namespace luisa_pt {
 
 namespace {
@@ -39,8 +37,6 @@ namespace {
 // Match UE's default MaxSSSBounces. Auxiliary searches must not shorten
 // the physical path just because a slab or internal interface was found.
 constexpr uint32_t kProgressiveBounces = 256u;
-// One entry query, then at most five traversals including nested interfaces.
-constexpr uint32_t kInteractiveQueries = 5u;
 constexpr float kRelativeIOR = 1.0f / 1.4f;
 constexpr float kMaxWeightSum = 6.0f;
 constexpr float kInvFourPi = 0.25f * kInvPi;
@@ -263,152 +259,32 @@ SssExit walk_closed_volume(const RTScene &scene, const TriangleIntersection &ent
 	return result;
 }
 
-// Sample one of three normalized Burley disks uniformly. Reuse the residual
-// variate to invert its CDF as in subsurface_burley.slang: e^3 + 3e = 4(1-u).
-Float3 sample_reflection(const RTScene &scene, const TriangleIntersection &entry, Expr<float3> start,
-		Expr<float3> diffusion, UInt &queries_left, Expr<float2> u, SssExit &exit) noexcept {
-	auto d = max(diffusion, make_float3(1e-9f));
-	auto pick = 3.0f * u.x;
-	auto scale = ite(pick < 1.0f, d.x, ite(pick < 2.0f, d.y, d.z));
-	auto q = 1.0f - fract(pick);
-	auto e = q * (4.0f - q * q) / 3.0f;
-	for (int i = 0; i < 3; ++i) {
-		e -= (e * (e * e + 3.0f) - 4.0f * q) / (3.0f * (e * e + 1.0f));
-	}
-	auto r = -3.0f * scale * log(clamp(e, 1e-8f, 1.0f));
-
-	// Radial density p_i = (exp(-r/d_i) + exp(-r/(3d_i))) / (4d_i).
-	// The balance estimator p_i / mean(p) is at most three. For the
-	// interactive approximation limit the disk to the available energy
-	// and retain the exact complement locally. Equal radii keep the full
-	// diffusion footprint, and a constant irradiance has zero color noise.
-	auto kernel = exp(-r / (3.0f * d));
-	auto pdf = kernel * (1.0f + kernel * kernel) / d;
-	auto balance = saturate(pdf / max(channel_sum(pdf), 1e-30f));
-
-	// Both segments stay inside the receiver, even on folds. Condition
-	// the projection depth on the radius rather than the selected channel.
-	$if((r > 1e-6f) & (queries_left >= 2u)) {
-		auto phi = kTwoPi * u.y;
-		auto t = onb_tangent(entry.face);
-		auto radial = cos(phi) * t + sin(phi) * cross(entry.face, t);
-		auto offset = r * radial - min(r, dot(balance, d)) * entry.face;
-		auto distance = length(offset);
-		Int depth = 1;
-		$for(leg, 2u) {
-			auto project = leg == 1u;
-			auto origin = ite(project, start + offset, start);
-			auto dir = ite(project, entry.face, offset / distance);
-			auto limit = ite(project, distance + length(start - entry.world), distance);
-			auto hit = scene.trace_sss_probe(entry, origin, dir, limit, depth, std::addressof(queries_left));
-			$if(hit.valid) {
-				// A path that runs into the far wall keeps its entry site.
-				$if(dot(hit.geo_normal, entry.face) > 0.0f) {
-					exit.world = hit.world;
-					exit.normal = hit.smooth_normal;
-					exit.geo_normal = hit.geo_normal;
-				};
-				$break;
-			};
-		};
-	};
-	return saturate(3.0f * balance);
-}
-
-SssWalk walk_interactive(const RTScene &scene, const TriangleIntersection &entry, Expr<float3> start,
-		Expr<float3> diffusion, Expr<float3> albedo, const Var<LcSubsurfaceProfile> &profile,
-		Expr<float2> cone_u, Expr<float2> disk_u) noexcept {
-	SssWalk result;
-	UInt queries_left = kInteractiveQueries;
-	auto front = ite(dot(entry.smooth_normal, entry.face) < 0.0f, -entry.smooth_normal, entry.smooth_normal);
-
-	// Uniform solid angle in the opposite escape cone. Its footprint grows
-	// with depth, filtering the outline of cavities behind the surface. Fold
-	// directions below a tilted shading frame back into the geometric shell.
-	auto critical_cos = sqrt(def(1.0f - kRelativeIOR * kRelativeIOR));
-	auto mu = lerp(critical_cos, 1.0f, cone_u.x);
-	auto phi = kTwoPi * cone_u.y;
-	auto t = onb_tangent(front);
-	auto ray = sqrt(saturate(1.0f - mu * mu)) * (cos(phi) * t + sin(phi) * cross(front, t)) - mu * front;
-	auto dir = ray - 2.0f * max(dot(ray, entry.face), 0.0f) * entry.face;
-	Int depth = 1;
-	auto back = scene.trace_sss_probe(entry, start, dir, 1e20f, depth, std::addressof(queries_left));
-	$if(back.valid) {
-		result.valid = true;
-		// The intrinsic isotropic walk can exit either side even with no
-		// artist transmission. Budget the extra forward scattering from the
-		// difference between the HG and isotropic masses in the escape cone.
-		constexpr float g = kSssTransmissionAnisotropy;
-		auto cone = 0.5f * (1.0f - critical_cos);
-		auto hg_cone = ((1.0f - g * g) / (2.0f * g)) * (1.0f / (1.0f - g) - rsqrt(1.0f + g * g - 2.0f * g * critical_cos));
-		auto facing = saturate(-dot(front, back.smooth_normal));
-		auto chord = length(back.world - entry.world);
-		// Fade negligible tails to zero before scheduling a back-site NEE.
-		auto e = max(exp(-chord / max(3.0f * diffusion, make_float3(1e-9f))) - 1e-3f, make_float3(0.0f));
-		auto scatter = saturate(profile.scatter.xyz());
-		auto intrinsic = cone * e * scatter;
-		// Integrated Burley tail and 5 cm profile cutoff, matching the
-		// transmission pass. Evaluate the directional factor at the BSDF.
-		auto tail = 0.25f * e * (3.0f + e * e);
-		auto fade = saturate(31.0f * (1.0f - chord / 0.05f));
-		auto boost = (hg_cone - cone) * clamp(profile.transmission.w, 0.0f, 2.0f) * fade;
-		auto forward = boost * saturate(profile.transmission.xyz()) * tail;
-		auto fraction = facing * ite(albedo > 0.0f, intrinsic + forward, make_float3(0.0f));
-
-		// Reserve the same share in every channel to preserve the hue of
-		// front-lit tissue. The peak at strength 2 is 2*hg_cone - cone < 1.
-		auto reserve = max(fraction.x, max(fraction.y, fraction.z));
-		result.p_transmit = reserve;
-		result.transmission.world = back.world;
-		result.transmission.normal = back.smooth_normal;
-		result.transmission.geo_normal = back.geo_normal;
-		result.transmission.weight = albedo * fraction;
-		result.transmission_phase_weight = albedo * facing * forward;
-		result.diffuse.world = entry.world;
-		result.diffuse.normal = front;
-		result.diffuse.geo_normal = entry.face;
-		result.local_normal = front;
-		// Scatter tint blends with the local response, independently of
-		// transmission tint, as in the real-time Burley recombination.
-		auto balance = scatter * sample_reflection(scene, entry, start, diffusion, queries_left, disk_u, result.diffuse);
-		auto reflection = albedo * (1.0f - reserve);
-		result.diffuse.weight = reflection * balance;
-		result.local_weight = reflection * (1.0f - balance);
-	};
-	return result;
-}
-
 } // namespace
 
 SssWalk sss_random_walk(const RTScene &scene, const Var<LcSubsurfaceProfile> &profile, Expr<float3> base_color,
-		Expr<float3> world, Expr<float3> view, Expr<float> tolerance, bool progressive, UInt &rng,
-		Expr<float2> cone_u, Expr<float2> disk_u) noexcept {
+		Expr<float3> world, Expr<float3> view, Expr<float> tolerance, UInt &rng) noexcept {
 	SssWalk result;
 	// Profile distances are diffuse mean free paths in centimeters. Convert
 	// to world units before applying the Burley collision-radius fit.
 	auto dmfp = max(profile.mean_free_path.xyz() * (0.01f * profile.mean_free_path.w * profile.scatter.w), make_float3(0.0f));
-	auto A = progressive ? saturate(base_color * profile.scatter.xyz()) : saturate(base_color);
+	auto A = saturate(base_color * profile.scatter.xyz());
 	$if(any(dmfp > 1e-5f) & any(A > 1e-5f)) {
 		auto entry = scene.trace_sss_entry(world, view, tolerance);
 		$if(entry.valid) {
 			auto origin = sss_offset_origin(entry.world, -entry.face);
 			auto search_v = A - 0.33f;
 			auto diffusion = dmfp / (3.5f + 100.0f * search_v * search_v * search_v * search_v);
-			if (progressive) {
-				// Require a closed receiver. Its thickness guides the sampling
-				// PDFs only and never scales the progressive throughput.
-				Int probe_iface = 1;
-				auto back = scene.trace_sss_probe(entry, origin, -entry.face, 1e20f, probe_iface);
-				$if(back.valid) {
-					auto perp_v = abs(A - 0.8f);
-					auto perp_s = 1.85f - A + 7.0f * perp_v * perp_v * perp_v;
-					auto radius = max(diffusion * (0.6f * perp_s), make_float3(1e-5f));
-					result.valid = true;
-					result.diffuse = walk_closed_volume(scene, entry, origin, back.distance, radius, A, rng);
-				};
-			} else {
-				result = walk_interactive(scene, entry, origin, diffusion, A, profile, cone_u, disk_u);
-			}
+			// Require a closed receiver. Its thickness guides the sampling
+			// PDFs only and never scales the progressive throughput.
+			Int probe_iface = 1;
+			auto back = scene.trace_sss_probe(entry, origin, -entry.face, 1e20f, probe_iface);
+			$if(back.valid) {
+				auto perp_v = abs(A - 0.8f);
+				auto perp_s = 1.85f - A + 7.0f * perp_v * perp_v * perp_v;
+				auto radius = max(diffusion * (0.6f * perp_s), make_float3(1e-5f));
+				result.valid = true;
+				result.diffuse = walk_closed_volume(scene, entry, origin, back.distance, radius, A, rng);
+			};
 		};
 	};
 	return result;

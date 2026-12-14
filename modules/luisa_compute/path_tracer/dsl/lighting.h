@@ -40,6 +40,11 @@
 
 namespace luisa_pt {
 
+struct DirectLighting {
+	Float3 scene_color = make_float3(0.0f);
+	Float3 sss_diffuse = make_float3(0.0f);
+};
+
 struct Lighting {
 	const RTScene &scene;
 	const SkyLight &sky;
@@ -51,7 +56,7 @@ struct Lighting {
 	// Specialize while building the kernel so secondary hits need neither
 	// the sky distribution nor any of the primary material payload.
 	template <bool allow_sky_nee = true, bool standard_only = false>
-	Float3 evaluate_nee(const std::conditional_t<standard_only, StandardParams, SurfaceParams> &surf,
+	DirectLighting evaluate_nee(const std::conditional_t<standard_only, StandardParams, SurfaceParams> &surf,
 			Expr<float3> world, Expr<float3> ray_origin, Expr<float3> Ng,
 			Expr<float3> V, Expr<bool> has_bsdf_sample, Expr<float> bsdf_probability, UInt &rng,
 			const PrimarySampler *primary = nullptr, Expr<uint> site = 0u) const noexcept;

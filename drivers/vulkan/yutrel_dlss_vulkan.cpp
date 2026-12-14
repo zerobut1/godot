@@ -330,9 +330,12 @@ struct EvalJob {
 	NVSDK_NGX_Resource_VK specular_albedo = {};
 	NVSDK_NGX_Resource_VK normals_roughness = {};
 	NVSDK_NGX_Resource_VK specular_hit_distance = {};
+	NVSDK_NGX_Resource_VK sss_guide = {};
 	NVSDK_NGX_Resource_VK output = {};
+	NVSDK_NGX_Coordinates render_origin = {};
 	bool has_bias_mask = false;
 	bool has_specular_hit_distance = false;
+	bool has_sss_guide = false;
 	bool use_ray_reconstruction = false;
 	bool has_matrices = false;
 	float world_to_view[16] = {};
@@ -453,6 +456,15 @@ void dlss_eval_callback(RDD *p_driver, RDD::CommandBufferID p_command_buffer, vo
 		eval.pInMotionVectors = &job->velocity;
 		eval.pInBiasCurrentColorMask = job->has_bias_mask ? &job->bias_mask : nullptr;
 		eval.pInSpecularHitDistance = job->has_specular_hit_distance ? &job->specular_hit_distance : nullptr;
+		// Burley writes directly in scene coordinates. The packed RR guides start at (0, 0).
+		eval.InColorSubrectBase = job->render_origin;
+		eval.InDepthSubrectBase = job->render_origin;
+		eval.InMVSubrectBase = job->render_origin;
+		eval.InBiasCurrentColorSubrectBase = job->render_origin;
+		if (job->has_sss_guide) {
+			eval.pInScreenSpaceSubsurfaceScatteringGuide = &job->sss_guide;
+			eval.InScreenSpaceSubsurfaceScatteringGuideSubrectBase = job->render_origin;
+		}
 		eval.pInWorldToViewMatrix = job->has_matrices ? job->world_to_view : nullptr;
 		eval.pInViewToClipMatrix = job->has_matrices ? job->view_to_clip : nullptr;
 		eval.InJitterOffsetX = job->jitter_px.x;
@@ -790,6 +802,11 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 		if (job->has_specular_hit_distance) {
 			job->specular_hit_distance = make_image_resource(rd, p_params.specular_hit_distance, false, false);
 		}
+		job->has_sss_guide = p_params.sss_guide.is_valid();
+		if (job->has_sss_guide) {
+			job->sss_guide = make_image_resource(rd, p_params.sss_guide, false, false);
+		}
+		job->render_origin = { uint32_t(p_params.render_origin.x), uint32_t(p_params.render_origin.y) };
 		job->has_matrices = p_params.has_matrices;
 		if (job->has_matrices) {
 			memcpy(job->world_to_view, p_params.world_to_view, sizeof(job->world_to_view));
@@ -804,7 +821,7 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 	job->delta_time_ms = p_params.delta_time_ms;
 	job->reset = force_reset;
 
-	RD::CallbackResource resources[9];
+	RD::CallbackResource resources[10];
 	uint32_t res_count = 0;
 	resources[res_count++] = { p_params.color, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
 	resources[res_count++] = { p_params.depth, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
@@ -818,6 +835,9 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 		resources[res_count++] = { p_params.normals_roughness, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
 		if (job->has_specular_hit_distance) {
 			resources[res_count++] = { p_params.specular_hit_distance, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
+		}
+		if (job->has_sss_guide) {
+			resources[res_count++] = { p_params.sss_guide, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE };
 		}
 	}
 	resources[res_count++] = { p_params.output, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_GENERAL };

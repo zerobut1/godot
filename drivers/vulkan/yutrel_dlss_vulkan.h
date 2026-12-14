@@ -56,7 +56,9 @@ struct EvalParams {
 	RID specular_albedo;
 	RID normals_roughness;
 	RID specular_hit_distance;
+	RID sss_guide;
 	RID output;
+	Point2i render_origin;
 	Size2i render_size;
 	Size2i display_size;
 	Quality quality = Quality::NATIVE_AA;

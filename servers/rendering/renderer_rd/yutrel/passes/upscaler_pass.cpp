@@ -39,6 +39,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 namespace yutrel {
 
@@ -231,6 +232,7 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 			params.specular_albedo = h.rr_specular_albedo;
 			params.normals_roughness = h.rr_normals_roughness;
 			params.specular_hit_distance = has_hit ? h.rr_specular_hit_distance : RID();
+			params.sss_guide = p_targets.sss_guide;
 
 			const Projection world_to_view(p_camera.transform.affine_inverse());
 			Projection correction;
@@ -253,6 +255,7 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 		params.velocity = p_targets.velocity;
 		params.bias_current_color_mask = p_has_transparency ? p_targets.reactive_mask : RID();
 		params.output = p_targets.upscaled_color;
+		params.render_origin = p_targets.region.position;
 		params.render_size = size;
 		params.display_size = display_size;
 		params.quality = to_dlss_quality(p_environment.upscaler_quality);
@@ -262,6 +265,9 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 		params.reset = p_camera.reset;
 		h.render_size = size;
 		h.display_size = display_size;
+		if (params.use_ray_reconstruction) {
+			RENDER_TIMESTAMP("Yutrel DLSS-RR");
+		}
 		return YutrelDLSS::evaluate(h.dlss_context, params);
 #else
 		ERR_FAIL_V_MSG(false, "Yutrel DLSS requires the Vulkan driver.");

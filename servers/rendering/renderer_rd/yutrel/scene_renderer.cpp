@@ -996,7 +996,8 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	}
 	const bool replace_direct = r_state.indirect_requirements.replaces_direct_lighting && r_inputs.is_lighting_view();
 	r_state.draw_lighting = !replace_direct && (r_inputs.is_lighting_view() || r_state.provider_debug) && r_inputs.has_opaque_draws;
-	r_state.sss_active = r_state.draw_lighting && !r_state.indirect_only && (gpu_scene.get_visible_shading_models() & MaterialSystem::SHADING_SSS_MODELS) != 0;
+	const bool split_lighting = r_state.draw_lighting || (replace_direct && r_state.indirect_requirements.uses_screen_space_subsurface);
+	r_state.sss_active = split_lighting && !r_state.indirect_only && (gpu_scene.get_visible_shading_models() & MaterialSystem::SHADING_SSS_MODELS) != 0;
 	const bool need_storage_color = r_state.sss_active || (r_state.indirect_requirements.needs_storage_scene_color && r_inputs.is_lighting_view());
 	if (need_storage_color) {
 		const RD::TextureFormat color_format = rd->texture_get_format(targets.scene_color);
@@ -1012,10 +1013,19 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 		if (r_state.sss_active) {
 			targets.sss_diffuse = render_data.render_buffers->create_texture(SNAME("YutrelSSS"), SNAME("SSSDiffuse"), color_format.format, usage | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, extent);
 			ERR_FAIL_COND_V(targets.sss_diffuse.is_null(), false);
-			targets.sss_lighting_framebuffer = FramebufferCacheRD::get_singleton()->get_cache(targets.scene_color, targets.sss_diffuse);
-			ERR_FAIL_COND_V(targets.sss_lighting_framebuffer.is_null(), false);
-			const ScopedGpuLabel clear_label("Yutrel Clear Subsurface Diffuse");
+			if (r_state.draw_lighting) {
+				targets.sss_lighting_framebuffer = FramebufferCacheRD::get_singleton()->get_cache(targets.scene_color, targets.sss_diffuse);
+				ERR_FAIL_COND_V(targets.sss_lighting_framebuffer.is_null(), false);
+			}
+			const ScopedGpuLabel clear_label("Yutrel Clear Subsurface Targets");
 			ERR_FAIL_COND_V(rd->texture_clear(targets.sss_diffuse, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
+			if (r_state.dlss_rr_active) {
+				constexpr uint32_t guide_usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+				targets.sss_guide = render_data.render_buffers->create_texture(SNAME("YutrelSSS"), SNAME("SSSGuide"), RD::DATA_FORMAT_R16_SFLOAT, guide_usage, RD::TEXTURE_SAMPLES_1, extent);
+				ERR_FAIL_COND_V(targets.sss_guide.is_null(), false);
+				// The indirect dispatch only visits tiles with SSS shading models.
+				ERR_FAIL_COND_V(rd->texture_clear(targets.sss_guide, Color(0, 0, 0, 0), 0, 1, 0, 1) != OK, false);
+			}
 		}
 	} else {
 		custom->release_sss_targets(render_data.render_buffers.ptr());
@@ -1282,7 +1292,15 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 	}
 	r_state.active_provider->composite_opaque(*custom->indirect_history, r_inputs, indirect_outputs);
 	if (r_state.sss_active) {
-		subsurface_pass.render(targets, frame_buffer, r_state.upscaler_active, light_snapshot, material_system.get_linear_clamp_sampler(),
+		SubsurfacePass::Options options;
+		options.temporal_jitter = r_state.upscaler_active;
+		if (r_state.indirect_requirements.uses_screen_space_subsurface) {
+			options.use_coverage = r_state.indirect_requirements.replaces_transparent && r_inputs.has_transparent_draws;
+			// The replacement lighting pass neutralizes the primary material in
+			// this debug view without changing the GBuffer sampled by Burley.
+			options.neutral_albedo = r_state.lighting_only;
+		}
+		subsurface_pass.render(targets, frame_buffer, options, light_snapshot, material_system.get_linear_clamp_sampler(),
 				&local_light_pass, sss_transmission_rt && rt_ready ? &rt_scene : nullptr);
 	}
 	r_frame.forward_rt = forward_needs_rt && rt_ready ? &rt_scene : nullptr;

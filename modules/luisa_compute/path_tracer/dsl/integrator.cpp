@@ -42,14 +42,13 @@ constexpr uint32_t kShadingForwardLit = 8u;
 
 // Pick the material's diffuse transport once for both NEE and continuation.
 SssWalk sample_subsurface(const RTScene &scene, BufferVar<LcSubsurfaceProfile> &profiles, SurfaceParams &surf,
-		Expr<float3> world, Expr<float3> view, const Var<LcPTParams> &params, Expr<bool> has_tlas, const PrimarySampler *primary, UInt &rng) noexcept {
+		Expr<float3> world, Expr<float3> view, const Var<LcPTParams> &params, Expr<bool> has_tlas, UInt &rng) noexcept {
 	SssWalk walk;
 	auto eye = surf.model == kShadingEye;
 	$if(has_tlas & ((surf.model == kShadingSubsurfaceProfile) | eye) & (surf.p_spec < 1.0f)) {
 		auto blend = ite(eye, 1.0f - saturate(surf.custom.z), burley_opacity_blend(surf.custom.w));
 		$if(blend > 0.0f) {
-			auto choice = primary ? primary->next3(rng, 0u).z : random_f(rng);
-			auto scatter = choice < blend;
+			auto scatter = random_f(rng) < blend;
 			// The iris caustic was prepared with the continuous mask. Select
 			// iris or sclera once, including when a sclera probe finds an open
 			// sheet. The corneal GGX lobe is independent of this decision.
@@ -59,21 +58,13 @@ SssWalk sample_subsurface(const RTScene &scene, BufferVar<LcSubsurfaceProfile> &
 			$if(scatter) {
 				auto id = cast<uint>(round(saturate(ite(eye, surf.aux, surf.custom.x)) * 255.0f));
 				auto profile = profiles.read(id);
-				profile.transmission.w = ite(eye, 0.0f, profile.transmission.w);
 				// Bracket the raster depth, including orthographic quantization.
 				auto scale = max(length(world), length(world - params.camera_position.xyz()));
 				auto depth_span = length(make_float3(params.inv_vp0.z, params.inv_vp1.z, params.inv_vp2.z));
 				auto tolerance = max(max(5e-5f, scale * 2e-6f), ite(params.camera_forward.w != 0.0f, depth_span * 1.1920929e-7f, 0.0f));
-				auto cone = primary ? primary->next2(rng, 1u) : make_float2(0.0f);
-				auto disk = primary ? primary->next2(rng, 2u) : make_float2(0.0f);
-				walk = sss_random_walk(scene, profile, surf.base_color, world, view, tolerance, !primary, rng, cone, disk);
+				walk = sss_random_walk(scene, profile, surf.base_color, world, view, tolerance, rng);
 				auto diffuse = ite(eye, 1.0f, 1.0f - surf.metallic) * saturate(1.0f - surf.specular_albedo);
 				walk.diffuse.weight *= diffuse;
-				if (primary) {
-					walk.local_weight *= diffuse;
-					walk.transmission.weight *= diffuse;
-					walk.transmission_phase_weight *= diffuse;
-				}
 			};
 		};
 	};
@@ -101,6 +92,7 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 							  ImageFloat gbuffer_b,
 							  ImageFloat gbuffer_c,
 							  ImageFloat scene_color,
+							  ImageFloat subsurface_diffuse,
 							  ImageFloat specular_hit_dist,
 							  ImageFloat accum_img,
 							  ImageFloat area_light_atlas,
@@ -142,6 +134,7 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 		auto has_transparent = (bitflags & 8u) != 0u;
 		auto draw_sky_bg = (bitflags & 16u) != 0u;
 		auto has_dfg = (bitflags & 32u) != 0u;
+		auto has_sss_diffuse = (bitflags & 128u) != 0u;
 
 		auto surf_packed = curr_surface.read(tid).xy();
 		auto primary_depth = as<float>(surf_packed.y);
@@ -242,6 +235,8 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 		UInt rng = pixel.x * 1973u + pixel.y * 9277u + frame_seed * 26699u + 1u;
 
 		Float3 accum_frame = make_float3(0.0f);
+		Float3 accum_sss = make_float3(0.0f);
+		Float sss_coverage = 0.0f;
 		Float spec_hit_sum = 0.0f;
 		Float spec_hit_weight = 0.0f;
 
@@ -249,6 +244,7 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 			PrimarySampler sampler{ blue_noise, pixel, frame_seed * spp + sample_index, (bitflags & 64u) != 0u };
 			const PrimarySampler *primary = p_progressive ? nullptr : &sampler;
 			Float3 radiance = make_float3(0.0f);
+			Float3 sss_radiance = make_float3(0.0f);
 			Float3 throughput = make_float3(1.0f);
 
 			Float3 cur_world = primary_world;
@@ -265,9 +261,9 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 
 			// Camera translucency and all continuation hits use RT MaterialData.
 			// No mesh-light sampling strategy competes with their emission.
-			auto accept_hit = [&](const PathHit &hit, Expr<float3> incident) noexcept {
+			auto accept_hit = [&](const PathHit &hit, Expr<float3> incident, Float3 &path_radiance) noexcept {
 				const auto &sh = hit.surface;
-				radiance += throughput * ite(sh.unlit, sh.emissive + sh.base, sh.emissive);
+				path_radiance += throughput * ite(sh.unlit, sh.emissive + sh.base, sh.emissive);
 				cur_world = hit.world;
 				cur_origin = wachter_offset_origin(hit.world, sh.Ng);
 				cur_N = sh.N;
@@ -289,7 +285,7 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 			$if(has_transparent) {
 				auto hit = scene.walk_translucent(cam_origin, cam_dir, primary_cam_t, true, def(true), lighting_only, rng, throughput, radiance);
 				$if(hit.valid) {
-					accept_hit(hit, cam_dir);
+					accept_hit(hit, cam_dir, radiance);
 					alive = !hit.surface.unlit;
 					hit_trans_primary = true;
 				};
@@ -328,71 +324,13 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 					surf.custom = gbuffer_d.read(pixel);
 				};
 				prepare_bsdf(surf, cur_V, dfg_lut, has_dfg);
-				auto walk = sample_subsurface(scene, sss_profiles, surf, cur_world, cur_V, params, has_tlas, primary, rng);
 				auto can_continue = max_bounces >= 1u;
-				auto has_exit = walk.valid & any(walk.diffuse.weight > 0.0f);
-				UInt site_count = ite(has_exit, 2u, 1u);
-				Float entry_probability = 1.0f;
-				Float disk_probability = 0.0f;
-				Float local_probability = 1.0f;
-				UInt selected = 0u;
-				$if(walk.valid) {
-					// Absorption removes the diffuse term in progressive mode.
-					// Interactive reflection includes a bounded local component.
-					surf.diffuse = walk.local_weight;
-					if (p_progressive) {
-						entry_probability = surf.p_spec;
-						disk_probability = 1.0f - surf.p_spec;
-						surf.p_spec = 1.0f;
-						$if(can_continue) {
-							selected = ite(random_f(rng) < entry_probability, 0u, 1u);
-						};
-					} else {
-						// Select only among diffuse sites. The specular ray always
-						// starts at the entry and is independent of this choice.
-						surf.diffuse_normal = walk.local_normal;
-						auto peak = [](Expr<float3> c) { return max(c.x, max(c.y, c.z)); };
-						auto center = peak(walk.local_weight);
-						auto disk = peak(walk.diffuse.weight);
-						auto reflected = 1.0f - walk.p_transmit;
-						local_probability = reflected * center / max(center + disk, 1e-20f);
-						disk_probability = reflected - local_probability;
-						site_count = ite(walk.p_transmit > 0.0f, 3u, site_count);
-						auto choice = sampler.next3(rng, 3u).z;
-						selected = ite(choice < local_probability, 0u, ite(choice < reflected, 1u, 2u));
-					}
-				};
-				auto rates = prepare_proposals(surf, !p_progressive, local_probability);
-				has_diffuse = has_exit | (rates.y > 0.0f);
-
-				// Analytical NEE is evaluated once at each contributing site.
-				// For sky MIS the entry already includes the expected number of
-				// local proposals. Only an exit carries a separate site PDF.
-				$for(site, site_count) {
-					auto at_exit = site != 0u;
-					surf.diffuse_only = at_exit;
-					Float branch = ite(at_exit, disk_probability, entry_probability);
-					auto exit = walk.diffuse;
-					if (!p_progressive) {
-						$if(site == 2u) {
-							exit = walk.transmission;
-							branch = walk.p_transmit;
-							surf.phase_weight = walk.transmission_phase_weight;
-							surf.custom_normal = primary_Ng;
-						};
-					}
-					$if(branch <= 0.0f) {
-						$continue;
-					};
-					$if(at_exit) {
-						cur_world = exit.world;
-						cur_Ng = exit.geo_normal;
-						cur_origin = sss_offset_origin(cur_world, cur_Ng);
-						surf.N = exit.normal;
-						surf.base_color = exit.weight;
-					};
+				auto shade_site = [&](Expr<uint> site, Expr<float> branch, Expr<bool> selected, Expr<float2> rates) noexcept {
 					auto direct = lighting.evaluate_nee(surf, cur_world, cur_origin, cur_Ng, cur_V, can_continue, branch, rng, primary, site);
-					radiance += throughput * direct;
+					radiance += throughput * direct.scene_color;
+					if (!p_progressive) {
+						sss_radiance += throughput * direct.sss_diffuse;
+					}
 
 					auto sample_ray = [&](Expr<bool> specular) noexcept {
 						Float3 xi;
@@ -432,12 +370,12 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 					};
 					$if(can_continue) {
 						if (p_progressive) {
-							$if(site == selected) {
+							$if(selected) {
 								sample_ray(def(false));
 							};
 						} else {
-							auto specular = !at_exit & (rates.x > 0.0f);
-							auto diffuse = (site == selected) & (at_exit | (rates.y > 0.0f));
+							auto specular = rates.x > 0.0f;
+							auto diffuse = rates.y > 0.0f;
 							auto count = ite(specular, 1u, 0u) + ite(diffuse, 1u, 0u);
 							$for(i, count) {
 								sample_ray(specular & (i == 0u));
@@ -445,6 +383,48 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 						}
 					};
 				};
+
+				if (p_progressive) {
+					// Only the progressive kernel emits volume queries. Keep both
+					// NEE sites and the original one-path mixture for the walk.
+					auto walk = sample_subsurface(scene, sss_profiles, surf, cur_world, cur_V, params, has_tlas, rng);
+					auto has_exit = walk.valid & any(walk.diffuse.weight > 0.0f);
+					Float entry_probability = 1.0f;
+					UInt selected = 0u;
+					$if(walk.valid) {
+						surf.diffuse = make_float3(0.0f);
+						entry_probability = surf.p_spec;
+						surf.p_spec = 1.0f;
+						$if(can_continue) {
+							selected = ite(random_f(rng) < entry_probability, 0u, 1u);
+						};
+					};
+					auto rates = prepare_proposals(surf, false);
+					$for(site, ite(has_exit, 2u, 1u)) {
+						auto at_exit = site != 0u;
+						auto branch = ite(at_exit, 1.0f - entry_probability, entry_probability);
+						$if(branch <= 0.0f) {
+							$continue;
+						};
+						surf.diffuse_only = at_exit;
+						$if(at_exit) {
+							cur_world = walk.diffuse.world;
+							cur_Ng = walk.diffuse.geo_normal;
+							cur_origin = sss_offset_origin(cur_world, cur_Ng);
+							surf.N = walk.diffuse.normal;
+							surf.base_color = walk.diffuse.weight;
+						};
+						shade_site(site, branch, site == selected, rates);
+					};
+				} else {
+					auto skin = (surf.model == kShadingSubsurfaceProfile) & (burley_opacity_blend(surf.custom.w) > 0.0f);
+					auto sclera = (surf.model == kShadingEye) & (1.0f - saturate(surf.custom.z) > 0.0f);
+					surf.split_sss = has_sss_diffuse & (skin | sclera);
+					sss_coverage += ite(surf.split_sss, 1.0f, 0.0f);
+					auto rates = prepare_proposals(surf, true);
+					has_diffuse = rates.y > 0.0f;
+					shade_site(0u, 1.0f, true, rates);
+				}
 			};
 
 			// Share traversal, hit shading and roulette between the rays.
@@ -452,7 +432,7 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 			// On mixed materials only diffuse carries the deeper chain. Pure
 			// specular surfaces retain the full bounce budget.
 			Float3 camera_weight = throughput;
-			auto trace_path = [&](Expr<bool> specular) noexcept {
+			auto trace_path = [&](Expr<bool> specular, Float3 &path_radiance) noexcept {
 				auto sample = continuation;
 				Float3 origin = continuation_origin;
 				if (!p_progressive) {
@@ -466,7 +446,7 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 				$for(bounce, 1u, limit + 1u) {
 					PathHit hit;
 					$if(has_tlas) {
-						hit = scene.walk_translucent(origin, sample.L, 1e20f, false, has_transparent, def(false), rng, throughput, radiance);
+						hit = scene.walk_translucent(origin, sample.L, 1e20f, false, has_transparent, def(false), rng, throughput, path_radiance);
 					};
 					$if((bounce == 1u) & sample.is_specular) {
 						auto dist = hit.distance;
@@ -481,11 +461,11 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 							$if(bounce == 1u) {
 								mis = power_heuristic(sample.pdf, sky.sky_is_pdf(sample.L));
 							};
-							radiance += throughput * sky.radiance(sample.L) * mis;
+							path_radiance += throughput * sky.radiance(sample.L) * mis;
 						};
 						$break;
 					};
-					accept_hit(hit, sample.L);
+					accept_hit(hit, sample.L, path_radiance);
 					$if(hit.surface.unlit | !any(throughput > 0.0f)) {
 						$break;
 					};
@@ -494,7 +474,7 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 					set_surface(surf);
 					prepare_standard_only(surf, cur_V, dfg_lut, has_dfg);
 					auto direct = lighting.evaluate_nee<false, true>(surf, cur_world, cur_origin, cur_Ng, cur_V, def(false), 1.0f, rng);
-					radiance += throughput * direct;
+					path_radiance += throughput * direct.scene_color;
 					$if(bounce >= limit) {
 						$break;
 					};
@@ -515,25 +495,38 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 			};
 			if (p_progressive) {
 				$if(continuation.valid) {
-					trace_path(def(false));
+					trace_path(def(false), radiance);
 				};
 			} else {
 				$for(path, ite(reflection.valid, 2u, 1u)) {
 					$if((path == 0u) & !continuation.valid) {
 						$continue;
 					};
-					trace_path(path != 0u);
+					Float3 path_radiance = make_float3(0.0f);
+					trace_path(path != 0u, path_radiance);
+					auto share = ite(path == 0u, continuation.sss_fraction, 0.0f);
+					sss_radiance += path_radiance * share;
+					radiance += path_radiance * (1.0f - share);
 				};
 			}
 
-			radiance = max(sanitize_finite(radiance), make_float3(0.0f));
+			// Clamp the combined sample once. Keep subtractive camera layers
+			// out of the filter unless they extinguish the diffuse itself.
+			radiance = sanitize_finite(radiance);
+			if (!p_progressive) {
+				sss_radiance = max(sanitize_finite(sss_radiance) + min(radiance, make_float3(0.0f)), make_float3(0.0f));
+			}
+			radiance = max(radiance, make_float3(0.0f));
 			$if(firefly_clamp > 0.0f) {
-				auto max_c = max(radiance.x, max(radiance.y, radiance.z));
+				auto total = radiance + sss_radiance;
+				auto max_c = max(total.x, max(total.y, total.z));
 				$if(max_c > firefly_clamp) {
 					radiance *= firefly_clamp / max_c;
+					sss_radiance *= firefly_clamp / max_c;
 				};
 			};
 			accum_frame += radiance;
+			accum_sss += sss_radiance;
 		};
 
 		Float3 frame_color;
@@ -558,6 +551,17 @@ PTShader compile_pt_shader(Device &p_device, bool p_progressive, bool p_single_s
 		};
 
 		scene_color.write(pixel, make_float4(clamp(sanitize_finite(final_color), make_float3(0.0f), make_float3(65504.0f)), 1.0f));
+		if (!p_progressive) {
+			$if(sss_coverage > 0.0f) {
+				// BSDF transport includes A and (1 - E_spec). Remove just
+				// sqrt(A) here for Burley to restore after convolution.
+				auto albedo = primary_base_color * ite(shading_model == kShadingEye, 1.0f, 1.0f - primary_metallic);
+				auto post = sqrt(max(albedo, make_float3(0.0f)));
+				auto encoded = accum_sss / ite(post > 0.0f, post, make_float3(1.0f));
+				auto average = make_float4(encoded, sss_coverage) / cast<float>(spp);
+				subsurface_diffuse.write(pixel, clamp(average, make_float4(0.0f), make_float4(65504.0f)));
+			};
+		}
 		specular_hit_dist.write(tid, make_float4(clamp(spec_hit_out, 0.0f, 65504.0f), 0.0f, 0.0f, 0.0f));
 	};
 

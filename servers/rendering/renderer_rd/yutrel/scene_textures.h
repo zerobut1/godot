@@ -39,6 +39,7 @@ struct SceneTextures {
 	RID render_target;
 	RID scene_color;
 	RID sss_diffuse;
+	RID sss_guide;
 	RID scene_depth;
 	RID scene_depth_copy;
 	RID scene_color_copy;

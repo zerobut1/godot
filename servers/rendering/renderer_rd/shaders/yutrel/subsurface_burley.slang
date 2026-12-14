@@ -12,12 +12,15 @@ import yutrel_material;
 [[vk::binding(7, 0)]] StructuredBuffer<SubsurfaceProfileGPU> profiles;
 [[vk::binding(8, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> scene_color;
 [[vk::binding(9, 0)]] Texture2D<float4> gbuffer_b;
+[[vk::binding(10, 0)]] [[vk::image_format("r16f")]] RWTexture2D<float> sss_guide;
 
 struct BurleyParams
 {
 	int2 origin;
 	int2 size;
 	uint temporal_jitter;
+	uint use_coverage;
+	uint neutral_albedo;
 };
 [[vk::push_constant]] ConstantBuffer<BurleyParams> params;
 
@@ -47,9 +50,7 @@ void recombine(int2 px, float3 blurred, float3 post_albedo)
 	scene_color[px] = scene;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
+void diffuse<let WriteGuide : bool>(uint3 group, uint3 local)
 {
 	uint2 local_px = tile_list[group.x] * 8 + local.xy;
 	if (any(local_px >= uint2(params.size)))
@@ -66,13 +67,14 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	SurfaceData surface = decode_gbuffer(gbuffer_a.Load(coord), gbuffer_b.Load(coord), c, gbuffer_d.Load(coord));
 	uint profile_id;
 	float sss_opacity;
-	float center_sclera = 1.0;
+	// A provider that traces camera transparency has already premultiplied
+	// the diffuse light by the fraction of samples reaching the GBuffer.
+	float4 center_sample = sss_diffuse.Load(coord);
+	float center_mask = params.use_coverage != 0 ? center_sample.a : 1.0;
 	if (is_eye)
 	{
 		EyeData eye = unpack_eye(surface.custom_data);
-		center_sclera = 1.0 - saturate(eye.iris_mask);
-		if (center_sclera <= 0.0)
-			return;
+		center_mask *= 1.0 - saturate(eye.iris_mask);
 		profile_id = unpack_eye_profile_id(surface.gbuffer_b_aux);
 		sss_opacity = 1.0;
 	}
@@ -82,11 +84,15 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 		profile_id = sss.profile_id;
 		sss_opacity = sss.opacity;
 	}
+	if (center_mask <= 0.0)
+		return;
 
 	SubsurfaceProfileGPU profile = profiles[min(profile_id, 255u)];
 	float3 diffuse_albedo = is_eye ? surface.base_color : surface.base_color * (1.0 - surface.metallic);
+	if (params.neutral_albedo != 0)
+		diffuse_albedo = 0.5;
 	float3 post_albedo = sqrt(max(diffuse_albedo, 0.0));
-	float3 center = sss_diffuse.Load(coord).rgb;
+	float3 center = center_sample.rgb;
 	float3 d = burley_diffusion_length(profile, diffuse_albedo) * saturate(sss_opacity);
 	float3 blend = profile.scatter_tint * burley_opacity_blend(sss_opacity);
 	float d_max = max(d.r, max(d.g, d.b));
@@ -116,8 +122,8 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	float mass_per_sample = (u_max - u_min) / float(SAMPLE_COUNT);
 	uint phase = params.temporal_jitter != 0 ? (frame.frame_index & 63u) : 0u;
 	float angle_offset = 6.28318531 * interleaved_gradient_noise(px, phase);
-	float3 center_unit = is_eye ? center / center_sclera : center;
-	float3 weight_sum = disk_cdf(center_radius / d) * center_sclera;
+	float3 center_unit = center / center_mask;
+	float3 weight_sum = disk_cdf(center_radius / d) * center_mask;
 	// Center-relative accumulation reproduces constant incident light exactly, including
 	// across a varying sclera mask at the iris limbus where q_j = s_j * sqrt(A) * I_s.
 	float3 delta_sum = 0;
@@ -161,9 +167,33 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 		// R_rgb(r_3d) / p(r_2d); the common 1/(8*pi) cancels.
 		float3 weight = mass_per_sample * normal_weight * (d_max / d) * (r_2d / r_3d)
 				* kernel_e * (1.0 + kernel_e * kernel_e) / (e * (1.0 + e * e));
-		weight_sum += weight * neighbor_sclera;
-		delta_sum += weight * (sss_diffuse.Load(nc).rgb - neighbor_sclera * center_unit);
+		float4 neighbor_sample = sss_diffuse.Load(nc);
+		float neighbor_mask = neighbor_sclera * (params.use_coverage != 0 ? neighbor_sample.a : 1.0);
+		weight_sum += weight * neighbor_mask;
+		delta_sum += weight * (neighbor_sample.rgb - neighbor_mask * center_unit);
 	}
 	// Tint controls the per-channel mix with unfiltered lighting, never its DC gain.
-	recombine(px, center + blend * center_sclera * (delta_sum / max(weight_sum, 1e-6)), post_albedo);
+	float3 delta = blend * center_mask * (delta_sum / max(weight_sum, 1e-6));
+	recombine(px, center + delta, post_albedo);
+	if (WriteGuide)
+	{
+		// Signed luminance change in scene-linear color. Unfiltered pixels
+		// retain the clear value, and the specular and iris terms cancel.
+		float3 change = sanitize_finite(delta * post_albedo);
+		sss_guide[px] = clamp(dot(change, float3(0.25, 0.5, 0.25)), -65504.0, 65504.0);
+	}
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
+{
+	diffuse<false>(group, local);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void compute_main_guide(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
+{
+	diffuse<true>(group, local);
 }

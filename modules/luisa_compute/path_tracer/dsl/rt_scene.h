@@ -93,7 +93,7 @@ struct RTScene {
 	Bool trace_shadow_ray(Expr<float3> origin, Expr<float3> dir, Expr<float> t_min, Expr<float> t_max) const noexcept;
 	TriangleIntersection trace_sss_entry(Expr<float3> world, Expr<float3> view, Expr<float> tolerance) const noexcept;
 	SssProbeHit trace_sss_probe(const TriangleIntersection &entry, Expr<float3> origin, Expr<float3> dir,
-			Expr<float> t_max, Int &interface_counter, UInt *queries_left = nullptr) const noexcept;
+			Expr<float> t_max, Int &interface_counter) const noexcept;
 	PathHit walk_translucent(Expr<float3> origin, Expr<float3> dir, Expr<float> t_max, bool primary,
 			Expr<bool> include_transparent, Expr<bool> lighting_only, UInt &rng, Float3 &throughput, Float3 &radiance) const noexcept;
 

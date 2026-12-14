@@ -35,6 +35,8 @@ struct TransmissionParams
 	int2 origin;
 	int2 size;
 	uint directional_count;
+	uint use_coverage;
+	uint neutral_albedo;
 };
 [[vk::push_constant]] ConstantBuffer<TransmissionParams> params;
 
@@ -135,10 +137,14 @@ void compute_main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 	SubsurfaceProfileData sss = unpack_subsurface_profile(surface.custom_data);
 	SubsurfaceProfileGPU profile = profiles[min(sss.profile_id, 255u)];
 	float opacity = burley_opacity_blend(sss.opacity);
+	if (params.use_coverage != 0)
+		opacity *= sss_diffuse[px].a;
 	if (opacity <= 0.0 || profile.transmission_strength <= 0.0)
 		return;
 
 	float3 diffuse_albedo = surface.base_color * (1.0 - surface.metallic);
+	if (params.neutral_albedo != 0)
+		diffuse_albedo = 0.5;
 	float3 d = burley_diffusion_length(profile, diffuse_albedo);
 	if (!any(d > 0.0))
 		return;

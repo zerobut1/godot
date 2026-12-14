@@ -57,15 +57,16 @@ using PTShader = luisa::compute::Shader2D<
 		luisa::compute::Image<float>, // 14: gbuffer_b (RGBA16_UNORM)
 		luisa::compute::Image<float>, // 15: gbuffer_c (RGBA8_UNORM)
 		luisa::compute::Image<float>, // 16: scene_color (RGBA16F, read-write)
-		luisa::compute::Image<float>, // 17: specular_hit_dist (R16F, write)
-		luisa::compute::Image<float>, // 18: accum_img (RGBA32F, read-write)
-		luisa::compute::Image<float>, // 19: area_light_atlas
-		luisa::compute::Image<float>, // 20: gbuffer_d (RGBA8_UNORM)
-		luisa::compute::Image<float>, // 21: dfg_lut (RG16F)
-		luisa::compute::Buffer<LcSubsurfaceProfile>, // 22: sss_profiles
-		luisa::compute::Buffer<float>, // 23: sky_cdf
-		luisa::compute::Image<float>, // 24: blue_noise (RGBA8_UNORM)
-		LcPTParams>; // 25: params
+		luisa::compute::Image<float>, // 17: subsurface_diffuse (RGBA16F, write)
+		luisa::compute::Image<float>, // 18: specular_hit_dist (R16F, write)
+		luisa::compute::Image<float>, // 19: accum_img (RGBA32F, read-write)
+		luisa::compute::Image<float>, // 20: area_light_atlas
+		luisa::compute::Image<float>, // 21: gbuffer_d (RGBA8_UNORM)
+		luisa::compute::Image<float>, // 22: dfg_lut (RG16F)
+		luisa::compute::Buffer<LcSubsurfaceProfile>, // 23: sss_profiles
+		luisa::compute::Buffer<float>, // 24: sky_cdf
+		luisa::compute::Image<float>, // 25: blue_noise (RGBA8_UNORM)
+		LcPTParams>; // 26: params
 
 PTShader compile_pt_shader(luisa::compute::Device &p_device, bool p_progressive, bool p_single_sample = false);
 

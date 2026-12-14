@@ -40,7 +40,7 @@ class RayTracingScene;
 struct LightSnapshot;
 
 class SubsurfacePass {
-	ComputePipeline classify, transmission, burley;
+	ComputePipeline classify, transmission, burley, burley_with_guide;
 	RID tile_list, indirect_args, profile_table;
 	uint32_t tile_capacity = 0;
 	uint64_t uploaded_revision = 0;
@@ -48,7 +48,13 @@ class SubsurfacePass {
 public:
 	static constexpr uint32_t RT_SAMPLED_IMAGES = 6;
 
-	void render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_temporal_jitter,
+	struct Options {
+		bool temporal_jitter = false;
+		bool use_coverage = false;
+		bool neutral_albedo = false;
+	};
+
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, const Options &p_options,
 			const LightSnapshot &p_lights, RID p_linear_clamp,
 			const LocalLightPass *p_local_lights = nullptr, RayTracingScene *p_rt_scene = nullptr);
 	~SubsurfacePass();

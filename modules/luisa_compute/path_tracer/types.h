@@ -121,7 +121,7 @@ struct LcPTParams {
 	luisa::float4 sky_params; // x = sky_intensity, y = sky_sin_rot, z = sky_cos_rot, w = firefly_clamp
 	luisa::uint4 region_rect; // xy = region.position, zw = region.size
 	luisa::uint4 counts; // x = dir_light_count, y = local_light_count, z = max_bounces, w = samples_per_pixel
-	luisa::uint4 flags; // x = frame_index, y = sample_count, z = accumulate, w = bitflags (sky, TLAS, lighting only, transparency, sky background, DFG, STBN)
+	luisa::uint4 flags; // x = frame_index, y = sample_count, z = accumulate, w = bitflags (sky, TLAS, lighting only, transparency, sky background, DFG, STBN, SSS diffuse)
 };
 static_assert(sizeof(LcPTParams) == 11 * sizeof(luisa::float4));
 

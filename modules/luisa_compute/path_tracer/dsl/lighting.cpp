@@ -105,11 +105,11 @@ Float3 Lighting::evaluate_rect_texture(Expr<uint> offset, Expr<uint> scale, Expr
 }
 
 template <bool allow_sky_nee, bool standard_only>
-Float3 Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardParams, SurfaceParams> &surf,
+DirectLighting Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardParams, SurfaceParams> &surf,
 		Expr<float3> world, Expr<float3> ray_origin, Expr<float3> Ng,
 		Expr<float3> V, Expr<bool> has_bsdf_sample, Expr<float> bsdf_probability, UInt &rng,
 		const PrimarySampler *primary, Expr<uint> site) const noexcept {
-	Float3 direct = make_float3(0.0f);
+	DirectLighting direct;
 	auto dir_count = params.counts.x;
 	auto analytic_count = dir_count + params.counts.y;
 	auto has_tlas = (params.flags.w & 2u) != 0u;
@@ -131,7 +131,7 @@ Float3 Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardPa
 		Float t_max = 1e20f;
 		Float sky_pdf = 0.0f;
 		// Reserve 0..15 for BSDF/SSS, 16..31 for sky, then one dimension
-		// per emitter and site (surface, diffusion, transmission).
+		// per emitter and site (surface or progressive volume exit).
 		auto light_dimension = 32u + i * 4u + site;
 		$if(i < dir_count) {
 			auto dl = dir_lights.read(i);
@@ -250,14 +250,17 @@ Float3 Lighting::evaluate_nee(const std::conditional_t<standard_only, StandardPa
 				visibility *= power_heuristic(sky_pdf, competitor) / sky_pdf;
 			};
 		}
-		direct += eval.f_cos * rad * visibility;
+		direct.scene_color += eval.f_cos * rad * visibility;
+		if constexpr (!standard_only) {
+			direct.sss_diffuse += eval.sss_f_cos * rad * visibility;
+		}
 	};
 	return direct;
 }
 
-template Float3 Lighting::evaluate_nee<true, false>(const SurfaceParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
-template Float3 Lighting::evaluate_nee<false, false>(const SurfaceParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
-template Float3 Lighting::evaluate_nee<true, true>(const StandardParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
-template Float3 Lighting::evaluate_nee<false, true>(const StandardParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
+template DirectLighting Lighting::evaluate_nee<true, false>(const SurfaceParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
+template DirectLighting Lighting::evaluate_nee<false, false>(const SurfaceParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
+template DirectLighting Lighting::evaluate_nee<true, true>(const StandardParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
+template DirectLighting Lighting::evaluate_nee<false, true>(const StandardParams &, Expr<float3>, Expr<float3>, Expr<float3>, Expr<float3>, Expr<bool>, Expr<float>, UInt &, const PrimarySampler *, Expr<uint>) const noexcept;
 
 } // namespace luisa_pt

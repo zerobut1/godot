@@ -31,7 +31,6 @@
 #include "bsdf_standard.h"
 
 #include "bsdf_character.h"
-#include "sss_random_walk.h"
 
 namespace luisa_pt {
 
@@ -204,7 +203,6 @@ BSDFSample sample_standard_only(const StandardParams &s, Expr<float3> V, UInt &r
 }
 
 void prepare_bsdf(SurfaceParams &s, Expr<float3> V, ImageFloat &dfg_lut, Expr<bool> has_dfg) noexcept {
-	s.diffuse_normal = s.N;
 	auto metallic = ite((s.model == kShadingEye) | (s.model == kShadingHair), 0.0f, s.metallic);
 	prepare_ggx(s, V, dfg_lut, has_dfg, metallic, s.model == kShadingEye);
 
@@ -249,7 +247,7 @@ void prepare_bsdf(SurfaceParams &s, Expr<float3> V, ImageFloat &dfg_lut, Expr<bo
 	};
 }
 
-Float2 prepare_proposals(SurfaceParams &s, bool split, Expr<float> local_probability) noexcept {
+Float2 prepare_proposals(SurfaceParams &s, bool split) noexcept {
 	// First form the original probabilities, then normalize *within* each
 	// stratum. Coat and sheen join GGX, foliage transmission joins diffuse.
 	auto foliage = s.model == kShadingTwoSidedFoliage;
@@ -264,7 +262,7 @@ Float2 prepare_proposals(SurfaceParams &s, bool split, Expr<float> local_probabi
 		auto has_color = any(s.base_color > 0.0f);
 		auto has_spec = ite(fiber, has_color | (s.specular > 0.0f), spec > 0.0f);
 		auto has_diff = ite(fiber, has_color & (s.custom.z > 0.0f), any(s.diffuse > 0.0f) | (foliage & (s.p_layer > 0.0f)));
-		auto rates = make_float2(ite(has_spec, 1.0f, 0.0f), ite(has_diff, local_probability, 0.0f));
+		auto rates = make_float2(ite(has_spec, 1.0f, 0.0f), ite(has_diff, 1.0f, 0.0f));
 		s.proposal = make_float3(rates.x * ite(foliage, 1.0f, 1.0f - layer),
 				rates.y * ite(foliage, 1.0f - layer, 1.0f), layer);
 		return rates;
@@ -290,10 +288,14 @@ BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> 
 		spec.pdf = lerp(spec.pdf, second.pdf, s.dual_lobe_weight);
 	};
 
-	auto diffuse_pdf = saturate(dot(s.diffuse_normal, L)) * kInvPi;
+	auto diffuse_pdf = nl * kInvPi;
 	BSDFEval diffuse{ s.diffuse * diffuse_pdf, diffuse_pdf };
 	$if(s.model == kShadingEye) {
 		diffuse = evaluate_eye_diffuse(s, L);
+	}
+	$elif(s.split_sss) {
+		diffuse.sss_f_cos = diffuse.f_cos;
+		diffuse.f_cos = make_float3(0.0f);
 	}
 	$elif(s.model == kShadingClearCoat) {
 		diffuse.f_cos *= lerp(1.0f, s.transmission, s.custom.x);
@@ -326,12 +328,14 @@ BSDFEval evaluate_standard(const SurfaceParams &s, Expr<float3> V, Expr<float3> 
 		diffuse.pdf += s.proposal.z * saturate(back) * kInvPi;
 	};
 	BSDFEval result{ spec.f_cos + diffuse.f_cos, spec.pdf + diffuse.pdf };
+	result.sss_f_cos = diffuse.sss_f_cos;
 	if (split_sample) {
 		// Keep the diffuse transport on the longer path. Foliage's wrapped
 		// transmission overlaps both hemispheres, so like hair it uses
 		// balance MIS between both proposals instead.
 		$if(s.model != kShadingTwoSidedFoliage) {
 			result.f_cos = ite(split_sample->is_specular, spec.f_cos, diffuse.f_cos);
+			result.sss_f_cos = ite(split_sample->is_specular, make_float3(0.0f), diffuse.sss_f_cos);
 			result.sample_pdf = ite(split_sample->is_specular, spec.pdf, diffuse.pdf);
 		};
 	}
@@ -364,7 +368,7 @@ void sample_standard(const SurfaceParams &s, Expr<float3> V, Expr<float> choice,
 		}
 		$else {
 			auto iris = (s.model == kShadingEye) & (base_choice < p_spec + (1.0f - p_spec) * s.custom.z);
-			sample.L = sample_cosine(ite(iris, s.custom_normal, s.diffuse_normal), u);
+			sample.L = sample_cosine(ite(iris, s.custom_normal, s.N), u);
 		};
 	};
 }
@@ -374,11 +378,7 @@ BSDFEval bsdf_evaluate(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, E
 	BSDFEval result;
 	$if(s.diffuse_only) {
 		result.pdf = saturate(dot(s.N, L)) * kInvPi;
-		Float3 color = s.base_color;
-		$if(any(s.phase_weight > 0.0f)) {
-			color -= s.phase_weight * (1.0f - sss_transmission_phase(s.custom_normal, V, L));
-		};
-		result.f_cos = max(color, 0.0f) * result.pdf;
+		result.f_cos = max(s.base_color, 0.0f) * result.pdf;
 	}
 	$elif(s.model == kShadingHair) {
 		result = evaluate_hair(s, V, L, visibility);
@@ -416,7 +416,15 @@ BSDFSample bsdf_sample(const SurfaceParams &s, Expr<float3> V, Expr<float3> xi, 
 	// Both lobes use the same summed density for the sky heuristic. Thus
 	// their miss and NEE weights are complementary for each direction.
 	$if(sample.valid) {
-		finish_sample(sample, bsdf_evaluate(s, V, sample.L, 1.0f, split ? &sample : nullptr));
+		auto result = bsdf_evaluate(s, V, sample.L, 1.0f, split ? &sample : nullptr);
+		if (split) {
+			// Trace one diffuse path with the combined weight for MIS and
+			// roulette. Iris and sclera share the same RGB albedo, so the
+			// directional ratio is scalar even when some channels are zero.
+			result.f_cos += result.sss_f_cos;
+			sample.sss_fraction = lobe_energy(result.sss_f_cos) / max(lobe_energy(result.f_cos), 1e-30f);
+		}
+		finish_sample(sample, result);
 	};
 	return sample;
 }

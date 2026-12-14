@@ -339,20 +339,12 @@ TriangleIntersection RTScene::trace_sss_entry(Expr<float3> world, Expr<float3> v
 }
 
 SssProbeHit RTScene::trace_sss_probe(const TriangleIntersection &entry, Expr<float3> origin, Expr<float3> dir,
-		Expr<float> t_max, Int &interface_counter, UInt *queries_left) const noexcept {
+		Expr<float> t_max, Int &interface_counter) const noexcept {
 	SssProbeHit result;
 	Float t_min = 0.0f;
 	// An interface belongs to the receiver, not to an arbitrary overlapping
 	// object. Different surfaces can form one shell across a material seam.
 	$while(t_min < t_max) {
-		// Only the interactive kernel budgets individual traversals. Passing
-		// through an internal interface is not a scattering event.
-		if (queries_left) {
-			$if(*queries_left == 0u) {
-				$break;
-			};
-			*queries_left -= 1u;
-		}
 		auto hit = trace_closest(origin, dir, t_max, kMaskSubsurface, def(false), true, t_min);
 		// Some drivers can return the same interface exactly at the new
 		// lower bound. Require forward progress before counting it again.

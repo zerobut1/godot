@@ -79,6 +79,7 @@ struct LuisaPathTracerState::Impl {
 
 	// 1x1 dummy FLOAT4 accumulation image bound when accumulate == false.
 	std::shared_ptr<lcompute::Image<float>> dummy_accum;
+	std::shared_ptr<lcompute::Image<float>> dummy_sss_diffuse;
 	std::shared_ptr<lcompute::Image<float>> dummy_dfg;
 
 	struct ViewportData {
@@ -134,6 +135,7 @@ struct LuisaPathTracerState::Impl {
 	CachedTarget<float> cached_dfg;
 	CachedTarget<float> cached_blue_noise;
 	CachedTarget<float> cached_scene_color;
+	CachedTarget<float> cached_sss_diffuse;
 	CachedTarget<float> cached_spec_hit;
 
 	struct FrameJob {
@@ -149,6 +151,7 @@ struct LuisaPathTracerState::Impl {
 		std::shared_ptr<lcompute::Image<float>> blue_noise;
 		uint64_t sky_hash = 0;
 		std::shared_ptr<lcompute::Image<float>> scene_color;
+		std::shared_ptr<lcompute::Image<float>> sss_diffuse;
 		std::shared_ptr<lcompute::Image<float>> spec_hit;
 		std::shared_ptr<lcompute::Image<float>> accum_img;
 		LcPTParams params = {};
@@ -181,6 +184,7 @@ struct LuisaPathTracerState::Impl {
 					*job->gbuffer_b,
 					*job->gbuffer_c,
 					*job->scene_color,
+					job->sss_diffuse ? *job->sss_diffuse : *s.dummy_sss_diffuse,
 					*job->spec_hit,
 					*job->accum_img,
 					*job->scene.area_light_atlas,
@@ -203,6 +207,7 @@ struct LuisaPathTracerState::Impl {
 			lcompute::Stream *p_stream, LuisaRDBridge *p_bridge) :
 			rd(p_rd), config(p_config), device(p_device), stream(p_stream), bridge(p_bridge), scene_bridge(p_rd, p_device, p_bridge) {
 		dummy_accum = std::make_shared<lcompute::Image<float>>(device->create_image<float>(lcompute::PixelStorage::FLOAT4, 1u, 1u));
+		dummy_sss_diffuse = std::make_shared<lcompute::Image<float>>(device->create_image<float>(lcompute::PixelStorage::HALF4, 1u, 1u));
 		dummy_dfg = std::make_shared<lcompute::Image<float>>(device->create_image<float>(lcompute::PixelStorage::HALF2, 1u, 1u));
 	}
 
@@ -323,6 +328,7 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 	}
 
 	const RID sky_equirect = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_equirect() : RID();
+	const RID sss_diffuse = accumulate ? RID() : p_inputs.targets.sss_diffuse;
 
 	// Phase 0: Evict ALL stale external VkImage wrappers (targets, sky, atlas, bindless textures)
 	// BEFORE wrapping any new VkImage in this frame, so recycled Vulkan VkImage handles
@@ -335,6 +341,7 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 	impl->prune_target(p_inputs.dfg_lut, impl->cached_dfg);
 	impl->prune_target(p_inputs.blue_noise, impl->cached_blue_noise);
 	impl->prune_target(p_inputs.targets.scene_color, impl->cached_scene_color);
+	impl->prune_target(sss_diffuse, impl->cached_sss_diffuse);
 	impl->prune_target(p_specular_hit_distance, impl->cached_spec_hit);
 	impl->scene_bridge.prune_stale_images(sky_equirect, p_inputs.light_snapshot.area_light_atlas);
 
@@ -355,6 +362,10 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 	job->dfg = impl->wrap_target<float>(p_inputs.dfg_lut, lcompute::PixelStorage::HALF2, impl->cached_dfg);
 	job->blue_noise = impl->wrap_target<float>(p_inputs.blue_noise, lcompute::PixelStorage::BYTE4, impl->cached_blue_noise);
 	job->scene_color = impl->wrap_target<float>(p_inputs.targets.scene_color, lcompute::PixelStorage::HALF4, impl->cached_scene_color);
+	if (sss_diffuse.is_valid()) {
+		job->sss_diffuse = impl->wrap_target<float>(sss_diffuse, lcompute::PixelStorage::HALF4, impl->cached_sss_diffuse);
+		ERR_FAIL_COND_V(!job->sss_diffuse, false);
+	}
 	job->spec_hit = impl->wrap_target<float>(p_specular_hit_distance, lcompute::PixelStorage::HALF1, impl->cached_spec_hit);
 	if (!job->curr_surface || !job->gbuffer_a || !job->gbuffer_b || !job->gbuffer_c || !job->gbuffer_d || !job->scene_color || !job->spec_hit) {
 		return false;
@@ -436,7 +447,8 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 			((p_inputs.has_transparent_draws && job->scene.has_tlas) ? 8u : 0u) |
 			(draw_sky_bg ? 16u : 0u) |
 			(job->dfg ? 32u : 0u) |
-			(job->blue_noise ? 64u : 0u);
+			(job->blue_noise ? 64u : 0u) |
+			(job->sss_diffuse ? 128u : 0u);
 	p.flags = luisa::make_uint4(cur_frame, cur_sample, accumulate ? 1u : 0u, bitflags);
 	job->dispatch_size = luisa::make_uint2(uint32_t(region.size.x), uint32_t(region.size.y));
 
@@ -464,6 +476,9 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 		add_sampled_target(p_inputs.blue_noise, job->blue_noise);
 	}
 	add_storage_target(p_inputs.targets.scene_color, job->scene_color);
+	if (job->sss_diffuse) {
+		add_storage_target(sss_diffuse, job->sss_diffuse);
+	}
 	add_storage_target(p_specular_hit_distance, job->spec_hit);
 
 	{
@@ -533,6 +548,7 @@ yutrel::IndirectLightingRequirements LuisaPathTracerProvider::get_requirements(c
 	req.replaces_direct_lighting = true;
 	req.replaces_transparent = true;
 	req.needs_storage_scene_color = true;
+	req.uses_screen_space_subsurface = p_inputs.is_lighting_view() && !p_inputs.environment.path_tracing.accumulate;
 	req.transparent_rt_textures = yutrel::WorldGIBindings::TEXTURE_COUNT;
 	return req;
 }

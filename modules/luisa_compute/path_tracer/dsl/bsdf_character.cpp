@@ -46,16 +46,23 @@ void prepare_eye(SurfaceParams &s) noexcept {
 }
 
 BSDFEval evaluate_eye_diffuse(const SurfaceParams &s, Expr<float3> L) noexcept {
-	auto sclera = saturate(dot(s.diffuse_normal, L));
+	auto sclera = saturate(dot(s.N, L));
 	auto iris = saturate(dot(s.custom_normal, L));
 	auto exponent = 12.0f - 11.0f * iris;
 	auto nk_l = saturate(dot(s.caustic_normal, L));
 	auto peak = ite(nk_l > 0.0f, pow(max(nk_l, 1e-20f), exponent), 0.0f);
 	auto focus = (0.8f + 0.2f * (exponent + 1.0f) * peak) * s.caustic_inv_z;
-	auto mask = s.custom.z;
+	auto mask = saturate(s.custom.z);
 	// prepare_bsdf already removed the directional cornea response from both.
 	auto f_cos = s.diffuse * (kInvPi * lerp(sclera, iris * focus, mask));
-	return { f_cos, kInvPi * lerp(sclera, iris, mask) };
+	BSDFEval result{ f_cos, kInvPi * lerp(sclera, iris, mask) };
+	$if(s.split_sss) {
+		// The focus term belongs only to the iris. Keep the cosine-mixture
+		// PDF above for both terms, even at a partially covered limbus.
+		result.f_cos = s.diffuse * (kInvPi * iris * focus * mask);
+		result.sss_f_cos = s.diffuse * (kInvPi * sclera * (1.0f - mask));
+	};
+	return result;
 }
 
 namespace {

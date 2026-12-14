@@ -70,9 +70,8 @@ struct SurfaceParams : StandardParams {
 	// Expected sample counts for base specular, base diffuse and layer.
 	// Their sum can exceed one when both primary proposals are traced.
 	Float3 proposal;
-	Float3 diffuse_normal;
 	Bool diffuse_only = false;
-	Float3 phase_weight = make_float3(0.0f);
+	Bool split_sss = false;
 
 	Float dual_lobe_weight;
 	Float secondary_alpha; // Second skin lobe or clear coat.
@@ -93,12 +92,14 @@ struct BSDFEval {
 	Float3 f_cos;
 	Float pdf;
 	Float sample_pdf = -1.0f; // Conditional density when sampling a separate lobe.
+	Float3 sss_f_cos = make_float3(0.0f); // Diffuse routed to Burley, with the full material albedo.
 };
 
 struct BSDFSample {
 	Float3 L;
 	Float3 weight; // f_cos divided by the sampling density.
 	Float pdf = 0.0f; // Competing density for sky MIS.
+	Float sss_fraction = 0.0f; // Share of the path originating in skin or sclera diffuse.
 	Bool is_specular = false;
 	Bool valid = false;
 };
@@ -106,7 +107,7 @@ struct BSDFSample {
 void prepare_bsdf(SurfaceParams &s, Expr<float3> V, ImageFloat &dfg_lut, Expr<bool> has_dfg) noexcept;
 BSDFEval bsdf_evaluate(const SurfaceParams &s, Expr<float3> V, Expr<float3> L, Expr<float> visibility = 1.0f,
 		const BSDFSample *split_sample = nullptr) noexcept;
-Float2 prepare_proposals(SurfaceParams &s, bool split, Expr<float> local_probability) noexcept;
+Float2 prepare_proposals(SurfaceParams &s, bool split) noexcept;
 BSDFSample bsdf_sample(const SurfaceParams &s, Expr<float3> V, Expr<float3> u, bool split, Expr<bool> specular) noexcept;
 
 } // namespace luisa_pt

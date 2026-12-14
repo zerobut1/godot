@@ -819,27 +819,28 @@ public SurfaceData evaluate_material(SurfaceInput input, MaterialParams p)
 			"Front-lit skin with an internal blocker must stay warm: %s" % skin)
 	blocker.free()
 
-	# A black sky and one normal-incidence sun leave the opposite side dark.
-	# With 12, 1.92 and 0.96 mm diffuse mean free paths, subtracting the
-	# radial Burley tail would make the front greener than red at 3 mm.
+	# Interactive PT delegates subsurface diffusion and backlit transmission to
+	# SubsurfacePass, matching the engine's YutrelSubsurfaceProfile contract.
 	env.pt_accumulate = false
 	env.pt_samples_per_pixel = 1
 	slab.size = Vector3(2, 2, 0.003)
 	var previous_mfp_color := profile.mean_free_path_color
+	var previous_tx_strength := profile.transmission_strength
 	profile.mean_free_path_color = Color(1.0, 0.16, 0.08).linear_to_srgb()
+	profile.transmission_strength = 0.0
 	var thin_front := await _pt_probe(view, "Skin 3 mm front (1 spp)", 3, 0.035)
 	var reflectance := Vector3(thin_front.r, thin_front.g, thin_front.b) / skin_albedo
 	check(thin_front.r > 0.5 and reflectance.x > 0.95 * maxf(reflectance.y, reflectance.z) and thin_front.g > thin_front.b,
 			"Front-lit thin skin must retain warm diffuse reflection: %s" % thin_front)
 	sun.rotation_degrees.y = 180.0
+	var thin_back_off := await _pt_probe(view, "Skin 3 mm back disabled (1 spp)", 2, 0.015)
+	check(thin_back_off.get_luminance() < 0.001,
+			"Interactive thin skin with transmission_strength=0 disables backlit glow: %s" % thin_back_off)
+	profile.transmission_strength = 1.0
 	var thin_back := await _pt_probe(view, "Skin 3 mm back (1 spp)", 3, 0.015)
 	check(thin_back.r > 0.01 and thin_back.r > 1.8 * maxf(thin_back.g, thin_back.b),
 			"Backlit thin skin must transmit red-tinted light: %s" % thin_back)
-	# The same unit light on each side measures the two diffuse weights.
-	var combined := thin_front + thin_back
-	for channel in 3:
-		check(combined[channel] <= skin_albedo[channel] + 0.035,
-				"Thin skin reflection plus transmission exceeds the albedo: %s" % combined)
+	profile.transmission_strength = previous_tx_strength
 	profile.mean_free_path_color = previous_mfp_color
 	sun.rotation_degrees.y = 0.0
 
@@ -942,6 +943,8 @@ func _test_pt_skinned_sss(view: SubViewport, env: YutrelEnvironment, camera: Cam
 	sun.rotation_degrees.y = 180.0
 	mat.subsurface_profile.mean_free_path_color = Color(1.0, 0.2, 0.1)
 	mat.subsurface_profile.mean_free_path_distance = 2.4
+	var previous_tx_strength := mat.subsurface_profile.transmission_strength
+	mat.subsurface_profile.transmission_strength = 1.0
 	# Alternate poses without readbacks so successive refits and ray queries
 	# can overlap across in-flight frames, then sample the restored pose.
 	for i in 6:
@@ -951,6 +954,7 @@ func _test_pt_skinned_sss(view: SubViewport, env: YutrelEnvironment, camera: Cam
 	var live_back := await _pt_probe(view, "Skinned backlit microtriangles (1 spp)", 0)
 	check(live_back.r > 0.01 and live_back.r > 1.5 * maxf(live_back.g, live_back.b),
 			"Interactive skin must retain wavelength-dependent transmission after a BLAS refit")
+	mat.subsurface_profile.transmission_strength = previous_tx_strength
 	env.pt_samples_per_pixel = 8
 	env.pt_accumulate = true
 	var back := await _pt_probe(view, "Skinned backlit microtriangles", 6)
