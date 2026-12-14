@@ -4,7 +4,7 @@
 
 namespace yutrel {
 
-struct LumenCacheLookup;
+class LumenWorldCache;
 struct IndirectLightingInputs;
 class LumenRadianceCache;
 
@@ -21,8 +21,8 @@ public:
 	LumenReflections &operator=(const LumenReflections &) = delete;
 	~LumenReflections() { disable(); }
 
-	bool render(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache,
-			const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, bool p_allow_feedback_submit,
+	bool render(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache,
+			const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled,
 			bool p_bypass_denoiser = false);
 	bool is_ready() const { return ready; }
 	RID get_specular_indirect() const;

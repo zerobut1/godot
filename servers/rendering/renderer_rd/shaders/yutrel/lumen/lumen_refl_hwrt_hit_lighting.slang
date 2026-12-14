@@ -1,5 +1,4 @@
 import brdf;
-import ibl_common;
 import local_lights;
 import local_light_ray;
 import lumen_refl_hwrt_common;
@@ -13,16 +12,7 @@ struct DirectionalLight
 [[vk::binding(13)]] StructuredBuffer<DirectionalLight> directional_lights;
 [[vk::binding(14)]] Texture2D<float2> dfg_lut;
 [[vk::binding(16, 0)]] StructuredBuffer<LocalLightData> local_lights;
-
-struct ReflectionLightGrid
-{
-	float3 lower;
-	float pad0;
-	float3 scale;
-	float pad1;
-	uint masks[3][32];
-};
-[[vk::binding(17)]] StructuredBuffer<ReflectionLightGrid> light_grids;
+[[vk::binding(17)]] StructuredBuffer<LumenLightGrid> light_grids;
 [[vk::binding(18)]] Texture2D<float4> area_light_atlas;
 
 float3 sample_directional_disk(float3 L, float tan_radius, float2 u)
@@ -71,9 +61,7 @@ float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, fl
 	// Walk set bits in snapshot order and keep the original exact range test.
 	for (uint base = 0; base < rf.local_light_count; base += 32u)
 	{
-		uint grid = base >> 5u;
-		uint3 slab = uint3(clamp((hit_pos - light_grids[grid].lower) * light_grids[grid].scale, 0.0, 31.0));
-		uint mask = light_grids[grid].masks[0][slab.x] & light_grids[grid].masks[1][slab.y] & light_grids[grid].masks[2][slab.z];
+		uint mask = light_grid_mask(light_grids, base, hit_pos);
 		while (mask != 0)
 		{
 			uint i = base + firstbitlow(mask);
@@ -99,7 +87,9 @@ float3 direct_lighting_at_hit(float3 hit_pos, LocalLightRay shadow, float3 N, fl
 	return radiance;
 }
 
-void trace_hit_lighting<let UseWorldCache : bool>(uint3 group, uint lane)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
 	uint index = linear_group(group) * 64u + lane;
 	if (index >= compact_count[0])
@@ -163,43 +153,11 @@ void trace_hit_lighting<let UseWorldCache : bool>(uint3 group, uint lane)
 		LocalLightRay shadow = { hit_origin, hit.geom_normal, max(0.002, hit.t * 0.0005) };
 		float3 hit_radiance = surface.emissive + direct_lighting_at_hit(hit_pos, shadow, N, V, NoV, diffuse_albedo * diffuse_weight, f0, roughness * roughness, comp, px, bounce);
 		ray_cone.x += hit.t * ray_cone.y;
-		float3 irradiance = 0;
-		float diffuse_color_boost;
-		if (UseWorldCache)
-		{
-			// Direct light and emissive are already included above. Use only incoming indirect irradiance.
-			irradiance = world_cache.sample_cell(hit_pos, hit.geom_normal).indirect;
-			diffuse_color_boost = world_cache.params.diffuse_color_boost;
-		}
-		else
-		{
-			diffuse_color_boost = surface_cache.scene.diffuse_color_boost;
-			if (hit.is_dynamic)
-			{
-				// Dynamic skinned/morphed meshes skip static Surface Cache card baking; gather
-				// indirect irradiance from Lumen Radiance Cache (with sky SH fallback) so shadowed
-				// sides of animated characters in reflections receive accurate ambient/GI.
-				float dither = sample_blue_noise_scalar(blue_noise, px, rf.state_frame_index);
-				RadianceCacheCoverage cov = rf.rc_enabled != 0 ? rc_read.coverage_checked(hit_origin, dither) : (RadianceCacheCoverage)0;
-				if (cov.valid)
-				{
-					irradiance = rc_read.sample_interpolated(cov, hit_origin, N).radiance * PI;
-				}
-				else if (rf.has_sky_sh != 0 && rf.sky_params.x > 0.0)
-				{
-					float3 rotated = inverse_sky_rotation(N, rf.sky_params.y, rf.sky_params.z);
-					irradiance = evaluate_sh3(sky_sh, rotated) * (rf.sky_params.x * PI);
-				}
-			}
-			else
-			{
-				irradiance = sample_probe_lighting<false>(hit.instance, hit_pos, hit.geom_normal, 0.10);
-			}
-		}
-		irradiance *= surface.material_ao;
+		// Direct light and emission are already accounted for at this hit.
+		float3 irradiance = world_cache.sample_cell(hit_pos, hit.geom_normal).indirect * surface.material_ao;
 		float3 rough_spec = spec_response * (1.0 - next_alpha);
 		// UE6 fe37688a36e9: combine diffuse and rough specular fallback before applying DiffuseColorBoost.
-		float3 combined_albedo = apply_diffuse_color_boost(diffuse_albedo * diffuse_weight + rough_spec, diffuse_color_boost);
+		float3 combined_albedo = apply_diffuse_color_boost(diffuse_albedo * diffuse_weight + rough_spec, world_cache.params.diffuse_color_boost);
 		hit_radiance += combined_albedo * (1.0 / PI) * irradiance;
 		hit_radiance += skylight_leaking_for_reflections(hit.geom_normal);
 		total_radiance += throughput * hit_radiance;
@@ -219,18 +177,4 @@ void trace_hit_lighting<let UseWorldCache : bool>(uint3 group, uint lane)
 	}
 	out_trace_radiance[px] = float4(clamp_ray_intensity(total_radiance * frame.exposure), 0);
 	out_trace_hit[px] = encode_ray_distance(first_hit_dist, first_hit);
-}
-
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void trace_surface_cache(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
-{
-	trace_hit_lighting<false>(group, lane);
-}
-
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void trace_world_cache(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
-{
-	trace_hit_lighting<true>(group, lane);
 }

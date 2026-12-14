@@ -4,6 +4,7 @@ signal stages_ready(stages: PackedStringArray)
 
 const Samples = preload("res://samples.gd")
 const ROOM = preload("res://editor_scene.tscn")
+const LUMEN_OVERVIEW := 23
 
 var view: SubViewport
 var room: Node3D
@@ -46,13 +47,9 @@ func panel(image: Image, name: String) -> Color:
 
 
 func image_hash() -> void:
-	# Keep the original Surface Cache image as the disk/embedded regression fixture.
+	# Exercise World Cache lookup on an off-screen emitter for the disk/embedded hash.
 	var hit_lighting := sky.lumen_reflection_hit_lighting
 	sky.lumen_reflection_hit_lighting = false
-	# Fill the orthographic frustum with one plane and place only the off-screen
-	# emitter in a separate surface-cache distance bin (>10m) so physical atlas
-	# placement (and its per-texel R11G11B10F quantization dither) is independent
-	# of process heap instance order.
 	var room_camera := camera.transform
 	var hidden := ["Cavity", "Floor", "Box", "Panels"]
 	for node_name in hidden:
@@ -68,8 +65,7 @@ func image_hash() -> void:
 	albedo.set_pixel(1, 0, Color.WHITE)
 	var mirror := StandardMaterial3D.new()
 	mirror.metallic = 1
-	# High enough roughness to avoid async hi-res surface-cache feedback latency
-	# while staying below the radiance-cache cutoff (0.20) and exercising resolve/denoise.
+	# Stay below the radiance-cache cutoff (0.20) while exercising resolve and denoise.
 	mirror.roughness = 0.14
 	mirror.albedo_texture = ImageTexture.create_from_image(albedo)
 	mirror.texture_repeat = false
@@ -80,8 +76,7 @@ func image_hash() -> void:
 	screen.mesh = quad
 	screen.position.z = -2
 	camera.add_child(screen)
-	# Warm up asynchronous Mesh Cards on a cold cache, then reset Lumen temporal state so
-	# cold (disk) and warm (embedded) runs enter the deterministic 8-frame hash window in phase.
+	# Reset Lumen history so disk and embedded runs enter the hash window in phase.
 	await snapshot(4)
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	await snapshot(1)
@@ -117,22 +112,51 @@ func hot_reload() -> void:
 			and Samples.red_bleed(Samples.probe(after, camera, Samples.RECEIVER)), "Lighting survives shader reload")
 
 
-func radiosity() -> void:
-	# The sun is parallel to the receiver. Remove emission, sky and screen
-	# history as light sources so only the illuminated red wall can contribute.
+func world_cache_light_function() -> void:
+	# The sun is parallel to the white receiver. With a black sky, no emitter,
+	# and one cache bounce, only the sunlit red wall can supply the red light.
 	room.get_node("Emitter").hide()
 	sky.lumen_screen_traces_enabled = false
 	sky.lumen_radiance_cache_enabled = false
-	sky.lumen_radiosity_enabled = false
-	var first := await snapshot(24)
-	var single := Samples.probe(first, camera, Samples.RECEIVER)
-	sky.lumen_radiosity_enabled = true
-	var bounced := await snapshot(32)
-	var multi := Samples.probe(bounced, camera, Samples.RECEIVER)
-	print("LUMEN CAVITY single=%s multi=%s" % [single, multi])
-	check(finite_hdr(first) and finite_hdr(bounced), "Cavity has finite HDR radiance")
-	check(Samples.red_bleed(single), "Sunlit red wall illuminates the shadowed white receiver")
-	check(Samples.red_bleed(multi) and multi.r > single.r * 1.04 + 0.002, "Radiosity increases cavity radiance")
+	var bounces := sky.lumen_world_cache_max_bounces
+	sky.lumen_world_cache_max_bounces = 1
+	var lit := await snapshot(24)
+	var baseline := Samples.probe(lit, camera, Samples.RECEIVER)
+	check(finite_hdr(lit) and Samples.red_bleed(baseline), "Sunlit red wall illuminates the white receiver")
+
+	# Leave screen lighting untouched. Only valid world-space hits on the
+	# sun-facing wall should use the material's transmission parameter.
+	var shader := YutrelShader.new()
+	shader.code = """// @domain(light_function)
+import yutrel_light_function;
+public struct MaterialParams { public float transmission = 1.0; };
+public float evaluate_light_function(LightFunctionInput input, MaterialParams params)
+{
+	bool wall = input.is_world_pass && input.world_pos.x > 3.0 && input.light_dir.x < -0.99;
+	bool footprint = length(cross(input.world_ddx, input.world_ddy)) > 0.0;
+	bool view = input.camera_pos.z > 6.0 && input.frame_index > 0 && isfinite(input.time);
+	return wall && footprint && view ? params.transmission : 1.0;
+}
+"""
+	check(shader.get_last_error().is_empty(), "World Cache light function compiles: %s" % shader.get_last_error())
+	var material := YutrelMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("transmission", 0.1)
+	var function := YutrelLightFunction.new()
+	function.material = material
+	room.get_node("Cavity/Sun").add_child(function)
+	var dimmed := await snapshot(40)
+	var attenuated := Samples.probe(dimmed, camera, Samples.RECEIVER)
+	material.set_shader_parameter("transmission", 1.0)
+	var restored := await snapshot(24)
+	var recovered := Samples.probe(restored, camera, Samples.RECEIVER)
+	print("LUMEN WORLD CACHE LIGHT FUNCTION full=%s dim=%s restored=%s" % [baseline, attenuated, recovered])
+	check(finite_hdr(dimmed) and attenuated.r > 0.03 * baseline.r and attenuated.r < 0.3 * baseline.r,
+			"Directional light function attenuates the World Cache bounce on the white receiver")
+	check(finite_hdr(restored) and Samples.red_bleed(recovered) and recovered.r > 0.6 * baseline.r,
+			"Changing light function parameters restores indirect sunlight")
+	function.free()
+	sky.lumen_world_cache_max_bounces = bounces
 
 
 func short_range_ao() -> void:
@@ -185,8 +209,8 @@ func hit_lighting_reflections() -> void:
 	camera.transform = Transform3D(Basis.IDENTITY, Vector3(32, 0, 0))
 	var fixture := Node3D.new()
 	camera.add_child(fixture)
-	var radiosity_enabled := sky.lumen_radiosity_enabled
-	sky.lumen_radiosity_enabled = false
+	var cache_bounces := sky.lumen_world_cache_max_bounces
+	sky.lumen_world_cache_max_bounces = 1
 	var metal := StandardMaterial3D.new()
 	metal.metallic = 1
 	metal.roughness = 0
@@ -234,7 +258,7 @@ func hit_lighting_reflections() -> void:
 			"Only the second mirror bounce reaches the blue HDR emitter: one=%s two=%s" % [first, second])
 	fixture.free()
 	camera.transform = room_camera
-	sky.lumen_radiosity_enabled = radiosity_enabled
+	sky.lumen_world_cache_max_bounces = cache_bounces
 
 
 func reflections() -> void:
@@ -356,22 +380,13 @@ func translucency_gi() -> void:
 	check(spec.r > local.r + 0.002, "Directional cache reflection exceeds the diffuse-only fallback: %s vs %s" % [spec, local])
 	print("LUMEN TRANSLUCENCY shadow=%s sky=%s bleed=%s glossy=%s no_cache=%s" % [dark, bright, bleed, spec, local])
 
-	# Switch while transparent geometry is live. Isolate volume HWRT first,
-	# then restore the directional radiance cache for the glossy lobe.
-	sky.lumen_world_cache_enabled = true
+	# Isolate World Cache volume HWRT without directional radiance probes.
 	stain.material_override = null
 	var world_volume := await snapshot(32)
 	var world_bleed := Samples.probe(world_volume, camera, point)
 	check(finite_hdr(world_volume) and Samples.red_bleed(world_bleed)
 			and world_bleed.r > 0.2 * bleed.r and world_bleed.r < 4.0 * bleed.r,
 			"World Cache lights the diffuse volume without radiance probes: %s vs %s" % [world_bleed, bleed])
-	sky.lumen_radiance_cache_enabled = true
-	stain.material_override = glossy
-	var world_glossy := await snapshot(32)
-	var world_spec := Samples.probe(world_glossy, camera, point)
-	check(finite_hdr(world_glossy) and world_spec.r > 0.002 and world_spec.r > 2.0 * maxf(world_spec.g, world_spec.b),
-			"Radiance probes pick up the World Cache emitter for glossy transmission: %s" % world_spec)
-	sky.lumen_world_cache_enabled = false
 
 	fixture.free()
 	emitter.visible = emitter_visible
@@ -430,6 +445,12 @@ func layered_indirect() -> void:
 	receiver.position.z = -(pow(2.0, 12.75 / 4.0) - 1.0)
 	mat.set_shader_parameter("mode", 1)
 	mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	# The sky cut below clears history. Keep an opaque GBuffer surface beyond
+	# the volume to seed fresh paths to the emitter without adding any red light.
+	var backing := StandardMaterial3D.new()
+	backing.albedo_color = Color.BLACK
+	backing.metallic_specular = 0.0
+	reflection_quad(fixture, Vector2(10, 6), Vector3(0, 0, -9), 0, backing)
 	var transparent := await snapshot(48)
 	var tv := Vector4.ZERO
 	for x in range(96, 160):
@@ -493,10 +514,7 @@ func check_cache_stages() -> void:
 		await RenderingServer.frame_post_draw
 	RenderingServer.call_on_render_thread(read_stages)
 	var stages: PackedStringArray = await stages_ready
-	var world := sky.lumen_world_cache_enabled
-	check(stages.has("Yutrel Lumen World Cache") == world, "World Cache dispatch follows its runtime switch")
-	for stage in ["Yutrel Lumen Surface Cache", "Yutrel Lumen Scene Lighting", "Yutrel Lumen Radiosity"]:
-		check(stages.has(stage) != world, "%s runs exclusively with Surface Cache" % stage)
+	check(stages.has("Yutrel Lumen World Cache"), "Lumen updates the World Cache")
 
 
 func world_cache_reflections() -> void:
@@ -538,9 +556,22 @@ func world_cache_reflections() -> void:
 	var direct := Samples.probe(single, camera, point)
 	check(finite_hdr(single) and Samples.red_reflection(direct) and direct.b < 0.08,
 			"One cache bounce reflects only the red rectangle: %s" % direct)
+	# Fill several light groups with small lights outside the panel's reach.
+	# Only the final rectangle can contribute, even with a one-candidate budget.
+	var budget := sky.lumen_world_cache_max_local_light_candidate_samples
+	sky.lumen_world_cache_max_local_light_candidate_samples = 1
+	for i in 108:
+		var omni := OmniLight3D.new()
+		omni.position = Vector3(-12 if i % 2 == 0 else 12, 0, 1)
+		omni.omni_range = 0.5
+		fixture.add_child(omni)
+	var dense := Samples.probe(await snapshot(16), camera, point)
+	check(Samples.red_reflection(dense) and absf(dense.r - direct.r) < 0.25 * direct.r,
+			"World Cache preserves the rectangle among 108 out-of-range lights: %s vs %s" % [dense, direct])
+	sky.lumen_world_cache_max_local_light_candidate_samples = budget
 	# At one bounce all paths start on the mirror and end on the panel.
 	# The mirror itself has no entry. A 16-slot table forces collisions.
-	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 29)
+	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), LUMEN_OVERVIEW)
 	var missing := Samples.probe(await snapshot(3), camera, point)
 	sky.lumen_world_cache_max_entries_log2 = 4
 	var collision := Samples.probe(await snapshot(3), camera, point)
@@ -583,29 +614,23 @@ func world_cache_reflections() -> void:
 
 
 func world_cache() -> void:
-	# Same sunlit cavity as the radiosity test. Disable screen and probe
-	# fallback paths so an off-screen cache lookup must supply the bounce.
+	# Disable screen and probe fallback paths to isolate the cache lookup.
 	sky.lumen_screen_traces_enabled = false
 	sky.lumen_radiance_cache_enabled = false
-	var surface := Samples.probe(await snapshot(24), camera, Samples.RECEIVER)
-	sky.lumen_world_cache_enabled = true
 	await check_cache_stages()
 	var lit := await snapshot(24)
 	var world := Samples.probe(lit, camera, Samples.RECEIVER)
-	print("LUMEN WORLD CACHE receiver surface=%s world=%s" % [surface, world])
-	check(finite_hdr(lit) and Samples.red_bleed(world) and world.r > 0.4 * surface.r and world.r < 2.5 * surface.r,
-			"World Cache preserves the Surface Cache cavity's red bounce")
-	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 29)
+	check(finite_hdr(lit) and Samples.red_bleed(world), "World Cache lights the cavity receiver: %s" % world)
+	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), LUMEN_OVERVIEW)
 	var debug := await snapshot(12)
 	var cached := Samples.probe(debug, camera, Samples.RECEIVER)
 	check(finite_hdr(debug) and Samples.red_bleed(cached), "World Cache view shows cached indirect lighting: %s" % cached)
 	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 0)
 	await world_cache_reflections()
-	sky.lumen_world_cache_enabled = false
 	await check_cache_stages()
 	var restored := await snapshot(24)
 	check(finite_hdr(restored) and Samples.red_bleed(Samples.probe(restored, camera, Samples.RECEIVER)),
-			"Surface Cache resumes after World Cache table resizing and runtime toggles")
+			"World Cache restores diffuse lighting after table resizing and camera changes")
 
 
 func run() -> void:
@@ -624,17 +649,11 @@ func run() -> void:
 	sky = room.get_node("Sky")
 	sky.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
-	check(not sky.lumen_world_cache_enabled, "Existing scenes default to Surface Cache")
 	await image_hash()
 	await hot_reload()
-	await radiosity()
+	await world_cache_light_function()
 	await short_range_ao()
 	await reflections()
-	# Keep a dense set of path seeds at this fixture's 256x144 resolution.
-	sky.lumen_world_cache_max_entries_log2 = 16
-	sky.lumen_world_cache_cell_density = 10
-	sky.lumen_world_cache_path_downsample_factor = 2
-	sky.lumen_world_cache_max_frames_accumulated = 4
 	await translucency_gi()
 	await layered_indirect()
 	await switch_modes()

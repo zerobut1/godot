@@ -351,9 +351,6 @@ public:
 	void set_gi_mode(GIMode p_mode);
 	GIMode get_gi_mode() const { return gi_mode; }
 
-	void set_lumen_world_cache_enabled(bool p_value);
-	bool get_lumen_world_cache_enabled() const { return lumen.world_cache_enabled; }
-
 	void set_lumen_world_cache_cell_density(float p_value);
 	float get_lumen_world_cache_cell_density() const { return lumen.world_cache_cell_density; }
 
@@ -384,23 +381,11 @@ public:
 	void set_lumen_world_cache_filter_lookup(bool p_value);
 	bool get_lumen_world_cache_filter_lookup() const { return lumen.world_cache_filter_lookup; }
 
-	void set_lumen_surface_cache_atlas_size(int p_value);
-	int get_lumen_surface_cache_atlas_size() const { return lumen.surface_cache_atlas_size; }
-
-	void set_lumen_surface_cache_compress(bool p_value);
-	bool get_lumen_surface_cache_compress() const { return lumen.surface_cache_compress; }
-
 	void set_lumen_max_trace_distance(float p_value);
 	float get_lumen_max_trace_distance() const { return lumen.max_trace_distance; }
 
-	void set_lumen_scene_lighting_update_speed(float p_value);
-	float get_lumen_scene_lighting_update_speed() const { return lumen.scene_lighting_update_speed; }
-
 	void set_lumen_final_gather_quality(float p_value);
 	float get_lumen_final_gather_quality() const { return lumen.final_gather_quality; }
-
-	void set_lumen_radiosity_enabled(bool p_value);
-	bool get_lumen_radiosity_enabled() const { return lumen.radiosity_enabled; }
 
 	void set_lumen_radiance_cache_enabled(bool p_value);
 	bool get_lumen_radiance_cache_enabled() const { return lumen.radiance_cache_enabled; }

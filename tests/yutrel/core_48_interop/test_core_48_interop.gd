@@ -335,7 +335,7 @@ func test_texture_replace_compatible() -> void:
 	var tex_3d := ImageTexture3D.new()
 	tex_3d.create(Image.FORMAT_RGBA8, 4, 4, 4, false, make_solid_volume_slices(4, Color(0.95, 0.05, 0.05, 1.0)))
 
-	# Left quad: StandardMaterial3D (tests sRGB Bindless 2D + RT Scene textures + Lumen cards)
+	# Left quad: StandardMaterial3D (tests sRGB Bindless 2D + RT Scene textures + Lumen World Cache)
 	var std_mat := StandardMaterial3D.new()
 	std_mat.albedo_color = Color.WHITE
 	std_mat.albedo_texture = tex_2d

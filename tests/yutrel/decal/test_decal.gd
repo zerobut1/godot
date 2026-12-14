@@ -448,7 +448,7 @@ DecalOutput evaluate_decal(DecalInput input, MaterialParams p) {
 	floor_mi.queue_free()
 	await process_frame
 
-	# 3. Lumen Surface Cache exclusion: super-bright emissive decal on left wall must NOT bounce green GI onto facing right wall.
+	# 3. The World Cache should exclude the bright green emissive decal facing the right wall.
 	sun.hide()
 	env_node.sky_intensity = 0.0
 	env_node.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
@@ -474,8 +474,8 @@ DecalOutput evaluate_decal(DecalInput input, MaterialParams p) {
 	reset_camera(Vector3(-0.8, 0.0, 0.0), Vector3(1.5, 0.0, 0.0))
 	var img_lumen := await snapshot(10)
 	var c_rwall := img_lumen.get_pixelv(CENTER)
-	print("DECAL lumen_surface_cache_excluded right_wall=%s" % str(c_rwall))
-	check(c_rwall.g < 0.05, "Emissive decal is excluded from RT BLAS/TLAS and Lumen Surface Cache (no fake GI bounce)")
+	print("DECAL lumen_world_cache_excluded right_wall=%s" % str(c_rwall))
+	check(c_rwall.g < 0.05, "Emissive decal is excluded from RT BLAS/TLAS and Lumen World Cache (no fake GI bounce)")
 	left_wall.queue_free()
 	left_em_decal.queue_free()
 	right_wall.queue_free()

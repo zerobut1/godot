@@ -30,7 +30,6 @@
 
 #pragma once
 
-#include "core/templates/pair.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
 
 #include <memory>
@@ -38,37 +37,10 @@
 namespace yutrel {
 
 class LumenBlueNoise;
-class LumenMeshCardsCache;
 
 class LumenIndirectProvider : public IndirectLightingProvider {
-	struct SharedWorldKey {
-		uint64_t scenario_id = 0;
-		uint32_t layer_mask = 0;
-		int atlas_size = 0;
-		bool compress = false;
-
-		bool operator==(const SharedWorldKey &p_other) const {
-			return scenario_id == p_other.scenario_id && layer_mask == p_other.layer_mask &&
-					atlas_size == p_other.atlas_size && compress == p_other.compress;
-		}
-		bool operator!=(const SharedWorldKey &p_other) const { return !(*this == p_other); }
-		uint32_t hash() const {
-			uint32_t h = hash_murmur3_one_64(scenario_id);
-			h = hash_murmur3_one_32(layer_mask, h);
-			h = hash_murmur3_one_32((uint32_t(atlas_size) << 1) | uint32_t(compress), h);
-			return hash_fmix32(h);
-		}
-	};
-
-	struct SharedResources;
 	struct Resources;
-	// Scene caches are shared per scenario + visibility layer mask + compatible surface-cache atlas config.
-	// Screen probes and their history belong to the viewport.
-	HashMap<SharedWorldKey, ObjectID> scenario_worlds;
-	std::unique_ptr<LumenMeshCardsCache> mesh_cards_cache;
 	std::unique_ptr<LumenBlueNoise> blue_noise;
-
-	Ref<SharedResources> _acquire_scenario_world(const SharedWorldKey &p_world_key);
 
 public:
 	LumenIndirectProvider();
@@ -91,7 +63,6 @@ public:
 			const IndirectLightingRequirements &p_requirements, IndirectGeometryPreparer p_prepare_geometry) override;
 	void composite_opaque(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
 	bool render_debug_view(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs) override;
-	void draw_debug_overlay(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
 };
 
 } // namespace yutrel

@@ -39,54 +39,6 @@ namespace yutrel::LumenConstants {
 constexpr float UE_TO_METERS = 0.01f;
 constexpr float METERS_TO_UE = 100.0f;
 
-// Surface cache pages (Lumen.h)
-constexpr uint32_t PHYSICAL_PAGE_SIZE = 128;
-constexpr uint32_t VIRTUAL_PAGE_SIZE = 127;
-constexpr uint32_t MIN_CARD_RESOLUTION = 8;
-constexpr uint32_t MIN_RES_LEVEL = 3;
-constexpr uint32_t MAX_RES_LEVEL = 11;
-constexpr uint32_t SUB_ALLOCATION_RES_LEVEL = 7;
-constexpr uint32_t NUM_RES_LEVELS = 9;
-constexpr uint32_t MAX_MIP_SIZE_IN_PAGES = 16;
-constexpr uint32_t CARD_TILE_SIZE = 8;
-constexpr uint32_t CARD_TILE_SHADOW_DOWNSAMPLE_DWORDS = 8;
-constexpr uint32_t NUM_DISTANCE_BUCKETS = 16;
-
-// Mesh card generation
-constexpr uint32_t MAX_LUMEN_MESH_CARDS = 12;
-constexpr uint32_t MAX_LOOKUP_CARDS = 32;
-constexpr float CARD_BUILD_VOXEL_SIZE_M = 0.10f;
-constexpr uint32_t CARD_BUILD_MAX_VOXELS_PER_AXIS = 64;
-constexpr uint32_t CARD_BUILD_TARGET_SURFELS = 10000;
-constexpr uint32_t CARD_BUILD_SAMPLES_PER_CELL = 32;
-constexpr float CARD_BUILD_NORMAL_THRESHOLD = 0.25f;
-
-// Surface cache capture & streaming (LumenSceneRendering.cpp / LumenSceneGPUDrivenUpdate.cpp)
-constexpr uint32_t DEFAULT_ATLAS_SIZE = 4096;
-constexpr uint32_t CAPTURE_SIZE = 1024;
-constexpr uint32_t CARD_CAPTURES_PER_FRAME = 300;
-constexpr uint32_t MAX_MESH_CARDS_TO_ADD_PER_FRAME = 2 * CARD_CAPTURES_PER_FRAME;
-constexpr uint32_t MAX_MESH_CARDS_REMOVES_PER_FRAME = 512;
-constexpr uint32_t PRIMITIVES_PER_TASK = 1024;
-constexpr uint32_t MESH_CARDS_PER_TASK = 256;
-constexpr uint32_t CARD_MIN_RESOLUTION = 4;
-constexpr float CARD_TEXEL_DENSITY_SCALE = 100.0f;
-constexpr float CARD_MAX_TEXEL_DENSITY_M = 20.0f;
-constexpr uint32_t CARD_CAPTURE_FACTOR = 64;
-constexpr uint32_t CARD_MAX_RESOLUTION = 512;
-constexpr float CARD_CAPTURE_REFRESH_FRACTION = 0.125f;
-constexpr uint32_t UNUSED_PAGE_RETENTION_FRAMES = 256;
-
-// Direct lighting and radiosity
-constexpr uint32_t MAX_LIGHTING_PRIORITY_VIEWS = 8;
-constexpr uint32_t MAX_LIGHTS_PER_CARD_TILE = 8;
-constexpr uint32_t DIRECT_LIGHTING_UPDATE_FACTOR = 32;
-constexpr uint32_t RADIOSITY_UPDATE_FACTOR = 64;
-constexpr uint32_t RADIOSITY_PROBE_SPACING = 4;
-constexpr uint32_t RADIOSITY_HEMISPHERE_RESOLUTION = 4;
-constexpr uint32_t RADIOSITY_MAX_FRAMES_ACCUMULATED = 4;
-constexpr float RADIOSITY_MAX_RAY_INTENSITY = 40.0f;
-
 // World-space radiance cache
 constexpr uint32_t RC_NUM_CLIPMAPS = 4;
 constexpr uint32_t RC_CLIPMAP_GRID_RES = 48;

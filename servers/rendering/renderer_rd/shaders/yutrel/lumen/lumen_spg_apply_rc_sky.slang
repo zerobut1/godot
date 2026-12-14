@@ -1,5 +1,4 @@
 import lumen_spg_trace_common;
-import lumen_lighting_common;
 
 [[vk::binding(13)]] RWTexture2D<float4> out_radiance;
 [[vk::binding(14)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> out_hit;
@@ -9,7 +8,7 @@ import lumen_lighting_common;
 [numthreads(64, 1, 1)]
 void ScreenProbeApplyRadianceCacheAndSkyCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-	uint index = linear_group(group) * 64u + lane;
+	uint index = lumen_linear_group(group) * 64u + lane;
 	if (index >= compact_count[0])
 		return;
 	ProbeRay ray = get_compacted_ray(index);

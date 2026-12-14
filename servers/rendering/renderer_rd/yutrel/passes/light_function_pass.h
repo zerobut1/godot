@@ -53,25 +53,20 @@ class LightFunctionPass {
 	bool _prepare_material(RID p_material_rid, CustomPass p_pass, MaterialSystem &p_bridge, CustomShaderProgram *&r_program, RID &r_param_buffer);
 
 public:
-	struct LumenInputs {
-		RID pages;
-		RID cards;
-		RID scene_uniforms;
-		RID depths;
-		RID normals;
-		RID albedo;
-		RID emissive;
-		RID lights;
-		RID slot_counts;
-		RID slot_offsets;
-		RID compact_tiles;
-		RID shadow_masks;
-		RID slot_args;
-		uint32_t slot_args_offset = 0;
-		uint32_t slot = 0;
-		Vector3 camera_pos;
-		float time = 0.0f;
-		uint32_t frame_index = 0;
+	// Prepared before tracing so a failed material leaves the light unmodulated.
+	struct WorldCacheMaterial {
+		CustomShaderProgram *program = nullptr;
+		RID param_buffer;
+		uint32_t light_index = 0;
+	};
+
+	struct WorldCacheInputs {
+		RID frame_buffer;
+		RID cache_uniforms;
+		RID queue;
+		RID samples;
+		RID sums;
+		uint32_t groups = 0;
 	};
 
 	struct VolumetricInputs {
@@ -90,7 +85,9 @@ public:
 	bool is_valid_light_function(RID p_material_rid, MaterialSystem &p_bridge) const;
 	bool render_screen(const SceneTextures &p_targets, RID p_frame_buffer, const DirectionalLightItem &p_light,
 			bool p_has_existing_shadow, MaterialSystem &p_bridge);
-	bool render_lumen(const LumenInputs &p_lumen, RID p_material_rid, MaterialSystem &p_bridge);
+	bool prepare_world_cache(const DirectionalLightItem &p_light, MaterialSystem &p_bridge, WorldCacheMaterial &r_material);
+	bool render_world_cache(const WorldCacheInputs &p_inputs, const WorldCacheMaterial &p_material,
+			const DirectionalLightItem &p_light, MaterialSystem &p_bridge);
 	bool render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, MaterialSystem &p_bridge);
 
 	~LightFunctionPass();

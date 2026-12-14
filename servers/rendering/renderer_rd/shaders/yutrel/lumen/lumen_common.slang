@@ -37,51 +37,9 @@ __exported import rt_reflection_common;
 public static const float UE_TO_METERS = 0.01f;
 public static const float METERS_TO_UE = 100.0f;
 
-// Fixed surface-cache pre-exposure (UE5 1/16) keeps physical sunlight (~100,000+ lx)
-// within R11G11B10F / FP16 finite range across card atlases (up to ~1,040,000 lx).
-public static const float SURFACE_CACHE_EXPOSURE = 1.0f / 16.0f;
-public static const float INV_SURFACE_CACHE_EXPOSURE = 16.0f;
-
-// Surface cache pages (Lumen.h)
-public static const uint PHYSICAL_PAGE_SIZE = 128;
-public static const uint VIRTUAL_PAGE_SIZE = 127;
-public static const uint MIN_CARD_RESOLUTION = 8;
-public static const uint MIN_RES_LEVEL = 3;
-public static const uint MAX_RES_LEVEL = 11;
-public static const uint SUB_ALLOCATION_RES_LEVEL = 7;
-public static const uint NUM_RES_LEVELS = 9;
-public static const uint MAX_MIP_SIZE_IN_PAGES = 16;
-public static const uint CARD_TILE_SIZE = 8;
-public static const uint CARD_TILE_SHADOW_DOWNSAMPLE_DWORDS = 8;
-public static const uint NUM_DISTANCE_BUCKETS = 16;
-
-// Mesh card generation
-public static const uint MAX_LUMEN_MESH_CARDS = 12;
-public static const uint MAX_LOOKUP_CARDS = 32;
-public static const float CARD_BUILD_VOXEL_SIZE_M = 0.10f;
-public static const uint CARD_BUILD_MAX_VOXELS_PER_AXIS = 64;
-public static const uint CARD_BUILD_TARGET_SURFELS = 10000;
-public static const uint CARD_BUILD_SAMPLES_PER_CELL = 32;
-public static const float CARD_BUILD_NORMAL_THRESHOLD = 0.25f;
-
-// Surface cache capture
-public static const uint DEFAULT_ATLAS_SIZE = 4096;
-public static const uint CAPTURE_SIZE = 1024;
-public static const uint CARD_CAPTURES_PER_FRAME = 300;
-public static const uint CARD_CAPTURE_FACTOR = 64;
-public static const uint CARD_MAX_RESOLUTION = 512;
-public static const float CARD_CAPTURE_REFRESH_FRACTION = 0.125f;
-public static const uint UNUSED_PAGE_RETENTION_FRAMES = 256;
-
-// Direct lighting and radiosity
-public static const uint MAX_LIGHTING_PRIORITY_VIEWS = 8;
-public static const uint MAX_LIGHTS_PER_CARD_TILE = 8;
-public static const uint DIRECT_LIGHTING_UPDATE_FACTOR = 32;
-public static const uint RADIOSITY_UPDATE_FACTOR = 64;
-public static const uint RADIOSITY_PROBE_SPACING = 4;
-public static const uint RADIOSITY_HEMISPHERE_RESOLUTION = 4;
-public static const uint RADIOSITY_MAX_FRAMES_ACCUMULATED = 4;
-public static const float RADIOSITY_MAX_RAY_INTENSITY = 40.0f;
+// Keep bright probe radiance within the range of the packed atlas.
+public static const float RADIANCE_CACHE_EXPOSURE = 1.0f / 16.0f;
+public static const float INV_RADIANCE_CACHE_EXPOSURE = 16.0f;
 
 // World-space radiance cache
 public static const uint RC_NUM_CLIPMAPS = 4;
@@ -262,7 +220,7 @@ public LumenHistoryReprojection lumen_reproject_virtual_hit_uv(float2 uv, float 
 	return result;
 }
 
-public uint3 rand3d_pcg16(uint3 seed)
+public uint3 rand3d_pcg32(uint3 seed)
 {
 	uint3 v = seed * 1664525u + 1013904223u;
 	v.x += v.y * v.z;
@@ -271,7 +229,12 @@ public uint3 rand3d_pcg16(uint3 seed)
 	v.x += v.y * v.z;
 	v.y += v.z * v.x;
 	v.z += v.x * v.y;
-	return v >> 16u;
+	return v ^ (v >> 16u);
+}
+
+public uint3 rand3d_pcg16(uint3 seed)
+{
+	return rand3d_pcg32(seed) >> 16u;
 }
 
 public static const uint BLUE_NOISE_DIM_XY = 128u;
@@ -312,13 +275,6 @@ public float3 quantize_for_float_render_target(float3 color, float noise, float3
 public float3 quantize_for_float_render_target(float3 color, uint3 seed, float3 quantization_error)
 {
 	return quantize_for_float_render_target(color, float(rand3d_pcg16(seed).x) / 65536.0, quantization_error);
-}
-
-public float3 quantize_signed_float_render_target(float3 color, uint3 seed, float3 quantization_error)
-{
-	float noise = float(rand3d_pcg16(seed).x) / 65536.0;
-	float3 step = asfloat(asuint(abs(color) * quantization_error) & 0xff800000u);
-	return clamp(sanitize_finite(color + step * (noise - 0.5)), -65504.0, 65504.0);
 }
 
 // UE6 40fbf7d866ee / 1c0ef493a9ea: select prefiltered source cubemap mip from probe ray resolution.
@@ -405,77 +361,28 @@ public struct LumenDispatchIndirectArgs
 	public uint z;
 };
 
-public struct LumenPageTableEntry
+// VkDispatchIndirectCommand has a 12-byte array stride.
+public LumenDispatchIndirectArgs lumen_dispatch_groups(uint count)
 {
-	public uint packed[2];
-};
+	// Preserve the one-dimensional UE layout up to Vulkan's portable X limit.
+	LumenDispatchIndirectArgs args = { min(count, 65535u), max(1u, (count + 65534u) / 65535u), 1 };
+	return args;
+}
 
-public struct LumenCardData
+public uint lumen_linear_group(uint3 group)
 {
-	public float3 world_origin;
-	public uint flags;
-	public float4 world_to_card_x;
-	public float4 world_to_card_y;
-	public float4 world_to_card_z;
-	public float3 world_extent;
-	public uint axis_aligned_dir;
-	public float3 mesh_cards_origin;
-	public uint page_table_offset;
-	public float3 mesh_cards_extent;
-	public uint hi_res_page_table_offset;
-	public uint2 size_in_pages;
-	public uint2 hi_res_size_in_pages;
-	public uint2 res_level_xy_bias;
-	public uint2 padding;
-};
+	return group.x + 65535u * group.y;
+}
 
-public struct LumenMeshCardsData
+public float3 apply_diffuse_color_boost(float3 albedo, float diffuse_color_boost)
 {
-	public float3 world_origin;
-	public uint first_card;
-	public float4 world_to_local_rotation[3];
-	public uint card_lookup[6];
-	public uint card_count;
-	public uint flags;
-};
-
-public struct LumenCardPageData
-{
-	public uint card_index;
-	public uint res_level_page_table_offset;
-	public float2 size_in_texels;
-	public float4 card_uv_rect;
-	public float4 physical_atlas_uv_rect;
-	public float2 card_uv_texel_scale;
-	public uint2 res_level_size_in_tiles;
-};
-
-public struct LumenPageLightingState
-{
-	public uint last_direct_lighting_update_frame_index;
-	public uint last_indirect_lighting_update_frame_index;
-	public uint indirect_lighting_temporal_index;
-	public uint direct_lighting_temporal_index;
-};
-
-public struct LumenSceneUniforms
-{
-	public uint num_cards;
-	public uint num_mesh_cards;
-	public uint num_card_pages;
-	public uint num_scene_instances;
-	public float2 physical_atlas_size;
-	public float2 inv_physical_atlas_size;
-	public float diffuse_color_boost;
-	public uint update_frame_index;
-	public uint2 padding;
-};
-
-public struct LumenSurfaceCacheFeedback
-{
-	public uint card_index_and_res;
-	public uint local_page_coord;
-};
+	if (diffuse_color_boost < 1.0)
+	{
+		float lum = dot(albedo, float3(0.2126390059, 0.7151686788, 0.0721923154));
+		albedo = min(saturate(albedo * (pow(lum, diffuse_color_boost) / max(lum, 1e-8))), 0.99);
+	}
+	return albedo;
+}
 
 public float lumen_combine_reflections_alpha(float roughness, float max_roughness, float fade_length)
 {

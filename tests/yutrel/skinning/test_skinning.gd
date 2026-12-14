@@ -435,7 +435,7 @@ func test_full_pipeline_shading_shadows_lumen_forward_transparent_pt() -> void:
 	receiver.queue_free()
 	await process_frame
 
-	# 3C: Lumen Reflections (Dynamic BLAS Refit + Hit Lighting, no static Surface Cache card baking).
+	# 3C: Lumen Reflections (Dynamic BLAS Refit + Hit Lighting).
 	sky.sky_intensity = 0.1
 	sky.sky_color = Color(0.05, 0.05, 0.08)
 	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN

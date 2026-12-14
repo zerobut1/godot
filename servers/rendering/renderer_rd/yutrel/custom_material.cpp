@@ -471,44 +471,6 @@ void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 			return transparent_pass("transparent_csm", csm, "lumen_transparent_lighting", "LumenTransparentIndirect()", p_cfg.has_custom_vertex);
 		case CustomPass::TRANSPARENT_LUMEN_RT:
 			return transparent_pass("transparent_rt_shadows", rt, "lumen_transparent_lighting", "LumenTransparentIndirect()", p_cfg.has_custom_vertex);
-		case CustomPass::CAPTURE:
-		case CustomPass::CARD: {
-			const bool card = p_pass == CustomPass::CARD;
-			return vformat(R"(
-import capture_surface;
-import surface_geometry;
-%s
-%s
-struct CustomDraw { uint draw_id; uint view_id; };
-[[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
-
-[shader("vertex")]
-VertexOutput vertex_main(VertexInput input)
-{
-	InstanceData instance = instances[draw.draw_id];
-	VertexOutput v = transform_geometry(input, instance, unpack_position(input.position, instance));
-	v.position = mul_4x4(capture_views[draw.view_id].view_projection, float4(v.world_pos, 1));
-	return v;
-}
-
-[shader("fragment")]
-CaptureTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
-{
-	CaptureView view = capture_views[draw.view_id];
-	RasterMaterialData material = materials[v.material_id];
-	SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(view.view_projection[2].xyz, float3(0, 0, 1)),
-			view.frame_index, yutrel_material_sampler, g_material_params[material.param_index], true);
-	if (scissor && s.alpha < material.alpha_scissor_threshold) discard;
-	%s
-}
-)", card ? "import lumen_card_encoding;" : R"(struct CaptureTargets
-{
-	float4 albedo_roughness : SV_Target0;
-	float4 normal_metallic : SV_Target1;
-	float4 emissive_opacity : SV_Target2;
-};)", raster_bindings, card ? "return encode_card(s, view);" : R"(return { float4(s.base_color, s.roughness), float4(s.normal_ws * 0.5 + 0.5, s.metallic),
-			float4(clamp(sanitize_finite(s.self_illumination()), 0.0, 65504.0), s.alpha) };)");
-		}
 	}
 	ERR_FAIL_V_MSG(String(), "Unknown custom material pass.");
 }
@@ -519,7 +481,7 @@ bool is_forward_pass(CustomPass p_pass) {
 }
 
 bool is_light_function_pass(CustomPass p_pass) {
-	return p_pass == CustomPass::LIGHT_FUNCTION_SCREEN || p_pass == CustomPass::LIGHT_FUNCTION_LUMEN || p_pass == CustomPass::LIGHT_FUNCTION_VOLUMETRIC;
+	return p_pass == CustomPass::LIGHT_FUNCTION_SCREEN || p_pass == CustomPass::LIGHT_FUNCTION_WORLD_CACHE || p_pass == CustomPass::LIGHT_FUNCTION_VOLUMETRIC;
 }
 
 bool is_sky_pass(CustomPass p_pass) {
@@ -741,75 +703,50 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	lf_shadow_mask[pixel] = prev * factor;
 }
 )";
-		case CustomPass::LIGHT_FUNCTION_LUMEN:
+		case CustomPass::LIGHT_FUNCTION_WORLD_CACHE:
 			return R"(
-import lumen_lighting_surface;
+import lumen_world_cache;
 
-[[vk::binding(8, 0)]] StructuredBuffer<uint> lf_counts;
-[[vk::binding(9, 0)]] StructuredBuffer<uint> lf_offsets;
-[[vk::binding(10, 0)]] StructuredBuffer<uint2> lf_compact_tiles;
-[[vk::binding(11, 0)]] RWStructuredBuffer<uint> lf_shadow_masks;
-[[vk::binding(12, 0)]] SamplerState lf_linear_repeat;
-[[vk::binding(13, 0)]] SamplerState lf_linear_clamp;
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> lf_frame;
+[[vk::binding(1, 0)]] ConstantBuffer<WorldCacheParams> lf_cache;
+[[vk::binding(2, 0)]] StructuredBuffer<WorldCacheLightQueue> lf_queue;
+[[vk::binding(3, 0)]] StructuredBuffer<WorldCacheLightSample> lf_samples;
+[[vk::binding(4, 0)]] RWStructuredBuffer<uint4> lf_sums;
+[[vk::binding(5, 0)]] SamplerState lf_linear_repeat;
+[[vk::binding(6, 0)]] SamplerState lf_linear_clamp;
 
-struct LightFunctionLumenParams
+struct LightFunctionWorldCacheParams
 {
-	float4 camera_pos_time;
-	uint slot;
-	uint frame_index;
-	uint _pad0;
-	uint _pad1;
+	float3 light_dir;
+	uint light_index;
 };
-[[vk::push_constant]] ConstantBuffer<LightFunctionLumenParams> lf_params;
-
-groupshared uint lf_group_masks[16];
+[[vk::push_constant]] ConstantBuffer<LightFunctionWorldCacheParams> lf_params;
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void compute_main(uint3 group : SV_GroupID, uint2 lane : SV_GroupThreadID, uint i : SV_GroupIndex)
+[numthreads(64, 1, 1)]
+void compute_main(uint3 tid : SV_DispatchThreadID)
 {
-	uint index = linear_group(group);
-	if (index >= lf_counts[lf_params.slot])
+	if (tid.x >= lf_queue[0].count)
 		return;
-	if (i < 16)
-		lf_group_masks[i] = 0;
-	GroupMemoryBarrierWithGroupSync();
+	WorldCacheLightSample work = lf_samples[tid.x];
+	if (work.light_index != lf_params.light_index)
+		return;
 
-	index += lf_offsets[lf_params.slot];
-	uint2 tile = lf_compact_tiles[index];
-	uint2 pixel;
-	SurfaceCacheData surface = load_surface(tile.y, lane, pixel);
-	uint raw_word = lf_shadow_masks[index * 16 + i / 4];
-	uint shift = 8 * (i % 4);
-	uint raw_byte = (raw_word >> shift) & 0xFFu;
-	uint vis7 = raw_byte & 127u;
-	uint flags_bit = raw_byte & 128u;
-	if (surface.valid && vis7 > 0u)
-	{
-		LumenPackedLight light = lights[tile.x];
-		LumenCardPageData page = pages[tile.y & 0xffffff];
-		LumenCardData card = cards[page.card_index];
-		LightFunctionInput lf_in;
-		lf_in.world_pos = surface.world_position;
-		lf_in.world_ddx = card.world_to_card_x.xyz * (2.0 * card.world_extent.x * page.card_uv_texel_scale.x);
-		lf_in.world_ddy = -card.world_to_card_y.xyz * (2.0 * card.world_extent.y * page.card_uv_texel_scale.y);
-		lf_in.light_dir = light.light.direction;
-		lf_in.camera_pos = lf_params.camera_pos_time.xyz;
-		lf_in.camera_distance = length(surface.world_position - lf_params.camera_pos_time.xyz);
-		lf_in.screen_uv = float2(0.5, 0.5);
-		lf_in.frame_index = lf_params.frame_index;
-		lf_in.time = lf_params.camera_pos_time.w;
-		lf_in.is_world_pass = true;
-		lf_in.sampler = lf_linear_repeat;
-		lf_in.linear_clamp = lf_linear_clamp;
-		float factor = light_function_to_scalar(evaluate_light_function(lf_in, g_material_params[0]));
-		vis7 = uint(round(float(vis7) * factor));
-	}
-	uint out_byte = min(vis7, 127u) | flags_bit;
-	InterlockedOr(lf_group_masks[i / 4], out_byte << shift);
-	GroupMemoryBarrierWithGroupSync();
-	if (i < 16)
-		lf_shadow_masks[index * 16 + i] = lf_group_masks[i];
+	float3 normal = unpack_octahedral_normal(float2(work.packed_normal & 65535u, work.packed_normal >> 16) / 65535.0);
+	LightFunctionInput lf_in;
+	lf_in.world_pos = work.world;
+	world_cache_footprint(lf_cache, work.world, normal, lf_in.world_ddx, lf_in.world_ddy);
+	lf_in.light_dir = lf_params.light_dir;
+	lf_in.camera_pos = lf_frame.camera_position.xyz;
+	lf_in.camera_distance = length(work.world - lf_in.camera_pos);
+	lf_in.screen_uv = float2(0.5);
+	lf_in.frame_index = lf_frame.frame_index;
+	lf_in.time = lf_frame.time;
+	lf_in.is_world_pass = true;
+	lf_in.sampler = lf_linear_repeat;
+	lf_in.linear_clamp = lf_linear_clamp;
+	float factor = light_function_to_scalar(evaluate_light_function(lf_in, g_material_params[0]));
+	accumulate_world_lighting(lf_cache, lf_sums, work.slot, work.emissive + work.sunlight * factor);
 }
 )";
 		case CustomPass::LIGHT_FUNCTION_VOLUMETRIC:

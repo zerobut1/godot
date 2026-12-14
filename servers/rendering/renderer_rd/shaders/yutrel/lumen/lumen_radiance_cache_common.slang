@@ -226,7 +226,7 @@ public RadianceCacheSample sample_radiance_cache_probe(uint probe_index, float3 
 		uint2 base = probe_atlas_coord(probe_index);
 		float2 final_uv = (base * RC_FINAL_PROBE_RESOLUTION + uv * RC_PROBE_RESOLUTION + RC_FINAL_PROBE_BORDER)
 				/ float(RC_FINAL_PROBE_RESOLUTION * RC_ATLAS_PROBES_X);
-		result.radiance = textures.final_radiance_atlas.SampleLevel(textures.linear_clamp, final_uv, 0) * INV_SURFACE_CACHE_EXPOSURE;
+		result.radiance = textures.final_radiance_atlas.SampleLevel(textures.linear_clamp, final_uv, 0) * INV_RADIANCE_CACHE_EXPOSURE;
 		ProbeDepth depth = decode_probe_depth(textures.depth_probe_atlas.Load(int3(base * RC_PROBE_RESOLUTION + depth_texel(uv), 0)));
 		result.trace_hit_distance = depth.hit_distance;
 	}
@@ -370,7 +370,7 @@ public float3 sample_radiance_cache_for_translucency(LumenRadianceCacheUniforms 
 		if ((complete || level == 1) && weight_sum > 1e-4)
 		{
 			valid = true;
-			return (sum / weight_sum) * INV_SURFACE_CACHE_EXPOSURE;
+			return (sum / weight_sum) * INV_RADIANCE_CACHE_EXPOSURE;
 		}
 	}
 	return 0;

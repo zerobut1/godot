@@ -1,5 +1,4 @@
 import lumen_rc_update_common;
-import lumen_lighting_common;
 [[vk::binding(1)]] Texture3D<uint> indirection;
 [[vk::binding(2)]] StructuredBuffer<float4> trace_data;
 [[vk::binding(3)]] StructuredBuffer<float4> world_offset;

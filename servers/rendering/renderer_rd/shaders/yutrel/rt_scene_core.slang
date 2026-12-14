@@ -199,60 +199,6 @@ public struct RTScene
 		return alpha >= mat.alpha_scissor_threshold;
 	}
 
-	public bool accept_card_shadow_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 dir)
-	{
-		RTInstance inst = instances[instance];
-		RTSurface s = surfaces[inst.first_surface + geometry];
-		if ((s.flags & 1) != 0)
-			return false;
-		MaterialData mat = materials[s.material_id];
-		if ((mat.flags & TRANSPARENT) != 0)
-			return false;
-		bool double_sided_shadow = (inst.flags & 4) != 0 || (mat.flags & DOUBLE_SIDED) != 0;
-		bool check_side = !double_sided_shadow;
-		if (!check_side && (mat.flags & ALPHA_SCISSOR) == 0)
-			return true;
-		if (!check_side && (mat.flags & HAS_ALBEDO_TEXTURE) == 0 && (mat.flags & VERTEX_COLOR) == 0)
-			return mat.albedo.a >= mat.alpha_scissor_threshold;
-		Triangle tri = load_triangle(s, primitive, bary);
-		if (check_side)
-		{
-			float double_area;
-			bool front_faces_light = dot(tri.face_normal(inst, double_area), dir) > 0.0;
-			bool visible_to_light = ((mat.flags & CULL_FRONT) != 0) ? !front_faces_light : front_faces_light;
-			if (!visible_to_light)
-				return false;
-		}
-		if ((mat.flags & ALPHA_SCISSOR) == 0)
-			return true;
-		float alpha = mat.albedo.a;
-		if ((mat.flags & HAS_ALBEDO_TEXTURE) != 0)
-		{
-			uint albedo = material_textures[s.material_id].slots[uint(SurfaceTexture::Albedo)];
-			alpha *= textures[NonUniformResourceIndex(albedo)].SampleLevel(sampler, tri.uv(mat), 0.0).a;
-		}
-		if ((mat.flags & VERTEX_COLOR) != 0)
-			alpha *= dot(tri.weights, float3(tri.a.color.a, tri.b.color.a, tri.c.color.a));
-		return alpha >= mat.alpha_scissor_threshold;
-	}
-
-	public bool trace_card_shadow_ray(float3 origin, float3 dir, float t_min, float t_max)
-	{
-		RayDesc ray = { origin, t_min, dir, t_max };
-		RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_NON_OPAQUE> q;
-		q.TraceRayInline(tlas, RAY_FLAG_NONE, MASK_SHADOW, ray);
-		while (q.Proceed())
-		{
-			if (accept_card_shadow_candidate(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), dir))
-			{
-				q.CommitNonOpaqueTriangleHit();
-				q.Abort();
-				return true;
-			}
-		}
-		return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-	}
-
 	bool is_shadow_backface_hit(uint instance, uint geometry, uint primitive, float3 dir)
 	{
 		RTInstance inst = instances[instance];

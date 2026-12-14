@@ -16,7 +16,7 @@ public struct LumenReflectionUniforms
 	public float one_over_tonemap_range;
 	public float3 prev_camera_forward;
 	public uint max_hwrt_groups_x;
-	public uint write_feedback, screen_traces_enabled;
+	public uint padding, screen_traces_enabled;
 	public uint directional_light_count, local_light_count;
 	public uint max_reflection_bounces;
 	public float sky_light_leaking;

@@ -1,5 +1,4 @@
 import lumen_rc_update_common;
-import lumen_lighting_common;
 [[vk::binding(1)]] StructuredBuffer<float4> trace_data;
 [[vk::binding(2)]] Texture2D<float3> temp_radiance_atlas;
 [[vk::binding(3)]] RWTexture2D<float4> final_radiance_atlas;

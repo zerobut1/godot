@@ -16,11 +16,11 @@ func run(test) -> void:
 		"gi_mode": YutrelEnvironment.GI_MODE_OFF,
 		"rt_reflection_enabled": false,
 		"rt_reflection_half_resolution": false,
-		"lumen_surface_cache_atlas_size": 1024,
-		"lumen_scene_lighting_update_speed": 4.0,
+		"lumen_world_cache_path_downsample_factor": 2,
+		"lumen_world_cache_max_frames_accumulated": 4,
+		"lumen_world_cache_max_bounces": 1,
 		"lumen_screen_traces_enabled": false,
 		"lumen_radiance_cache_enabled": false,
-		"lumen_radiosity_enabled": false,
 		"lumen_reflections_enabled": false,
 		"lumen_reflection_hit_lighting": true,
 	}
@@ -54,7 +54,7 @@ func run(test) -> void:
 
 	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
 	var white: Color = test.pixel(await test.snapshot(32))
-	test.check(minf(white.r, minf(white.g, white.b)) > 0.01, "White rect bounces through Lumen cards (%s)" % white)
+	test.check(minf(white.r, minf(white.g, white.b)) > 0.01, "White rect bounces through the Lumen World Cache (%s)" % white)
 	var red := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
 	red.fill(Color.RED)
 	var tex := ImageTexture.create_from_image(red)

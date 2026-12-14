@@ -27,11 +27,6 @@ public bool trace_shadow_ray(float3 origin, float3 dir, float t_min, float t_max
 	return rt_scene.trace_shadow_ray(origin, dir, t_min, t_max, avoid_self_dist);
 }
 
-public bool trace_card_shadow_ray(float3 origin, float3 dir, float t_min, float t_max)
-{
-	return rt_scene.trace_card_shadow_ray(origin, dir, t_min, t_max);
-}
-
 public bool trace_shadow_ray_distance(float3 origin, float3 dir, float t_min, float t_max, out float hit_t, float avoid_self_dist = 0.0)
 {
 	return rt_scene.trace_shadow_ray_distance(origin, dir, t_min, t_max, hit_t, avoid_self_dist);

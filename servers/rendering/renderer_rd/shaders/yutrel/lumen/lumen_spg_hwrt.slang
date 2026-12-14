@@ -1,5 +1,4 @@
 import lumen_spg_trace_common;
-import lumen_lighting_common;
 import lumen_world_cache_hwrt;
 
 [[vk::binding(13)]] RWTexture2D<float4> out_radiance;
@@ -9,9 +8,11 @@ import lumen_world_cache_hwrt;
 struct PreviousTransform { float4 rows[3]; uint geometry_changed; uint padding[3]; };
 [[vk::binding(23)]] StructuredBuffer<PreviousTransform> previous_transforms;
 
-void LumenScreenProbeGatherHardwareRayTracingCS<let UseWorldCache : bool>(uint3 group, uint lane)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void LumenScreenProbeGatherHardwareRayTracingCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-	uint index = linear_group(group) * 64u + lane;
+	uint index = lumen_linear_group(group) * 64u + lane;
 	if (index >= compact_count[0])
 		return;
 	ProbeRay probe = get_compacted_ray(index);
@@ -62,25 +63,11 @@ void LumenScreenProbeGatherHardwareRayTracingCS<let UseWorldCache : bool>(uint3 
 			PreviousTransform previous = previous_transforms[instance];
 			float3 prev_world = mul_3x4(previous.rows, float4(local, 1));
 			moving = previous.geometry_changed != 0 || is_trace_moving(probe.speed, probe.depth, world - prev_world);
-			float3 lighting = sample_probe_lighting<UseWorldCache>(instance, world, normal, 0.10);
+			float3 lighting = world_cache.sample_cell(world, normal).lighting;
 			lighting = (distance >= 0.10 && (front || (flags & DOUBLE_SIDED) != 0) ? lighting : float3(0)) + skylight_leaking(ray.Direction, distance);
 			out_radiance[probe.buffer_coord] = float4(quantize_for_float_render_target(lighting * frame.exposure,
 					probe.texel_center.y, sp.quantization_error), 0);
 		}
 	}
 	out_hit[probe.buffer_coord] = encode_probe_ray_distance(min(distance, sp.max_trace_distance), hit, moving, coverage.valid);
-}
-
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void trace_surface_cache(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
-{
-	LumenScreenProbeGatherHardwareRayTracingCS<false>(group, lane);
-}
-
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void trace_world_cache(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
-{
-	LumenScreenProbeGatherHardwareRayTracingCS<true>(group, lane);
 }

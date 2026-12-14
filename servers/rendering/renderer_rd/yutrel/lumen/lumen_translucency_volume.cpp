@@ -201,7 +201,7 @@ void LumenTranslucencyVolume::disable() {
 	}
 }
 
-bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache) {
+bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache) {
 	ready = false;
 	const auto &frame = p_inputs.frame;
 	const auto &settings = p_inputs.environment.lumen;
@@ -219,7 +219,7 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 		}
 	}
 	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang", nullptr, 0) || !pool->build_visible.prepare("lumen/lumen_tv_build_visible.slang", nullptr, 0) ||
-			!pool->indirect_args.prepare("lumen/lumen_tv_indirect_args.slang", nullptr, 0) || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang", p_cache.world ? "trace_world_cache" : "trace_surface_cache", 0) ||
+			!pool->indirect_args.prepare("lumen/lumen_tv_indirect_args.slang", nullptr, 0) || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang", nullptr, 0) ||
 			!pool->filter.prepare("lumen/lumen_tv_spatial_filter.slang", nullptr, 0) || !pool->integrate.prepare("lumen/lumen_tv_integrate.slang", nullptr, 0)) {
 		return false;
 	}
@@ -293,12 +293,12 @@ TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(c
 	} };
 }
 
-bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache,
+bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache,
 		const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) {
 	const ScopedGpuLabel label("Lumen Translucency GI Volume");
 	const RID hwrt_shader = pool->hwrt.shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
-	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader);
+	const RID cache_set = p_cache.get_read_uniform_set(hwrt_shader);
 	const RID rc_set = p_radiance_cache.get_read_uniform_set(hwrt_shader, p_radiance_cache_enabled);
 	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null() || rc_set.is_null(), false);
 	using TextureStorage = RendererRD::TextureStorage;

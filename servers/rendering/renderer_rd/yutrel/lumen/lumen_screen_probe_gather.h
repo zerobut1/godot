@@ -1,11 +1,11 @@
 #pragma once
 
-#include "lumen_scene_lighting.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace yutrel {
 
-struct LumenCacheLookup;
+struct IndirectLightingInputs;
+class LumenWorldCache;
 class LumenRadianceCache;
 class LumenTranslucencyVolume;
 
@@ -74,7 +74,7 @@ public:
 	};
 	const Outputs *get_outputs() const { return ready ? &outputs : nullptr; }
 	bool has_updated_radiance_cache() const { return updated_radiance_cache; }
-	bool trace(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache,
+	bool trace(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache,
 			LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, LumenTranslucencyVolume *p_translucency_volume);
 	bool filter(const IndirectLightingInputs &p_inputs);
 	bool integrate_and_temporal(const IndirectLightingInputs &p_inputs, RID p_raw_short_range_ao = RID(), bool p_apply_during_integration = false, Size2i p_raw_srao_size = Size2i(), uint32_t p_raw_srao_downsample = 1);
@@ -129,7 +129,7 @@ private:
 	ShaderProgram debug_shader;
 	PipelineCacheRD debug_pipeline;
 
-	bool prepare(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache);
+	bool prepare(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache);
 	bool dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups = Size2i(1, 1),
 			RID p_args = RID(), uint32_t p_index = 0, RID p_rt_set = RID(), const void *p_push = nullptr, uint32_t p_push_size = 0,
 			RID p_cache_set = RID(), RID p_rc_set = RID());

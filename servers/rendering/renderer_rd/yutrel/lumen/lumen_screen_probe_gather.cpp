@@ -106,7 +106,7 @@ struct LumenScreenProbeGather::Pool {
 		return own(RD::get_singleton()->storage_buffer_create(p_bytes, {}, usage), p_name);
 	}
 
-	bool create(Outputs &r, const LumenCacheLookup &p_cache) {
+	bool create(Outputs &r, const LumenWorldCache &p_cache) {
 		packed = p_cache.uses_packed_lighting();
 		r8_frames = p_cache.uses_r8_frames();
 		const RD::DataFormat lighting = packed ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
@@ -238,7 +238,7 @@ void LumenScreenProbeGather::disable() {
 	updated_radiance_cache = false;
 }
 
-bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache) {
+bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache) {
 	const Size2i size = p_inputs.targets.region.size;
 	ERR_FAIL_COND_V(size.x <= 0 || size.y <= 0, false);
 	const float quality = MAX(p_inputs.environment.lumen.final_gather_quality, 0.0f);
@@ -299,7 +299,7 @@ bool LumenScreenProbeGather::prepare(const IndirectLightingInputs &p_inputs, con
 	}
 	return shaders[CLEAR_TRACES].prepare("lumen/lumen_spg_clear_traces.slang", nullptr, 0) &&
 			shaders[TRACE_SCREEN].prepare("lumen/lumen_spg_trace_screen.slang", nullptr, 0) &&
-			shaders[HWRT].prepare("lumen/lumen_spg_hwrt.slang", p_cache.world ? "trace_world_cache" : "trace_surface_cache", 0) &&
+			shaders[HWRT].prepare("lumen/lumen_spg_hwrt.slang", nullptr, 0) &&
 			shaders[APPLY_SKY].prepare("lumen/lumen_spg_apply_rc_sky.slang", nullptr, 0);
 }
 
@@ -340,7 +340,7 @@ bool LumenScreenProbeGather::compact(bool p_for_sky) {
 			dispatch(COMPACT_ARGS, { buffer(0, o.compacted_trace_allocator), buffer(1, o.compacted_trace_indirect_args) });
 }
 
-bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache,
+bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache,
 		LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled, LumenTranslucencyVolume *p_translucency_volume) {
 	diffuse_indirect = RID();
 	backface_diffuse_indirect = RID();
@@ -484,7 +484,7 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 
 	const RID hwrt_shader = shaders[HWRT].shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
-	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader);
+	const RID cache_set = p_cache.get_read_uniform_set(hwrt_shader);
 	RENDER_TIMESTAMP("Yutrel Lumen SPG HWRT");
 	if (rt_set.is_null() || cache_set.is_null() || !pool->upload_previous_models(p_inputs) || !compact(false)) {
 		return false;

@@ -2,11 +2,13 @@
 extends EditorPlugin
 
 const Samples = preload("res://samples.gd")
-const VIEW_NAMES := [
-	"Overview", "Surface Cache Albedo", "Surface Cache Normal", "Surface Cache Emissive",
-	"Surface Cache Direct", "Surface Cache Indirect", "Surface Cache Final", "Mesh Cards",
-	"Screen Probes", "Radiance Cache", "Short Range AO", "Reflections",
-]
+const VIEW_NAMES := {
+	23: "Overview",
+	31: "Screen Probes",
+	32: "Radiance Cache",
+	33: "Short Range AO",
+	34: "Reflections",
+}
 
 var view: SubViewport
 var camera: Camera3D
@@ -49,42 +51,22 @@ func panel(image: Image, panel_name: String) -> Color:
 
 
 func debug_views() -> void:
-	var overview: Image
-	for id in range(23, 35):
+	for id in VIEW_NAMES:
 		var index := popup.get_item_index(id)
 		check(index >= 0, "Missing Lumen debug view %d" % id)
 		if index < 0:
 			continue
-		check(popup.get_item_text(index) == VIEW_NAMES[id - 23] and popup.is_item_radio_checkable(index),
-				"Mode %d menu label must be %s" % [id, VIEW_NAMES[id - 23]])
+		check(popup.get_item_text(index) == VIEW_NAMES[id] and popup.is_item_radio_checkable(index),
+				"Mode %d menu label must be %s" % [id, VIEW_NAMES[id]])
 		popup.id_pressed.emit(id)
 		var image := await snapshot(3)
 		check(popup.is_item_checked(index) and not image.is_empty(), "Viewport readback for Lumen mode %d" % id)
 		if image.is_empty():
 			continue
-		var receiver := Samples.probe(image, camera, Samples.RECEIVER)
 		match id:
 			23:
-				overview = image
-			24, 25, 29, 30:
-				if id == 24:
-					check(minf(receiver.r, minf(receiver.g, receiver.b)) > 0.9, "White receiver has a valid albedo card")
-				if id == 29:
-					var missing := receiver.r > 0.95 and (receiver.g > 0.95 or receiver.b > 0.95)
-					check(Samples.red_bleed(receiver) and not missing, "Receiver has valid surface-cache lighting: %s" % receiver)
-				if overview:
-					var quadrant: Vector2i = {24: Vector2i.ZERO, 25: Vector2i.RIGHT,
-							30: Vector2i.DOWN, 29: Vector2i.ONE}[id]
-					var center := Samples.pixel(image, camera, Samples.RECEIVER)
-					var half_pixel := (center + quadrant * image.get_size()) / 2
-					var miniature := overview.get_pixelv(half_pixel)
-					var full := image.get_pixelv(2 * half_pixel + Vector2i.ONE - quadrant * image.get_size())
-					# Card allocation can refine the grid between views. Its hue identifies the card.
-					if id == 30:
-						miniature /= maxf(0.001, maxf(miniature.r, maxf(miniature.g, miniature.b)))
-						full /= maxf(0.001, maxf(full.r, maxf(full.g, full.b)))
-					check(absf(miniature.r - full.r) < 0.12 and absf(miniature.g - full.g) < 0.12
-							and absf(miniature.b - full.b) < 0.12, "Overview quadrant agrees with mode %d" % id)
+				var receiver := Samples.probe(image, camera, Samples.RECEIVER)
+				check(Samples.red_bleed(receiver), "Overview shows World Cache lighting on the receiver: %s" % receiver)
 			33:
 				var open := Samples.probe(image, camera, Samples.OPEN_FLOOR).get_luminance()
 				var contact := Samples.crevice(image, camera)

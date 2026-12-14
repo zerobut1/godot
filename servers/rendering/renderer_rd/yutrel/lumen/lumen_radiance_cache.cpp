@@ -24,8 +24,8 @@ constexpr uint32_t GRID_GROUPS_X = GRID_GROUPS * RC_NUM_CLIPMAPS;
 static_assert(RC_ATLAS_PROBES_X == RC_ATLAS_PROBES_Y);
 static_assert(RC_CLIPMAP_GRID_RES % 4 == 0 && RC_PROBE_RESOLUTION == 32 && RC_ATLAS_PROBES_X == 128);
 
-RD::Uniform buffer(uint32_t p_binding, const LumenLightingBuffer &p_buffer) {
-	return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer.rid);
+RD::Uniform buffer(uint32_t p_binding, const DynamicStorageBuffer &p_buffer) {
+	return RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer.get_buffer());
 }
 
 RD::Uniform texture(uint32_t p_binding, RID p_texture) {
@@ -59,7 +59,6 @@ RID create_texture(RD::DataFormat p_format, uint32_t p_width, uint32_t p_height,
 } // namespace
 
 struct LumenRadianceCache::Pool {
-	uint64_t generation = 0;
 	bool packed = false;
 	uint32_t current = 0;
 	uint32_t frame_number = 0;
@@ -67,15 +66,14 @@ struct LumenRadianceCache::Pool {
 	double previous_corner[RC_NUM_CLIPMAPS][3] = {};
 	RID indirection[2], radiance_probe_atlas, final_radiance_atlas, depth_probe_atlas, temp_radiance_atlas;
 	RID uniforms, visualize_depth;
-	LumenLightingBuffer probe_allocator, free_list_allocator, free_list, last_used, last_traced, world_offset;
-	LumenLightingBuffer priority_histogram, max_bucket, max_traces_from_bucket, probes_trace_cost, min_new_probe_cost;
-	LumenLightingBuffer trace_allocator, trace_data, tile_allocator, tile_data;
-	LumenLightingBuffer generate_tiles_args, trace_tiles_args, filter_probes_args, fixup_borders_args;
-	LumenLightingBuffer visualize_probes, draw_args;
+	DynamicStorageBuffer probe_allocator, free_list_allocator, free_list, last_used, last_traced, world_offset;
+	DynamicStorageBuffer priority_histogram, max_bucket, max_traces_from_bucket, probes_trace_cost, min_new_probe_cost;
+	DynamicStorageBuffer trace_allocator, trace_data, tile_allocator, tile_data;
+	DynamicStorageBuffer generate_tiles_args, trace_tiles_args, filter_probes_args, fixup_borders_args;
+	DynamicStorageBuffer visualize_probes, draw_args;
 
-	bool create(const LumenCacheLookup &p_cache) {
+	bool create(const LumenWorldCache &p_cache) {
 		packed = p_cache.uses_packed_lighting();
-		generation = p_cache.get_lighting_generation();
 		const RD::DataFormat lighting = packed ? RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32 : RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 		constexpr uint32_t rw = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 		constexpr uint32_t rw_atomic = rw | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT;
@@ -96,12 +94,23 @@ struct LumenRadianceCache::Pool {
 		ERR_FAIL_COND_V(uniforms.is_null(), false);
 
 		constexpr uint32_t stride = sizeof(LumenDispatchIndirectArgs);
-		return probe_allocator.ensure(4) && free_list_allocator.ensure(4) && free_list.ensure(4 * MAX_NUM_PROBES) &&
-				last_used.ensure(4 * MAX_NUM_PROBES) && last_traced.ensure(4 * MAX_NUM_PROBES) && world_offset.ensure(16 * MAX_NUM_PROBES) &&
-				priority_histogram.ensure(16 * 4) && max_bucket.ensure(4) && max_traces_from_bucket.ensure(4) && probes_trace_cost.ensure(2 * 4) &&
-				min_new_probe_cost.ensure(4) && trace_allocator.ensure(4) && tile_allocator.ensure(4) &&
-				generate_tiles_args.ensure(stride, true) &&
-				trace_tiles_args.ensure(stride, true) && filter_probes_args.ensure(stride, true) && fixup_borders_args.ensure(stride, true);
+		return probe_allocator.ensure_capacity(4, "Lumen RC Probe Allocator") &&
+				free_list_allocator.ensure_capacity(4, "Lumen RC Free List Allocator") &&
+				free_list.ensure_capacity(4 * MAX_NUM_PROBES, "Lumen RC Free List") &&
+				last_used.ensure_capacity(4 * MAX_NUM_PROBES, "Lumen RC Last Used") &&
+				last_traced.ensure_capacity(4 * MAX_NUM_PROBES, "Lumen RC Last Traced") &&
+				world_offset.ensure_capacity(16 * MAX_NUM_PROBES, "Lumen RC World Offset") &&
+				priority_histogram.ensure_capacity(16 * 4, "Lumen RC Priority Histogram") &&
+				max_bucket.ensure_capacity(4, "Lumen RC Max Bucket") &&
+				max_traces_from_bucket.ensure_capacity(4, "Lumen RC Max Traces From Bucket") &&
+				probes_trace_cost.ensure_capacity(2 * 4, "Lumen RC Probe Trace Cost") &&
+				min_new_probe_cost.ensure_capacity(4, "Lumen RC Min New Probe Cost") &&
+				trace_allocator.ensure_capacity(4, "Lumen RC Trace Allocator") &&
+				tile_allocator.ensure_capacity(4, "Lumen RC Tile Allocator") &&
+				generate_tiles_args.ensure_capacity(stride, "Lumen RC Generate Tiles Args", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT) &&
+				trace_tiles_args.ensure_capacity(stride, "Lumen RC Trace Tiles Args", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT) &&
+				filter_probes_args.ensure_capacity(stride, "Lumen RC Filter Probes Args", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT) &&
+				fixup_borders_args.ensure_capacity(stride, "Lumen RC Fixup Borders Args", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	}
 
 	~Pool() {
@@ -115,7 +124,7 @@ struct LumenRadianceCache::Pool {
 
 RID LumenRadianceCache::get_uniform_buffer() const { return pool ? pool->uniforms : RID(); }
 RID LumenRadianceCache::get_current_indirection() const { return pool ? pool->indirection[pool->current] : RID(); }
-RID LumenRadianceCache::get_world_offset() const { return pool ? pool->world_offset.rid : RID(); }
+RID LumenRadianceCache::get_world_offset() const { return pool ? pool->world_offset.get_buffer() : RID(); }
 RID LumenRadianceCache::get_final_radiance_atlas() const {
 	return pool ? pool->final_radiance_atlas : RID();
 }
@@ -183,7 +192,7 @@ RID LumenRadianceCache::get_read_uniform_set(RID p_shader, bool p_enabled, uint3
 	return UniformSetCacheRD::get_singleton()->get_cache(p_shader, p_set,
 			uniform_buffer(0, active ? pool->uniforms : inactive_uniforms),
 			texture(1, active ? get_current_indirection() : inactive_indirection),
-			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, active ? pool->world_offset.rid : inactive_offsets),
+			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, active ? pool->world_offset.get_buffer() : inactive_offsets),
 			texture(3, radiance),
 			texture(4, active ? pool->depth_probe_atlas : inactive_depth),
 			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, linear));
@@ -209,8 +218,8 @@ void LumenRadianceCache::disable() {
 	reuse_history = false;
 }
 
-bool LumenRadianceCache::prepare(const LumenCacheLookup &p_cache) {
-	if (!pool || pool->generation != p_cache.get_lighting_generation() || pool->packed != p_cache.uses_packed_lighting()) {
+bool LumenRadianceCache::prepare(const LumenWorldCache &p_cache) {
+	if (!pool || pool->packed != p_cache.uses_packed_lighting()) {
 		disable();
 		pool = memnew(Pool);
 		if (!pool->create(p_cache)) {
@@ -227,8 +236,7 @@ bool LumenRadianceCache::prepare(const LumenCacheLookup &p_cache) {
 	};
 	static_assert(sizeof(paths) / sizeof(paths[0]) == VISUALIZE_BUILD);
 	for (int i = 0; i < VISUALIZE_BUILD; ++i) {
-		const char *entry = i == HWRT ? (p_cache.world ? "trace_world_cache" : "trace_surface_cache") : nullptr;
-		if (!shaders[i].prepare(paths[i], entry, 0)) {
+		if (!shaders[i].prepare(paths[i], nullptr, 0)) {
 			return false;
 		}
 	}
@@ -260,7 +268,7 @@ bool LumenRadianceCache::dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p
 	return true;
 }
 
-bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache) {
+bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache) {
 	mark_open = false;
 	if (!prepare(p_cache)) {
 		history_valid = false;
@@ -299,11 +307,9 @@ bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, cons
 	data.frame_number = p.frame_number;
 	data.num_frames_to_keep = RC_UNUSED_PROBE_FRAMES;
 	const LumenSettings &settings = p_inputs.environment.lumen;
-	const float speed = CLAMP(settings.scene_lighting_update_speed, 0.5f, 4.0f);
-	const uint32_t steady_budget = CLAMP(uint32_t(Math::round(float(RC_TRACE_BUDGET_EPIC) * speed)), 1u, MAX_NUM_PROBES);
 	uint32_t temp_side = RC_ATLAS_PROBES_X;
 	if (reuse_history) {
-		const uint32_t max_temp_probes = MAX(MAX_NUM_PROBES / 16u, 4u * steady_budget);
+		const uint32_t max_temp_probes = MAX(MAX_NUM_PROBES / 16u, 4u * RC_TRACE_BUDGET_EPIC);
 		temp_side = CLAMP(Math::next_power_of_2(uint32_t(Math::ceil(Math::sqrt(double(max_temp_probes))))), 1u, RC_ATLAS_PROBES_X);
 	}
 	RD *rd = RD::get_singleton();
@@ -318,10 +324,11 @@ bool LumenRadianceCache::begin_mark(const IndirectLightingInputs &p_inputs, cons
 		p.temp_probes_per_side = temp_side;
 	}
 	const uint32_t max_probes_to_trace = temp_side * temp_side;
-	if (!p.trace_data.ensure(16 * max_probes_to_trace) || !p.tile_data.ensure(8 * max_probes_to_trace * 16)) {
+	if (!p.trace_data.ensure_capacity(16 * max_probes_to_trace, "Lumen RC Trace Data") ||
+			!p.tile_data.ensure_capacity(8 * max_probes_to_trace * 16, "Lumen RC Tile Data")) {
 		return false;
 	}
-	data.num_probes_to_trace_budget = reuse_history ? MIN(steady_budget, max_probes_to_trace) : (UINT32_MAX / 4u);
+	data.num_probes_to_trace_budget = reuse_history ? MIN(RC_TRACE_BUDGET_EPIC, max_probes_to_trace) : (UINT32_MAX / 4u);
 	data.max_probes_to_trace = max_probes_to_trace;
 	data.temp_atlas_modulo_mask = temp_side - 1u;
 	data.temp_atlas_divide_shift = uint32_t(Math::get_shift_from_power_of_2(temp_side));
@@ -360,7 +367,7 @@ bool LumenRadianceCache::mark_from_depth(const IndirectLightingInputs &p_inputs)
 			Math::division_round_up(uint32_t(region.size.x), pixels_per_group), Math::division_round_up(uint32_t(region.size.y), pixels_per_group), 1, RID(), RID(), RID(), &region);
 }
 
-bool LumenRadianceCache::update_after_mark(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache) {
+bool LumenRadianceCache::update_after_mark(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache) {
 	ERR_FAIL_COND_V(!mark_open, false);
 	mark_open = false;
 	Pool &p = *pool;
@@ -392,7 +399,7 @@ bool LumenRadianceCache::update_after_mark(const IndirectLightingInputs &p_input
 		return false;
 	}
 	if (!dispatch(GENERATE_TILES, { rc, buffer(1, p.trace_allocator), buffer(2, p.trace_data), buffer(3, p.tile_allocator),
-				buffer(4, p.tile_data) }, 1, 1, 1, p.generate_tiles_args.rid) ||
+				buffer(4, p.tile_data) }, 1, 1, 1, p.generate_tiles_args.get_buffer()) ||
 			!dispatch(TRACE_ARGS, { buffer(0, p.tile_allocator), buffer(1, p.trace_tiles_args) })) {
 		return false;
 	}
@@ -400,7 +407,7 @@ bool LumenRadianceCache::update_after_mark(const IndirectLightingInputs &p_input
 	return history_valid;
 }
 
-bool LumenRadianceCache::trace_and_filter(const IndirectLightingInputs &p_inputs, const LumenCacheLookup &p_cache) {
+bool LumenRadianceCache::trace_and_filter(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache) {
 	Pool &p = *pool;
 	const RD::Uniform rc = uniform_buffer(0, p.uniforms);
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_cubemap() : RID();
@@ -408,16 +415,16 @@ bool LumenRadianceCache::trace_and_filter(const IndirectLightingInputs &p_inputs
 	const RID point_sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RID hwrt_shader = shaders[HWRT].shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
-	const RID cache_set = p_cache.get_lookup_uniform_set(hwrt_shader);
+	const RID cache_set = p_cache.get_read_uniform_set(hwrt_shader);
 	ERR_FAIL_COND_V(rt_set.is_null() || cache_set.is_null(), false);
 	if (!dispatch(HWRT, { rc, buffer(1, p.tile_allocator), buffer(2, p.tile_data), buffer(3, p.trace_data), buffer(4, p.world_offset),
 				texture(5, cube), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, sky.is_valid() ? p_inputs.ibl_pass.get_cube_sampler() : point_sampler),
-				image(7, p.radiance_probe_atlas), image(8, p.depth_probe_atlas) }, 1, 1, 1, p.trace_tiles_args.rid, rt_set, cache_set)) {
+				image(7, p.radiance_probe_atlas), image(8, p.depth_probe_atlas) }, 1, 1, 1, p.trace_tiles_args.get_buffer(), rt_set, cache_set)) {
 		return false;
 	}
 	return dispatch(FILTER, { rc, texture(1, get_current_indirection()), buffer(2, p.trace_data), buffer(3, p.world_offset),
-				   texture(4, p.radiance_probe_atlas), texture(5, p.depth_probe_atlas), image(6, p.temp_radiance_atlas), buffer(7, p.last_traced), texture(48, p_inputs.blue_noise) }, 1, 1, 1, p.filter_probes_args.rid) &&
-			dispatch(FIXUP_BORDERS, { rc, buffer(1, p.trace_data), texture(2, p.temp_radiance_atlas), image(3, p.final_radiance_atlas), image(4, get_current_indirection()) }, 1, 1, 1, p.fixup_borders_args.rid);
+				   texture(4, p.radiance_probe_atlas), texture(5, p.depth_probe_atlas), image(6, p.temp_radiance_atlas), buffer(7, p.last_traced), texture(48, p_inputs.blue_noise) }, 1, 1, 1, p.filter_probes_args.get_buffer()) &&
+			dispatch(FIXUP_BORDERS, { rc, buffer(1, p.trace_data), texture(2, p.temp_radiance_atlas), image(3, p.final_radiance_atlas), image(4, get_current_indirection()) }, 1, 1, 1, p.fixup_borders_args.get_buffer());
 }
 
 bool LumenRadianceCache::render_debug_view(const IndirectLightingInputs &p_inputs) {
@@ -426,13 +433,14 @@ bool LumenRadianceCache::render_debug_view(const IndirectLightingInputs &p_input
 	}
 	Pool &p = *pool;
 	if (!shaders[VISUALIZE_BUILD].prepare("lumen/lumen_rc_visualize_build.slang", nullptr, 0) ||
-			!p.visualize_probes.ensure(MAX_NUM_PROBES * 16) || !p.draw_args.ensure(16, true)) {
+			!p.visualize_probes.ensure_capacity(MAX_NUM_PROBES * 16, "Lumen RC Visualize Probes") ||
+			!p.draw_args.ensure_capacity(16, "Lumen RC Draw Args", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT)) {
 		return false;
 	}
 	const ScopedGpuLabel label("Lumen Visualize Radiance Cache");
 	RD *rd = RD::get_singleton();
 	const uint32_t draw_args[4] = { 36, 0, 0, 0 }; // VkDrawIndirectCommand, procedural cube vertices.
-	ERR_FAIL_COND_V(rd->buffer_update(p.draw_args.rid, 0, sizeof(draw_args), draw_args) != OK, false);
+	ERR_FAIL_COND_V(rd->buffer_update(p.draw_args.get_buffer(), 0, sizeof(draw_args), draw_args) != OK, false);
 	if (!dispatch(VISUALIZE_BUILD, { uniform_buffer(0, p.uniforms), texture(1, get_current_indirection()), buffer(2, p.visualize_probes), buffer(3, p.draw_args) }, GRID_GROUPS_X, GRID_GROUPS, GRID_GROUPS)) {
 		return false;
 	}
@@ -485,7 +493,7 @@ bool LumenRadianceCache::render_debug_view(const IndirectLightingInputs &p_input
 	rd->draw_list_push_descriptors(list, visualize_uniforms, 0);
 	rd->draw_list_bind_uniform_set(list, rc_set, 3);
 	rd->draw_list_set_push_constant(list, &params, sizeof(params));
-	rd->draw_list_draw_indirect(list, false, p.draw_args.rid);
+	rd->draw_list_draw_indirect(list, false, p.draw_args.get_buffer());
 	rd->draw_list_end();
 	return true;
 }

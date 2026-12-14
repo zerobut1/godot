@@ -1,15 +1,14 @@
 #include "lumen_world_cache.h"
 
-#include "lumen_scene.h"
-#include "lumen_surface_cache.h"
-
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/light_function_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
+#include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace yutrel {
@@ -47,35 +46,70 @@ static_assert(sizeof(TraceParams) == 64);
 static_assert(offsetof(TraceParams, sky) == 32);
 static_assert(offsetof(TraceParams, max_local_light_candidate_samples) == 48);
 
+// Matches WorldCacheLightQueue and WorldCacheLightSample in lumen_world_cache.slang.
+struct WorldCacheLightQueue {
+	uint32_t count, light_mask, path_offset, paths_x;
+};
+static_assert(sizeof(WorldCacheLightQueue) == 16);
+static_assert(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS <= 32);
+constexpr uint32_t LIGHT_SAMPLE_STRIDE = 48;
+
+// A separable world-space grid per 32 consecutive lights. Each axis stores
+// the light mask of each slab. Intersecting three masks conservatively tests
+// all 32 range boxes without reordering floating-point light accumulation.
+struct LumenLightGrid {
+	float lower[3], max_radius;
+	float scale[3], pad;
+	uint32_t masks[3][32];
+};
+static_assert(sizeof(LumenLightGrid) == 416);
+
+bool upload_light_grids(DynamicStorageBuffer &r_light_grids, Span<LocalLightData> p_lights) {
+	LocalVector<LumenLightGrid> grids;
+	const uint32_t count = uint32_t(p_lights.size());
+	grids.reserve((count + 31u) / 32u);
+	for (uint32_t base = 0; base < count; base += 32u) {
+		const uint32_t end = MIN(base + 32u, count);
+		LumenLightGrid grid = {};
+		float radii[32];
+		for (uint32_t i = base; i < end; ++i) {
+			// Leave a relative margin when the radius spans many slabs,
+			// including degenerate blocks of co-located lights.
+			radii[i - base] = p_lights[i].get_influence_radius() * 1.00001f;
+			grid.max_radius = MAX(grid.max_radius, radii[i - base]);
+		}
+		for (uint32_t axis = 0; axis < 3; ++axis) {
+			float lower = p_lights[base].position[axis];
+			float upper = lower;
+			for (uint32_t i = base + 1; i < end; ++i) {
+				lower = MIN(lower, p_lights[i].position[axis]);
+				upper = MAX(upper, p_lights[i].position[axis]);
+			}
+			grid.lower[axis] = lower;
+			grid.scale[axis] = 32.0f / MAX(upper - lower, 1e-4f);
+			for (uint32_t i = base; i < end; ++i) {
+				const LocalLightData &light = p_lights[i];
+				// Clamp both ends to the edge slabs so hits outside the grid
+				// still find lights. Include a guard slab for FP32 rounding.
+				const double pos = double(light.position[axis]) - lower;
+				const double reach = radii[i - base];
+				const int first = MAX(0, int(CLAMP((pos - reach) * grid.scale[axis], 0.0, 31.0)) - 1);
+				const int last = MIN(31, int(CLAMP((pos + reach) * grid.scale[axis], 0.0, 31.0)) + 1);
+				for (int slab = first; slab <= last; ++slab) {
+					grid.masks[axis][slab] |= 1u << (i - base);
+				}
+			}
+		}
+		grids.push_back(grid);
+	}
+	return r_light_grids.upload(grids, "Lumen Local Light Grids");
+}
+
 Uniform buffer(uint32_t p_binding, RID p_rid) {
 	return Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_rid);
 }
 
 } // namespace
-
-bool LumenCacheLookup::uses_packed_lighting() const {
-	return world ? world->uses_packed_lighting() : surface->uses_packed_lighting();
-}
-
-bool LumenCacheLookup::uses_r8_frames() const {
-	return world ? world->uses_r8_frames() : surface->uses_r8_frames();
-}
-
-uint64_t LumenCacheLookup::get_lighting_generation() const {
-	// Only card atlas recreation changes the consumer texture formats.
-	return world ? 0 : surface->get_lighting_generation();
-}
-
-RID LumenCacheLookup::get_lookup_uniform_set(RID p_shader, bool p_hit_lighting, bool p_radiosity_enabled) const {
-	if (world) {
-		return world->get_read_uniform_set(p_shader);
-	}
-	RID atlas = surface->get_final_lighting();
-	if (p_hit_lighting) {
-		atlas = p_radiosity_enabled ? surface->get_indirect_lighting() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-	}
-	return surface->get_lookup_uniform_set(p_shader, *scene, atlas);
-}
 
 LumenWorldCache::~LumenWorldCache() {
 	release();
@@ -96,7 +130,7 @@ bool LumenWorldCache::allocate(uint32_t p_entries) {
 	release();
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_COND_V(!rd->has_feature(RD::SUPPORTS_STORAGE_IMAGE_READ_WRITE_WITHOUT_FORMAT), false);
-	// The screen passes still use storage images even without a card atlas.
+	// Select storage image formats for the screen passes.
 	constexpr uint32_t usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 	packed_lighting = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32, usage);
 	r8_frames = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R8_UNORM, usage);
@@ -155,7 +189,36 @@ bool LumenWorldCache::render_debug_view(const IndirectLightingInputs &p_inputs) 
 }
 
 bool LumenWorldCache::trace(const IndirectLightingInputs &p_inputs) {
-	const RID shader = trace_paths.shader.get_shader();
+	const auto &lights = p_inputs.light_snapshot;
+	LocalVector<LightFunctionPass::WorldCacheMaterial> materials;
+	uint32_t light_mask = 0;
+	if (p_inputs.light_function_pass && p_inputs.material_system) {
+		for (uint32_t i = 0; i < lights.get_directional_count(); ++i) {
+			const DirectionalLightItem &light = lights.directional_lights[i];
+			if (light.light_function_material.is_null()) {
+				continue;
+			}
+			LightFunctionPass::WorldCacheMaterial material;
+			if (p_inputs.light_function_pass->prepare_world_cache(light, *p_inputs.material_system, material)) {
+				material.light_index = i;
+				materials.push_back(material);
+				light_mask |= 1u << i;
+			}
+		}
+	}
+
+	// Keep the usual inline path free of work-list resources and shader branches.
+	if (materials.is_empty()) {
+		light_functions.reset();
+	} else if (!light_functions) {
+		light_functions = std::make_unique<LightFunctionResources>();
+	}
+	ComputePipeline &pipeline = light_functions ? light_functions->trace : trace_paths;
+	const char *entry = light_functions ? "LumenWorldCacheTraceLightFunctionsCS" : "LumenWorldCacheTracePathsCS";
+	if (!pipeline.prepare("lumen/lumen_world_cache_trace_paths.slang", entry, 0)) {
+		return false;
+	}
+	const RID shader = pipeline.shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shader);
 	const RID write_set = UniformSetCacheRD::get_singleton()->get_cache(shader, 2,
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, uniforms), buffer(1, history[current]),
@@ -164,10 +227,9 @@ bool LumenWorldCache::trace(const IndirectLightingInputs &p_inputs) {
 
 	const auto &settings = p_inputs.environment.lumen;
 	const auto &targets = p_inputs.targets;
-	const auto &lights = p_inputs.light_snapshot;
 	const RID sky = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_source_cubemap() : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_CUBEMAP_BLACK);
 	const RID sampler = p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	const Uniform bindings[] = {
+	Uniform bindings[15] = {
 		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, targets.scene_depth),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_a),
@@ -180,6 +242,7 @@ bool LumenWorldCache::trace(const IndirectLightingInputs &p_inputs) {
 		lights.directional_uniform(9),
 		lights.local_uniform(10),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, lights.area_light_atlas),
+		buffer(12, lights.get_local_count() ? light_grids.get_buffer() : lights.local_buffer),
 	};
 	const TraceParams params = {
 		targets.region,
@@ -194,17 +257,51 @@ bool LumenWorldCache::trace(const IndirectLightingInputs &p_inputs) {
 		settings.reflection_fade_length,
 		settings.world_cache_russian_roulette,
 	};
-	const int group_size = 8 * int(params.path_downsample_factor);
 	RD *rd = RD::get_singleton();
-	const ScopedGpuLabel label(trace_paths.dispatch_label.span());
-	const auto list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, trace_paths.pipeline);
-	rd->compute_list_push_descriptors(list, bindings, 0);
-	rd->compute_list_bind_uniform_set(list, rt_set, 1);
-	rd->compute_list_bind_uniform_set(list, write_set, 2);
-	rd->compute_list_set_push_constant(list, &params, sizeof(params));
-	rd->compute_list_dispatch(list, Math::division_round_up(targets.region.size.x, group_size), Math::division_round_up(targets.region.size.y, group_size), 1);
-	rd->compute_list_end();
+	auto dispatch = [&](uint32_t p_groups_x, uint32_t p_groups_y, uint32_t p_binding_count) {
+		const ScopedGpuLabel label(pipeline.dispatch_label.span());
+		const auto list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, pipeline.pipeline);
+		rd->compute_list_push_descriptors(list, VectorView<Uniform>(bindings, p_binding_count), 0);
+		rd->compute_list_bind_uniform_set(list, rt_set, 1);
+		rd->compute_list_bind_uniform_set(list, write_set, 2);
+		rd->compute_list_set_push_constant(list, &params, sizeof(params));
+		rd->compute_list_dispatch(list, p_groups_x, p_groups_y, 1);
+		rd->compute_list_end();
+	};
+	const uint32_t paths_x = Math::division_round_up(uint32_t(targets.region.size.x), params.path_downsample_factor);
+	const uint32_t paths_y = Math::division_round_up(uint32_t(targets.region.size.y), params.path_downsample_factor);
+	if (!light_functions) {
+		dispatch(Math::division_round_up(paths_x, 8u), Math::division_round_up(paths_y, 8u), 13);
+		return true;
+	}
+
+	// The final continuation only reads history. Reserve one record for every
+	// other vertex, batching full-resolution or long paths instead of dropping hits.
+	const uint32_t vertices = MAX(1u, params.max_bounces - 1u);
+	const uint32_t groups = Math::division_round_up(paths_x * paths_y, 64u);
+	const uint32_t batch_groups = MIN(groups, (1u << 20) / (64u * vertices));
+	if (!light_functions->queue.ensure_capacity(sizeof(WorldCacheLightQueue), "Lumen Light Function Queue") ||
+			!light_functions->samples.ensure_capacity(batch_groups * 64u * vertices * LIGHT_SAMPLE_STRIDE, "Lumen Light Function Samples")) {
+		return false;
+	}
+	const RID queue = light_functions->queue.get_buffer();
+	const RID samples = light_functions->samples.get_buffer();
+	bindings[13] = buffer(13, queue);
+	bindings[14] = buffer(14, samples);
+	for (uint32_t start = 0; start < groups; start += batch_groups) {
+		const uint32_t count = MIN(groups - start, batch_groups);
+		const WorldCacheLightQueue header = { 0, light_mask, start * 64u, paths_x };
+		ERR_FAIL_COND_V(rd->buffer_update(queue, 0, sizeof(header), &header) != OK, false);
+		dispatch(count, 1, 15);
+
+		const LightFunctionPass::WorldCacheInputs inputs = { p_inputs.frame_buffer, uniforms, queue, samples, sums, count * vertices };
+		for (const auto &material : materials) {
+			if (!p_inputs.light_function_pass->render_world_cache(inputs, material, lights.directional_lights[material.light_index], *p_inputs.material_system)) {
+				return false;
+			}
+		}
+	}
 	return true;
 }
 
@@ -241,8 +338,7 @@ bool LumenWorldCache::update(IndirectLightingInputs &r_inputs) {
 	r_inputs.reset |= !valid || last_frame + 1u != frame.frame_index || last_density != settings.world_cache_cell_density ||
 			last_bounces != settings.world_cache_max_bounces || last_boost != settings.diffuse_color_boost;
 	valid = false;
-	if (!trace_paths.prepare("lumen/lumen_world_cache_trace_paths.slang", nullptr, 0) ||
-			!resolve.prepare("lumen/lumen_world_cache_update.slang", nullptr, 0)) {
+	if (!resolve.prepare("lumen/lumen_world_cache_update.slang", nullptr, 0)) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -252,6 +348,11 @@ bool LumenWorldCache::update(IndirectLightingInputs &r_inputs) {
 				rd->buffer_clear(sums, 0, entry_count * 16) != OK || rd->buffer_clear(indirect_sums, 0, entry_count * 12) != OK) {
 			return false;
 		}
+	}
+
+	// Hit Lighting reuses this view's grid and the same light snapshot.
+	if (!upload_light_grids(light_grids, r_inputs.light_snapshot.local_lights)) {
+		return false;
 	}
 
 	WorldCacheParams params = {};

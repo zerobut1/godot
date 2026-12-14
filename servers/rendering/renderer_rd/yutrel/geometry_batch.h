@@ -40,7 +40,6 @@ namespace yutrel {
 class GPUScene;
 
 // Lightweight batch used by:
-// - OffscreenCaptureBatch (OFFSCREEN: Lumen Mesh Cards / offscreen captures)
 // - CSMShadowPass::ForwardShadowBatch (SHADOW: CustomPass::FORWARD_SHADOW casters)
 // - ParticleHeightfieldPass (same indexed depth draws, independent collision filtering)
 // Main real-time rasterization passes (Depth, BasePass, Transparent, CSM) run on GPUScene.
@@ -49,7 +48,6 @@ protected:
 	enum Pass {
 		SHADOW,
 		HEIGHTFIELD,
-		OFFSCREEN,
 	};
 	const Pass pass;
 
@@ -87,13 +85,10 @@ protected:
 	struct DrawItem {
 		DrawSets sets;
 		uint32_t instance_id = 0;
-		uint32_t view_id = 0;
 		uint32_t primitive_count = 0;
 		BatchMaterial material;
-		void *surface = nullptr;
 		bool mirrored = false;
 		bool double_sided = false;
-		RID vertex_array;
 		RID index_array;
 		RID pipeline;
 	};
@@ -104,26 +99,10 @@ protected:
 		bool camera_mirrored = false;
 	};
 
-	struct ByPipelineAndMaterial {
-		bool operator()(const DrawItem &a, const DrawItem &b) const {
-			if (a.sets.shader != b.sets.shader) {
-				return a.sets.shader < b.sets.shader;
-			}
-			if (a.pipeline != b.pipeline) {
-				return a.pipeline.get_id() < b.pipeline.get_id();
-			}
-			if (a.sets.material != b.sets.material) {
-				return a.sets.material < b.sets.material;
-			}
-			return a.instance_id < b.instance_id;
-		}
-	};
-
 	struct PipelineSortKey {
 		uint64_t shader_id = 0;
 		uint64_t pipeline_id = 0;
 		uint64_t material_id = 0;
-		uint64_t vertex_array_id = 0;
 		uint32_t instance_id = 0;
 		uint32_t draw_index = 0;
 		uint8_t cull_key = 0;
@@ -143,9 +122,6 @@ protected:
 			if (a.cull_key != b.cull_key) {
 				return a.cull_key < b.cull_key;
 			}
-			if (a.vertex_array_id != b.vertex_array_id) {
-				return a.vertex_array_id < b.vertex_array_id;
-			}
 			return a.instance_id < b.instance_id;
 		}
 	};
@@ -155,20 +131,10 @@ protected:
 		int8_t front_face = -1;
 	};
 
-	static constexpr uint32_t SURFACE_VERTEX_CACHE_SIZE = 512;
 	static constexpr uint32_t LOCAL_PIPELINE_CACHE_SIZE = 64;
-
-	struct SurfaceVertexCacheEntry {
-		void *surface = nullptr;
-		uint64_t mask = 0;
-		RID vertex_array;
-		RD::VertexFormatID vertex_format = RD::INVALID_FORMAT_ID;
-		uint32_t generation = 0;
-	};
 
 	struct LocalPipelineCacheEntry {
 		PipelineCacheRD *cache = nullptr;
-		RD::VertexFormatID vertex_format = RD::INVALID_FORMAT_ID;
 		RID pipeline;
 		uint32_t generation = 0;
 		uint32_t specializations = 0;
@@ -180,7 +146,7 @@ protected:
 	HashMap<RID, ShaderParamPool> shader_param_pools;
 	MaterialSystem *material_system = nullptr;
 	CustomShaderProgram *get_program(const BatchMaterial &p_material, CustomPass p_pass, const PipelineTemplate &p_template);
-	void resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, const PipelineTemplate &p_template, const PassBindings &p_bindings, bool p_scissor = true);
+	void resolve_pass(RD::FramebufferFormatID p_format, CustomPass p_pass, const PipelineTemplate &p_template, const PassBindings &p_bindings);
 	PassBindings geometry_bindings(RID p_view_buffer = RID()) const;
 	DynamicStorageBuffer instance_buffer;
 	DynamicStorageBuffer material_buffer;
@@ -201,22 +167,20 @@ protected:
 	void *const *last_mesh_surfaces = nullptr;
 	uint32_t last_mesh_surface_count = 0;
 	LocalVector<PipelineSortKey> pipeline_sort_keys;
-	LocalVector<SurfaceVertexCacheEntry> surface_vertex_cache;
 	LocalVector<LocalPipelineCacheEntry> local_pipeline_cache;
 	uint32_t resolve_cache_generation = 0;
 
 	explicit GeometryBatch(Pass p_pass) : pass(p_pass) {}
 	bool upload_geometry();
 	RID upload_shadow_vertex_deltas();
-	static PipelineTemplate make_pass_template(Pass p_pass);
-	BatchMaterial resolve_material(RID p_material, MaterialSystem &p_bridge, bool p_include_transparent);
+	static PipelineTemplate make_pass_template();
+	BatchMaterial resolve_material(RID p_material, MaterialSystem &p_bridge);
 	void add_particle_shadows(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, MaterialSystem &p_bridge);
 	void add_mesh_geometry(const RenderGeometryInstanceBase &p_instance, RID p_mesh_rid, const Transform3D &p_transform,
-			bool p_camera_mirrored, MaterialSystem &p_bridge, bool p_include_transparent = false, uint32_t p_view_id = 0,
+			bool p_camera_mirrored, MaterialSystem &p_bridge,
 			const Color &p_instance_color = Color(1, 1, 1, 1), const Color &p_instance_custom = Color(0, 0, 0, 0));
-	void add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, MaterialSystem &p_bridge,
-			bool p_include_transparent = false, uint32_t p_view_id = 0);
-	bool bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_vertex_array, RID &r_bound_index_array, BoundDynamicCull &r_bound_cull);
+	void add_geometry(const RenderGeometryInstanceBase &p_instance, bool p_camera_mirrored, MaterialSystem &p_bridge);
+	bool bind_draw(RD::DrawListID p_list, const DrawItem &p_item, RID &r_bound_pipeline, DrawSets &r_bound, RID &r_bound_index_array, BoundDynamicCull &r_bound_cull);
 	void sort_pipeline_range(uint32_t p_begin, uint32_t p_end, LocalVector<PipelineSortKey> &r_keys) const;
 
 	template <typename KeyT, typename ConstT>
@@ -224,27 +188,22 @@ protected:
 		RD *rd = RD::get_singleton();
 		RID bound_pipeline;
 		DrawSets bound_sets;
-		RID bound_vertex_array;
 		RID bound_index_array;
 		BoundDynamicCull bound_cull;
-		const RID shadow_indirect_buf = (pass != OFFSCREEN) ? shadow_indirect_buffer.get_buffer() : RID();
+		const RID shadow_indirect_buf = shadow_indirect_buffer.get_buffer();
 		int *info = p_render_info ? p_render_info->info[pass == SHADOW ? RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW : RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : nullptr;
 		const DrawItem *draw_ptr = draws.ptr();
 		const KeyT *order_ptr = p_order.ptr();
 		const uint32_t count = p_order.size();
 		for (uint32_t i = 0; i < count; i++) {
 			const DrawItem &item = draw_ptr[order_ptr[i].draw_index];
-			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_vertex_array, bound_index_array, bound_cull)) {
+			if (bind_draw(p_list, item, bound_pipeline, bound_sets, bound_index_array, bound_cull)) {
 				if (pass != HEIGHTFIELD || item.material.forward) {
 					// Deferred heightfield depth gets its instance ID from the indirect command.
 					r_constants.draw_id = item.instance_id;
 					rd->draw_list_set_push_constant(p_list, &r_constants, sizeof(ConstT));
 				}
-				if (pass != OFFSCREEN) {
-					rd->draw_list_draw_indirect(p_list, true, shadow_indirect_buf, item.instance_id * sizeof(DrawIndexedIndirectCommand), 1, sizeof(DrawIndexedIndirectCommand));
-				} else {
-					rd->draw_list_draw(p_list, item.index_array.is_valid());
-				}
+				rd->draw_list_draw_indirect(p_list, true, shadow_indirect_buf, item.instance_id * sizeof(DrawIndexedIndirectCommand), 1, sizeof(DrawIndexedIndirectCommand));
 				if (info) {
 					info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
 					info[RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += int(item.primitive_count);

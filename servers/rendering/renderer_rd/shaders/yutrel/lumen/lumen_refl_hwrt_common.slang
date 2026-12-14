@@ -32,11 +32,9 @@ public RayDesc primary_reflection_ray(uint2 px, out float3 world, out float soli
 
 public struct ReflectionHit
 {
-	public uint instance;
 	public float t;
 	public float3 geom_normal;
 	public bool visible;
-	public bool is_dynamic;
 	public SurfaceData surface;
 };
 
@@ -57,8 +55,7 @@ public bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_
 	if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 		return false;
 	hit.t = query.CommittedRayT();
-	hit.instance = query.CommittedInstanceID();
-	RTInstance inst = rt_scene.instances[hit.instance];
+	RTInstance inst = rt_scene.instances[query.CommittedInstanceID()];
 	RTSurface surface = rt_scene.surfaces[inst.first_surface + query.CommittedGeometryIndex()];
 	Triangle tri = load_triangle(surface, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics());
 	MaterialData mat = rt_scene.materials[surface.material_id];
@@ -68,7 +65,6 @@ public bool trace_reflection_ray(RayDesc ray, float min_two_sided_t, bool shade_
 	bool front = dot(n, ray.Direction) < 0;
 	hit.geom_normal = front ? n : -n;
 	hit.visible = front || (mat.flags & DOUBLE_SIDED) != 0;
-	hit.is_dynamic = (surface.flags & 2u) != 0u;
 	if (shade_material && hit.visible)
 		hit.surface = evaluate_rt_surface(inst, surface, tri, mat, face, area, ray.Direction, hit.t, ray_cone, dot(face, ray.Direction) < 0, false);
 	return true;

@@ -1,6 +1,29 @@
 import brdf;
 import common;
 
+// One block of 32 lights in snapshot order, shared by cache paths and reflection hits.
+public struct LumenLightGrid
+{
+	float3 lower;
+	float max_radius;
+	float3 scale;
+	float pad;
+	uint masks[3][32];
+};
+
+public uint light_grid_mask(StructuredBuffer<LumenLightGrid> grids, uint base, float3 world)
+{
+	uint grid = base >> 5u;
+	float3 scale = grids[grid].scale;
+	float3 coord = (world - grids[grid].lower) * scale;
+	// Light centers span [0, 32]. Allow the widest light plus one guard
+	// slab before clamping, so distant blocks need no mask fetches.
+	if (any(abs(coord - 16.0) > 17.0 + grids[grid].max_radius * scale))
+		return 0u;
+	uint3 slab = uint3(clamp(coord, 0.0, 31.0));
+	return grids[grid].masks[0][slab.x] & grids[grid].masks[1][slab.y] & grids[grid].masks[2][slab.z];
+}
+
 // World positions in Yutrel are metres. The clipmap exponent is in centimetres
 // so the finest shell starts at 2.56 m, as in UE's World Cache.
 public struct WorldCacheParams
@@ -133,6 +156,16 @@ public uint find_world_slot(StructuredBuffer<uint4> history, WorldCacheParams p,
 	return 0xffffffffu;
 }
 
+// A ray hit has no screen-space neighbours. Use the same tangent-plane
+// footprint for texture gradients and filtered lookups at this clipmap level.
+public void world_cache_footprint(WorldCacheParams p, float3 world, float3 normal, out float3 dx, out float3 dy)
+{
+	float3 axis = abs(normal.z) < 0.999 ? float3(0, 0, 1) : float3(0, 1, 0);
+	float size = p.cell_size * float(1u << (clipmap(world - p.camera + POSITION_BIAS) - MIN_LEVEL));
+	dx = normalize(cross(axis, normal)) * size;
+	dy = cross(normal, dx);
+}
+
 public struct LumenWorldCacheRead
 {
 	public ConstantBuffer<WorldCacheParams> params;
@@ -156,17 +189,52 @@ public struct LumenWorldCacheRead
 	{
 		if (params.filter_lookup != 0)
 		{
-			float3 axis = abs(normal.z) < 0.999 ? float3(0, 0, 1) : float3(0, 1, 0);
-			float3 tangent = normalize(cross(axis, normal));
-			float size = params.cell_size * float(1u << (clipmap(world - params.camera + POSITION_BIAS) - MIN_LEVEL));
-			float3 offset = (random.x - 0.5) * tangent + (random.y - 0.5) * cross(normal, tangent);
-			LumenWorldCacheSample jittered = sample_cell(world + offset * size, normal);
+			float3 dx, dy;
+			world_cache_footprint(params, world, normal, dx, dy);
+			float3 offset = (random.x - 0.5) * dx + (random.y - 0.5) * dy;
+			LumenWorldCacheSample jittered = sample_cell(world + offset, normal);
 			if (jittered.valid)
 				return jittered.lighting;
 		}
 		return sample_cell(world, normal).lighting;
 	}
 };
+
+// Optional work list between path tracing and the per-material compute passes.
+// One reservoir winner per vertex, independent of the number of suns.
+public struct WorldCacheLightQueue
+{
+	public uint count;
+	public uint light_mask;
+	public uint path_offset;
+	public uint paths_x;
+};
+
+public struct WorldCacheLightSample
+{
+	public float3 world;
+	public uint slot;
+	public float3 sunlight;
+	public uint light_index;
+	public float3 emissive;
+	public uint packed_normal;
+};
+
+uint3 world_fixed_point(WorldCacheParams params, float3 radiance)
+{
+	float3 value = max(sanitize_finite(radiance * params.exposure), 0.0);
+	float peak = max(value.x, max(value.y, value.z));
+	value *= params.max_ray_intensity / max(params.max_ray_intensity, peak);
+	return uint3(value * WORLD_CACHE_SCALE + 0.5);
+}
+
+public void accumulate_world_lighting(WorldCacheParams params, RWStructuredBuffer<uint4> sums, uint slot, float3 lighting)
+{
+	uint3 v = world_fixed_point(params, lighting);
+	if (v.x != 0) InterlockedAdd(sums[slot].x, v.x);
+	if (v.y != 0) InterlockedAdd(sums[slot].y, v.y);
+	if (v.z != 0) InterlockedAdd(sums[slot].z, v.z);
+}
 
 public struct LumenWorldCacheWrite
 {
@@ -217,20 +285,9 @@ public struct LumenWorldCacheWrite
 		return slot;
 	}
 
-	uint3 fixed_point(float3 radiance)
-	{
-		float3 value = max(sanitize_finite(radiance * params.exposure), 0.0);
-		float peak = max(value.x, max(value.y, value.z));
-		value *= params.max_ray_intensity / max(params.max_ray_intensity, peak);
-		return uint3(value * WORLD_CACHE_SCALE + 0.5);
-	}
-
 	public void accumulate(uint slot, float3 lighting)
 	{
-		uint3 v = fixed_point(lighting);
-		if (v.x != 0) InterlockedAdd(sums[slot].x, v.x);
-		if (v.y != 0) InterlockedAdd(sums[slot].y, v.y);
-		if (v.z != 0) InterlockedAdd(sums[slot].z, v.z);
+		accumulate_world_lighting(params, sums, slot, lighting);
 	}
 
 	public void accumulate_indirect(uint slot, float3 albedo, float3 incoming)
@@ -238,7 +295,7 @@ public struct LumenWorldCacheWrite
 		accumulate(slot, albedo * incoming);
 		// Reflection hit lighting re-evaluates the BRDF and direct light.
 		// Keep incident diffuse separately to avoid counting either twice.
-		uint3 v = fixed_point(incoming);
+		uint3 v = world_fixed_point(params, incoming);
 		if (v.x != 0) InterlockedAdd(indirect_sums[3u * slot], v.x);
 		if (v.y != 0) InterlockedAdd(indirect_sums[3u * slot + 1u], v.y);
 		if (v.z != 0) InterlockedAdd(indirect_sums[3u * slot + 2u], v.z);

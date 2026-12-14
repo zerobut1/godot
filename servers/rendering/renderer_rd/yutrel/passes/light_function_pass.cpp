@@ -45,13 +45,11 @@ struct LightFunctionScreenParams {
 };
 static_assert(sizeof(LightFunctionScreenParams) == 48);
 
-struct LightFunctionLumenParams {
-	float camera_pos_time[4] = {};
-	uint32_t slot = 0;
-	uint32_t frame_index = 0;
-	uint32_t pad[2] = {};
+struct LightFunctionWorldCacheParams {
+	float light_dir[3];
+	uint32_t light_index;
 };
-static_assert(sizeof(LightFunctionLumenParams) == 32);
+static_assert(sizeof(LightFunctionWorldCacheParams) == 16);
 
 struct LightFunctionVolumetricParams {
 	float light_dir[4] = {};
@@ -191,44 +189,31 @@ bool LightFunctionPass::render_screen(const SceneTextures &p_targets, RID p_fram
 	return true;
 }
 
-bool LightFunctionPass::render_lumen(const LumenInputs &p_lumen, RID p_material_rid, MaterialSystem &p_bridge) {
-	CustomShaderProgram *program = nullptr;
-	RID param_buffer;
-	if (!_prepare_material(p_material_rid, CustomPass::LIGHT_FUNCTION_LUMEN, p_bridge, program, param_buffer)) {
-		return false;
-	}
+bool LightFunctionPass::prepare_world_cache(const DirectionalLightItem &p_light, MaterialSystem &p_bridge, WorldCacheMaterial &r_material) {
+	return _prepare_material(p_light.light_function_material, CustomPass::LIGHT_FUNCTION_WORLD_CACHE, p_bridge, r_material.program, r_material.param_buffer);
+}
 
+bool LightFunctionPass::render_world_cache(const WorldCacheInputs &p_inputs, const WorldCacheMaterial &p_material,
+		const DirectionalLightItem &p_light, MaterialSystem &p_bridge) {
+	CustomShaderProgram *program = p_material.program;
 	const LocalVector<RD::Uniform> set0_uniforms = {
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_lumen.pages),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_lumen.cards),
-		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, p_lumen.scene_uniforms),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_lumen.depths),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_lumen.normals),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_lumen.albedo),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_lumen.emissive),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_lumen.lights),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, p_lumen.slot_counts),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, p_lumen.slot_offsets),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, p_lumen.compact_tiles),
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, p_lumen.shadow_masks),
-		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 12, p_bridge.get_material_sampler()),
-		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 13, p_bridge.get_linear_clamp_sampler()),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.cache_uniforms),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.queue),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.samples),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.sums),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, p_bridge.get_material_sampler()),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, p_bridge.get_linear_clamp_sampler()),
 	};
 	const RID set0 = program->uniform_set(0, set0_uniforms);
-	const RID set1 = program->material_set(param_buffer, p_bridge);
-	if (set0.is_null()) {
-		return false;
-	}
+	const RID set1 = program->material_set(p_material.param_buffer, p_bridge);
+	ERR_FAIL_COND_V(set0.is_null() || (program->reflection.active_bindings.has(1) && set1.is_null()), false);
 
-	LightFunctionLumenParams params;
-	params.camera_pos_time[0] = p_lumen.camera_pos.x;
-	params.camera_pos_time[1] = p_lumen.camera_pos.y;
-	params.camera_pos_time[2] = p_lumen.camera_pos.z;
-	params.camera_pos_time[3] = p_lumen.time;
-	params.slot = p_lumen.slot;
-	params.frame_index = p_lumen.frame_index;
+	LightFunctionWorldCacheParams params;
+	memcpy(params.light_dir, p_light.params.direction, sizeof(params.light_dir));
+	params.light_index = p_material.light_index;
 
-	const ScopedGpuLabel pass_label("Yutrel LightFunctionPass (Lumen)", Color(0.95, 0.75, 0.25));
+	const ScopedGpuLabel pass_label("Yutrel LightFunctionPass (World Cache)", Color(0.95, 0.75, 0.25));
 	RD *rd = RD::get_singleton();
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, program->get_compute_pipeline());
@@ -237,7 +222,7 @@ bool LightFunctionPass::render_lumen(const LumenInputs &p_lumen, RID p_material_
 		rd->compute_list_bind_uniform_set(list, set1, 1);
 	}
 	rd->compute_list_set_push_constant(list, &params, sizeof(params));
-	rd->compute_list_dispatch_indirect(list, p_lumen.slot_args, p_lumen.slot_args_offset);
+	rd->compute_list_dispatch(list, p_inputs.groups, 1, 1);
 	rd->compute_list_end();
 	return true;
 }

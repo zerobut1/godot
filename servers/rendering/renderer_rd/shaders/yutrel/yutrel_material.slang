@@ -219,7 +219,7 @@ public extension SurfaceData : ISurfaceOutput
 public SurfaceData resolve_surface<T : ISurfaceOutput>(T surface)
 {
 	SurfaceData s = surface.to_surface_data();
-	// Transparent and card passes bypass the normalized GBuffer attachments.
+	// Transparent passes bypass the normalized GBuffer attachments.
 	if (is_lit_shading_model(s.shading_model_id))
 	{
 		s.base_color = saturate(s.base_color);

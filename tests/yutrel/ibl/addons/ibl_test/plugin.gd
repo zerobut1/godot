@@ -76,11 +76,10 @@ func run() -> void:
 				"Lighting", "Subsurface Diffuse", "Shadow Mask", "CSM Cascades",
 				"RTAO", "RT Reflection", "DDGI Indirect", "DDGI Probes",
 				"RT Base Color", "RT Shading Normal", "RT Geometric Normal", "RT Roughness", "RT Metallic", "RT Emissive", "RT Hit & Facing",
-				"Overview", "Surface Cache Albedo", "Surface Cache Normal", "Surface Cache Emissive", "Surface Cache Direct", "Surface Cache Indirect", "Surface Cache Final",
-				"Mesh Cards", "Screen Probes", "Radiance Cache", "Short Range AO", "Reflections",
+				"Overview", "Screen Probes", "Radiance Cache", "Short Range AO", "Reflections",
 			]),
 			"Editor debug menus expose all expected views")
-	if labels.size() != 39:
+	if labels.size() != 32:
 		get_tree().quit(1)
 		return
 

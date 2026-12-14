@@ -5,8 +5,8 @@ import ibl_common;
 import local_lights;
 import local_light_ray;
 import lumen_common;
-import lumen_surface_cache;
 import lumen_world_cache;
+import rt_scene;
 import shading_models;
 
 struct DirectionalLight
@@ -28,6 +28,9 @@ struct DirectionalLight
 [[vk::binding(9)]] StructuredBuffer<DirectionalLight> directional_lights;
 [[vk::binding(10)]] StructuredBuffer<LocalLightData> local_lights;
 [[vk::binding(11)]] Texture2D<float4> area_light_atlas;
+[[vk::binding(12)]] StructuredBuffer<LumenLightGrid> light_grids;
+[[vk::binding(13)]] RWStructuredBuffer<WorldCacheLightQueue> light_queue;
+[[vk::binding(14)]] RWStructuredBuffer<WorldCacheLightSample> light_samples;
 [[vk::binding(0, 2)]] ParameterBlock<LumenWorldCacheWrite> world_cache;
 
 struct TraceParams
@@ -169,7 +172,7 @@ void consider_light(inout LightReservoir r, uint index, float3 irradiance, float
 
 float light_cosine(float front, float ndl, bool foliage)
 {
-	// Match the wrapped backlighting term in the card path.
+	// Wrap diffuse light around two-sided foliage.
 	return foliage ? min(front + saturate((0.5 - ndl) / 2.25) * 0.75, 1.0) : front;
 }
 
@@ -196,6 +199,64 @@ float3 local_irradiance(LocalLightData light, float3 world, float3 n, bool folia
 		NoL = saturate(dot(n, L));
 	}
 	return radiance * (attenuation * light_cosine(NoL, dot(n, L), foliage));
+}
+
+uint sample_phase(uint draw, uint period)
+{
+	// Reject the incomplete modulus interval. A float or a 16-bit draw would
+	// give some ranks more chances than others for non-power-of-two counts.
+	if (draw < period)
+	{
+		uint threshold = (0u - period) % period;
+		uint3 seed = uint3(draw, world_cache.params.frame_index, 0u);
+		while (draw < threshold)
+		{
+			seed.z++;
+			draw = rand3d_pcg32(seed).y;
+		}
+	}
+	return draw % period;
+}
+
+void sample_local_lights(inout LightReservoir r, float3 world, float3 n, bool foliage, uint draw)
+{
+	if (params.local_light_count == 0)
+		return;
+
+	// Count only when subsampling is possible. The grid conservatively rejects
+	// zero contributions. The exact range, spot and rectangle tests still apply.
+	uint budget = params.max_local_light_candidate_samples;
+	uint survivors = 0;
+	if (params.local_light_count > budget)
+	{
+		for (uint base = 0; base < params.local_light_count; base += 32u)
+			survivors += countbits(light_grid_mask(light_grids, base, world));
+		if (survivors == 0)
+			return;
+	}
+
+	// Systematic sampling over set bits, carrying the phase across grid blocks.
+	// Each bit advances by K modulo N, so exactly K of N survivors are chosen
+	// with probability K/N apiece. When they all fit, visit each at unit weight.
+	uint period = max(survivors, budget);
+	uint phase = survivors > budget ? sample_phase(draw, period) : 0u;
+	float inverse_probability = float(period) / float(budget);
+	for (uint base = 0; base < params.local_light_count; base += 32u)
+	{
+		uint mask = light_grid_mask(light_grids, base, world);
+		while (mask != 0)
+		{
+			if (phase < budget)
+			{
+				uint index = base + firstbitlow(mask);
+				float3 irradiance = local_irradiance(local_lights[index], world, n, foliage);
+				consider_light(r, index, irradiance, inverse_probability);
+				phase += period;
+			}
+			phase -= budget;
+			mask &= mask - 1u;
+		}
+	}
 }
 
 float light_visibility(uint index, float3 world, float3 geom_normal, bool foliage, float2 xi)
@@ -241,18 +302,12 @@ float light_visibility(uint index, float3 world, float3 geom_normal, bool foliag
 	return trace_shadow_ray(origin, direction, 0.001, params.max_trace_distance) ? 1.0 - float(sun.has_shadow) / 255.0 : 1.0;
 }
 
-float3 direct_irradiance(RTGeometryHit hit, float3 n, bool foliage, float2 random, float2 shadow_sample)
+float3 direct_irradiance(RTGeometryHit hit, float3 n, bool foliage, uint2 random, float2 shadow_sample, out uint sun_bit)
 {
+	sun_bit = 0u;
 	LightReservoir r = {};
-	r.random = random.x;
-	uint count = min(params.local_light_count, params.max_local_light_candidate_samples);
-	float stride = float(params.local_light_count) / float(max(count, 1u));
-	for (uint i = 0; i < count; ++i)
-	{
-		uint index = min(uint((float(i) + random.y) * stride), params.local_light_count - 1u);
-		float3 irradiance = local_irradiance(local_lights[index], hit.world_pos, n, foliage);
-		consider_light(r, index, irradiance, stride);
-	}
+	r.random = (float(random.x >> 16u) + 0.5) / 65536.0;
+	sample_local_lights(r, hit.world_pos, n, foliage, random.y);
 	for (uint i = 0; i < params.directional_light_count; ++i)
 	{
 		DirectionalLight light = directional_lights[i];
@@ -262,14 +317,13 @@ float3 direct_irradiance(RTGeometryHit hit, float3 n, bool foliage, float2 rando
 	if (r.weight <= 0.0)
 		return 0;
 	float visibility = light_visibility(r.index, hit.world_pos, hit.geometric_normal, foliage, shadow_sample);
+	if (visibility > 0.0 && r.index >= params.local_light_count)
+		sun_bit = 1u << (r.index - params.local_light_count);
 	return r.irradiance * (visibility * r.sum / r.weight);
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void LumenWorldCacheTracePathsCS(uint3 tid : SV_DispatchThreadID)
+void trace_path<let LightFunctions : bool>(uint2 tile)
 {
-	uint2 tile = tid.xy;
 	uint2 base = tile * params.path_downsample_factor;
 	if (any(base >= params.viewport_size))
 		return;
@@ -342,9 +396,22 @@ void LumenWorldCacheTracePathsCS(uint3 tid : SV_DispatchThreadID)
 		if (foliage)
 			albedo += foliage_color(surface);
 		albedo = apply_diffuse_color_boost(saturate(albedo), world_cache.params.diffuse_color_boost);
-		float3 random = (float3(rand3d_pcg16(uint3(px, world_cache.params.frame_index + bounce * 0x9e3779b9u))) + 0.5) / 65536.0;
-		float3 irradiance = direct_irradiance(hit, n, foliage, random.xy, path_noise(tile, 2u + 2u * bounce).xy);
-		world_cache.accumulate(index, surface.emissive + albedo * Fd_Lambert() * irradiance);
+		uint3 random = rand3d_pcg32(uint3(px, world_cache.params.frame_index + bounce * 0x9e3779b9u));
+		uint sun_bit;
+		float3 irradiance = direct_irradiance(hit, n, foliage, random.xy, path_noise(tile, 2u + 2u * bounce).xy, sun_bit);
+		float3 direct = albedo * Fd_Lambert() * irradiance;
+		// Like visibility, the light function can be evaluated after selection:
+		// the reservoir estimator already accounts for the selection probability.
+		// Defer emission with sunlight so the combined sample is clamped only once.
+		if (LightFunctions && (light_queue[0].light_mask & sun_bit) != 0)
+		{
+			uint offset;
+			InterlockedAdd(light_queue[0].count, 1u, offset);
+			WorldCacheLightSample work = { hit.world_pos, index, direct, firstbitlow(sun_bit), surface.emissive, pack_surface(hit.geometric_normal, 0.0).x };
+			light_samples[offset] = work;
+		}
+		else
+			world_cache.accumulate(index, surface.emissive + direct);
 		if (bounce + 1u == params.max_bounces)
 			break;
 
@@ -354,7 +421,8 @@ void LumenWorldCacheTracePathsCS(uint3 tid : SV_DispatchThreadID)
 		{
 			throughput *= luminance(albedo);
 			float survival = sqrt(saturate(throughput));
-			throughput = random.z < survival ? throughput / max(survival, 1e-6) : 0.0;
+			float roulette = (float(random.z >> 16u) + 0.5) / 65536.0;
+			throughput = roulette < survival ? throughput / max(survival, 1e-6) : 0.0;
 		}
 		float3 direction = cosine_direction(n, path_noise(tile, 3u + 2u * bounce).xy);
 		if (dot(direction, hit.geometric_normal) <= 0.0)
@@ -362,4 +430,20 @@ void LumenWorldCacheTracePathsCS(uint3 tid : SV_DispatchThreadID)
 		float3 origin = offset_ray_origin(hit.world_pos, hit.geometric_normal);
 		ray = { origin, 0.001, direction, params.max_trace_distance };
 	}
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void LumenWorldCacheTracePathsCS(uint3 tid : SV_DispatchThreadID)
+{
+	trace_path<false>(tid.xy);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void LumenWorldCacheTraceLightFunctionsCS(uint3 tid : SV_DispatchThreadID)
+{
+	uint path = light_queue[0].path_offset + tid.x;
+	uint width = light_queue[0].paths_x;
+	trace_path<true>(uint2(path % width, path / width));
 }

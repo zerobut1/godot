@@ -318,7 +318,7 @@ func test_csm_shadow_displaced_opaque_and_masked() -> void:
 
 
 func test_lumen_rt_transparent_and_fsr2_stability() -> void:
-	# Exercises Lumen GI + RT Shadows (static RT BLAS/TLAS & card sharing preserved) +
+	# Exercises Lumen GI + RT Shadows (static RT BLAS/TLAS sharing preserved) +
 	# Deferred Transparent WPO + FSR2 temporal upscaler under full Vulkan validation.
 	sky.sky_intensity = 0.2
 	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
