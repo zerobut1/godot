@@ -71,6 +71,14 @@ func penumbra_width(image: Image, x: float, lit: float) -> float:
 	return total / 9.0
 
 
+func disk_width(x: float) -> float:
+	# A uniform disk's 5th and 95th percentiles are at +/-0.80538 radii.
+	# The two sides of the pillar bound the inner and outer halves of the edge.
+	var pillar := rig.get_node("Pillar") as MeshInstance3D
+	var distance := (x - pillar.position.x) / absf(sun.basis.z.x)
+	return 1.61076 * distance * tan(deg_to_rad(sun.light_angular_distance * 0.5)) * view.size.y / camera.size
+
+
 func test_cutout() -> void:
 	var caster := MeshInstance3D.new()
 	var quad := QuadMesh.new()
@@ -111,7 +119,9 @@ func test_resolution(half_res: bool, digest: HashingContext) -> Image:
 	sun.shadow_opacity = 0.4
 	check(absf(value(await snapshot(), 0, 0) / lit - 0.6) < 0.01, "Hard shadow opacity blends visibility linearly")
 	sun.shadow_opacity = 1
-	sun.light_angular_distance = 2.0
+	# Resolve enough of the far transition to distinguish filter blur from pixel rounding.
+	const DIAMETER := 6.0
+	sun.light_angular_distance = DIAMETER
 	environment.shadow_rt_samples = 1
 	var first := await snapshot(1)
 	var soft := await snapshot(32)
@@ -119,8 +129,11 @@ func test_resolution(half_res: bool, digest: HashingContext) -> Image:
 	var near_width := penumbra_width(soft, -1.70, lit)
 	var far_width := penumbra_width(soft, 1.32, lit)
 	var hard_width := penumbra_width(hard, 1.32, lit)
-	print("RT_SHADOW WIDTH half=%s hard=%.2f near=%.2f far=%.2f" % [half_res, hard_width, near_width, far_width])
+	print("RT_SHADOW WIDTH half=%s hard=%.2f near=%.2f far=%.2f expected=%.2f" % [half_res, hard_width, near_width, far_width, disk_width(1.32)])
 	check(far_width >= near_width + 1 and far_width >= hard_width + 1, "The far penumbra has a wider intermediate-gray transition than the contact edge")
+	var tolerance := 2.5 if half_res else 2.0
+	check(absf(far_width - disk_width(1.32)) <= tolerance, "The converged far edge matches the projected sun disk")
+	check(near_width <= disk_width(-1.70) + tolerance, "Filtering preserves the narrow contact shadow")
 	var far_edge := pixel(1.32, 0.43)
 	var levels := {}
 	for y in range(far_edge.y - 12, far_edge.y + 13):
@@ -137,7 +150,7 @@ func test_resolution(half_res: bool, digest: HashingContext) -> Image:
 	sun.shadow_opacity = 1
 	sun.light_angular_distance = 4
 	await snapshot()
-	sun.light_angular_distance = 2
+	sun.light_angular_distance = DIAMETER
 	check((await snapshot(1)).get_data() == first.get_data(), "Changing the sun radius resets the light history")
 	environment.shadow_rt_samples = 4
 	await snapshot()
@@ -148,11 +161,17 @@ func test_resolution(half_res: bool, digest: HashingContext) -> Image:
 	await snapshot()
 	sun.basis = original_basis
 	check((await snapshot(1)).get_data() == first.get_data(), "Rotating the light resets its history")
+	# Moving a caster does not change the receiver's depth or motion vector.
+	var pillar := rig.get_node("Pillar") as MeshInstance3D
+	var previous := pillar.position
+	await snapshot(8)
+	pillar.position.y += 2.0
+	check(value(await snapshot(1), 0, 0) > 0.98 * lit, "A moving soft shadow uncovers a stationary receiver immediately")
+	pillar.position = previous
+	check(value(await snapshot(1), 0, 0) < 0.02 * lit, "The returning blocker leaves no bright trail")
 	await test_cutout()
 
 	# Shadow and then uncover the very last work texel / output pixel.
-	var pillar := rig.get_node("Pillar") as MeshInstance3D
-	var previous := pillar.position
 	var edge := view.size - Vector2i.ONE
 	var world_edge := camera.project_position(Vector2(edge) + Vector2(0.5, 0.5), 10)
 	pillar.position = Vector3(world_edge.x - 1, world_edge.y, previous.z)
@@ -160,6 +179,114 @@ func test_resolution(half_res: bool, digest: HashingContext) -> Image:
 	pillar.position = previous
 	check((await snapshot(1)).get_pixelv(edge).r > lit * 0.98, "The bottom-right pixel resolves immediately after the blocker moves")
 	return hard
+
+
+func check_wide_penumbra(label: String) -> void:
+	# Sample across most of a history window so slow drift is visible.
+	# Subtract each pixel's own mean to exclude the physical gradient.
+	var image := await snapshot(48)
+	var lit := value(image, 0, 1.5)
+	var width := penumbra_width(image, 1.32, lit)
+	var expected := disk_width(1.32)
+	var region := Rect2i(pixel(1.32, 0.43) - Vector2i(16, 16), Vector2i(33, 33))
+	var frames: Array[Image] = [image.get_region(region)]
+	for i in 7:
+		frames.append((await snapshot(6)).get_region(region))
+	var variance := 0.0
+	for y in region.size.y:
+		for x in region.size.x:
+			var total := 0.0
+			var squares := 0.0
+			for sample_image: Image in frames:
+				var v := sample_image.get_pixel(x, y).r / lit
+				total += v
+				squares += v * v
+			variance += squares / frames.size() - pow(total / frames.size(), 2)
+	var rms := sqrt(maxf(0.0, variance) / region.get_area())
+	print("RT_SHADOW WIDE %s width=%.2f expected=%.2f temporal_rms=%.5f" % [label, width, expected, rms])
+	var native := environment.upscaler_mode == YutrelEnvironment.UPSCALER_MODE_OFF
+	var full_native := native and not environment.shadow_rt_half_resolution
+	check(absf(width - expected) <= (3.5 if full_native else 5.0), "%s retains the wide disk transition" % label)
+	check(rms < (0.007 if native else 0.015), "%s suppresses temporal noise inside the 1-spp penumbra" % label)
+
+
+func test_wide_penumbra() -> void:
+	# Match the orthographic framing at the receiver while enabling temporal upscalers.
+	var original_size := view.size
+	var original_fov := camera.fov
+	view.size *= 3
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = rad_to_deg(2.0 * atan(0.5 * camera.size / -rig.position.z))
+	sun.light_angular_distance = 6.0
+	environment.shadow_rt_samples = 1
+	environment.shadow_rt_half_resolution = false
+	await check_wide_penumbra("Native full")
+	environment.shadow_rt_half_resolution = true
+	await check_wide_penumbra("Native half")
+	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_QUALITY
+	environment.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
+	await check_wide_penumbra("FSR2")
+	if YutrelEnvironment.is_dlss_available():
+		environment.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS
+		await check_wide_penumbra("DLSS")
+	environment.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_NATIVE_AA
+	camera.fov = original_fov
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	view.size = original_size
+
+
+func test_upscaled_edge(flat_lit: float) -> void:
+	# Flip the tangent-space Y component every frame. N dot L stays constant
+	# while consecutive shading normals disagree enough to reject history.
+	var receiver := rig.get_node("Receiver") as MeshInstance3D
+	var normals := Image.create_empty(2, 2, false, Image.FORMAT_RGBA8)
+	normals.fill(Color(0.5, 0.82, 1))
+	var material := StandardMaterial3D.new()
+	material.metallic_specular = 0
+	material.normal_enabled = true
+	material.normal_texture = ImageTexture.create_from_image(normals)
+	receiver.material_override = material
+	var original_fov := camera.fov
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = 22.5
+	sun.light_angular_distance = 6.0
+	environment.shadow_rt_half_resolution = true
+	environment.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
+	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_NATIVE_AA
+	check((await snapshot_profile()).has("Yutrel RT Shadow Upsample"), "Native AA retains the requested half-resolution shadows")
+	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_PERFORMANCE
+	var stages := await snapshot_profile()
+	check(stages.has("Yutrel Temporal Upscale") and stages.has("Yutrel RT Shadow Denoise") and not stages.has("Yutrel RT Shadow Upsample"),
+			"Performance upscaling traces soft shadows at full internal resolution")
+	var previous := await snapshot(20)
+	var lit := value(previous, 0, 1.5)
+	var edge := pixel(1.15, 0.43)
+	var region := Rect2i(edge - Vector2i(8, 4), Vector2i(17, 9))
+	var center := 0.0
+	for x in range(region.position.x, region.end.x):
+		center += previous.get_pixel(x, edge.y).r / region.size.x
+	check(lit > 0.08 and lit < flat_lit * 0.9 and center > 0.2 * lit and center < 0.8 * lit, "The normal-mapped probe spans the soft edge")
+	var jumps := 0
+	const FRAMES := 8
+	for i in FRAMES:
+		material.normal_scale = -material.normal_scale
+		var image := await snapshot(1)
+		for y in range(region.position.y, region.end.y):
+			for x in range(region.position.x, region.end.x):
+				if absf(image.get_pixel(x, y).r - previous.get_pixel(x, y).r) > 0.25 * lit:
+					jumps += 1
+		previous = image
+	print("RT_SHADOW UPSCALED EDGE flat=%.4f tilted=%.4f center=%.4f severe_jumps=%d" % [flat_lit, lit, center, jumps])
+	check(jumps < 0.01 * FRAMES * region.get_area(), "Less than 1% of edge samples jump by a quarter of the lit range")
+	environment.shadow_rt_half_resolution_when_upscaling = true
+	check((await snapshot_profile()).has("Yutrel RT Shadow Upsample"), "Explicit half-resolution opt-in also applies when upscaling")
+	environment.shadow_rt_half_resolution_when_upscaling = false
+	environment.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_NATIVE_AA
+	receiver.material_override = null
+	camera.fov = original_fov
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 
 
 func test_two_lights() -> void:
@@ -303,7 +430,8 @@ func run() -> void:
 	sun = rig.get_node("Sun")
 	environment = scene.get_node("Environment")
 	var defaults := YutrelEnvironment.new()
-	check(defaults.shadow_mode == YutrelEnvironment.SHADOW_MODE_RAY_TRACED and defaults.shadow_rt_half_resolution and defaults.shadow_rt_samples == 1, "RT shadow environment defaults")
+	check(defaults.shadow_mode == YutrelEnvironment.SHADOW_MODE_RAY_TRACED and defaults.shadow_rt_half_resolution
+			and not defaults.shadow_rt_half_resolution_when_upscaling and defaults.shadow_rt_samples == 1, "RT shadow environment defaults")
 	defaults.free()
 	environment.shadow_rt_samples = -5
 	check(environment.shadow_rt_samples == 1, "Minimum sample count")
@@ -333,6 +461,8 @@ func run() -> void:
 	var full := await test_resolution(false, digest)
 	check(full.get_data() != half.get_data() and penumbra_width(full, 1.32, value(full, 0, 1.5)) == 0,
 			"Full resolution preserves the binary edge and half resolution interpolates it")
+	await test_wide_penumbra()
+	await test_upscaled_edge(value(full, 0, 1.5))
 	sun.shadow_enabled = false
 	check(value(await snapshot(), 0, 0) > 0.12, "A disabled directional shadow leaves the receiver lit")
 	sun.shadow_enabled = true

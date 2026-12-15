@@ -54,20 +54,21 @@ void RTGeometryHistoryPass::Tier::clear() {
 	prepared = false;
 }
 
-bool RTGeometryHistoryPass::Tier::ensure_size(Size2i p_full_size, bool p_half_res) {
-	if (full_size == p_full_size && surface[0].is_valid()) {
+bool RTGeometryHistoryPass::Tier::ensure_size(Size2i p_full_size, bool p_half_res, bool p_write_velocity) {
+	const Size2i size = p_half_res ? (p_full_size + Size2i(1, 1)) / 2 : p_full_size;
+	if (full_size == p_full_size && work_size == size && surface[0].is_valid()) {
 		return true;
 	}
 	clear();
-	work_size = p_half_res ? (p_full_size + Size2i(1, 1)) / 2 : p_full_size;
+	work_size = size;
 	for (RID &image : surface) {
 		image = create_image(work_size, RD::DATA_FORMAT_R32G32_UINT, "Yutrel RT Geometry Surface");
 	}
-	if (p_half_res) {
+	if (p_write_velocity) {
 		velocity = create_image(work_size, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel Half-Res Velocity");
 	}
 	prev_frame_buffer.set_uniform_size(0, sizeof(FrameData));
-	if (surface[0].is_null() || surface[1].is_null() || (p_half_res && velocity.is_null())) {
+	if (surface[0].is_null() || surface[1].is_null() || (p_write_velocity && velocity.is_null())) {
 		clear();
 		return false;
 	}
@@ -85,24 +86,26 @@ void RTGeometryHistoryPass::Tier::finish_frame(const FrameData &p_frame) {
 }
 
 void RTGeometryHistoryPass::History::finish_frame(const FrameData &p_frame) {
-	half.finish_frame(p_frame);
-	if (!full.prepared && full.surface[0].is_valid()) {
-		full.clear();
-	} else {
-		full.finish_frame(p_frame);
+	for (Tier *tier : { &half, &full, &shadow }) {
+		if (!tier->prepared && tier->surface[0].is_valid()) {
+			tier->clear();
+		} else {
+			tier->finish_frame(p_frame);
+		}
 	}
 }
 
 void RTGeometryHistoryPass::History::invalidate() {
-	half.has_history = false;
-	half.prepared = false;
-	full.has_history = false;
-	full.prepared = false;
+	for (Tier *tier : { &half, &full, &shadow }) {
+		tier->has_history = false;
+		tier->prepared = false;
+	}
 }
 
 void RTGeometryHistoryPass::History::clear() {
 	half.clear();
 	full.clear();
+	shadow.clear();
 }
 
 RTGeometryHistoryPass::~RTGeometryHistoryPass() {
@@ -111,17 +114,21 @@ RTGeometryHistoryPass::~RTGeometryHistoryPass() {
 	}
 }
 
-RTGeometryHistoryPass::View RTGeometryHistoryPass::prepare(History &r_history, bool p_half_res, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame) {
-	Tier &tier = p_half_res ? r_history.half : r_history.full;
+RTGeometryHistoryPass::View RTGeometryHistoryPass::prepare(History &r_history, bool p_half_res, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame, bool p_shadow) {
+	Tier &tier = p_shadow ? r_history.shadow : (p_half_res ? r_history.half : r_history.full);
+	// Shadow reprojection needs the original device-Z velocity too.
+	const bool write_velocity = p_half_res && !p_shadow;
 	const Size2i full_size = p_targets.region.size;
 	const uint32_t pixel_scale = p_half_res ? 2 : 1;
 	if (!tier.prepared || tier.full_size != full_size) {
 		ERR_FAIL_COND_V(!shader.prepare("rt_geometry_prepare.slang", nullptr, 0), View());
 		const Color color(0.45, 0.6, 0.7);
-		const ScopedGpuLabel label(p_half_res ? Span<char>("Yutrel Half-Res Depth/Normal") : Span<char>("Yutrel Full-Res Depth/Normal"), color);
-		RENDER_TIMESTAMP(p_half_res ? "Yutrel Half-Res Depth/Normal" : "Yutrel Full-Res Depth/Normal");
-		ERR_FAIL_COND_V(!tier.ensure_size(full_size, p_half_res), View());
-		if (!p_half_res && dummy_velocity.is_null()) {
+		const char *name = p_shadow ? (p_half_res ? "Yutrel Half-Res Shadow Geometry" : "Yutrel Full-Res Shadow Geometry")
+									: (p_half_res ? "Yutrel Half-Res Depth/Normal" : "Yutrel Full-Res Depth/Normal");
+		const ScopedGpuLabel label(Span<char>(name, strlen(name)), color);
+		RENDER_TIMESTAMP(name);
+		ERR_FAIL_COND_V(!tier.ensure_size(full_size, p_half_res, write_velocity), View());
+		if (!write_velocity && dummy_velocity.is_null()) {
 			dummy_velocity = create_image(Size2i(1, 1), RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel RT Geometry Unused Velocity");
 			ERR_FAIL_COND_V(dummy_velocity.is_null(), View());
 		}
@@ -133,7 +140,7 @@ RTGeometryHistoryPass::View RTGeometryHistoryPass::prepare(History &r_history, b
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.velocity),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 4, tier.surface[tier.slot]),
-			Uniform(RD::UNIFORM_TYPE_IMAGE, 5, p_half_res ? tier.velocity : dummy_velocity),
+			Uniform(RD::UNIFORM_TYPE_IMAGE, 5, write_velocity ? tier.velocity : dummy_velocity),
 		};
 		const uint64_t version = shader.shader.get_version();
 		const bool prev_history_valid = tier.has_history && tier.shader_version == version;
@@ -143,15 +150,15 @@ RTGeometryHistoryPass::View RTGeometryHistoryPass::prepare(History &r_history, b
 		ERR_FAIL_COND_V(tier.active_prev_frame_buffer.is_null(), View());
 		struct PrepareParams {
 			Size2i full_size;
-			uint32_t pixel_scale, write_velocity;
+			uint32_t pixel_scale, write_velocity, geometric;
 		};
-		static_assert(sizeof(PrepareParams) == 16);
-		dispatch_push("RT Geometry Prepare", shader.pipeline, uniforms, PrepareParams{ full_size, pixel_scale, p_half_res }, tier.work_size, RID(), color);
+		static_assert(sizeof(PrepareParams) == 20);
+		dispatch_push("RT Geometry Prepare", shader.pipeline, uniforms, PrepareParams{ full_size, pixel_scale, write_velocity, p_shadow }, tier.work_size, RID(), color);
 		tier.has_history = prev_history_valid;
 		tier.shader_version = version;
 		tier.prepared = true;
 	}
-	return { tier.surface[tier.slot], tier.surface[1 - tier.slot], p_half_res ? tier.velocity : p_targets.velocity, tier.active_prev_frame_buffer,
+	return { tier.surface[tier.slot], tier.surface[1 - tier.slot], write_velocity ? tier.velocity : p_targets.velocity, tier.active_prev_frame_buffer,
 		tier.has_history ? &tier.prev_frame : &p_frame, tier.work_size, pixel_scale, tier.shader_version, tier.has_history };
 }
 

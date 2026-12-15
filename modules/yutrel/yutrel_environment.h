@@ -119,6 +119,9 @@ public:
 	void set_shadow_rt_half_resolution(bool p_enabled);
 	bool get_shadow_rt_half_resolution() const { return shadow_rt_half_resolution; }
 
+	void set_shadow_rt_half_resolution_when_upscaling(bool p_enabled);
+	bool get_shadow_rt_half_resolution_when_upscaling() const { return shadow_rt_half_resolution_when_upscaling; }
+
 	void set_shadow_rt_samples(int p_samples);
 	int get_shadow_rt_samples() const { return shadow_rt_samples; }
 
@@ -619,6 +622,7 @@ private:
 	ShadowMode shadow_mode = SHADOW_MODE_RAY_TRACED;
 	int shadow_resolution = 2048;
 	bool shadow_rt_half_resolution = true;
+	bool shadow_rt_half_resolution_when_upscaling = false;
 	int shadow_rt_samples = 1;
 	SkyMode sky_mode = SKY_MODE_CONSTANT_COLOR;
 	Color sky_color = Color(0.22f, 0.25f, 0.30f);

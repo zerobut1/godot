@@ -9,7 +9,7 @@ import rtao_common;
 [[vk::binding(4, 0)]] [[vk::image_format("r16f")]] RWTexture2D<float> shadow_mask;
 
 [[vk::binding(5, 0)]] Texture2D<uint2> half_surface;
-[[vk::binding(6, 0)]] Texture2D<float2> tile_visibility;
+[[vk::binding(6, 0)]] Texture2D<float> tile_visibility;
 
 struct UpsampleParams
 {
@@ -35,8 +35,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
 	if (params.use_tile_visibility != 0)
 	{
 		// The 5x5 half-res cache reads [4g, 4g+4]. Including denoising,
-		// [4g-7, 4g+11] fits in the 3x3 temporal tiles around floor(g/2).
-		float uniform_vis = tile_visibility.Load(int3(group.xy / 2, 0)).y;
+		// [4g-7, 4g+11] fits in the 5x5 temporal tiles around floor(g/2).
+		float uniform_vis = tile_visibility.Load(int3(group.xy / 2, 0));
 		if (uniform_vis >= 0)
 		{
 			if (any(tid.xy >= uint2(full_size)))
@@ -59,7 +59,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
 	}
 	float3 world = reconstruct_world_position(pixel + 0.5, depth, frame);
 	float3 N = normalize_or(full_normal.Load(int3(pixel, 0)).rgb * 2 - 1, float3(0, 0, 1));
-	float inv_sigma = rtao_inv_sigma(world, frame.camera_position.xyz);
-	float filtered = upsample_visibility(int2(tid.xy), tile_origin, world, N, depth, inv_sigma);
+	float3 Ng = geometric_normal(full_depth, frame, pixel, full_size, depth, world, N);
+	float inv_sigma = rcp(max(0.001, 0.75 * params.grid.footprint(world, frame)));
+	float filtered = upsample_visibility(int2(tid.xy), tile_origin, world, Ng, depth, inv_sigma, true);
 	shadow_mask[pixel] = lerp(1.0, filtered, params.opacity);
 }

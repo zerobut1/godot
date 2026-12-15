@@ -986,7 +986,7 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	r_inputs.wants_volumetric_indirect = r_state.fog_volumetric_active && environment.fog.volumetric_indirect_intensity > 0.0f;
 	r_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
 	if (r_inputs.is_lighting_view() && !environment.path_tracing.accumulate && r_state.active_provider == ExternalIndirectProviderRegistry::get_path_tracer_provider()) {
-		r_inputs.blue_noise = fog_blue_noise.get_texture();
+		r_inputs.blue_noise = shared_blue_noise.get_texture();
 	}
 	r_state.provider_debug = r_state.active_provider->handles_debug_view(r_state.debug_view);
 	r_state.any_provider_debug = r_state.provider_debug || _is_provider_debug_view(r_state.debug_view);
@@ -1162,9 +1162,8 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 	}
 	r_inputs.rt_ready = rt_ready;
 
-	const bool screen_shadow = r_state.needs_rt_shadow && (r_state.draw_lighting || r_state.debug_mask);
-	const bool need_geo_half = rt_ready && (r_state.indirect_requirements.needs_half_geo() || (screen_shadow && environment.shadow_rt_half_resolution));
-	const bool need_geo_full = rt_ready && (r_state.indirect_requirements.needs_full_geo() || (screen_shadow && !environment.shadow_rt_half_resolution));
+	const bool need_geo_half = rt_ready && r_state.indirect_requirements.needs_half_geo();
+	const bool need_geo_full = rt_ready && r_state.indirect_requirements.needs_full_geo();
 	RTGeometryHistoryPass::View half_geo, full_geo;
 	bool geometry_prepared = false;
 	auto prepare_geometry = [&]() -> IndirectLightingGeometry {
@@ -1187,13 +1186,19 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 	if (r_state.draw_transparent && !r_frame.indirect_outputs.transparent_indirect.is_valid() && r_frame.indirect_outputs.world_gi.uniform_buffer.is_null()) {
 		r_frame.indirect_outputs.world_gi = standard_provider.get_inactive_world_gi();
 	}
-	prepare_geometry(); // Screen-space shadows may still need geometry the provider did not consume.
 	// At this point scene color contains base-pass emission and history still contains the previous opaque frame.
 	r_frame.provider_debug_drawn = r_state.provider_debug && r_state.active_provider->render_debug_view(*custom->indirect_history, r_inputs);
 	const IndirectLightingOutputs &indirect_outputs = r_frame.indirect_outputs;
 	targets.ao_texture = indirect_outputs.ao_texture;
 	targets.rt_reflection_texture = indirect_outputs.rt_reflection_texture;
-	const RTGeometryHistoryPass::View &shadow_geo = environment.shadow_rt_half_resolution ? half_geo : full_geo;
+	RTGeometryHistoryPass::View shadow_geo;
+	if (rt_ready && r_state.needs_rt_shadow && (r_state.draw_lighting || r_state.debug_mask)) {
+		// Avoid compounding temporal render scaling with another 2x decimation.
+		// Native AA and unscaled subregions still honor the native setting.
+		const bool upscaling = r_state.upscaler_active && (targets.region.size.x < targets.output_region.size.x || targets.region.size.y < targets.output_region.size.y);
+		const bool half_res = environment.shadow_rt_half_resolution && (!upscaling || environment.shadow_rt_half_resolution_when_upscaling);
+		shadow_geo = rt_geometry_history_pass.prepare(custom->rt_geometry_history, half_res, targets, frame_buffer, frame, true);
+	}
 
 	bool ran_rt_shadow = false;
 	const bool draw_local = r_state.draw_lighting && light_snapshot.get_local_count() > 0;
@@ -1212,7 +1217,8 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 			bool rt_mask = false;
 			if (r_state.needs_rt_shadow && shadow_geo.curr_surface.is_valid() && light.shadow_enabled) {
 				RENDER_TIMESTAMP("> Yutrel RT Shadow");
-				rt_mask = rt_shadow_pass.render(custom->rt_shadow_history, shadow_geo, light, targets, frame_buffer, frame, environment, rt_scene, render_data.scene_data->time_step);
+				const RID noise = light.params.direction[3] > 0 ? shared_blue_noise.get_texture() : material_system.get_white_texture();
+				rt_mask = rt_shadow_pass.render(custom->rt_shadow_history, shadow_geo, light, targets, frame_buffer, frame, environment, noise, rt_scene, render_data.scene_data->time_step);
 				RENDER_TIMESTAMP("< Yutrel RT Shadow");
 				ran_rt_shadow |= rt_mask;
 			}
@@ -1287,7 +1293,7 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 	}
 	if (draw_local) {
 		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(),
-				opaque_local_rt && rt_ready && local_light_pass.has_rect_lights() ? fog_blue_noise.get_texture() : RID(),
+				opaque_local_rt && rt_ready && local_light_pass.has_rect_lights() ? shared_blue_noise.get_texture() : RID(),
 				opaque_local_rt && rt_ready ? &rt_scene : nullptr, r_state.lighting_only && lights.is_empty(), gpu_scene.get_visible_shading_models());
 	}
 	r_state.active_provider->composite_opaque(*custom->indirect_history, r_inputs, indirect_outputs);
@@ -1350,7 +1356,7 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 				RENDER_TIMESTAMP("Yutrel Aerial Perspective");
 				sky_atmosphere_pass.render_aerial_perspective(targets, frame_buffer);
 			}
-			volumetric_cloud_pass.render(targets, frame_buffer, frame, environment.clouds, fog_blue_noise.get_texture(), custom->volumetric_cloud_history, p_state.reset_history);
+			volumetric_cloud_pass.render(targets, frame_buffer, frame, environment.clouds, shared_blue_noise.get_texture(), custom->volumetric_cloud_history, p_state.reset_history);
 		} else {
 			custom->volumetric_cloud_history.valid = false;
 		}
@@ -1388,7 +1394,7 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 			r_inputs.rt_ready ? &rt_scene : nullptr,
 			&light_function_pass,
 			&material_system,
-			p_state.fog_volumetric_active ? fog_blue_noise.get_texture() : RID(),
+			p_state.fog_volumetric_active ? shared_blue_noise.get_texture() : RID(),
 			shadow_mask_pass.get_comparison_sampler(),
 			custom->has_prev_hzb ? custom->hzb_history.get_view() : HZBPass::View{},
 			forward_pass.requires_full_depth_fog(),

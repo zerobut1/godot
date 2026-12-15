@@ -11,7 +11,7 @@ import rtao_common;
 struct PrepareParams
 {
 	int2 full_size;
-	uint pixel_scale, write_velocity;
+	uint pixel_scale, write_velocity, geometric;
 };
 [[vk::push_constant]] ConstantBuffer<PrepareParams> params;
 
@@ -32,6 +32,11 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		return;
 	}
 	float3 N = normalize_or(gbuffer_b.Load(int3(pixel, 0)).rgb * 2 - 1, float3(0, 0, 1));
+	if (params.geometric != 0)
+	{
+		float3 world = reconstruct_world_position(pixel + 0.5, depth, frame);
+		N = geometric_normal(scene_depth, frame, pixel, params.full_size, depth, world, N);
+	}
 	out_surface[tid.xy] = pack_surface(N, depth);
 	if (params.write_velocity != 0)
 		out_velocity[tid.xy] = full_velocity.Load(int3(pixel, 0)).xy;

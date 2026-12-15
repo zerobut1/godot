@@ -142,6 +142,8 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_shadow_mode"), &YutrelEnvironment::get_shadow_mode);
 	ClassDB::bind_method(D_METHOD("set_shadow_rt_half_resolution", "enabled"), &YutrelEnvironment::set_shadow_rt_half_resolution);
 	ClassDB::bind_method(D_METHOD("get_shadow_rt_half_resolution"), &YutrelEnvironment::get_shadow_rt_half_resolution);
+	ClassDB::bind_method(D_METHOD("set_shadow_rt_half_resolution_when_upscaling", "enabled"), &YutrelEnvironment::set_shadow_rt_half_resolution_when_upscaling);
+	ClassDB::bind_method(D_METHOD("get_shadow_rt_half_resolution_when_upscaling"), &YutrelEnvironment::get_shadow_rt_half_resolution_when_upscaling);
 	ClassDB::bind_method(D_METHOD("set_shadow_rt_samples", "samples"), &YutrelEnvironment::set_shadow_rt_samples);
 	ClassDB::bind_method(D_METHOD("get_shadow_rt_samples"), &YutrelEnvironment::get_shadow_rt_samples);
 	ClassDB::bind_method(D_METHOD("set_shadow_resolution", "resolution"), &YutrelEnvironment::set_shadow_resolution);
@@ -481,6 +483,7 @@ void YutrelEnvironment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_mode", PROPERTY_HINT_ENUM, "CSM,Ray Traced"), "set_shadow_mode", "get_shadow_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_resolution", PROPERTY_HINT_ENUM, "1024:1024,2048:2048,4096:4096"), "set_shadow_resolution", "get_shadow_resolution");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "shadow_rt_half_resolution"), "set_shadow_rt_half_resolution", "get_shadow_rt_half_resolution");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "shadow_rt_half_resolution_when_upscaling"), "set_shadow_rt_half_resolution_when_upscaling", "get_shadow_rt_half_resolution_when_upscaling");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_rt_samples", PROPERTY_HINT_RANGE, "1,8,1"), "set_shadow_rt_samples", "get_shadow_rt_samples");
 
 	ADD_GROUP("Global Illumination", "gi_");
@@ -860,7 +863,11 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 		}
 	}
 
-	if (shadow_mode == SHADOW_MODE_CSM) {
+	if (name == SNAME("shadow_rt_half_resolution_when_upscaling")) {
+		if (shadow_mode == SHADOW_MODE_CSM || !shadow_rt_half_resolution) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	} else if (shadow_mode == SHADOW_MODE_CSM) {
 		if (name == SNAME("shadow_rt_half_resolution") || name == SNAME("shadow_rt_samples")) {
 			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 		}
@@ -984,7 +991,16 @@ void YutrelEnvironment::set_shadow_mode(ShadowMode p_mode) {
 }
 
 void YutrelEnvironment::set_shadow_rt_half_resolution(bool p_enabled) {
+	if (shadow_rt_half_resolution == p_enabled) {
+		return;
+	}
 	shadow_rt_half_resolution = p_enabled;
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_shadow_rt_half_resolution_when_upscaling(bool p_enabled) {
+	shadow_rt_half_resolution_when_upscaling = p_enabled;
 	_publish_settings();
 }
 
@@ -2415,6 +2431,7 @@ void YutrelEnvironment::_publish_settings() {
 		settings.shadow_mode = yutrel::ShadowMode(shadow_mode);
 		settings.shadow_resolution = shadow_resolution;
 		settings.shadow_rt_half_resolution = shadow_rt_half_resolution;
+		settings.shadow_rt_half_resolution_when_upscaling = shadow_rt_half_resolution_when_upscaling;
 		settings.shadow_rt_samples = shadow_rt_samples;
 		settings.gi_mode = yutrel::GIMode(gi_mode);
 		settings.lumen = lumen;

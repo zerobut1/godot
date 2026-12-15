@@ -23,14 +23,17 @@ public float4 surface_clip(int2 pixel, float depth, FrameData frame)
 // History and packed surfaces are viewport-local. Full-resolution velocity is atlas-relative.
 public float4 gather_surface_history(Texture2D<uint2> prev_surface, Texture2D<float4> prev_history,
 		SurfaceReprojection reproj, float3 world, float3 N, float threshold, FrameData frame, FrameData prev,
-		uint pixel_scale, int2 full_size, int2 size, out float weight_sum)
+		uint pixel_scale, int2 full_size, int2 size, out float weight_sum, bool has_previous_world = false)
 {
 	float4 sum = 0;
 	weight_sum = 0;
 	if (!reproj.visible)
 		return sum;
 	float4 plane = surface_plane_coeffs(world, N, prev);
-	float4 depth_c = reproj.moving ? depth_plane_coeffs(prev) : float4(0);
+	// With 3D motion the caller can provide the previous receiver position
+	// and validate its plane even for moving meshes. AO uses 2D motion.
+	bool depth_only = reproj.moving && !has_previous_world;
+	float4 depth_c = depth_only ? depth_plane_coeffs(prev) : float4(0);
 	float z = dot(frame.camera_position.xyz - world, frame.camera_forward.xyz);
 	float4 m3 = prev.inv_view_projection[3];
 	float2 prev_work = (reproj.prev_uv / prev.inv_viewport_size - 0.5) / float(pixel_scale);
@@ -47,7 +50,7 @@ public float4 gather_surface_history(Texture2D<uint2> prev_surface, Texture2D<fl
 				continue;
 			int2 pixel = rtao_frame_pixel(tap, pixel_scale, full_size, prev.viewport_origin);
 			float4 q = surface_clip(pixel, nd.w, prev);
-			bool valid = reproj.moving ? moving_surface_compatible(N, z, nd.xyz, dot(depth_c, q) / dot(m3, q))
+			bool valid = depth_only ? moving_surface_compatible(N, z, nd.xyz, dot(depth_c, q) / dot(m3, q))
 					: plane_compatible(plane, m3, q, threshold);
 			if (!valid)
 				continue;
@@ -87,12 +90,13 @@ public void cache_half_visibility(uint lane, int2 tile_origin, int2 full_size, F
 	GroupMemoryBarrierWithGroupSync();
 }
 
-public float upsample_visibility(int2 local, int2 tile_origin, float3 world, float3 N, float depth, float inv_sigma)
+public float upsample_visibility(int2 local, int2 tile_origin, float3 world, float3 N, float depth, float inv_sigma, bool geometric = false)
 {
 	int2 base = local / 2 - tile_origin;
 	float2 f = frac(float2(local) * 0.5);
 	float sum = 0, weight_sum = 0;
 	float nearest = 1, nearest_delta = 2;
+	float depth_nearest = 1, depth_delta = 2;
 	for (int y = 0; y < 2; ++y)
 		for (int x = 0; x < 2; ++x)
 		{
@@ -102,17 +106,33 @@ public float upsample_visibility(int2 local, int2 tile_origin, float3 world, flo
 				continue;
 			float4 nv = tile_half_nv[t.y][t.x];
 			float delta = abs(wd.w - depth);
+			if (delta < depth_delta)
+			{
+				depth_delta = delta;
+				depth_nearest = nv.w;
+			}
+			if (geometric)
+			{
+				// Check both tangent planes. If the bilinear footprint misses a
+				// thin receiver, prefer a compatible cached surface before falling
+				// back to the closest depth sample rather than forcing unshadowed 1.0.
+				float3 offset = wd.xyz - world;
+				delta = max(abs(dot(offset, N)), abs(dot(offset, nv.xyz))) * inv_sigma;
+				if (delta >= 1.0 || dot(N, nv.xyz) <= 0.75)
+					continue;
+			}
 			if (delta < nearest_delta)
 			{
 				nearest_delta = delta;
 				nearest = nv.w;
 			}
 			float w = (x == 0 ? 1 - f.x : f.x) * (y == 0 ? 1 - f.y : f.y);
-			w *= rtao_surface_weight(world, N, wd.xyz, nv.xyz, inv_sigma);
+			w *= geometric ? (1.0 - delta) * (1.0 - delta) : rtao_surface_weight(world, N, wd.xyz, nv.xyz, inv_sigma);
 			sum += w * nv.w;
 			weight_sum += w;
 		}
-	return saturate(weight_sum > 1e-4 ? sum / weight_sum : nearest);
+	float fallback = nearest_delta < 2.0 ? nearest : depth_nearest;
+	return saturate(weight_sum > 1e-4 ? sum / weight_sum : fallback);
 }
 
 public uint hash_pixel(uint v)

@@ -53,26 +53,26 @@ class RTShadowPass {
 		int samples = 0;
 		uint32_t frame_index = 0;
 		uint64_t shader_version = 0;
+		uint64_t last_scene_hash = 0;
 		bool rendered = false;
 #ifdef TOOLS_ENABLED
 		uint32_t converged_frames = 0;
-		uint64_t last_scene_hash = 0;
 #endif
 		void clear();
 	};
 
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = 5; // Work surface, depth and G-buffers B/C/D.
+	static constexpr uint32_t RT_SAMPLED_IMAGES = 5; // Geometric surface, STBN and G-buffers B/C/D.
 
 	struct History {
 		HashMap<RID, LightHistory> lights;
-		RID raw_shadow, tile_minmax, tile_visibility, denoise_temp, filtered_shadow;
+		RID raw_shadow, tile_minmax, tile_visibility, filtered_shadow;
 		Size2i full_size;
 		bool half_resolution = true;
 		uint32_t slot = 0;
 		bool has_history = false;
 
-		bool ensure_size(Size2i p_full_size, bool p_half_resolution, bool p_soft);
+		bool ensure_size(Size2i p_full_size, const RTGeometryHistoryPass::View &p_geo, bool p_soft);
 		void finish_frame();
 		void invalidate();
 		void clear();
@@ -81,7 +81,7 @@ public:
 
 	bool render(History &r_history, const RTGeometryHistoryPass::View &p_geo, const DirectionalLightItem &p_light, const SceneTextures &p_targets,
 			RID p_frame_buffer, const FrameData &p_frame, const EnvironmentSettings &p_environment,
-			RayTracingScene &p_scene, double p_time_step);
+			RID p_blue_noise, RayTracingScene &p_scene, double p_time_step);
 };
 
 } // namespace yutrel

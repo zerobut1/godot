@@ -146,7 +146,7 @@ class SceneRenderer : public RendererSceneRenderRD {
 	SkyAtmospherePass sky_atmosphere_pass;
 	VolumetricCloudPass volumetric_cloud_pass;
 	SkyboxPass skybox_pass;
-	LumenBlueNoise fog_blue_noise;
+	LumenBlueNoise shared_blue_noise;
 	VolumetricFogPass volumetric_fog_pass;
 	FogPass fog_pass;
 	TransparentPass transparent_pass;

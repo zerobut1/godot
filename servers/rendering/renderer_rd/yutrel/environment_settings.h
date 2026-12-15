@@ -319,6 +319,7 @@ struct EnvironmentSettings {
 	ShadowMode shadow_mode = ShadowMode::RAY_TRACED;
 	int shadow_resolution = 2048;
 	bool shadow_rt_half_resolution = true;
+	bool shadow_rt_half_resolution_when_upscaling = false;
 	int shadow_rt_samples = 1;
 	GIMode gi_mode = GIMode::DDGI;
 	LumenSettings lumen;

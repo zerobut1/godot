@@ -52,14 +52,16 @@ public:
 		bool has_history = false;
 		bool prepared = false;
 
-		bool ensure_size(Size2i p_full_size, bool p_half_res);
+		bool ensure_size(Size2i p_full_size, bool p_half_res, bool p_write_velocity);
 		void finish_frame(const FrameData &p_frame);
 		void clear();
 		~Tier() { clear(); }
 	};
 
 	struct History {
-		Tier half, full;
+		// AO and reflection views retain the shaded normal. All directional
+		// lights share one depth-derived geometric normal history.
+		Tier half, full, shadow;
 		void finish_frame(const FrameData &p_frame);
 		void invalidate();
 		void clear();
@@ -76,7 +78,7 @@ public:
 	};
 
 	~RTGeometryHistoryPass();
-	View prepare(History &r_history, bool p_half_res, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame);
+	View prepare(History &r_history, bool p_half_res, const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame, bool p_shadow = false);
 };
 
 } // namespace yutrel
