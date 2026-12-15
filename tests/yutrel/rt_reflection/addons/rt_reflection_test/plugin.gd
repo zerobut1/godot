@@ -38,8 +38,8 @@ func run() -> void:
 		get_tree().quit(1)
 		return
 	var popup := menu.get_popup()
-	var index := popup.get_item_index(14)
-	check(index >= 0 and popup.get_item_text(index) == "RT Reflection", "Mode 14 selects RT Reflection")
+	var index := popup.get_item_index(YutrelEnvironment.DEBUG_VIEW_RT_REFLECTION)
+	check(index >= 0 and popup.get_item_text(index) == "RT Reflection", "DEBUG_VIEW_RT_REFLECTION selects RT Reflection")
 	EditorInterface.get_selection().clear()
 	var camera := view.get_camera_3d()
 	camera.cull_mask = (1 << 20) - 1
@@ -47,13 +47,13 @@ func run() -> void:
 	rig.global_transform = Transform3D(camera.global_basis, camera.global_position - camera.global_basis.z * 4)
 	var sky: YutrelEnvironment = scene.get_node("Environment")
 	var center := Vector2i(camera.unproject_position(rig.global_position))
-	popup.id_pressed.emit(14)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_RT_REFLECTION)
 	for i in 4:
 		await get_tree().process_frame
 	RenderingServer.force_draw()
 	var mirror := view.get_texture().get_image()
 	var hdr_color := mirror.get_pixelv(center)
-	# The panel has radiance 3, so mode 14 should display 3 / (1 + 3).
+	# The panel has radiance 3, so DEBUG_VIEW_RT_REFLECTION should display 3 / (1 + 3).
 	var expected := 0.75 if view.use_hdr_2d else Color(0.75, 0, 0).linear_to_srgb().r
 	check(popup.is_item_checked(index) and absf(hdr_color.r - expected) < 0.01 and hdr_color.g < 0.01, "Debug mode tonemaps the off-screen red emitter")
 	sky.rt_reflection_enabled = false

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  ddgi_data.h                                                           */
+/*  world_gi.cpp                                                          */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,50 +28,66 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#pragma once
-
 #include "world_gi.h"
+
+#include "rd_helpers.h"
 
 namespace yutrel {
 
-// Matches ddgi_common.slang's constant buffer layout.
-struct alignas(16) DDGIVolumeData {
-	float origin[3];
-	uint32_t rays_per_probe;
-	float spacing[3];
-	float max_ray_distance;
-	int32_t probe_counts[3];
-	float hysteresis;
-	float ray_rotation[4];
-	float normal_bias, view_bias, distance_exponent, irradiance_gamma;
-	float irradiance_threshold, brightness_threshold, backface_threshold, intensity;
-	uint32_t infinite_bounces, reset_history;
-	float probe_preview_radius;
-	uint32_t active;
-	float min_frontface_distance, fixed_ray_backface_threshold;
-	uint32_t relocation_enabled, classification_enabled;
-};
-static_assert(sizeof(DDGIVolumeData) == WorldGIBindings::UNIFORM_BUFFER_SIZE);
-static_assert(alignof(DDGIVolumeData) == 16);
-static_assert(offsetof(DDGIVolumeData, spacing) == 16);
-static_assert(offsetof(DDGIVolumeData, probe_counts) == 32);
-static_assert(offsetof(DDGIVolumeData, ray_rotation) == 48);
-static_assert(offsetof(DDGIVolumeData, normal_bias) == 64);
-static_assert(offsetof(DDGIVolumeData, irradiance_threshold) == 80);
-static_assert(offsetof(DDGIVolumeData, infinite_bounces) == 96);
-static_assert(offsetof(DDGIVolumeData, min_frontface_distance) == 112);
-
-constexpr uint32_t DDGI_NUM_FIXED_RAYS = 32;
-
-struct DDGIBindings {
-	RID volume;
-	RID irradiance;
-	RID distance;
-	RID probe_data;
-
-	WorldGIBindings get_world_bindings(bool p_active) const {
-		return { volume, { irradiance, distance, probe_data }, p_active };
+WorldGIFallback::~WorldGIFallback() {
+	RD *rd = RD::get_singleton();
+	if (!rd) {
+		return;
 	}
-};
+	for (RID rid : { uniform_buffer, rgba_array, rg_array }) {
+		if (rid.is_valid()) {
+			rd->free_rid(rid);
+		}
+	}
+}
+
+WorldGIBindings WorldGIFallback::get_inactive() {
+	if (uniform_buffer.is_valid() && rgba_array.is_valid() && rg_array.is_valid()) {
+		return { uniform_buffer, { rgba_array, rg_array, rgba_array }, false };
+	}
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_NULL_V(rd, WorldGIBindings());
+	const ScopedGpuLabel init_label("Yutrel World GI Fallback Init");
+	if (uniform_buffer.is_null()) {
+		Vector<uint8_t> zero;
+		zero.resize(WorldGIBindings::UNIFORM_BUFFER_SIZE);
+		zero.fill(0);
+		uniform_buffer = rd->uniform_buffer_create(zero.size(), zero);
+		ERR_FAIL_COND_V(uniform_buffer.is_null(), WorldGIBindings());
+		rd->set_resource_name(uniform_buffer, "Yutrel Inactive World GI UBO");
+	}
+	if (rgba_array.is_null()) {
+		RD::TextureFormat format;
+		format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+		format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+		format.width = format.height = format.array_layers = 1;
+		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+		Vector<uint8_t> zero8;
+		zero8.resize(8);
+		zero8.fill(0);
+		rgba_array = rd->texture_create(format, {}, { zero8 });
+		ERR_FAIL_COND_V(rgba_array.is_null(), WorldGIBindings());
+		rd->set_resource_name(rgba_array, "Yutrel Inactive World GI RGBA");
+	}
+	if (rg_array.is_null()) {
+		RD::TextureFormat format;
+		format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+		format.format = RD::DATA_FORMAT_R16G16_SFLOAT;
+		format.width = format.height = format.array_layers = 1;
+		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+		Vector<uint8_t> zero4;
+		zero4.resize(4);
+		zero4.fill(0);
+		rg_array = rd->texture_create(format, {}, { zero4 });
+		ERR_FAIL_COND_V(rg_array.is_null(), WorldGIBindings());
+		rd->set_resource_name(rg_array, "Yutrel Inactive World GI RG");
+	}
+	return { uniform_buffer, { rgba_array, rg_array, rgba_array }, false };
+}
 
 } // namespace yutrel

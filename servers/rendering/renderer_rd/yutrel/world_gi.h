@@ -44,6 +44,9 @@ struct WorldGIBindings {
 	bool active = false;
 
 	bool is_active() const { return active; }
+	bool is_valid() const {
+		return uniform_buffer.is_valid() && textures[0].is_valid() && textures[1].is_valid() && textures[2].is_valid();
+	}
 	// The buffer identifies this volume allocation across frames (including the inactive binding).
 	uint64_t get_hash() const { return uniform_buffer.get_id(); }
 
@@ -53,6 +56,17 @@ struct WorldGIBindings {
 			r_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, p_first_binding + 1 + i, textures[i]));
 		}
 	}
+};
+
+// Owns the shared zeroed 128B UBO + 1x1x1 2DArray dummy textures for sky-only / inactive WorldGI consumers.
+class WorldGIFallback {
+	RID uniform_buffer;
+	RID rgba_array;
+	RID rg_array;
+
+public:
+	~WorldGIFallback();
+	WorldGIBindings get_inactive();
 };
 
 } // namespace yutrel

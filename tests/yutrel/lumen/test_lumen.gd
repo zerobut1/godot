@@ -4,7 +4,6 @@ signal stages_ready(stages: PackedStringArray)
 
 const Samples = preload("res://samples.gd")
 const ROOM = preload("res://editor_scene.tscn")
-const LUMEN_OVERVIEW := 23
 
 var view: SubViewport
 var room: Node3D
@@ -575,13 +574,13 @@ func world_cache_reflections() -> void:
 		sky.lumen_world_cache_max_local_light_candidate_samples = budget
 	# At one bounce all paths start on the mirror and end on the panel.
 	# The mirror itself has no entry. A 16-slot table forces collisions.
-	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), LUMEN_OVERVIEW)
+	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), YutrelEnvironment.DEBUG_VIEW_LUMEN_OVERVIEW)
 	var missing := Samples.probe(await snapshot(3), camera, point)
 	sky.lumen_world_cache_max_entries_log2 = 4
 	var collision := Samples.probe(await snapshot(3), camera, point)
 	check(missing.r > 0.9 and missing.g > 0.9 and missing.b < 0.1, "Missing cache entry is yellow: %s" % missing)
 	check(collision.r > 0.9 and collision.g < 0.1 and collision.b > 0.9, "Full probe chain is magenta: %s" % collision)
-	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 0)
+	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), YutrelEnvironment.DEBUG_VIEW_FINAL)
 	sky.lumen_world_cache_max_entries_log2 = 16
 	sky.lumen_world_cache_max_bounces = 3
 	sky.lumen_world_cache_filter_lookup = false
@@ -625,11 +624,11 @@ func world_cache() -> void:
 	var lit := await snapshot(24)
 	var world := Samples.probe(lit, camera, Samples.RECEIVER)
 	check(finite_hdr(lit) and Samples.red_bleed(world), "World Cache lights the cavity receiver: %s" % world)
-	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), LUMEN_OVERVIEW)
+	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), YutrelEnvironment.DEBUG_VIEW_LUMEN_OVERVIEW)
 	var debug := await snapshot(12)
 	var cached := Samples.probe(debug, camera, Samples.RECEIVER)
 	check(finite_hdr(debug) and Samples.red_bleed(cached), "World Cache view shows cached indirect lighting: %s" % cached)
-	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 0)
+	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), YutrelEnvironment.DEBUG_VIEW_FINAL)
 	await world_cache_reflections()
 	await check_cache_stages()
 	var restored := await snapshot(24)

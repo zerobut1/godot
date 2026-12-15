@@ -368,10 +368,10 @@ public SurfaceData evaluate_material(SurfaceInput input, MaterialParams params)
 		var secondary := probe(await snapshot(8))
 		check(absf(secondary.r - 0.12) < 0.025, "%s classifies the smooth secondary lobe even with a rough primary" % mode)
 		if mode == "lumen":
-			# DebugViewMode::LUMEN_REFLECTIONS in viewport_settings.h reports incident radiance.
-			YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 34)
+			# DebugViewMode::LUMEN_REFLECTIONS reports incident radiance.
+			YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), YutrelEnvironment.DEBUG_VIEW_LUMEN_REFLECTIONS)
 			var debug_radiance := probe(await snapshot(8))
-			YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), 0)
+			YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), YutrelEnvironment.DEBUG_VIEW_FINAL)
 			check(debug_radiance.r > 0.4 and debug_radiance.g < 0.05, "Lumen reflection visualization uses the same lobe eligibility as tracing")
 		else:
 			# Black sky leaves exactly one half-strength reflection when the other lobe uses IBL.

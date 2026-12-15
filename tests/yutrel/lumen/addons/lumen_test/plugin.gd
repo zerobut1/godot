@@ -3,11 +3,11 @@ extends EditorPlugin
 
 const Samples = preload("res://samples.gd")
 const VIEW_NAMES := {
-	23: "Overview",
-	31: "Screen Probes",
-	32: "Radiance Cache",
-	33: "Short Range AO",
-	34: "Reflections",
+	YutrelEnvironment.DEBUG_VIEW_LUMEN_OVERVIEW: "Overview",
+	YutrelEnvironment.DEBUG_VIEW_LUMEN_SCREEN_PROBES: "Screen Probes",
+	YutrelEnvironment.DEBUG_VIEW_LUMEN_RADIANCE_CACHE: "Radiance Cache",
+	YutrelEnvironment.DEBUG_VIEW_LUMEN_REFLECTIONS: "Reflections",
+	YutrelEnvironment.DEBUG_VIEW_LUMEN_SHORT_RANGE_AO: "Short Range AO",
 }
 
 var view: SubViewport
@@ -64,15 +64,15 @@ func debug_views() -> void:
 		if image.is_empty():
 			continue
 		match id:
-			23:
+			YutrelEnvironment.DEBUG_VIEW_LUMEN_OVERVIEW:
 				var receiver := Samples.probe(image, camera, Samples.RECEIVER)
 				check(Samples.red_bleed(receiver), "Overview shows World Cache lighting on the receiver: %s" % receiver)
-			33:
+			YutrelEnvironment.DEBUG_VIEW_LUMEN_SHORT_RANGE_AO:
 				var open := Samples.probe(image, camera, Samples.OPEN_FLOOR).get_luminance()
 				var contact := Samples.crevice(image, camera)
 				print("LUMEN EDITOR AO open=%.4f contact=%.4f" % [open, contact])
 				check(open > 0.90 and contact < 0.85, "Short Range AO separates open floor and box contact")
-			34:
+			YutrelEnvironment.DEBUG_VIEW_LUMEN_REFLECTIONS:
 				var mirror := panel(image, "Mirror")
 				var rough := panel(image, "Rough")
 				check(Samples.red_reflection(mirror) and maxf(rough.r, maxf(rough.g, rough.b)) < 0.02,
@@ -83,10 +83,14 @@ func disabled_views() -> void:
 	sky.lumen_radiance_cache_enabled = false
 	sky.lumen_short_range_ao_enabled = false
 	sky.lumen_reflections_enabled = false
-	for id in [32, 33, 34]:
+	for id in [
+		YutrelEnvironment.DEBUG_VIEW_LUMEN_RADIANCE_CACHE,
+		YutrelEnvironment.DEBUG_VIEW_LUMEN_SHORT_RANGE_AO,
+		YutrelEnvironment.DEBUG_VIEW_LUMEN_REFLECTIONS,
+	]:
 		popup.id_pressed.emit(id)
 		var image := await snapshot(2)
-		if id == 33:
+		if id == YutrelEnvironment.DEBUG_VIEW_LUMEN_SHORT_RANGE_AO:
 			check(Samples.crevice(image, camera) > 0.99, "Disabled AO has unit visibility at contact")
 		else:
 			var color := panel(image, "Mirror")
@@ -97,7 +101,7 @@ func disabled_views() -> void:
 
 
 func switch_modes() -> void:
-	popup.id_pressed.emit(0)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 	scene.get_node("Emitter").hide()
 	for mode in [YutrelEnvironment.GI_MODE_DDGI, YutrelEnvironment.GI_MODE_OFF, YutrelEnvironment.GI_MODE_LUMEN]:
 		sky.gi_mode = mode
@@ -109,7 +113,7 @@ func switch_modes() -> void:
 			check(receiver.r < 0.03, "Editor clears previous indirect lighting in GI mode %d" % mode)
 	scene.get_node("Emitter").show()
 	var final := await snapshot(8)
-	check(popup.is_item_checked(popup.get_item_index(0)) and Samples.red_reflection(panel(final, "Mirror")),
+	check(popup.is_item_checked(popup.get_item_index(YutrelEnvironment.DEBUG_VIEW_FINAL)) and Samples.red_reflection(panel(final, "Mirror")),
 			"Final view recovers off-screen reflections after switching GI modes")
 
 
@@ -136,7 +140,7 @@ func run() -> void:
 	view.use_hdr_2d = true
 	sky = scene.get_node("Sky")
 	popup = menu.get_popup()
-	popup.id_pressed.emit(0)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 	scene.get_node("Emitter").hide()
 	var diffuse := await snapshot(24)
 	check(Samples.red_bleed(Samples.probe(diffuse, camera, Samples.RECEIVER)), "Final shows red bounce on the white receiver")

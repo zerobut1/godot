@@ -53,14 +53,6 @@ namespace {
 using Uniform = RD::Uniform;
 using TextureStorage = RendererRD::TextureStorage;
 
-static constexpr DebugViewDescriptor LUMEN_DEBUG_VIEWS[] = {
-	{ DebugViewMode::LUMEN_OVERVIEW, TTRC("Overview"), TTRC("Shows World Cache lighting. Magenta marks hash collisions and yellow marks missing cells.") },
-	{ DebugViewMode::LUMEN_SCREEN_PROBES, TTRC("Screen Probes"), TTRC("Shows interpolated Screen Probe irradiance with adaptive probe placements highlighted.") },
-	{ DebugViewMode::LUMEN_RADIANCE_CACHE, TTRC("Radiance Cache"), TTRC("Visualizes active world-space Radiance Cache probes as directional radiance spheres.") },
-	{ DebugViewMode::LUMEN_SHORT_RANGE_AO, TTRC("Short Range AO"), TTRC("Shows screen-space horizon-searched Short Range Ambient Occlusion.") },
-	{ DebugViewMode::LUMEN_REFLECTIONS, TTRC("Reflections"), TTRC("Shows tone-mapped Lumen Reflections specular radiance within the roughness fade range.") },
-};
-
 struct LumenCompositeParams {
 	SkyParams sky;
 	float prefilter_max_mip;
@@ -95,16 +87,10 @@ struct LumenIndirectProvider::Pipelines {
 LumenIndirectProvider::LumenIndirectProvider() :
 		pipelines(std::make_unique<Pipelines>()),
 		blue_noise(std::make_unique<LumenBlueNoise>()) {
-	ViewportSettings::register_debug_view_section(TTRC("Lumen"), LUMEN_DEBUG_VIEWS);
 }
 
 bool LumenIndirectProvider::handles_debug_view(DebugViewMode p_mode) const {
-	for (const DebugViewDescriptor &view : LUMEN_DEBUG_VIEWS) {
-		if (view.mode == p_mode) {
-			return true;
-		}
-	}
-	return false;
+	return get_debug_view_traits(p_mode).category == DebugViewCategory::LUMEN;
 }
 
 LumenIndirectProvider::~LumenIndirectProvider() = default;
@@ -112,7 +98,6 @@ LumenIndirectProvider::~LumenIndirectProvider() = default;
 struct LumenIndirectProvider::Resources : public RefCounted {
 	const RayTracingScene::WorldKey bound_world;
 	LumenWorldCache world_cache;
-	WorldGIBindings inactive;
 	bool cache_ready = false;
 	LumenRadianceCache radiance_cache;
 	LumenScreenProbeGather screen_probe_gather;
@@ -136,44 +121,6 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 
 	TransparentIndirectExtension prepare(const IndirectLightingInputs &p_inputs, bool p_lighting);
 
-	WorldGIBindings get_inactive_bindings() {
-		if (inactive.uniform_buffer.is_valid() && inactive.textures[0].is_valid()) {
-			return inactive;
-		}
-		const ScopedGpuLabel init_label("Lumen Fallback Init");
-		RD *rd = RD::get_singleton();
-		if (inactive.uniform_buffer.is_null()) {
-			Vector<uint8_t> zero;
-			zero.resize(WorldGIBindings::UNIFORM_BUFFER_SIZE);
-			zero.fill(0);
-			inactive.uniform_buffer = rd->uniform_buffer_create(WorldGIBindings::UNIFORM_BUFFER_SIZE, zero);
-			ERR_FAIL_COND_V(inactive.uniform_buffer.is_null(), WorldGIBindings());
-			rd->set_resource_name(inactive.uniform_buffer, "Lumen Inactive World GI");
-		}
-		if (inactive.textures[0].is_null()) {
-			RD::TextureFormat format;
-			format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
-			format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
-			format.width = format.height = format.array_layers = 1;
-			format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-			const RID atlas = rd->texture_create(format, {}, { Vector<uint8_t>{ 0, 0, 0, 0 } });
-			ERR_FAIL_COND_V(atlas.is_null(), WorldGIBindings());
-			rd->set_resource_name(atlas, "Lumen Inactive World GI Atlas");
-			for (RID &texture : inactive.textures) {
-				texture = atlas;
-			}
-		}
-		return inactive;
-	}
-
-	~Resources() override {
-		for (RID rid : { inactive.uniform_buffer, inactive.textures[0] }) {
-			if (rid.is_valid()) {
-				RD::get_singleton()->free_rid(rid);
-			}
-		}
-	}
-
 	void disable_gather() {
 		screen_probe_gather.disable();
 		short_range_ao.disable();
@@ -187,10 +134,7 @@ std::unique_ptr<IndirectLightingProvider::History> LumenIndirectProvider::create
 
 LumenIndirectProvider::History::~History() = default;
 
-void LumenIndirectProvider::History::begin_frame(const IndirectLightingInputs &p_inputs) {
-	if (p_inputs.debug_view == DebugViewMode::PATH_TRACER) {
-		clear();
-	}
+void LumenIndirectProvider::History::begin_frame(const IndirectLightingInputs &) {
 }
 
 void LumenIndirectProvider::History::clear() {
@@ -257,8 +201,8 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 		outputs.forward_indirect.short_range_ao = gather.get_short_range_ao();
 		outputs.forward_indirect.use_lumen_srao = true;
 	}
-	if (p_inputs.has_transparent_draws && p_inputs.is_lighting_view() && !outputs.transparent_indirect.is_valid()) {
-		outputs.world_gi = history.resources->get_inactive_bindings();
+	if (!outputs.transparent_indirect.is_valid()) {
+		outputs.world_gi = p_inputs.inactive_world_gi;
 	}
 	return outputs;
 }

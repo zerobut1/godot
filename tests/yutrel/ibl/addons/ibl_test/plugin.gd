@@ -52,51 +52,73 @@ func run() -> void:
 	var sections: PackedStringArray = []
 	var images_by_id := {}
 	var core_images: Array[Image] = []
+	var core_distinct_ids := [
+		YutrelEnvironment.DEBUG_VIEW_FINAL,
+		YutrelEnvironment.DEBUG_VIEW_LIGHTING,
+		YutrelEnvironment.DEBUG_VIEW_SHADOW_MASK,
+		YutrelEnvironment.DEBUG_VIEW_CSM_CASCADES,
+		YutrelEnvironment.DEBUG_VIEW_ALBEDO,
+		YutrelEnvironment.DEBUG_VIEW_WORLD_NORMAL,
+		YutrelEnvironment.DEBUG_VIEW_ROUGHNESS,
+		YutrelEnvironment.DEBUG_VIEW_METALLIC,
+		YutrelEnvironment.DEBUG_VIEW_MATERIAL_AO,
+		YutrelEnvironment.DEBUG_VIEW_DEPTH,
+	]
+	var expected_id := 0
 	for i in popup.item_count:
 		if popup.is_item_separator(i):
 			sections.append(popup.get_item_text(i))
 			continue
 		var id := popup.get_item_id(i)
+		check(id == expected_id, "Contiguous DebugViewMode ID %d (got %d)" % [expected_id, id])
+		expected_id += 1
 		labels.append(popup.get_item_text(i))
 		popup.id_pressed.emit(id)
 		check(popup.is_item_checked(i), "Yutrel debug menu changes its selection")
 		var image := await snapshot(view)
 		check(not image.is_empty(), "Editor debug view renders")
 		# Dedicated fixtures check the views that require RT hardware or a volume.
-		if id < 10:
+		if id in core_distinct_ids:
 			for previous in core_images:
 				check(image.get_data() != previous.get_data(), "Editor debug views produce distinct output")
 			core_images.append(image)
 		images_by_id[id] = image
-	check(sections == PackedStringArray(["Output", "G-Buffer", "Lighting & Shadows", "Indirect & RT", "RT Surface", "Lumen"]),
-			"Editor debug menu groups views into expected categories")
+	check(sections == PackedStringArray([
+				"Output",
+				"Lumen",
+				"Lighting & Shadows",
+				"G-Buffer",
+				"RT Surface",
+				"Fallback GI (DDGI / Standalone RT)",
+			]),
+			"Editor debug menu groups views into expected Lumen-first categories")
 	check(labels == PackedStringArray([
-				"Final", "Path Tracer", "Auto Exposure Histogram",
-				"Base Color", "World Normal", "Roughness", "Metallic", "Material AO", "G-Buffer Custom Data (RGB)", "Shading Model", "Depth", "Motion Vectors",
-				"Lighting", "Subsurface Diffuse", "Shadow Mask", "CSM Cascades",
-				"RTAO", "RT Reflection", "DDGI Indirect", "DDGI Probes",
+				"Final", "Auto Exposure Histogram",
+				"Overview", "Screen Probes", "Radiance Cache", "Reflections", "Short Range AO",
+				"Lighting", "Shadow Mask", "CSM Cascades", "Subsurface Diffuse",
+				"Base Color", "World Normal", "Roughness", "Metallic", "Material AO", "Shading Model", "G-Buffer Custom Data (RGB)", "Depth", "Motion Vectors",
 				"RT Base Color", "RT Shading Normal", "RT Geometric Normal", "RT Roughness", "RT Metallic", "RT Emissive", "RT Hit & Facing",
-				"Overview", "Screen Probes", "Radiance Cache", "Short Range AO", "Reflections",
+				"DDGI Indirect", "DDGI Probes", "RTAO", "RT Reflection",
 			]),
 			"Editor debug menus expose all expected views")
-	if labels.size() != 32:
+	if labels.size() != YutrelEnvironment.DEBUG_VIEW_MAX:
 		get_tree().quit(1)
 		return
 
 	var camera := view.get_camera_3d()
 	var center := Vector2i(camera.unproject_position(sphere.global_position))
-	var ibl: Image = images_by_id[6]
+	var ibl: Image = images_by_id[YutrelEnvironment.DEBUG_VIEW_LIGHTING]
 	var ibl_pixel := ibl.get_pixelv(center)
 	check(ibl_pixel.r > 0.2 and ibl_pixel.r > ibl_pixel.g + 0.1, "Lighting view contains IBL with all direct lights disabled")
 	var key: DirectionalLight3D = scene.get_node("Key")
 	key.rotation = camera.rotation
 	key.show()
-	popup.id_pressed.emit(6)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_LIGHTING)
 	var combined := (await snapshot(view)).get_pixelv(center)
 	check(combined.r > ibl_pixel.r + 0.04, "Lighting view combines direct and IBL lighting")
 	key.hide()
 
-	for mode in [0, 1]:
+	for mode in [YutrelEnvironment.DEBUG_VIEW_FINAL, YutrelEnvironment.DEBUG_VIEW_ALBEDO]:
 		popup.id_pressed.emit(mode)
 		var unselected := await snapshot(view)
 		selection.add_node(sphere)

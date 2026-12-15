@@ -57,6 +57,8 @@ func run() -> void:
 	var center := Vector2i(camera.unproject_position(rig.global_position))
 	var wall: MeshInstance3D = rig.get_node("Receiver")
 	var light: AreaLight3D = rig.get_node("Area")
+	var sky: YutrelEnvironment = scene.get_node("Environment")
+	var saved_gi_mode := sky.gi_mode
 	var direct := await capture(view)
 	var white := direct.get_pixelv(center)
 	check(white.r > 0.2 and absf(white.r - white.b) < 0.01, "Editor sees the white rectangle")
@@ -69,11 +71,13 @@ func run() -> void:
 	light.area_texture = tex
 	var red := await capture(view)
 	check(red.get_pixelv(center).r > 0.2 and red.get_pixelv(center).b < 0.01, "Editor sees the new atlas tile")
-	menu.get_popup().id_pressed.emit(10)
+	sky.pt_accumulate = true
+	sky.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
 	var traced := (await capture(view)).get_pixelv(center)
 	check(traced.r > 0.2 and traced.b < 0.01, "Reference path tracer samples the same atlas")
 	light.area_texture = null
-	menu.get_popup().id_pressed.emit(0)
+	sky.gi_mode = saved_gi_mode
+	menu.get_popup().id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 	check(absf((await capture(view)).get_pixelv(center).b - white.b) < 0.01, "Removing the texture restores white")
 	var digest := HashingContext.new()
 	digest.start(HashingContext.HASH_SHA256)

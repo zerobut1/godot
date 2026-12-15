@@ -201,9 +201,6 @@ VolumetricFogPass::~VolumetricFogPass() {
 			dummy_storage_rgba8_3d,
 			dummy_storage_rgba16f_3d,
 			dummy_sh_buffer,
-			dummy_world_gi_ubo,
-			dummy_ddgi_rgba_array,
-			dummy_ddgi_rg_array,
 			dummy_lumen_tv_ubo,
 			dummy_csm_buffer,
 			dummy_csm_array,
@@ -308,29 +305,6 @@ bool VolumetricFogPass::_initialize_dummies() {
 		zeros.fill(0);
 		dummy_sh_buffer = rd->storage_buffer_create(zeros.size(), zeros);
 		ERR_FAIL_COND_V(dummy_sh_buffer.is_null(), false);
-	}
-	{
-		Vector<uint8_t> zeros;
-		zeros.resize(WorldGIBindings::UNIFORM_BUFFER_SIZE);
-		zeros.fill(0);
-		dummy_world_gi_ubo = rd->uniform_buffer_create(zeros.size(), zeros);
-		ERR_FAIL_COND_V(dummy_world_gi_ubo.is_null(), false);
-
-		RD::TextureFormat fmt;
-		fmt.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
-		fmt.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
-		fmt.width = 1;
-		fmt.height = 1;
-		fmt.array_layers = 1;
-		fmt.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
-		dummy_ddgi_rgba_array = rd->texture_create(fmt, {}, { make_rgba16f_texel(0, 0, 0, 0) });
-
-		fmt.format = RD::DATA_FORMAT_R16G16_SFLOAT;
-		Vector<uint8_t> zero4;
-		zero4.resize(4);
-		zero4.fill(0);
-		dummy_ddgi_rg_array = rd->texture_create(fmt, {}, { zero4 });
-		ERR_FAIL_COND_V(dummy_ddgi_rgba_array.is_null() || dummy_ddgi_rg_array.is_null(), false);
 	}
 	{
 		Vector<uint8_t> zeros;
@@ -872,14 +846,8 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, hist_scatter));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_IMAGE, 8, r_history.scatter_history[curr_slot]));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, ibl_sh));
-			if (wgi.uniform_buffer.is_valid() && wgi.textures[0].is_valid() && wgi.textures[1].is_valid() && wgi.textures[2].is_valid()) {
-				wgi.append_uniforms(set0_uniforms, 10); // bindings 10, 11, 12, 13
-			} else {
-				set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 10, dummy_world_gi_ubo));
-				set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, dummy_ddgi_rgba_array));
-				set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, dummy_ddgi_rg_array));
-				set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, dummy_ddgi_rgba_array));
-			}
+			ERR_FAIL_COND_V(!wgi.is_valid(), false);
+			wgi.append_uniforms(set0_uniforms, 10); // bindings 10, 11, 12, 13
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 14, lumen_tv_ubo));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, lumen_tv_sh0));
 			set0_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, lumen_tv_sh1));

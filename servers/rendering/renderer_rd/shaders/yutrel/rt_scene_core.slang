@@ -35,8 +35,7 @@ public struct RTGeometryHit
 	public float3 world_pos, geometric_normal;
 	public uint instance_id, geometry_index, primitive_index;
 	public float2 barycentrics;
-	public bool is_front_face, is_double_sided, transparent;
-	public uint blend_mode;
+	public bool is_front_face, is_double_sided;
 };
 
 public struct RTHit
@@ -44,8 +43,7 @@ public struct RTHit
 	public SurfaceData surface;
 	public float3 world_pos, geometric_normal;
 	public float t;
-	public uint blend_mode;
-	public bool is_front_face, is_double_sided, transparent;
+	public bool is_front_face, is_double_sided;
 };
 
 public float3 offset_ray_origin(float3 p, float3 n)
@@ -85,10 +83,9 @@ public struct Triangle
 	}
 };
 
-// Must match YutrelRayTracingScene's instance visibility masks.
+// Must match RayTracingScene's instance visibility masks.
 public static const uint MASK_SHADOW = 1;
 public static const uint MASK_SURFACE = 2;
-public static const uint MASK_TRANSLUCENT = 4;
 
 struct RTSurfaceMaps : ISurfaceMaps
 {
@@ -168,14 +165,14 @@ public struct RTScene
 		return tri;
 	}
 
-	public bool accept_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 dir, bool shadow, bool include_backfaces = false, bool include_transparent = false, bool cull_backfaces = false)
+	public bool accept_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 dir, bool shadow, bool include_backfaces = false, bool cull_backfaces = false)
 	{
 		RTInstance inst = instances[instance];
 		RTSurface s = surfaces[inst.first_surface + geometry];
 		if ((s.flags & 1) != 0 || (!shadow && (inst.flags & 2) != 0))
 			return false;
 		MaterialData mat = materials[s.material_id];
-		if (!include_transparent && (mat.flags & TRANSPARENT) != 0)
+		if ((mat.flags & TRANSPARENT) != 0)
 			return false;
 		bool check_side = !include_backfaces && (mat.flags & DOUBLE_SIDED) == 0 && (!shadow || cull_backfaces || (mat.flags & CULL_FRONT) != 0);
 		if (!check_side && (mat.flags & ALPHA_SCISSOR) == 0)
@@ -237,7 +234,7 @@ public struct RTScene
 			while (q2.Proceed())
 			{
 				bool near_cull_back = q2.CandidateTriangleRayT() < avoid_self_dist;
-				if (accept_candidate(q2.CandidateInstanceID(), q2.CandidateGeometryIndex(), q2.CandidatePrimitiveIndex(), q2.CandidateTriangleBarycentrics(), dir, true, false, false, near_cull_back))
+				if (accept_candidate(q2.CandidateInstanceID(), q2.CandidateGeometryIndex(), q2.CandidatePrimitiveIndex(), q2.CandidateTriangleBarycentrics(), dir, true, false, near_cull_back))
 				{
 					q2.CommitNonOpaqueTriangleHit();
 					q2.Abort();
@@ -269,7 +266,7 @@ public struct RTScene
 			while (q2.Proceed())
 			{
 				bool near_cull_back = q2.CandidateTriangleRayT() < avoid_self_dist;
-				if (accept_candidate(q2.CandidateInstanceID(), q2.CandidateGeometryIndex(), q2.CandidatePrimitiveIndex(), q2.CandidateTriangleBarycentrics(), dir, true, false, false, near_cull_back))
+				if (accept_candidate(q2.CandidateInstanceID(), q2.CandidateGeometryIndex(), q2.CandidatePrimitiveIndex(), q2.CandidateTriangleBarycentrics(), dir, true, false, near_cull_back))
 					q2.CommitNonOpaqueTriangleHit();
 			}
 			blocked = q2.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
@@ -315,7 +312,7 @@ public struct RTScene
 	}
 
 	public bool trace_surface_geometry(float3 origin, float3 dir, float t_min, float t_max, out RTGeometryHit hit,
-			bool include_backfaces = false, bool include_transparent = false)
+			bool include_backfaces = false)
 	{
 		hit = {};
 		RayDesc ray = { origin, t_min, dir, t_max };
@@ -330,10 +327,10 @@ public struct RTScene
 		{
 			// A force-opaque BLAS can commit a back face before we see a candidate.
 			// Retry only that case with candidate callbacks to find the next visible surface.
-			q.TraceRayInline(tlas, ray_flags, include_transparent ? MASK_SURFACE | MASK_TRANSLUCENT : MASK_SURFACE, ray);
+			q.TraceRayInline(tlas, ray_flags, MASK_SURFACE, ray);
 			while (q.Proceed())
 			{
-				if (accept_candidate(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), dir, false, include_backfaces, include_transparent))
+				if (accept_candidate(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), dir, false, include_backfaces))
 					q.CommitNonOpaqueTriangleHit();
 			}
 			if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
@@ -359,8 +356,6 @@ public struct RTScene
 		float3 local = a.position + (b.position - a.position) * w.y + (c.position - a.position) * w.z;
 		hit.world_pos = mul_3x4(inst.model, float4(local, 1));
 		hit.geometric_normal = hit.is_front_face ? face : -face;
-		hit.transparent = (flags & TRANSPARENT) != 0;
-		hit.blend_mode = materials[s.material_id].blend_mode;
 		return true;
 	}
 
@@ -376,18 +371,16 @@ public struct RTScene
 		hit.is_double_sided = geom.is_double_sided;
 		hit.world_pos = geom.world_pos;
 		hit.geometric_normal = geom.geometric_normal;
-		hit.transparent = geom.transparent;
-		hit.blend_mode = geom.blend_mode;
 		hit.surface = evaluate_rt_surface(inst, s, tri, materials[s.material_id], face, geom.double_area, ray_dir, geom.t, ray_cone, geom.is_front_face, skip_normal_map);
 		return hit;
 	}
 
 	public bool trace_surface(float3 origin, float3 dir, float t_min, float t_max, out RTHit hit, bool include_backfaces = false, bool distance_only = false,
-			float2 ray_cone = float2(0), bool skip_normal_map = false, bool include_transparent = false)
+			float2 ray_cone = float2(0), bool skip_normal_map = false)
 	{
 		hit = {};
 		RTGeometryHit geom;
-		if (!trace_surface_geometry(origin, dir, t_min, t_max, geom, include_backfaces, include_transparent))
+		if (!trace_surface_geometry(origin, dir, t_min, t_max, geom, include_backfaces))
 			return false;
 		if (distance_only || (include_backfaces && !geom.is_front_face && !geom.is_double_sided))
 		{

@@ -43,7 +43,6 @@ struct SceneTextures {
 	RID scene_depth;
 	RID scene_depth_copy;
 	RID scene_color_copy;
-	RID path_tracer_accum;
 	RID gbuffer_a;
 	RID gbuffer_b;
 	RID gbuffer_c;

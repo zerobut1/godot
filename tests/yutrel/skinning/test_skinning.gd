@@ -490,7 +490,10 @@ func test_full_pipeline_shading_shadows_lumen_forward_transparent_pt() -> void:
 	hero.position = Vector3(0.0, 0.0, 0.0)
 	var pt_mesh := make_skinned_quad_mesh(0.4, 0.4, PackedInt32Array([1, 0, 0, 0]), PackedFloat32Array([1.0, 0.0, 0.0, 0.0]))
 	hero.mesh = pt_mesh
-	ProjectSettings.set_setting("rendering/yutrel/path_tracer/enabled", true)
+	var saved_gi_mode := sky.gi_mode
+	var saved_pt_accum := sky.pt_accumulate
+	sky.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
+	sky.pt_accumulate = true
 	sk_lumen.set_bone_pose_position(1, Vector3(-0.6, 0.0, 0.0))
 	var img_pt1 := await snapshot(6)
 	var pt_l1 := sample_world(img_pt1, Vector3(-0.6, 0.0, 0.0))
@@ -499,7 +502,8 @@ func test_full_pipeline_shading_shadows_lumen_forward_transparent_pt() -> void:
 	var img_pt2 := await snapshot(6)
 	var pt_l2 := sample_world(img_pt2, Vector3(-0.6, 0.0, 0.0))
 	var pt_r2 := sample_world(img_pt2, Vector3(0.6, 0.0, 0.0))
-	ProjectSettings.set_setting("rendering/yutrel/path_tracer/enabled", false)
+	sky.gi_mode = saved_gi_mode
+	sky.pt_accumulate = saved_pt_accum
 	print("SKINNING pathtracer A(L=%s R=%s) B(L=%s R=%s)" % [pt_l1, pt_r1, pt_l2, pt_r2])
 	check(pt_l1.r > 0.5 and pt_r1.r < 0.25, "Path Tracer renders skinned mesh at Pose A")
 	check(pt_r2.r > 0.5 and pt_l2.r < 0.25, "Path Tracer updates & resets accumulation on skinned bone move to Pose B")

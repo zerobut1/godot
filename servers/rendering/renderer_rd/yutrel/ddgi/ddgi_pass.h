@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  path_tracer_pass.h                                                    */
+/*  ddgi_pass.h                                                           */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,24 +30,51 @@
 
 #pragma once
 
-#include "ibl_pass.h"
+#include "ddgi_data.h"
+#include "ddgi_settings.h"
 
-#include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
+#include "core/math/random_pcg.h"
 #include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 
 namespace yutrel {
 
-class PathTracerPass {
-	ComputePipeline compute;
+class DDGIPass {
+	ComputePipeline trace;
+	ComputePipeline blend_irradiance;
+	ComputePipeline blend_distance;
+	ComputePipeline relocate;
+	ComputePipeline classify;
+	ShaderProgram debug_shader;
+	PipelineCacheRD debug_pipeline;
 
 public:
-	static bool is_supported();
-	bool render(const SceneTextures &p_targets, RID p_frame_buffer, const FrameData &p_frame,
-			const LightSnapshot &p_lights, const EnvironmentSettings &p_environment,
-			const IBLPass &p_ibl, RayTracingScene &p_scene, uint64_t &r_state_hash, uint32_t &r_sample_count);
+	// Owned by the render buffers. Viewports can have different scenarios and RT layer masks.
+	struct History {
+		DDGIBindings bindings;
+		RID ray_data;
+		Vector3i counts;
+		int rays = 0;
+		bool used_fixed_rays = false;
+		uint64_t config_version = 0;
+		uint64_t shader_version = 0;
+		RandomPCG rotations;
+#ifdef TOOLS_ENABLED
+		uint32_t converged_frames = 0;
+		uint64_t last_state_hash = 0;
+#endif
+
+		WorldGIBindings get_world_bindings() const { return bindings.get_world_bindings(true); }
+		void clear();
+		~History() { clear(); }
+	};
+
+	bool update(History &r_history, const DDGISettings &p_volume, const LightSnapshot &p_lights,
+			const IBLPass &p_ibl, const SkyParams &p_sky, RayTracingScene &p_scene, double p_time_step);
+	void draw_probes(const SceneTextures &p_targets, RID p_frame_buffer, const History &p_history, const EnvironmentSettings &p_environment);
 };
 
 } // namespace yutrel

@@ -74,13 +74,13 @@ SUITE_WEIGHTS_MS = {
     "custom_sky": 700, "fog": 1360, "transparent": 1290, "local_lights": 1020,
     "rect_light": 2920, "rt_shadow": 3200, "rtao": 2200, "rt_reflection": 2880,
     "ddgi": 2440, "lumen": 5300, "postprocess": 1280, "cinematic_post": 780,
-    "upscaler": 3620, "pathtracer": 2400, "subsurface": 1180, "eye": 1380,
+    "upscaler": 3620, "subsurface": 1180, "eye": 1380,
     "hair": 630, "cloth": 420, "custom_forward": 1540, "decal": 810,
     "skinning": 1510, "deferred_wpo": 470, "gpu_particles": 4310,
     "luisa_compute": 1780, "core_48_interop": 900,
 }
 
-# Ordered to maximize SPIR-V cache reuse and keep pathtracer toggle clean.
+# Ordered to maximize SPIR-V cache reuse.
 SUITES = {
     "csm": {
         "has_editor": True, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
@@ -252,14 +252,6 @@ SUITES = {
             m: [m] for m in ("depth_prepass.slang", "skybox.slang")
         },
     },
-    "pathtracer": {
-        "has_editor": True, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
-        "needs_pathtracer": True,
-        "reload_deps": {
-            "rt_scene.slang": ["path_tracer.slang"],
-            "path_tracer.slang": ["path_tracer.slang"],
-        },
-    },
     "subsurface": {
         "has_editor": False, "has_embedded": False, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {},
@@ -375,7 +367,6 @@ func _run_all() -> void:
 \t\t\tcontinue
 \t\tvar t0 := Time.get_ticks_msec()
 \t\tprint("YUTREL_SUITE_BEGIN ", suite_name)
-\t\tProjectSettings.set_setting("rendering/yutrel/path_tracer/enabled", suite_name == "pathtracer")
 \t\tvar script_path := "res://suites/%s/test_%s_adapted.gd" % [suite_name, suite_name]
 \t\tvar script: Script = load(script_path)
 \t\tif script == null:
@@ -391,7 +382,6 @@ func _run_all() -> void:
 \t\t\tcode = await host._suite_finished
 \t\t# Let host finish emitting _suite_finished so it is unlocked before freeing.
 \t\tawait process_frame
-\t\tProjectSettings.set_setting("rendering/yutrel/path_tracer/enabled", false)
 \t\t_cleanup_root(keep)
 \t\troot.disable_3d = true
 \t\tawait process_frame
@@ -467,8 +457,8 @@ func _reset_editor_view() -> void:
 \t\tvar menu := _find_yutrel_menu(view.get_parent().get_parent())
 \t\tif menu:
 \t\t\tvar popup := menu.get_popup()
-\t\t\tif popup.get_item_index(0) >= 0:
-\t\t\t\tpopup.id_pressed.emit(0)
+\t\t\tif popup.get_item_index(YutrelEnvironment.DEBUG_VIEW_FINAL) >= 0:
+\t\t\t\tpopup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 
 func _run_all() -> void:
 \t# Single 35-frame warmup for the entire editor session (replaces 12x35 warmups).

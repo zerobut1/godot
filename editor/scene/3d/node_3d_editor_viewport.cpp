@@ -7009,57 +7009,17 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 		yutrel_menu->set_flat(false);
 		hbox->add_child(yutrel_menu);
 		PopupMenu *popup = yutrel_menu->get_popup();
-		popup->add_separator(TTRC("Output"));
-		popup->add_radio_check_item(TTRC("Final"), int(yutrel::DebugViewMode::FINAL));
-		popup->add_radio_check_item(TTRC("Path Tracer"), int(yutrel::DebugViewMode::PATH_TRACER));
-		popup->add_radio_check_item(TTRC("Auto Exposure Histogram"), int(yutrel::DebugViewMode::AUTO_EXPOSURE));
-		popup->set_item_tooltip(-1, TTR("Overlays the 256-bin log2 luminance histogram, metering percentile window, EV clamp bounds, and live adapted EV."));
-
-		popup->add_separator(TTRC("G-Buffer"));
-		popup->add_radio_check_item(TTRC("Base Color"), int(yutrel::DebugViewMode::ALBEDO));
-		popup->add_radio_check_item(TTRC("World Normal"), int(yutrel::DebugViewMode::WORLD_NORMAL));
-		popup->add_radio_check_item(TTRC("Roughness"), int(yutrel::DebugViewMode::ROUGHNESS));
-		popup->add_radio_check_item(TTRC("Metallic"), int(yutrel::DebugViewMode::METALLIC));
-		popup->add_radio_check_item(TTRC("Material AO"), int(yutrel::DebugViewMode::MATERIAL_AO));
-		popup->add_radio_check_item(TTRC("G-Buffer Custom Data (RGB)"), int(yutrel::DebugViewMode::GBUFFER_CUSTOM_DATA));
-		popup->add_radio_check_item(TTRC("Shading Model"), int(yutrel::DebugViewMode::SHADING_MODEL));
-		popup->add_radio_check_item(TTRC("Depth"), int(yutrel::DebugViewMode::DEPTH));
-		popup->add_radio_check_item(TTRC("Motion Vectors"), int(yutrel::DebugViewMode::MOTION_VECTORS));
-
-		popup->add_separator(TTRC("Lighting & Shadows"));
-		popup->add_radio_check_item(TTRC("Lighting"), int(yutrel::DebugViewMode::LIGHTING));
-		popup->set_item_tooltip(-1, TTR("Shows directional, local, and indirect light contributions."));
-		popup->add_radio_check_item(TTRC("Subsurface Diffuse"), int(yutrel::DebugViewMode::SUBSURFACE_DIFFUSE));
-		popup->set_item_tooltip(-1, TTR("Shows the pre-scattering split diffuse buffer for Subsurface Profile surfaces."));
-		popup->add_radio_check_item(TTRC("Shadow Mask"), int(yutrel::DebugViewMode::SHADOW_MASK));
-		popup->add_radio_check_item(TTRC("CSM Cascades"), int(yutrel::DebugViewMode::CSM_CASCADES));
-
-		popup->add_separator(TTRC("Indirect & RT"));
-		popup->add_radio_check_item(TTRC("RTAO"), int(yutrel::DebugViewMode::RTAO));
-		popup->add_radio_check_item(TTRC("RT Reflection"), int(yutrel::DebugViewMode::RT_REFLECTION));
-		popup->add_radio_check_item(TTRC("DDGI Indirect"), int(yutrel::DebugViewMode::DDGI_INDIRECT));
-		popup->add_radio_check_item(TTRC("DDGI Probes"), int(yutrel::DebugViewMode::DDGI_PROBES));
-
-		popup->add_separator(TTRC("RT Surface"));
-		popup->add_radio_check_item(TTRC("RT Base Color"), int(yutrel::DebugViewMode::RT_ALBEDO));
-		popup->add_radio_check_item(TTRC("RT Shading Normal"), int(yutrel::DebugViewMode::RT_WORLD_NORMAL));
-		popup->add_radio_check_item(TTRC("RT Geometric Normal"), int(yutrel::DebugViewMode::RT_GEOMETRIC_NORMAL));
-		popup->add_radio_check_item(TTRC("RT Roughness"), int(yutrel::DebugViewMode::RT_ROUGHNESS));
-		popup->add_radio_check_item(TTRC("RT Metallic"), int(yutrel::DebugViewMode::RT_METALLIC));
-		popup->add_radio_check_item(TTRC("RT Emissive"), int(yutrel::DebugViewMode::RT_EMISSIVE));
-		popup->add_radio_check_item(TTRC("RT Hit & Facing"), int(yutrel::DebugViewMode::RT_HIT_FACE));
-		popup->set_item_tooltip(-1, TTR("Green: front face, Yellow: double-sided back face, Red: single-sided back face, Black: miss."));
-
-		for (const yutrel::DebugViewSection &section : yutrel::ViewportSettings::get_debug_view_sections()) {
-			if (section.views.is_empty()) {
-				continue;
+		bool has_prev_category = false;
+		yutrel::DebugViewCategory prev_category = yutrel::DebugViewCategory::OUTPUT;
+		for (const yutrel::DebugViewTraits &view : yutrel::DEBUG_VIEW_TRAITS) {
+			if (!has_prev_category || view.category != prev_category) {
+				popup->add_separator(TTR(yutrel::debug_view_category_title(view.category)));
+				prev_category = view.category;
+				has_prev_category = true;
 			}
-			popup->add_separator(TTR(section.title));
-			for (const yutrel::DebugViewDescriptor &view : section.views) {
-				popup->add_radio_check_item(TTR(view.label), int(view.mode));
-				if (view.tooltip && view.tooltip[0] != '\0') {
-					popup->set_item_tooltip(-1, TTR(view.tooltip));
-				}
+			popup->add_radio_check_item(TTR(view.label), int(view.mode));
+			if (view.tooltip && view.tooltip[0] != '\0') {
+				popup->set_item_tooltip(-1, TTR(view.tooltip));
 			}
 		}
 

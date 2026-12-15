@@ -67,7 +67,6 @@ class YutrelRenderBufferData : public RenderBufferCustomDataRD {
 	GDCLASS(YutrelRenderBufferData, RenderBufferCustomDataRD);
 
 public:
-	RID path_tracer_accum;
 	Ref<IndirectFramePasses> indirect_frame_passes;
 	FrameHistoryPass::History frame_history;
 	HZBPass::History hzb_history;
@@ -77,8 +76,6 @@ public:
 	RTShadowPass::History rt_shadow_history;
 	VolumetricCloudPass::History volumetric_cloud_history;
 	VolumetricFogPass::History volumetric_fog_history;
-	uint64_t pt_state_hash = 0;
-	uint32_t pt_sample_count = 0;
 
 	DepthOfFieldPass::History dof_history;
 	MotionBlurPass::History motion_blur_history;
@@ -162,9 +159,6 @@ public:
 		lens_flare_history.clear();
 		grading_lut.clear();
 		upscaler_history.clear();
-		path_tracer_accum = RID();
-		pt_sample_count = 0;
-		pt_state_hash = 0;
 		if (indirect_history) {
 			indirect_history->clear();
 			indirect_history.reset();
@@ -418,6 +412,29 @@ bool SceneRenderer::_prepare_passes() {
 	return mask_ready && gpu_scene_ready && base_ready && transparent_ready && output_ready && debug_ready && dfg_ready && fog_ready;
 }
 
+DebugViewMode SceneRenderer::_resolve_debug_view(RID p_render_target) const {
+	const DebugViewMode mode = ViewportSettings::get(p_render_target).debug_view;
+	if (mode == DebugViewMode::FINAL) {
+		switch (get_debug_draw_mode()) {
+			case RSE::VIEWPORT_DEBUG_DRAW_UNSHADED:
+				return DebugViewMode::ALBEDO;
+			case RSE::VIEWPORT_DEBUG_DRAW_LIGHTING:
+				return DebugViewMode::LIGHTING;
+			case RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER:
+				return DebugViewMode::WORLD_NORMAL;
+			case RSE::VIEWPORT_DEBUG_DRAW_PSSM_SPLITS:
+				return DebugViewMode::CSM_CASCADES;
+			case RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS:
+				return DebugViewMode::MOTION_VECTORS;
+			default:
+				break;
+		}
+	} else if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS) {
+		return DebugViewMode::MOTION_VECTORS;
+	}
+	return mode;
+}
+
 IndirectLightingProvider *SceneRenderer::_select_indirect_provider(EnvironmentSettings &r_environment) {
 	if (r_environment.gi_mode == GIMode::PATH_TRACING) {
 		IndirectLightingProvider *ext = ExternalIndirectProviderRegistry::get_path_tracer_provider();
@@ -434,21 +451,18 @@ IndirectLightingProvider *SceneRenderer::_select_indirect_provider(EnvironmentSe
 		WARN_PRINT_ONCE("Yutrel Lumen requires ray queries and a 2048-image material table. Falling back to GI Off.");
 		r_environment.gi_mode = GIMode::OFF;
 	}
+	if (r_environment.gi_mode == GIMode::DDGI) {
+		return &ddgi_provider;
+	}
 	return &standard_provider;
-}
-
-bool SceneRenderer::_is_provider_debug_view(DebugViewMode p_mode) const {
-	IndirectLightingProvider *ext = ExternalIndirectProviderRegistry::get_path_tracer_provider();
-	return standard_provider.handles_debug_view(p_mode) || lumen_provider.handles_debug_view(p_mode) || (ext && ext->handles_debug_view(p_mode));
 }
 
 // Feature selection is refined after visibility collection and the provider's requirements query.
 struct PipelineState {
 	DebugViewMode debug_view = DebugViewMode::FINAL;
+	const DebugViewTraits *view_traits = &DEBUG_VIEW_TRAITS[0];
 	IndirectLightingProvider *active_provider = nullptr;
 	IndirectLightingRequirements indirect_requirements;
-	bool rt_surface_debug = false;
-	bool auto_exposure_debug = false;
 	bool upscaler_active = false;
 	bool dlss_rr_active = false;
 	bool reset_history = false;
@@ -456,14 +470,9 @@ struct PipelineState {
 	bool custom_sky_mode = false;
 	bool clouds_active = false;
 
-	bool draw_probes = false;
-	bool indirect_only = false;
-	bool final_view = false;
-	bool lighting_only = false;
 	bool fog_active = false;
 	bool fog_volumetric_active = false;
 	bool provider_debug = false;
-	bool any_provider_debug = false;
 
 	bool draw_lighting = false;
 	bool sss_active = false;
@@ -474,8 +483,6 @@ struct PipelineState {
 	bool draw_sky = false;
 	bool needs_frame_history = false;
 
-	bool debug_mask = false;
-	bool debug_cascades = false;
 	bool transparent_rt_supported = false;
 	bool want_rt_shadow = false;
 	bool has_shadow_light = false;
@@ -559,6 +566,8 @@ void SceneRenderer::_render_scene(RenderDataRD *p_render_data, const Color &p_de
 		state.reset_history,
 		&material_system,
 		&light_function_pass,
+		&tonemap_pass,
+		world_gi_fallback.get_inactive(),
 	};
 	indirect_inputs.bypass_reflection_denoiser = state.dlss_rr_active;
 
@@ -571,11 +580,6 @@ void SceneRenderer::_render_scene(RenderDataRD *p_render_data, const Color &p_de
 		custom->indirect_history = state.active_provider->create_history();
 	}
 	custom->indirect_history->begin_frame(indirect_inputs);
-
-	if (state.debug_view == DebugViewMode::PATH_TRACER) {
-		_render_path_tracer_path(state, temporaries, p_default_color);
-		return;
-	}
 
 	if (!_render_geometry_and_decals(state, temporaries, indirect_inputs, p_default_color)) {
 		return;
@@ -626,10 +630,7 @@ bool SceneRenderer::_prepare_targets(FrameTemporaries &r_frame, bool p_enable_up
 	const StringName &scope = SNAME("Yutrel");
 	if (custom->prev_render_size != render_size) {
 		buffers->clear_context(scope);
-		buffers->clear_context(SNAME("YutrelPathTracer"));
 		custom->release_sss_targets(buffers.ptr());
-		custom->path_tracer_accum = RID();
-		custom->pt_sample_count = 0;
 	}
 	constexpr uint32_t usage = RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 	const auto texture = [&](const StringName &p_name, RD::DataFormat p_format, uint32_t p_usage) {
@@ -688,19 +689,13 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	LightSnapshot &light_snapshot = r_frame.light_snapshot;
 
 	const RID target = render_data.render_buffers->get_render_target();
-	r_state.debug_view = ViewportSettings::get(target, _is_runtime_path_tracing() ? DebugViewMode::PATH_TRACER : DebugViewMode::FINAL).debug_view;
-	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS) {
-		r_state.debug_view = DebugViewMode::MOTION_VECTORS;
-	}
-	if (r_state.debug_view == DebugViewMode::PATH_TRACER && !PathTracerPass::is_supported()) {
-		WARN_PRINT_ONCE("Yutrel Path Tracer requires ray queries and non-uniform indexing of 2050 sampled images per stage. Falling back to Final.");
-		r_state.debug_view = DebugViewMode::FINAL;
-	}
-	if (is_rt_surface_debug_view(r_state.debug_view) && !RayTracingScene::is_supported(0)) {
+	r_state.debug_view = _resolve_debug_view(target);
+	if (get_debug_view_traits(r_state.debug_view).requires_hwrt && !RayTracingScene::is_supported(0)) {
 		WARN_PRINT_ONCE("Yutrel RT Surface views require ray queries and a 2048-image material table. Falling back to Final.");
 		r_state.debug_view = DebugViewMode::FINAL;
 	}
-	r_state.rt_surface_debug = is_rt_surface_debug_view(r_state.debug_view);
+	r_state.view_traits = &get_debug_view_traits(r_state.debug_view);
+	const DebugViewTraits &traits = *r_state.view_traits;
 
 	environment = EnvironmentSettings::get(render_data.environment);
 	// Use the clear-sky path for every consumer, including IBL and fog.
@@ -722,17 +717,13 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	ERR_FAIL_COND_V(r_frame.custom.is_null(), false);
 	const Ref<YutrelRenderBufferData> &custom = r_frame.custom;
 	const RenderSceneDataRD &scene = *render_data.scene_data;
-	r_state.auto_exposure_debug = r_state.debug_view == DebugViewMode::AUTO_EXPOSURE;
-	r_state.draw_probes = r_state.debug_view == DebugViewMode::DDGI_PROBES;
-	r_state.indirect_only = r_state.debug_view == DebugViewMode::DDGI_INDIRECT;
-	r_state.final_view = r_state.debug_view == DebugViewMode::FINAL || r_state.auto_exposure_debug || r_state.draw_probes;
 	const bool pt_accumulate = environment.gi_mode == GIMode::PATH_TRACING && environment.path_tracing.accumulate && r_state.active_provider == ExternalIndirectProviderRegistry::get_path_tracer_provider();
-	const bool enable_upscaler = !pt_accumulate && environment.upscaler_mode != UpscalerMode::OFF && (r_state.debug_view == DebugViewMode::FINAL || r_state.auto_exposure_debug) && !scene.cam_orthogonal;
+	const bool enable_upscaler = !pt_accumulate && environment.upscaler_mode != UpscalerMode::OFF && traits.allow_upscaler && !scene.cam_orthogonal;
 	const bool dlss_rr_want = enable_upscaler && environment.upscaler_mode == UpscalerMode::DLSS && environment.dlss_ray_reconstruction;
 	if (!_prepare_targets(r_frame, enable_upscaler, environment.upscaler_mode, environment.upscaler_quality, dlss_rr_want)) {
 		return false;
 	}
-	if (!environment.auto_exposure_enabled && !r_state.auto_exposure_debug) {
+	if (!environment.auto_exposure_enabled && !traits.auto_exposure_overlay) {
 		custom->auto_exposure_history.clear();
 	}
 	if (!environment.bloom_enabled || environment.bloom_intensity <= 0.0f) {
@@ -742,7 +733,7 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	r_state.dlss_rr_active = r_state.upscaler_active && dlss_rr_want;
 	const Size2i render_size = targets.region.size;
 	const Size2i display_size = targets.output_region.size;
-	const bool special_view = r_state.rt_surface_debug || r_state.debug_view == DebugViewMode::PATH_TRACER;
+	const bool special_view = traits.bypasses_deferred_lighting;
 	const RendererViewport::Viewport *viewport = custom->get_viewport(render_data.render_buffers.ptr());
 	const RID viewport_camera = viewport ? viewport->camera : RID();
 	r_frame.scenario = viewport ? viewport->scenario : RID();
@@ -756,7 +747,7 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	const uint32_t camera_layers = scene.camera_visible_layers & SCENE_LAYER_MASK;
 	bool camera_cut = false;
 	if (custom->has_prev_camera) {
-		// Match UE 5.8.4 SceneVisibility.cpp:287,5490-5495: automatic hard-cut reset on large teleport (>100 m) or rotation (>75 deg).
+		// Match UE 5.9 SceneVisibility.cpp:287,5490-5495: automatic hard-cut reset on large teleport (>100 m) or rotation (>75 deg).
 		constexpr float CAMERA_CUT_DISTANCE_SQ = 100.0f * 100.0f;
 		constexpr float CAMERA_CUT_COS_ANGLE = 0.258819045f; // cos(75 deg)
 		const Vector3 prev_fwd = custom->prev_cam_transform.basis.get_column(2).normalized();
@@ -770,16 +761,16 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 			custom->active_indirect_provider != r_state.active_provider || custom->prev_region != targets.region || custom->prev_orthogonal != scene.cam_orthogonal ||
 			custom->prev_mode != environment.upscaler_mode || custom->prev_quality != environment.upscaler_quality ||
 			custom->prev_dlss_rr != r_state.dlss_rr_active ||
-			custom->prev_upscaler_active != r_state.upscaler_active || ((special_view || is_rt_surface_debug_view(custom->prev_view) ||
-					custom->prev_view == DebugViewMode::PATH_TRACER) && r_state.debug_view != custom->prev_view);
+			custom->prev_upscaler_active != r_state.upscaler_active ||
+			((special_view || get_debug_view_traits(custom->prev_view).bypasses_deferred_lighting) && r_state.debug_view != custom->prev_view);
 	const bool history_valid = !r_state.reset_history && !special_view;
-	if (!r_state.final_view || !environment.dof.enabled) {
+	if (!traits.full_post_and_sky || !environment.dof.enabled) {
 		custom->dof_history.clear();
 	}
-	if (!r_state.final_view || !history_valid || !environment.motion_blur.enabled || environment.motion_blur.amount <= 0.0f) {
+	if (!traits.full_post_and_sky || !history_valid || !environment.motion_blur.enabled || environment.motion_blur.amount <= 0.0f) {
 		custom->motion_blur_history.clear();
 	}
-	if (!r_state.final_view || !environment.lens_effects.flare_enabled || environment.lens_effects.flare_intensity <= 0.0f) {
+	if (!traits.full_post_and_sky || !environment.lens_effects.flare_enabled || environment.lens_effects.flare_intensity <= 0.0f) {
 		custom->lens_flare_history.clear();
 	}
 	if (!history_valid) {
@@ -789,12 +780,6 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 		custom->rt_geometry_history.invalidate();
 		custom->jitter_index = 0;
 		custom->rt_shadow_history.invalidate();
-	}
-	if (r_state.debug_view != DebugViewMode::PATH_TRACER && custom->path_tracer_accum.is_valid()) {
-		render_data.render_buffers->clear_context(SNAME("YutrelPathTracer"));
-		custom->path_tracer_accum = RID();
-		custom->pt_sample_count = 0;
-		custom->pt_state_hash = 0;
 	}
 	r_frame.phases = r_state.upscaler_active ? UpscalerPass::get_phase_count(render_size, display_size) : 1;
 	const Vector2 jitter_px = r_state.upscaler_active ? UpscalerPass::get_jitter(custom->jitter_index++, r_frame.phases) : Vector2();
@@ -821,7 +806,7 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 	r_frame.stationary_camera = !r_state.reset_history && unjittered == custom->prev_unjittered_vp;
 #endif
 	r_frame.prev_vp_for_hzb = custom->prev_vp;
-	r_frame.prev_hzb_valid = !r_state.reset_history && custom->has_prev_hzb && !r_state.rt_surface_debug;
+	r_frame.prev_hzb_valid = !r_state.reset_history && custom->has_prev_hzb && !traits.bypasses_deferred_lighting;
 	custom->prev_cam_transform = scene.cam_transform;
 	custom->prev_cam_projection = scene.cam_projection;
 	custom->prev_vp = r_frame.vp;
@@ -897,61 +882,6 @@ bool SceneRenderer::_upload_directional_lights(FrameTemporaries &r_frame) {
 	return true;
 }
 
-void SceneRenderer::_render_path_tracer_path(const PipelineState &p_state, FrameTemporaries &r_frame, const Color &p_default_color) {
-	RenderDataRD &render_data = r_frame.render_data;
-	const Ref<YutrelRenderBufferData> &custom = r_frame.custom;
-	SceneTextures &targets = r_frame.targets;
-	const EnvironmentSettings &environment = r_frame.environment;
-	const FrameData &frame = r_frame.frame_data;
-	const LightSnapshot &light_snapshot = r_frame.light_snapshot;
-
-	custom->release_sss_targets(render_data.render_buffers.ptr());
-	custom->frame_history.clear();
-	custom->hzb_history.clear();
-	custom->volumetric_cloud_history.clear();
-	custom->volumetric_fog_history.clear();
-	custom->indirect_frame_passes.unref();
-	ERR_FAIL_COND(!_upload_directional_lights(r_frame));
-	custom->rt_geometry_history.invalidate();
-	custom->rt_geometry_history.finish_frame(frame);
-	custom->rt_shadow_history.invalidate();
-	const bool reflect_clouds = environment.clouds.enabled && environment.clouds.reflection_enabled;
-	const bool pt_atmo_ready = (!p_state.atmosphere_mode && !reflect_clouds) || sky_atmosphere_pass.prepare(environment, r_frame.atmosphere_sun, frame_buffer, frame, false);
-	const bool pt_clouds_ready = reflect_clouds && pt_atmo_ready && volumetric_cloud_pass.prepare(environment, r_frame.atmosphere_sun, frame, sky_atmosphere_pass, false);
-	const bool pt_custom_sky_ready = p_state.custom_sky_mode && custom_sky_pass.prepare(environment, r_frame.atmosphere_sun, frame, material_system, false);
-	ERR_FAIL_COND(!tonemap_pass.prepare() || !pt_atmo_ready ||
-			!ibl_pass.prepare_environment(environment, p_state.atmosphere_mode ? &sky_atmosphere_pass : nullptr, pt_custom_sky_ready ? &custom_sky_pass : nullptr, &material_system, pt_clouds_ready ? &volumetric_cloud_pass : nullptr));
-#ifdef TOOLS_ENABLED
-	if (Engine::get_singleton()->is_editor_hint()) {
-		ERR_FAIL_COND(!prepare_opaque_framebuffers(targets));
-		ERR_FAIL_COND(!gpu_scene.prepare() || !base_pass.prepare() || !transparent_pass.prepare());
-		_collect_geometry(render_data);
-		ERR_FAIL_COND(!base_pass.render(targets, frame_buffer, gpu_scene, material_system, p_default_color.srgb_to_linear(), render_data.render_info));
-		if (forward_pass.has_prepass_draws()) {
-			ERR_FAIL_COND(!forward_pass.render_prepass(targets, frame_buffer, gpu_scene, material_system, render_data.render_info));
-		}
-	}
-#endif
-	gpu_scene.get_geometry_pool().begin_frame(RSG::rasterizer->get_frame_number());
-	if (custom->path_tracer_accum.is_null()) {
-		custom->path_tracer_accum = render_data.render_buffers->create_texture(SNAME("YutrelPathTracer"), SNAME("PathTracerAccum"),
-				RD::DATA_FORMAT_R32G32B32A32_SFLOAT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT);
-	}
-	targets.path_tracer_accum = custom->path_tracer_accum;
-	RENDER_TIMESTAMP("Yutrel RT Scene Update");
-	ERR_FAIL_COND(targets.path_tracer_accum.is_null() || !rt_scene.update(render_data, material_system));
-	RENDER_TIMESTAMP("Yutrel Path Tracer");
-	ERR_FAIL_COND(!path_tracer_pass.render(targets, frame_buffer, frame, light_snapshot, environment, ibl_pass, rt_scene, custom->pt_state_hash, custom->pt_sample_count));
-	tonemap_pass.render(targets, environment, targets.path_tracer_accum, targets.output_region, frame.frame_index);
-#ifdef TOOLS_ENABLED
-	if (Engine::get_singleton()->is_editor_hint()) {
-		RENDER_TIMESTAMP("Yutrel Editor Gizmos");
-		editor_gizmos.render(targets, *render_data.scene_data, frame);
-	}
-#endif
-	RendererRD::TextureStorage::get_singleton()->render_target_disable_clear_request(targets.render_target);
-}
-
 bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTemporaries &r_frame, IndirectLightingInputs &r_inputs, const Color &p_default_color) {
 	RenderDataRD &render_data = r_frame.render_data;
 	RD *rd = r_frame.rd;
@@ -960,44 +890,41 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	const EnvironmentSettings &environment = r_frame.environment;
 	const FrameData &frame = r_frame.frame_data;
 	LocalVector<DirectionalLightItem> &lights = r_frame.lights;
+	const DebugViewTraits &traits = *r_state.view_traits;
 
-	if (r_state.rt_surface_debug) {
+	if (traits.bypasses_deferred_lighting) {
 		// Geometry collection resolves material sets for both opaque and transparent batches.
 		ERR_FAIL_COND_V(!gpu_scene.prepare() || !base_pass.prepare() || !transparent_pass.prepare(), false);
 	} else if (!_prepare_passes()) {
 		return false;
 	}
 	RENDER_TIMESTAMP("Yutrel Collect Geometry");
-	_collect_geometry(render_data, r_state.upscaler_active || r_state.debug_view == DebugViewMode::MOTION_VECTORS || environment.motion_blur.enabled);
-	r_state.fog_active = environment.fog.enabled && r_state.final_view && !r_state.rt_surface_debug;
+	_collect_geometry(render_data, r_state.upscaler_active || traits.requires_motion_vectors || environment.motion_blur.enabled);
+	r_state.fog_active = environment.fog.enabled && traits.full_post_and_sky && !traits.bypasses_deferred_lighting;
 	r_state.fog_volumetric_active = r_state.fog_active && environment.fog.volumetric_enabled;
 	if (r_state.fog_volumetric_active) {
 		FogVolumeSettings::get_all(r_frame.scenario, r_frame.fog_volumes, r_frame.fog_volumes_revision);
 	}
-	r_state.lighting_only = r_state.debug_view == DebugViewMode::LIGHTING;
-	r_state.draw_forward_opaque = r_inputs.is_lighting_view() && forward_pass.has_opaque_draws() &&
-			r_state.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
-	r_state.draw_forward_pre_transparent = r_inputs.is_lighting_view() && forward_pass.has_pre_transparent_draws() &&
-			r_state.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
-	r_state.draw_forward_transparent = r_inputs.is_lighting_view() && forward_pass.has_transparent_draws() &&
-			r_state.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
+	r_state.draw_forward_opaque = traits.evaluates_forward_and_transparent && forward_pass.has_opaque_draws();
+	r_state.draw_forward_pre_transparent = traits.evaluates_forward_and_transparent && forward_pass.has_pre_transparent_draws();
+	r_state.draw_forward_transparent = traits.evaluates_forward_and_transparent && forward_pass.has_transparent_draws();
 	r_inputs.has_opaque_draws = gpu_scene.has_draws() || forward_pass.has_prepass_draws() || forward_pass.has_opaque_draws();
-	r_inputs.has_transparent_draws = gpu_scene.has_transparent_draws() && r_state.debug_view != DebugViewMode::SUBSURFACE_DIFFUSE;
+	r_inputs.has_transparent_draws = gpu_scene.has_transparent_draws() && traits.evaluates_forward_and_transparent;
 	r_inputs.wants_volumetric_indirect = r_state.fog_volumetric_active && environment.fog.volumetric_indirect_intensity > 0.0f;
 	r_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
 	if (r_inputs.is_lighting_view() && !environment.path_tracing.accumulate && r_state.active_provider == ExternalIndirectProviderRegistry::get_path_tracer_provider()) {
 		r_inputs.blue_noise = shared_blue_noise.get_texture();
 	}
-	r_state.provider_debug = r_state.active_provider->handles_debug_view(r_state.debug_view);
-	r_state.any_provider_debug = r_state.provider_debug || _is_provider_debug_view(r_state.debug_view);
+	r_state.provider_debug = traits.output_route == DebugViewOutputRoute::PROVIDER_VISUALIZE && r_state.active_provider->handles_debug_view(r_state.debug_view);
 	r_state.indirect_requirements = r_state.active_provider->get_requirements(r_inputs);
+	r_state.needs_frame_history = !traits.bypasses_deferred_lighting && r_state.indirect_requirements.needs_frame_history();
 	if (environment.shadow_mode != ShadowMode::RAY_TRACED && !r_state.indirect_requirements.needs_half_geo() && !r_state.indirect_requirements.needs_full_geo()) {
 		custom->rt_geometry_history.clear();
 	}
 	const bool replace_direct = r_state.indirect_requirements.replaces_direct_lighting && r_inputs.is_lighting_view();
-	r_state.draw_lighting = !replace_direct && (r_inputs.is_lighting_view() || r_state.provider_debug) && r_inputs.has_opaque_draws;
+	r_state.draw_lighting = !replace_direct && (traits.evaluates_lighting || r_state.needs_frame_history) && r_inputs.has_opaque_draws;
 	const bool split_lighting = r_state.draw_lighting || (replace_direct && r_state.indirect_requirements.uses_screen_space_subsurface);
-	r_state.sss_active = split_lighting && !r_state.indirect_only && (gpu_scene.get_visible_shading_models() & MaterialSystem::SHADING_SSS_MODELS) != 0;
+	r_state.sss_active = split_lighting && (gpu_scene.get_visible_shading_models() & MaterialSystem::SHADING_SSS_MODELS) != 0;
 	const bool need_storage_color = r_state.sss_active || (r_state.indirect_requirements.needs_storage_scene_color && r_inputs.is_lighting_view());
 	if (need_storage_color) {
 		const RD::TextureFormat color_format = rd->texture_get_format(targets.scene_color);
@@ -1033,11 +960,9 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	ERR_FAIL_COND_V(!prepare_opaque_framebuffers(targets), false);
 	const bool replace_transparent = r_state.indirect_requirements.replaces_transparent && r_inputs.is_lighting_view();
 	r_state.draw_transparent = !replace_transparent && r_inputs.is_lighting_view() && r_inputs.has_transparent_draws;
-	r_state.debug_mask = r_state.debug_view == DebugViewMode::SHADOW_MASK;
-	r_state.debug_cascades = r_state.debug_view == DebugViewMode::CSM_CASCADES;
 	r_state.transparent_rt_supported = r_state.draw_transparent && RayTracingScene::is_supported(
 			TransparentPass::get_rt_sampled_images(r_state.indirect_requirements.transparent_rt_textures));
-	r_state.want_rt_shadow = environment.shadow_mode == ShadowMode::RAY_TRACED && !r_state.debug_cascades &&
+	r_state.want_rt_shadow = environment.shadow_mode == ShadowMode::RAY_TRACED && !traits.forces_csm_cascades &&
 			RayTracingScene::is_supported(RTShadowPass::RT_SAMPLED_IMAGES) && (!r_state.draw_transparent || r_state.transparent_rt_supported);
 	for (const DirectionalLightItem &light : lights) {
 		if (light.shadow_enabled) {
@@ -1047,8 +972,8 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	}
 
 	// CSM updates the directional lights before their upload and the base pass.
-	if (!r_state.want_rt_shadow && !r_state.rt_surface_debug &&
-			(r_state.draw_lighting || r_state.draw_transparent || r_state.debug_mask || r_state.debug_cascades || r_state.fog_volumetric_active)) {
+	if (!r_state.want_rt_shadow && !traits.bypasses_deferred_lighting &&
+			(r_state.draw_lighting || r_state.draw_transparent || traits.evaluates_shadow_mask || traits.forces_csm_cascades || r_state.fog_volumetric_active)) {
 		RENDER_TIMESTAMP("Yutrel CSM Shadows");
 		const auto sync_shadow_caster = [](const RenderGeometryInstanceBase &p_base, uint64_t p_frame, GPUScene &r_gpu_scene, MaterialSystem &r_bridge) -> bool {
 			const auto &inst = static_cast<const GeometryInstance &>(p_base);
@@ -1072,25 +997,24 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	hzb_ctx.prev_vp = r_frame.prev_vp_for_hzb;
 	hzb_ctx.curr_vp = r_frame.vp;
 	hzb_ctx.prev_hzb_valid = r_frame.prev_hzb_valid;
-	if (!base_pass.render(targets, frame_buffer, gpu_scene, material_system, p_default_color.srgb_to_linear(), render_data.render_info, !r_state.rt_surface_debug ? &hzb_ctx : nullptr)) {
+	if (!base_pass.render(targets, frame_buffer, gpu_scene, material_system, p_default_color.srgb_to_linear(), render_data.render_info, !traits.bypasses_deferred_lighting ? &hzb_ctx : nullptr)) {
 		return false;
 	}
 	if (forward_pass.has_prepass_draws()) {
 		RENDER_TIMESTAMP("Yutrel Forward Prepass");
 		ERR_FAIL_COND_V(!forward_pass.render_prepass(targets, frame_buffer, gpu_scene, material_system, render_data.render_info), false);
 	}
-	if (!r_state.rt_surface_debug && decal_pass.has_draws()) {
+	if (!traits.bypasses_deferred_lighting && decal_pass.has_draws()) {
 		RENDER_TIMESTAMP("Yutrel Deferred Decals");
 		ERR_FAIL_COND_V(!decal_pass.render(targets, frame_buffer, gpu_scene, material_system, render_data.render_info), false);
 	}
 
-	r_state.draw_sky = (r_state.final_view || r_state.provider_debug) && !render_data.transparent_bg;
-	r_state.clouds_active = environment.clouds.enabled && r_state.draw_sky && r_state.final_view && !r_state.rt_surface_debug;
+	r_state.draw_sky = (traits.full_post_and_sky || r_state.needs_frame_history) && !render_data.transparent_bg;
+	r_state.clouds_active = environment.clouds.enabled && r_state.draw_sky && traits.full_post_and_sky && !traits.bypasses_deferred_lighting;
 	if (!r_state.clouds_active) {
 		custom->volumetric_cloud_history.clear();
 	}
-	r_state.needs_frame_history = !r_state.rt_surface_debug && r_state.indirect_requirements.needs_frame_history();
-	const bool needs_hzb = !r_state.rt_surface_debug && r_state.indirect_requirements.needs_hzb();
+	const bool needs_hzb = !traits.bypasses_deferred_lighting && r_state.indirect_requirements.needs_hzb();
 	if (r_state.needs_frame_history) {
 		if (custom->indirect_frame_passes.is_null()) {
 			custom->indirect_frame_passes = acquire_indirect_resources<IndirectFramePasses>(indirect_frame_passes_id);
@@ -1100,7 +1024,7 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 		custom->indirect_frame_passes.unref();
 		custom->frame_history.clear();
 	}
-	const bool build_final_hzb = !r_state.rt_surface_debug && (needs_hzb || gpu_scene.has_draws());
+	const bool build_final_hzb = !traits.bypasses_deferred_lighting && (needs_hzb || gpu_scene.has_draws());
 	if (build_final_hzb) {
 		RENDER_TIMESTAMP("Yutrel HZB");
 		hzb_pass.build(custom->hzb_history, targets.scene_depth, targets.region);
@@ -1124,11 +1048,12 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 	LocalVector<DirectionalLightItem> &lights = r_frame.lights;
 	const LightSnapshot &light_snapshot = r_frame.light_snapshot;
 
+	const DebugViewTraits &traits = *r_state.view_traits;
 	const bool need_sky_ibl = r_state.indirect_requirements.needs_sky() || r_state.draw_lighting || r_state.draw_sky || r_state.draw_transparent || r_state.draw_forward_opaque || r_state.draw_forward_pre_transparent || r_state.draw_forward_transparent || r_state.fog_volumetric_active;
-	r_state.want_aerial_perspective = r_state.atmosphere_mode && r_state.final_view && !r_state.rt_surface_debug && environment.atmosphere.aerial_perspective_view_distance_scale > 0.0f;
+	r_state.want_aerial_perspective = r_state.atmosphere_mode && traits.full_post_and_sky && !traits.bypasses_deferred_lighting && environment.atmosphere.aerial_perspective_view_distance_scale > 0.0f;
 	const bool reflect_clouds = environment.clouds.enabled && environment.clouds.reflection_enabled && need_sky_ibl;
 	const bool shadow_clouds = environment.clouds.enabled && environment.clouds.shadow_enabled && environment.clouds.shadow_strength > 0.0f &&
-			!r_state.debug_cascades && !lights.is_empty() && (r_state.draw_lighting || r_state.debug_mask || r_state.fog_volumetric_active);
+			!traits.forces_csm_cascades && !lights.is_empty() && (r_state.draw_lighting || traits.evaluates_shadow_mask || r_state.fog_volumetric_active);
 	const bool need_clouds = r_state.clouds_active || reflect_clouds || shadow_clouds;
 	if (r_state.atmosphere_mode || need_clouds) {
 		RENDER_TIMESTAMP("Yutrel Sky Atmosphere LUTs");
@@ -1144,7 +1069,7 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 	r_inputs.ibl_ready = need_sky_ibl && ibl_pass.prepare_environment(environment, r_frame.atmosphere_ready ? &sky_atmosphere_pass : nullptr, r_frame.custom_sky_ready ? &custom_sky_pass : nullptr,
 			&material_system, reflect_clouds && r_frame.clouds_ready ? &volumetric_cloud_pass : nullptr);
 	bool rt_ready = false;
-	r_state.needs_rt_shadow = r_state.want_rt_shadow && r_state.has_shadow_light && (r_state.draw_lighting || r_state.draw_transparent || r_state.debug_mask);
+	r_state.needs_rt_shadow = r_state.want_rt_shadow && r_state.has_shadow_light && (r_state.draw_lighting || r_state.draw_transparent || traits.evaluates_shadow_mask);
 	const bool opaque_local_rt = r_state.draw_lighting && light_snapshot.has_shadowed_local_lights && RayTracingScene::is_supported(LocalLightPass::RT_SAMPLED_IMAGES);
 	r_state.transparent_local_rt = r_state.transparent_rt_supported && light_snapshot.has_shadowed_local_lights;
 	const bool needs_local_rt_shadow = opaque_local_rt || r_state.transparent_local_rt;
@@ -1154,7 +1079,7 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 			forward_pass.needs_rt_scene() && RayTracingScene::is_supported(ForwardPass::RT_SAMPLED_IMAGES);
 	const bool vol_fog_needs_rt = r_state.fog_volumetric_active && r_state.want_rt_shadow && (r_state.has_shadow_light || light_snapshot.has_shadowed_local_lights) &&
 			RayTracingScene::is_supported(VolumetricFogPass::RT_SAMPLED_IMAGES);
-	if (r_state.indirect_requirements.needs_rt_scene() || r_state.needs_rt_shadow || needs_local_rt_shadow || sss_transmission_rt || forward_needs_rt || vol_fog_needs_rt || r_state.rt_surface_debug) {
+	if (r_state.indirect_requirements.needs_rt_scene() || r_state.needs_rt_shadow || needs_local_rt_shadow || sss_transmission_rt || forward_needs_rt || vol_fog_needs_rt || traits.requires_hwrt) {
 		RENDER_TIMESTAMP("Yutrel RT Scene Update");
 		rt_ready = rt_scene.update(render_data, material_system);
 	} else {
@@ -1183,16 +1108,16 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 		&prepare_geometry,
 	};
 	r_frame.indirect_outputs = r_state.active_provider->prepare_indirect(*custom->indirect_history, r_inputs, r_state.indirect_requirements, geometry_preparer);
-	if (r_state.draw_transparent && !r_frame.indirect_outputs.transparent_indirect.is_valid() && r_frame.indirect_outputs.world_gi.uniform_buffer.is_null()) {
-		r_frame.indirect_outputs.world_gi = standard_provider.get_inactive_world_gi();
+	if (!r_frame.indirect_outputs.world_gi.is_valid()) {
+		r_frame.indirect_outputs.world_gi = r_inputs.inactive_world_gi;
 	}
-	// At this point scene color contains base-pass emission and history still contains the previous opaque frame.
-	r_frame.provider_debug_drawn = r_state.provider_debug && r_state.active_provider->render_debug_view(*custom->indirect_history, r_inputs);
 	const IndirectLightingOutputs &indirect_outputs = r_frame.indirect_outputs;
 	targets.ao_texture = indirect_outputs.ao_texture;
 	targets.rt_reflection_texture = indirect_outputs.rt_reflection_texture;
+	// At this point scene color contains base-pass emission and history still contains the previous opaque frame.
+	r_frame.provider_debug_drawn = r_state.provider_debug && r_state.active_provider->render_debug_view(*custom->indirect_history, r_inputs);
 	RTGeometryHistoryPass::View shadow_geo;
-	if (rt_ready && r_state.needs_rt_shadow && (r_state.draw_lighting || r_state.debug_mask)) {
+	if (rt_ready && r_state.needs_rt_shadow && (r_state.draw_lighting || traits.evaluates_shadow_mask)) {
 		// Avoid compounding temporal render scaling with another 2x decimation.
 		// Native AA and unscaled subregions still honor the native setting.
 		const bool upscaling = r_state.upscaler_active && (targets.region.size.x < targets.output_region.size.x || targets.region.size.y < targets.output_region.size.y);
@@ -1205,13 +1130,13 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 	if (r_state.draw_lighting && !lights.is_empty()) {
 		ERR_FAIL_COND_V(!directional_light_pass.prepare(r_state.sss_active), false);
 	}
-	if (r_state.indirect_only || (r_state.lighting_only && (!r_state.draw_lighting || (lights.is_empty() && !draw_local)))) {
+	if (traits.neutralizes_base_emission && (!r_state.draw_lighting || (lights.is_empty() && !draw_local))) {
 		const ScopedGpuLabel clear_label("Yutrel Clear Lighting", Color(0.3, 0.3, 0.4));
-		rd->draw_list_begin(targets.lighting_framebuffer, RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, r_state.indirect_only ? 1 : 0) }, 0.0f, 0, targets.region);
+		rd->draw_list_begin(targets.lighting_framebuffer, RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, 0) }, 0.0f, 0, targets.region);
 		rd->draw_list_end();
 	}
 	targets.primary_shadow_mask = material_system.get_white_texture();
-	if (r_state.draw_lighting || r_state.debug_mask || r_state.debug_cascades) {
+	if (r_state.draw_lighting || traits.evaluates_shadow_mask || traits.forces_csm_cascades) {
 		for (uint32_t i = 0; i < lights.size(); i++) {
 			DirectionalLightItem &light = lights[i];
 			bool rt_mask = false;
@@ -1226,22 +1151,22 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 			if (light.params.has_shadow) {
 				if (!rt_mask) {
 					RENDER_TIMESTAMP("Yutrel Shadow Mask");
-					shadow_mask_pass.render(targets, frame_buffer, csm_shadow_pass.get_depth_array(), light.shadow, r_state.debug_cascades);
+					shadow_mask_pass.render(targets, frame_buffer, csm_shadow_pass.get_depth_array(), light.shadow, traits.forces_csm_cascades);
 				}
 			}
-			if (light.light_function_material.is_valid() && !r_state.debug_cascades) {
+			if (light.light_function_material.is_valid() && !traits.forces_csm_cascades) {
 				RENDER_TIMESTAMP("Yutrel Light Function");
 				if (light_function_pass.render_screen(targets, frame_buffer, light, light.params.has_shadow != 0, material_system)) {
 					light.params.has_shadow = 1;
 				}
 			}
-			if (i == 0 && r_frame.clouds_shadow_ready && !r_state.debug_cascades) {
+			if (i == 0 && r_frame.clouds_shadow_ready && !traits.forces_csm_cascades) {
 				volumetric_cloud_pass.apply_shadow_mask(targets, frame_buffer, light.params.has_shadow != 0);
 				light.params.has_shadow = 1;
 			}
 			if (light.params.has_shadow) {
 				r_frame.primary_shadow = true;
-				if (r_state.debug_mask || r_state.debug_cascades) {
+				if (traits.evaluates_shadow_mask || traits.forces_csm_cascades) {
 					break;
 				}
 			}
@@ -1276,7 +1201,7 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 			if (r_state.draw_lighting) {
 				RENDER_TIMESTAMP("Yutrel Direct Lighting");
 				const RID mask = light.params.has_shadow ? targets.shadow_mask : material_system.get_white_texture();
-				directional_light_pass.render(targets, frame_buffer, light.params, mask, r_state.lighting_only && i == 0);
+				directional_light_pass.render(targets, frame_buffer, light.params, mask, traits.neutralizes_base_emission && i == 0);
 			}
 		}
 	}
@@ -1294,7 +1219,7 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 	if (draw_local) {
 		local_light_pass.render(targets, frame_buffer, directional_light_pass.get_dfg_lut(),
 				opaque_local_rt && rt_ready && local_light_pass.has_rect_lights() ? shared_blue_noise.get_texture() : RID(),
-				opaque_local_rt && rt_ready ? &rt_scene : nullptr, r_state.lighting_only && lights.is_empty(), gpu_scene.get_visible_shading_models());
+				opaque_local_rt && rt_ready ? &rt_scene : nullptr, traits.neutralizes_base_emission && lights.is_empty(), gpu_scene.get_visible_shading_models());
 	}
 	r_state.active_provider->composite_opaque(*custom->indirect_history, r_inputs, indirect_outputs);
 	if (r_state.sss_active) {
@@ -1304,7 +1229,7 @@ bool SceneRenderer::_render_shadows_and_lighting(PipelineState &r_state, FrameTe
 			options.use_coverage = r_state.indirect_requirements.replaces_transparent && r_inputs.has_transparent_draws;
 			// The replacement lighting pass neutralizes the primary material in
 			// this debug view without changing the GBuffer sampled by Burley.
-			options.neutral_albedo = r_state.lighting_only;
+			options.neutral_albedo = traits.neutralizes_base_emission;
 		}
 		subsurface_pass.render(targets, frame_buffer, options, light_snapshot, material_system.get_linear_clamp_sampler(),
 				&local_light_pass, sss_transmission_rt && rt_ready ? &rt_scene : nullptr);
@@ -1322,6 +1247,7 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 	const LocalVector<DirectionalLightItem> &lights = r_frame.lights;
 	const LightSnapshot &light_snapshot = r_frame.light_snapshot;
 	const IndirectLightingOutputs &indirect_outputs = r_frame.indirect_outputs;
+	const DebugViewTraits &traits = *p_state.view_traits;
 	const bool aerial_before_clouds = p_state.clouds_active && r_frame.clouds_ready && p_state.want_aerial_perspective &&
 			(r_inputs.has_opaque_draws || p_state.draw_forward_opaque);
 
@@ -1336,7 +1262,7 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 		RENDER_TIMESTAMP("Yutrel Forward Opaque");
 		ERR_FAIL_COND_V(!forward_pass.render_opaque(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, r_inputs.ibl_ready, r_frame.sky_params, material_system, r_frame.forward_rt, &local_light_pass, &indirect_outputs.forward_indirect, &fog_pass, render_data.render_info), false);
 	}
-	if (!p_state.rt_surface_debug) {
+	if (!traits.bypasses_deferred_lighting) {
 		if (p_state.atmosphere_mode && r_frame.atmosphere_ready) {
 			RENDER_TIMESTAMP("Yutrel Sky Atmosphere");
 			sky_atmosphere_pass.render_sky(targets, frame_buffer, p_state.draw_sky);
@@ -1400,7 +1326,7 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 			forward_pass.requires_full_depth_fog(),
 			r_inputs.ibl_ready,
 			r_inputs.rt_ready,
-			!p_state.want_rt_shadow && !p_state.rt_surface_debug,
+			!p_state.want_rt_shadow && !traits.bypasses_deferred_lighting,
 			r_frame.local_clusters_built && light_snapshot.get_local_count() > 0,
 			r_frame.atmosphere_ready,
 			p_state.want_aerial_perspective,
@@ -1462,6 +1388,7 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 	const EnvironmentSettings &environment = r_frame.environment;
 	const IndirectLightingOutputs &indirect_outputs = r_frame.indirect_outputs;
 
+	const DebugViewTraits &traits = *p_state.view_traits;
 	if (p_state.upscaler_active) {
 		RENDER_TIMESTAMP("Yutrel Temporal Upscale");
 		const RID fsr_exposure = environment.auto_exposure_enabled ? custom->auto_exposure_history.get_exposure_texture() : RID();
@@ -1474,7 +1401,7 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, r_frame.camera, environment, p_state.draw_transparent || p_state.draw_forward_pre_transparent || p_state.draw_forward_transparent, fsr_exposure, rr_inputs));
 	}
 #ifdef TOOLS_ENABLED
-	if ((p_state.upscaler_active || (p_state.final_view && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {
+	if ((p_state.upscaler_active || (traits.full_post_and_sky && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {
 		const uint32_t convergence_frames = environment.auto_exposure_enabled ? MAX(90u, r_frame.phases) : r_frame.phases;
 		if (!r_frame.stationary_camera) {
 			custom->converged_frames = 0;
@@ -1483,7 +1410,7 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 			uint64_t hash = hash_djb2_one_64(environment.revision, r_frame.light_snapshot.local_hash);
 			hash = hash_djb2_one_64(r_frame.fog_volumes_revision, hash);
 			hash = hash_djb2_one_64(ibl_pass.get_bake_input_hash(), hash);
-			hash = hash_djb2_one_64(indirect_outputs.volume_config_version, hash);
+			hash = hash_djb2_one_64(indirect_outputs.indirect_state_hash, hash);
 			if (p_inputs.rt_ready) {
 				hash = hash_djb2_one_64(rt_scene.get_scene_hash(), hash);
 			}
@@ -1504,7 +1431,7 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 		}
 	}
 #endif
-	bool copy_depth = p_state.draw_probes;
+	bool copy_depth = traits.copy_output_depth;
 #ifdef TOOLS_ENABLED
 	copy_depth |= editor_gizmos.has_draws();
 #endif
@@ -1513,64 +1440,74 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 		_copy_output_depth(targets, r_frame.camera.jitter_px);
 	}
 
-	if (p_state.final_view || p_state.indirect_only) {
-		RID hdr = p_state.upscaler_active ? targets.upscaled_color : targets.scene_color;
-		Rect2i hdr_region = targets.output_region;
-		RID exposure, bloom, lens_flare;
-		if (p_state.final_view) {
-			// Post intermediates start at zero. Depth and velocity remain in
-			// the jittered render region, at the internal resolution.
-			if (environment.dof.enabled) {
-				hdr = dof_pass.render(custom->dof_history, hdr, hdr_region, targets, frame_buffer, environment.dof);
-				ERR_FAIL_COND(hdr.is_null());
-				hdr_region.position = Point2i();
-			}
-			if (environment.motion_blur.enabled && environment.motion_blur.amount > 0.0f && r_frame.frame_data.history_valid != 0) {
-				hdr = motion_blur_pass.render(custom->motion_blur_history, hdr, hdr_region, targets, frame_buffer, environment.motion_blur);
-				ERR_FAIL_COND(hdr.is_null());
-				hdr_region.position = Point2i();
-			}
-			if (environment.auto_exposure_enabled || p_state.auto_exposure_debug) {
-				ERR_FAIL_COND(!auto_exposure_pass.render(custom->auto_exposure_history, hdr, hdr_region, environment, render_data.scene_data->time_step));
-				if (environment.auto_exposure_enabled) {
-					exposure = custom->auto_exposure_history.get_exposure_texture();
+	switch (traits.output_route) {
+		case DebugViewOutputRoute::TONEMAP_FINAL: {
+			RID hdr = p_state.upscaler_active ? targets.upscaled_color : targets.scene_color;
+			Rect2i hdr_region = targets.output_region;
+			RID exposure, bloom, lens_flare;
+			if (traits.full_post_and_sky) {
+				// Post intermediates start at zero. Depth and velocity remain in
+				// the jittered render region, at the internal resolution.
+				if (environment.dof.enabled) {
+					hdr = dof_pass.render(custom->dof_history, hdr, hdr_region, targets, frame_buffer, environment.dof);
+					ERR_FAIL_COND(hdr.is_null());
+					hdr_region.position = Point2i();
+				}
+				if (environment.motion_blur.enabled && environment.motion_blur.amount > 0.0f && r_frame.frame_data.history_valid != 0) {
+					hdr = motion_blur_pass.render(custom->motion_blur_history, hdr, hdr_region, targets, frame_buffer, environment.motion_blur);
+					ERR_FAIL_COND(hdr.is_null());
+					hdr_region.position = Point2i();
+				}
+				if (environment.auto_exposure_enabled || traits.auto_exposure_overlay) {
+					ERR_FAIL_COND(!auto_exposure_pass.render(custom->auto_exposure_history, hdr, hdr_region, environment, render_data.scene_data->time_step));
+					if (environment.auto_exposure_enabled) {
+						exposure = custom->auto_exposure_history.get_exposure_texture();
+					}
+				}
+				if (environment.bloom_enabled && environment.bloom_intensity > 0.0f) {
+					// Sample resolved highlights across the output, but size the pyramid from the render region.
+					bloom = bloom_pass.render(custom->bloom_history, hdr, exposure, hdr_region, targets.region.size, environment);
+					ERR_FAIL_COND(bloom.is_null());
+				}
+				if (environment.lens_effects.flare_enabled && environment.lens_effects.flare_intensity > 0.0f) {
+					lens_flare = lens_flare_pass.render(custom->lens_flare_history, hdr, hdr_region, exposure, environment);
+					ERR_FAIL_COND(lens_flare.is_null());
 				}
 			}
-			if (environment.bloom_enabled && environment.bloom_intensity > 0.0f) {
-				// Sample resolved highlights across the output, but size the pyramid from the render region.
-				bloom = bloom_pass.render(custom->bloom_history, hdr, exposure, hdr_region, targets.region.size, environment);
-				ERR_FAIL_COND(bloom.is_null());
+			const RID alpha_source = (p_state.upscaler_active && render_data.transparent_bg) ? targets.scene_color : RID();
+			tonemap_pass.render(targets, environment, hdr, hdr_region, r_frame.frame_data.frame_index,
+					traits.full_post_and_sky ? &custom->grading_lut : nullptr, exposure, bloom, lens_flare, alpha_source, r_frame.jitter_uv);
+			if (traits.provider_post_overlay) {
+				p_state.active_provider->render_post_tonemap_overlay(*custom->indirect_history, p_inputs, indirect_outputs);
 			}
-			if (environment.lens_effects.flare_enabled && environment.lens_effects.flare_intensity > 0.0f) {
-				lens_flare = lens_flare_pass.render(custom->lens_flare_history, hdr, hdr_region, exposure, environment);
-				ERR_FAIL_COND(lens_flare.is_null());
+			if (traits.auto_exposure_overlay) {
+				auto_exposure_pass.draw_debug_overlay(custom->auto_exposure_history, targets, environment);
 			}
-		}
-		const RID alpha_source = (p_state.upscaler_active && render_data.transparent_bg) ? targets.scene_color : RID();
-		tonemap_pass.render(targets, environment, hdr, hdr_region, r_frame.frame_data.frame_index,
-				p_state.final_view ? &custom->grading_lut : nullptr, exposure, bloom, lens_flare, alpha_source, r_frame.jitter_uv);
-		p_state.active_provider->draw_debug_overlay(*custom->indirect_history, p_inputs, indirect_outputs);
-		if (p_state.auto_exposure_debug) {
-			auto_exposure_pass.draw_debug_overlay(custom->auto_exposure_history, targets, environment);
-		}
-	} else if (p_state.rt_surface_debug || p_state.any_provider_debug) {
-		bool drawn = r_frame.provider_debug_drawn;
-		if (p_state.rt_surface_debug) {
+		} break;
+		case DebugViewOutputRoute::RT_SURFACE_PASS: {
 			RENDER_TIMESTAMP("Yutrel RT Surface Debug View");
-			drawn = p_inputs.rt_ready && debug_view_pass.render_rt_surface(targets, frame_buffer, rt_scene, p_state.debug_view);
-		}
-		if (!drawn) {
-			const ScopedGpuLabel clear_label("Yutrel Clear Output", Color(0.3, 0.3, 0.4));
-			rd->draw_list_begin(targets.output_framebuffer, RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, 1) }, 0.0f, 0, targets.output_region);
-			rd->draw_list_end();
-		}
-	} else {
-		RENDER_TIMESTAMP("Yutrel Debug View");
-		debug_view_pass.render(targets, p_state.debug_view, r_frame.primary_shadow);
+			const bool drawn = p_inputs.rt_ready && debug_view_pass.render_rt_surface(targets, frame_buffer, rt_scene, p_state.debug_view);
+			if (!drawn) {
+				const ScopedGpuLabel clear_label("Yutrel Clear Output", Color(0.3, 0.3, 0.4));
+				rd->draw_list_begin(targets.output_framebuffer, RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, 1) }, 0.0f, 0, targets.output_region);
+				rd->draw_list_end();
+			}
+		} break;
+		case DebugViewOutputRoute::PROVIDER_VISUALIZE: {
+			if (!r_frame.provider_debug_drawn) {
+				const ScopedGpuLabel clear_label("Yutrel Clear Output", Color(0.3, 0.3, 0.4));
+				rd->draw_list_begin(targets.output_framebuffer, RD::DRAW_CLEAR_COLOR_0, { Color(0, 0, 0, 1) }, 0.0f, 0, targets.output_region);
+				rd->draw_list_end();
+			}
+		} break;
+		case DebugViewOutputRoute::DEBUG_VIEW_PASS: {
+			RENDER_TIMESTAMP("Yutrel Debug View");
+			debug_view_pass.render(targets, p_state.debug_view, r_frame.primary_shadow);
+		} break;
 	}
 
 #ifdef TOOLS_ENABLED
-	if (Engine::get_singleton()->is_editor_hint() && (!p_state.any_provider_debug || r_frame.provider_debug_drawn)) {
+	if (Engine::get_singleton()->is_editor_hint() && (traits.output_route != DebugViewOutputRoute::PROVIDER_VISUALIZE || r_frame.provider_debug_drawn)) {
 		RENDER_TIMESTAMP("Yutrel Editor Gizmos");
 		editor_gizmos.render(targets, *render_data.scene_data, r_frame.frame_data);
 	}
@@ -1579,27 +1516,21 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 	RendererRD::TextureStorage::get_singleton()->render_target_disable_clear_request(targets.render_target);
 }
 
-bool SceneRenderer::_is_runtime_path_tracing() const {
-	if (Engine::get_singleton()->is_editor_hint()) {
-		return false;
-	}
-	if (ProjectSettings::get_singleton()) {
-		return bool(ProjectSettings::get_singleton()->get_setting(SNAME("rendering/yutrel/path_tracer/enabled"), runtime_path_tracing));
-	}
-	return runtime_path_tracing;
-}
-
 bool SceneRenderer::is_directional_shadow_culling_needed(RID p_environment, const Ref<RenderSceneBuffers> &p_render_buffers) const {
 	const RenderSceneBuffersRD *buffers_rd = Object::cast_to<RenderSceneBuffersRD>(p_render_buffers.ptr());
 	const RID target = buffers_rd ? buffers_rd->get_render_target() : RID();
-	const ViewportSettings settings = ViewportSettings::get(target, _is_runtime_path_tracing() ? DebugViewMode::PATH_TRACER : DebugViewMode::FINAL);
-	if (settings.debug_view == DebugViewMode::PATH_TRACER || is_rt_surface_debug_view(settings.debug_view)) {
+	const DebugViewMode debug_view = _resolve_debug_view(target);
+	const DebugViewTraits &traits = get_debug_view_traits(debug_view);
+	if (traits.bypasses_deferred_lighting) {
 		return false;
 	}
-	if (settings.debug_view == DebugViewMode::CSM_CASCADES) {
+	if (traits.forces_csm_cascades) {
 		return true;
 	}
 	const EnvironmentSettings environment = EnvironmentSettings::get(p_environment);
+	if (environment.gi_mode == GIMode::PATH_TRACING && ExternalIndirectProviderRegistry::get_path_tracer_provider() && RayTracingScene::is_supported(0)) {
+		return false;
+	}
 	if (environment.shadow_mode != ShadowMode::RAY_TRACED) {
 		return true;
 	}
@@ -1632,8 +1563,6 @@ void SceneRenderer::_on_rd_texture_replaced(RID p_old_texture, RID p_new_texture
 }
 
 SceneRenderer::SceneRenderer() {
-	const bool enabled = GLOBAL_DEF("rendering/yutrel/path_tracer/enabled", false);
-	runtime_path_tracing = enabled && !Engine::get_singleton()->is_editor_hint();
 	sky.set_texture_format(_render_buffers_get_preferred_color_format());
 	directional_light_pass.initialize_dfg_lut();
 	if (RendererRD::MeshStorage::get_singleton()) {

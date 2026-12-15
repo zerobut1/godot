@@ -1097,6 +1097,275 @@ func _test_pt_lighting(view: SubViewport, env: YutrelEnvironment, sun: Direction
 	check(atmosphere.get_luminance() > 0.001, "Atmospheric sky lights a diffuse receiver without analytical sun NEE")
 
 
+func _test_pt_migrated_coverage_and_debug_views() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(128, 96)
+	view.own_world_3d = true
+	view.use_hdr_2d = true
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(view)
+	RenderingServer.viewport_set_disable_2d(view.get_viewport_rid(), true)
+
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 6.0
+	view.add_child(camera)
+	camera.make_current()
+
+	var env := YutrelEnvironment.new()
+	env.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
+	env.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
+	env.sky_intensity = 0.0
+	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.auto_exposure_enabled = false
+	env.bloom_enabled = false
+	env.debanding_enabled = false
+	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	env.pt_max_bounces = 3
+	env.pt_samples_per_pixel = 4
+	env.pt_accumulate = true
+	env.pt_firefly_clamp = 0.0
+	view.add_child(env)
+
+	var geometry := Node3D.new()
+	view.add_child(geometry)
+
+	var snap := func(frames := 3) -> Image:
+		for _i in frames:
+			await process_frame
+			await RenderingServer.frame_post_draw
+		return view.get_texture().get_image()
+
+	var probe_pt := func(image: Image, point: Vector3, radius := 2) -> Color:
+		var center := Vector2i(camera.unproject_position(point))
+		var value := Color(0, 0, 0, 0)
+		for y in range(-radius, radius + 1):
+			for x in range(-radius, radius + 1):
+				value += image.get_pixelv(center + Vector2i(x, y))
+		return value / float((2 * radius + 1) ** 2)
+
+	var add_quad := func(pos: Vector3, sz: Vector2, mat: Material) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = sz
+		mi.mesh = q
+		mi.material_override = mat
+		mi.position = pos
+		geometry.add_child(mi)
+		return mi
+
+	var check_rgb := func(actual: Color, expected: Color, msg: String, tol := 0.015) -> void:
+		var delta := (Vector3(actual.r, actual.g, actual.b) - Vector3(expected.r, expected.g, expected.b)).abs()
+		check(delta[delta.max_axis_index()] <= tol, "%s: got %s, expected %s" % [msg, actual, expected])
+
+	# 1. Index/color/winding edge cases: non-indexed + >16-bit indexed BLAS surfaces, sRGB/linear vertex color, mirrored winding.
+	var arr_mesh := ArrayMesh.new()
+	var vcol_mat := StandardMaterial3D.new()
+	vcol_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	vcol_mat.vertex_color_use_as_albedo = true
+	vcol_mat.vertex_color_is_srgb = true
+	for surface in 2:
+		var count := 3 if surface == 0 else 65539
+		var verts := PackedVector3Array()
+		var norms := PackedVector3Array()
+		var cols := PackedColorArray()
+		verts.resize(count)
+		norms.resize(count)
+		cols.resize(count)
+		norms.fill(Vector3.BACK)
+		cols.fill(Color(0.5, 0.25, 0.75))
+		var x := -1.5 if surface == 0 else 1.5
+		verts[count - 3] = Vector3(x - 1, -1, 0)
+		verts[count - 2] = Vector3(x, 1, 0)
+		verts[count - 1] = Vector3(x + 1, -1, 0)
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = norms
+		arrays[Mesh.ARRAY_COLOR] = cols
+		if surface == 1:
+			arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([count - 3, count - 2, count - 1])
+		arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var tri_item := MeshInstance3D.new()
+	tri_item.mesh = arr_mesh
+	tri_item.material_override = vcol_mat
+	tri_item.position = Vector3(0, 0, -4)
+	geometry.add_child(tri_item)
+	var srgb_img: Image = await snap.call(3)
+	for x in [-1.5, 1.5]:
+		var val: Color = probe_pt.call(srgb_img, Vector3(x, 0, -4))
+		check(absf(val.r - 0.214) < 0.008 and absf(val.b - 0.523) < 0.01,
+				"PT indexed/non-indexed >16-bit BLAS sRGB vertex color at x=%s: %s" % [x, val])
+	vcol_mat.vertex_color_is_srgb = false
+	check(absf((probe_pt.call(await snap.call(3), Vector3(1.5, 0, -4)) as Color).r - 0.5) < 0.008,
+			"PT raw linear vertex colors follow material flag")
+	tri_item.scale.x = -1.0
+	tri_item.rotation.y = PI # Mirrored back face
+	vcol_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	check((probe_pt.call(await snap.call(3), Vector3(-1.5, 0, -4)) as Color).r < 0.001,
+			"PT mirrored CULL_BACK culls back face")
+	vcol_mat.cull_mode = BaseMaterial3D.CULL_FRONT
+	check((probe_pt.call(await snap.call(3), Vector3(-1.5, 0, -4)) as Color).r > 0.49,
+			"PT mirrored CULL_FRONT exposes back face")
+	vcol_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	check((probe_pt.call(await snap.call(3), Vector3(-1.5, 0, -4)) as Color).r > 0.49,
+			"PT mirrored CULL_DISABLED reveals back face")
+	tri_item.free()
+
+	# 2. Translucent ray composition: stacked ALPHA_MODE_BLEND + BLEND_MODE_ADD / SUB / MUL.
+	var point := Vector3(0, 0, -4)
+	var back := YutrelMaterial.new()
+	back.set_shader_parameter("shading_model", 1)
+	back.set_shader_parameter("base_color", Color.BLUE)
+	var back_mi: MeshInstance3D = add_quad.call(point + Vector3.FORWARD, Vector2(3, 3), back)
+	var layer := YutrelMaterial.new()
+	layer.set_shader_parameter("base_color", Color(0, 0, 0, 0.5))
+	layer.set_shader_parameter("emissive_color", Color.GREEN)
+	layer.set_shader_parameter("emissive_strength", 0.75)
+	layer.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	var pane: MeshInstance3D = add_quad.call(point, Vector2(3, 3), layer)
+	check_rgb.call(probe_pt.call(await snap.call(16), point, 4), Color(0, 0.375, 0.5),
+			"PT half-alpha green emission over opaque blue", 0.04)
+	var front_mat := YutrelMaterial.new()
+	front_mat.set_shader_parameter("shading_model", 1)
+	front_mat.set_shader_parameter("base_color", Color(1, 0, 0, 0.5))
+	front_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	var top_mi: MeshInstance3D = add_quad.call(point + Vector3.BACK, Vector2(3, 3), front_mat)
+	check_rgb.call(probe_pt.call(await snap.call(16), point, 4), Color(0.5, 0.1875, 0.25),
+			"PT stacked translucent layers", 0.04)
+	top_mi.free()
+
+	back.set_shader_parameter("base_color", Color(0.7, 0.7, 0.7))
+	var bg := Color(0.7, 0.7, 0.7).srgb_to_linear()
+	for mode in [YutrelMaterial.BLEND_MODE_ADD, YutrelMaterial.BLEND_MODE_SUB, YutrelMaterial.BLEND_MODE_MUL]:
+		layer.blend_mode = mode
+		layer.set_shader_parameter("base_color", Color(0, 1, 0, 0.5) if mode == YutrelMaterial.BLEND_MODE_MUL else Color(0, 0, 0, 0.5))
+		var expected := bg
+		match mode:
+			YutrelMaterial.BLEND_MODE_ADD:
+				expected.g += 0.375
+			YutrelMaterial.BLEND_MODE_SUB:
+				expected.g -= 0.375
+			YutrelMaterial.BLEND_MODE_MUL:
+				expected *= Color.WHITE.lerp(Color.GREEN, 0.5)
+		check_rgb.call(probe_pt.call(await snap.call(8), point, 4), expected,
+				"PT translucent blend mode %d" % mode, 0.025)
+	pane.free()
+	back_mi.free()
+
+	# 3. Off-camera emitter behind camera frustum.
+	var white_mat := StandardMaterial3D.new()
+	white_mat.albedo_color = Color.WHITE
+	white_mat.metallic_specular = 0.0
+	var recv_mi: MeshInstance3D = add_quad.call(Vector3(0, 0, -6), Vector2(8, 5), white_mat)
+	var emit_mat := StandardMaterial3D.new()
+	emit_mat.albedo_color = Color.BLACK
+	emit_mat.emission_enabled = true
+	emit_mat.emission = Color.BLUE
+	var behind_mi: MeshInstance3D = add_quad.call(Vector3(0, 0, 1), Vector2(3, 5), emit_mat)
+	behind_mi.rotation.y = PI
+	check(camera.is_position_behind(behind_mi.position), "PT emitter is behind the camera")
+	var offscreen: Color = probe_pt.call(await snap.call(16), Vector3(0, 0, -6), 3)
+	check(offscreen.b > 0.025 and offscreen.r < 0.002,
+			"PT off-camera emitter behind camera illuminates receiver: %s" % offscreen)
+	recv_mi.free()
+	behind_mi.free()
+
+	# 4. White furnace, progressive MSE reduction, and accumulation reset + DebugViewPass under GI_MODE_PATH_TRACING.
+	env.sky_color = Color.WHITE
+	env.sky_intensity = 1.0
+	var empty_px: Color = (await snap.call(2)).get_pixel(64, 48)
+	check(absf(empty_px.r - 1.0) < 0.003, "PT empty TLAS returns white sky: %s" % empty_px)
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	var sph_mesh := SphereMesh.new()
+	sph_mesh.radius = 0.85
+	sph_mesh.height = 1.7
+	var metal := StandardMaterial3D.new()
+	metal.albedo_color = Color.WHITE
+	metal.metallic = 1.0
+	metal.roughness = 0.08
+	var dielectric := StandardMaterial3D.new()
+	dielectric.albedo_color = Color.WHITE
+	dielectric.metallic_specular = 0.5
+	dielectric.roughness = 0.3
+	var left_sph := MeshInstance3D.new()
+	left_sph.mesh = sph_mesh
+	left_sph.material_override = metal
+	left_sph.position = Vector3(-1.4, 0, -4)
+	geometry.add_child(left_sph)
+	var right_sph := MeshInstance3D.new()
+	right_sph.mesh = sph_mesh
+	right_sph.material_override = dielectric
+	right_sph.position = Vector3(1.4, 0, -4)
+	geometry.add_child(right_sph)
+
+	env.pt_samples_per_pixel = 1
+	var early_img: Image = await snap.call(2)
+	var mid_img: Image = await snap.call(12)
+	var conv_img: Image = await snap.call(48)
+	var early_mse := 0.0
+	var mid_mse := 0.0
+	for y in view.size.y:
+		for x in view.size.x:
+			var ref_r := conv_img.get_pixel(x, y).r
+			early_mse += (early_img.get_pixel(x, y).r - ref_r) ** 2
+			mid_mse += (mid_img.get_pixel(x, y).r - ref_r) ** 2
+	check(mid_mse < early_mse * 0.6, "PT progressive accumulation reduces MSE (%.4f -> %.4f)" % [early_mse, mid_mse])
+	for sph in [left_sph, right_sph]:
+		var fc: Color = probe_pt.call(conv_img, sph.position, 3)
+		check(fc.r >= 0.96 and fc.r <= 1.03, "PT white furnace conserves energy at %s: %s" % [sph.position, fc])
+
+	# Accumulation reset on material, camera, and transform edits.
+	dielectric.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dielectric.albedo_color = Color.BLUE
+	var mat_edit: Color = probe_pt.call(await snap.call(2), right_sph.position)
+	check(mat_edit.b > 0.98 and mat_edit.r < 0.01, "PT material edit immediately discards accumulated samples")
+	var prev_px := Vector2i(camera.unproject_position(right_sph.position))
+	camera.position.x += 3.5
+	check((await snap.call(2)).get_pixelv(prev_px).r > 0.98, "PT camera move immediately resets accumulation")
+	right_sph.position.x += 3.5
+	var xform_px: Color = (await snap.call(2)).get_pixelv(prev_px)
+	check(xform_px.r < 0.01 and xform_px.b > 0.98, "PT instance transform immediately resets accumulation")
+
+	# 5. DebugViewTraits & DebugViewPass null-RID fallbacks under GI_MODE_PATH_TRACING + Viewport.debug_draw bridge.
+	var vp_rid := view.get_viewport_rid()
+	check(YutrelEnvironment.get_viewport_debug_view(vp_rid) == YutrelEnvironment.DEBUG_VIEW_FINAL,
+			"Default viewport debug view is DEBUG_VIEW_FINAL")
+	for dv in [
+		YutrelEnvironment.DEBUG_VIEW_ALBEDO,
+		YutrelEnvironment.DEBUG_VIEW_RTAO,
+		YutrelEnvironment.DEBUG_VIEW_RT_REFLECTION,
+		YutrelEnvironment.DEBUG_VIEW_RT_HIT_FACE,
+		YutrelEnvironment.DEBUG_VIEW_LUMEN_OVERVIEW,
+	]:
+		YutrelEnvironment.set_viewport_debug_view(vp_rid, dv)
+		check(YutrelEnvironment.get_viewport_debug_view(vp_rid) == dv, "Viewport debug view getter round-trips %d" % dv)
+		var dv_img: Image = await snap.call(2)
+		check(dv_img != null and not dv_img.is_empty(), "DebugView %d renders cleanly under GI_MODE_PATH_TRACING" % dv)
+		if dv == YutrelEnvironment.DEBUG_VIEW_ALBEDO:
+			var alb_px := dv_img.get_pixelv(prev_px)
+			check(alb_px.b > 0.95 and alb_px.r < 0.02, "DEBUG_VIEW_ALBEDO reads GBuffer blue sphere under Luisa PT")
+		elif dv == YutrelEnvironment.DEBUG_VIEW_RTAO:
+			check(dv_img.get_pixelv(prev_px).r > 0.99, "DEBUG_VIEW_RTAO uses white null-RID fallback under Luisa PT")
+		elif dv == YutrelEnvironment.DEBUG_VIEW_RT_REFLECTION:
+			check(dv_img.get_pixelv(prev_px).r < 0.001, "DEBUG_VIEW_RT_REFLECTION uses transparent null-RID fallback under Luisa PT")
+		elif dv == YutrelEnvironment.DEBUG_VIEW_LUMEN_OVERVIEW:
+			check(dv_img.get_pixelv(prev_px).r == 0.0 and dv_img.get_pixelv(prev_px).b == 0.0,
+					"Unhandled PROVIDER_VISUALIZE debug view clears black under Luisa PT")
+	YutrelEnvironment.set_viewport_debug_view(vp_rid, YutrelEnvironment.DEBUG_VIEW_FINAL)
+	view.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
+	var unshaded_px: Color = (await snap.call(2)).get_pixelv(prev_px)
+	check(unshaded_px.b > 0.95 and unshaded_px.r < 0.02, "Viewport.DEBUG_DRAW_UNSHADED bridges to DEBUG_VIEW_ALBEDO")
+	view.debug_draw = Viewport.DEBUG_DRAW_NORMAL_BUFFER
+	var normal_px: Color = (await snap.call(2)).get_pixelv(prev_px)
+	check(normal_px.b > 0.7, "Viewport.DEBUG_DRAW_NORMAL_BUFFER bridges to DEBUG_VIEW_WORLD_NORMAL")
+	view.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+
+	view.queue_free()
+	await process_frame
+	await RenderingServer.frame_post_draw
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	await process_frame
@@ -1119,6 +1388,8 @@ func run_test() -> void:
 		await _test_path_tracer_scene()
 	if failures == 0:
 		await _test_pt_materials()
+	if failures == 0:
+		await _test_pt_migrated_coverage_and_debug_views()
 
 	if failures == 0:
 		print("LUISA_COMPUTE PASS")

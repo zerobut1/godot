@@ -61,8 +61,8 @@ func run() -> void:
 	var light: DirectionalLight3D = scene.get_node("Key")
 	light.global_basis = camera.global_basis
 	var popup := menu.get_popup()
-	var mask_id := 8
-	var cascade_id := 9
+	var mask_id := YutrelEnvironment.DEBUG_VIEW_SHADOW_MASK
+	var cascade_id := YutrelEnvironment.DEBUG_VIEW_CSM_CASCADES
 	check(popup.get_item_text(popup.get_item_index(mask_id)) == "Shadow Mask", "Shadow Mask menu entry")
 	check(popup.get_item_text(popup.get_item_index(cascade_id)) == "CSM Cascades", "CSM Cascades menu entry")
 	# Front-facing receivers at known camera depths sample all four splits and the distance fade.

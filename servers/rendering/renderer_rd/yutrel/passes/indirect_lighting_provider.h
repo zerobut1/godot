@@ -50,6 +50,7 @@ namespace yutrel {
 class IBLPass;
 class LightFunctionPass;
 class MaterialSystem;
+class TonemapPass;
 struct LightSnapshot;
 class RayTracingScene;
 
@@ -83,6 +84,8 @@ struct IndirectLightingInputs {
 	bool reset;
 	MaterialSystem *material_system = nullptr;
 	LightFunctionPass *light_function_pass = nullptr;
+	TonemapPass *tonemap_pass = nullptr;
+	WorldGIBindings inactive_world_gi = {};
 
 	FrameHistoryView frame_history = {};
 	HZBPass::View hzb = {};
@@ -96,7 +99,7 @@ struct IndirectLightingInputs {
 	bool bypass_reflection_denoiser = false;
 
 	bool is_lighting_view() const {
-		return debug_view == DebugViewMode::FINAL || debug_view == DebugViewMode::AUTO_EXPOSURE || debug_view == DebugViewMode::DDGI_PROBES || debug_view == DebugViewMode::LIGHTING || debug_view == DebugViewMode::SUBSURFACE_DIFFUSE;
+		return get_debug_view_traits(debug_view).evaluates_lighting;
 	}
 };
 
@@ -169,7 +172,7 @@ struct IndirectLightingOutputs {
 	RID rt_reflection_texture;
 	RID specular_hit_distance;
 	bool specular_hit_in_alpha = false;
-	uint64_t volume_config_version = 0;
+	uint64_t indirect_state_hash = 0;
 };
 
 class IndirectLightingProvider {
@@ -188,7 +191,7 @@ public:
 			const IndirectLightingRequirements &p_requirements, IndirectGeometryPreparer p_prepare_geometry) = 0;
 	virtual void composite_opaque(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) = 0;
 	virtual bool render_debug_view(const History &p_history, const IndirectLightingInputs &p_inputs) { return false; }
-	virtual void draw_debug_overlay(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) {}
+	virtual void render_post_tonemap_overlay(const History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) {}
 };
 
 // Optional external renderer providers (e.g. LuisaCompute path tracer) register

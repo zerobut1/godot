@@ -38,8 +38,8 @@ func run() -> void:
 		get_tree().quit(1)
 		return
 	var popup := menu.get_popup()
-	var mask_index := popup.get_item_index(8)
-	check(popup.get_item_text(mask_index) == "Shadow Mask", "Shadow Mask is mode 8")
+	var mask_index := popup.get_item_index(YutrelEnvironment.DEBUG_VIEW_SHADOW_MASK)
+	check(popup.get_item_text(mask_index) == "Shadow Mask", "Shadow Mask is DEBUG_VIEW_SHADOW_MASK")
 	EditorInterface.get_selection().clear()
 	var camera := view.get_camera_3d()
 	camera.cull_mask = (1 << 20) - 1
@@ -49,9 +49,9 @@ func run() -> void:
 	var environment: YutrelEnvironment = scene.get_node("Environment")
 	var dark := Vector2i(camera.unproject_position(rig.global_position))
 	var open := Vector2i(camera.unproject_position(rig.to_global(Vector3(0, 1.5, 0))))
-	popup.id_pressed.emit(0)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 	RenderingServer.force_draw()
-	popup.id_pressed.emit(8)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_SHADOW_MASK)
 	sun.light_angular_distance = 0
 	for i in 4:
 		await get_tree().process_frame
@@ -63,12 +63,12 @@ func run() -> void:
 	RenderingServer.force_draw()
 	check(view.get_texture().get_image().get_pixelv(dark).r < 0.05, "CSM supplies the same shadow mask view")
 	environment.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
-	popup.id_pressed.emit(9)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_CSM_CASCADES)
 	RenderingServer.force_draw()
 	var cascade := view.get_texture().get_image().get_pixelv(open)
 	check(maxf(cascade.r, maxf(cascade.g, cascade.b)) - minf(cascade.r, minf(cascade.g, cascade.b)) > 0.05,
 			"Cascade debug still uses CSM in RT mode")
-	popup.id_pressed.emit(8)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_SHADOW_MASK)
 	sun.light_angular_distance = 2
 	# Exactly one forced soft frame gives the same history age across editor launches.
 	RenderingServer.force_draw()

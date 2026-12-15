@@ -71,13 +71,22 @@ func run() -> void:
 	decal.material_override = overlay
 
 	# Probe the opaque-only GBuffer and depth debug views, then the composited views.
-	for mode in [1, 2, 3, 4, 5, 7, 6, 0]:
+	for mode in [
+		YutrelEnvironment.DEBUG_VIEW_ALBEDO,
+		YutrelEnvironment.DEBUG_VIEW_WORLD_NORMAL,
+		YutrelEnvironment.DEBUG_VIEW_ROUGHNESS,
+		YutrelEnvironment.DEBUG_VIEW_METALLIC,
+		YutrelEnvironment.DEBUG_VIEW_MATERIAL_AO,
+		YutrelEnvironment.DEBUG_VIEW_DEPTH,
+		YutrelEnvironment.DEBUG_VIEW_LIGHTING,
+		YutrelEnvironment.DEBUG_VIEW_FINAL,
+	]:
 		menu.get_popup().id_pressed.emit(mode)
 		decal.hide()
 		var reference := (await snapshot(view)).get_pixelv(pixel)
 		decal.show()
 		var result := (await snapshot(view)).get_pixelv(pixel)
-		if mode in [0, 6]:
+		if mode in [YutrelEnvironment.DEBUG_VIEW_FINAL, YutrelEnvironment.DEBUG_VIEW_LIGHTING]:
 			check(result.r > reference.r + 0.05, "Transparent draw contributes to view %d" % mode)
 		else:
 			check(result == reference, "Transparent draw preserves opaque debug view %d" % mode)

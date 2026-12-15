@@ -1201,14 +1201,9 @@ void process() {
 	scene.add_child(wall)
 	sun.show()
 	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
-	for mode: YutrelEnvironment.GIMode in [YutrelEnvironment.GI_MODE_LUMEN, YutrelEnvironment.GI_MODE_DDGI, YutrelEnvironment.GI_MODE_OFF]:
+	for mode: YutrelEnvironment.GIMode in [YutrelEnvironment.GI_MODE_LUMEN, YutrelEnvironment.GI_MODE_DDGI, YutrelEnvironment.GI_MODE_PATH_TRACING, YutrelEnvironment.GI_MODE_OFF]:
 		sky.gi_mode = mode
 		check_all_finite(await snapshot(3), "Trail under GI mode %s and RT shadows" % mode)
-	var setting := "rendering/yutrel/path_tracer/enabled"
-	var previous: bool = ProjectSettings.get_setting(setting, false)
-	ProjectSettings.set_setting(setting, true)
-	check_all_finite(await snapshot(3), "Path tracer with active trails")
-	ProjectSettings.set_setting(setting, previous)
 	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
 	sun.hide()
 	check(sample_world(await snapshot(4), Vector3(-0.6, 0, 0)).r > 0.85, "Restored trail after path tracer switch")

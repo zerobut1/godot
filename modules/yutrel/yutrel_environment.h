@@ -66,8 +66,44 @@ public:
 	bool get_upscaler_dlss_ray_reconstruction() const { return upscaler_dlss_ray_reconstruction; }
 	static bool is_dlss_available();
 	static bool is_dlss_ray_reconstruction_available();
-	static void set_viewport_debug_view(RID p_viewport, int p_mode);
-	static int get_viewport_debug_view(RID p_viewport);
+
+	enum DebugViewMode {
+		DEBUG_VIEW_FINAL = 0,
+		DEBUG_VIEW_AUTO_EXPOSURE = 1,
+		DEBUG_VIEW_LUMEN_OVERVIEW = 2,
+		DEBUG_VIEW_LUMEN_SCREEN_PROBES = 3,
+		DEBUG_VIEW_LUMEN_RADIANCE_CACHE = 4,
+		DEBUG_VIEW_LUMEN_REFLECTIONS = 5,
+		DEBUG_VIEW_LUMEN_SHORT_RANGE_AO = 6,
+		DEBUG_VIEW_LIGHTING = 7,
+		DEBUG_VIEW_SHADOW_MASK = 8,
+		DEBUG_VIEW_CSM_CASCADES = 9,
+		DEBUG_VIEW_SUBSURFACE_DIFFUSE = 10,
+		DEBUG_VIEW_ALBEDO = 11,
+		DEBUG_VIEW_WORLD_NORMAL = 12,
+		DEBUG_VIEW_ROUGHNESS = 13,
+		DEBUG_VIEW_METALLIC = 14,
+		DEBUG_VIEW_MATERIAL_AO = 15,
+		DEBUG_VIEW_SHADING_MODEL = 16,
+		DEBUG_VIEW_GBUFFER_CUSTOM_DATA = 17,
+		DEBUG_VIEW_DEPTH = 18,
+		DEBUG_VIEW_MOTION_VECTORS = 19,
+		DEBUG_VIEW_RT_ALBEDO = 20,
+		DEBUG_VIEW_RT_WORLD_NORMAL = 21,
+		DEBUG_VIEW_RT_GEOMETRIC_NORMAL = 22,
+		DEBUG_VIEW_RT_ROUGHNESS = 23,
+		DEBUG_VIEW_RT_METALLIC = 24,
+		DEBUG_VIEW_RT_EMISSIVE = 25,
+		DEBUG_VIEW_RT_HIT_FACE = 26,
+		DEBUG_VIEW_DDGI_INDIRECT = 27,
+		DEBUG_VIEW_DDGI_PROBES = 28,
+		DEBUG_VIEW_RTAO = 29,
+		DEBUG_VIEW_RT_REFLECTION = 30,
+		DEBUG_VIEW_MAX = 31,
+	};
+
+	static void set_viewport_debug_view(RID p_viewport, DebugViewMode p_mode);
+	static DebugViewMode get_viewport_debug_view(RID p_viewport);
 
 	enum ShadowMode {
 		SHADOW_MODE_CSM,
@@ -766,3 +802,4 @@ VARIANT_ENUM_CAST(YutrelEnvironment::SkyCustomIBLUpdate);
 VARIANT_ENUM_CAST(YutrelEnvironment::CloudTraceResolution);
 VARIANT_ENUM_CAST(YutrelEnvironment::GIMode);
 VARIANT_ENUM_CAST(YutrelEnvironment::ForwardRTReflectionRate);
+VARIANT_ENUM_CAST(YutrelEnvironment::DebugViewMode);

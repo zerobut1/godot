@@ -72,7 +72,72 @@ static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_QUALITY) == int(yutrel::Up
 static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_BALANCED) == int(yutrel::UpscalerQuality::BALANCED));
 static_assert(int(YutrelEnvironment::UPSCALER_QUALITY_PERFORMANCE) == int(yutrel::UpscalerQuality::PERFORMANCE));
 
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_FINAL) == int(yutrel::DebugViewMode::FINAL));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_AUTO_EXPOSURE) == int(yutrel::DebugViewMode::AUTO_EXPOSURE));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_LUMEN_OVERVIEW) == int(yutrel::DebugViewMode::LUMEN_OVERVIEW));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_LUMEN_SCREEN_PROBES) == int(yutrel::DebugViewMode::LUMEN_SCREEN_PROBES));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_LUMEN_RADIANCE_CACHE) == int(yutrel::DebugViewMode::LUMEN_RADIANCE_CACHE));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_LUMEN_REFLECTIONS) == int(yutrel::DebugViewMode::LUMEN_REFLECTIONS));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_LUMEN_SHORT_RANGE_AO) == int(yutrel::DebugViewMode::LUMEN_SHORT_RANGE_AO));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_LIGHTING) == int(yutrel::DebugViewMode::LIGHTING));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_SHADOW_MASK) == int(yutrel::DebugViewMode::SHADOW_MASK));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_CSM_CASCADES) == int(yutrel::DebugViewMode::CSM_CASCADES));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_SUBSURFACE_DIFFUSE) == int(yutrel::DebugViewMode::SUBSURFACE_DIFFUSE));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_ALBEDO) == int(yutrel::DebugViewMode::ALBEDO));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_WORLD_NORMAL) == int(yutrel::DebugViewMode::WORLD_NORMAL));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_ROUGHNESS) == int(yutrel::DebugViewMode::ROUGHNESS));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_METALLIC) == int(yutrel::DebugViewMode::METALLIC));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_MATERIAL_AO) == int(yutrel::DebugViewMode::MATERIAL_AO));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_SHADING_MODEL) == int(yutrel::DebugViewMode::SHADING_MODEL));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_GBUFFER_CUSTOM_DATA) == int(yutrel::DebugViewMode::GBUFFER_CUSTOM_DATA));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_DEPTH) == int(yutrel::DebugViewMode::DEPTH));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_MOTION_VECTORS) == int(yutrel::DebugViewMode::MOTION_VECTORS));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_ALBEDO) == int(yutrel::DebugViewMode::RT_ALBEDO));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_WORLD_NORMAL) == int(yutrel::DebugViewMode::RT_WORLD_NORMAL));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_GEOMETRIC_NORMAL) == int(yutrel::DebugViewMode::RT_GEOMETRIC_NORMAL));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_ROUGHNESS) == int(yutrel::DebugViewMode::RT_ROUGHNESS));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_METALLIC) == int(yutrel::DebugViewMode::RT_METALLIC));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_EMISSIVE) == int(yutrel::DebugViewMode::RT_EMISSIVE));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_HIT_FACE) == int(yutrel::DebugViewMode::RT_HIT_FACE));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_DDGI_INDIRECT) == int(yutrel::DebugViewMode::DDGI_INDIRECT));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_DDGI_PROBES) == int(yutrel::DebugViewMode::DDGI_PROBES));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RTAO) == int(yutrel::DebugViewMode::RTAO));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_REFLECTION) == int(yutrel::DebugViewMode::RT_REFLECTION));
+static_assert(int(YutrelEnvironment::DEBUG_VIEW_MAX) == int(yutrel::DebugViewMode::MAX));
+
 void YutrelEnvironment::_bind_methods() {
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_FINAL);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_AUTO_EXPOSURE);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_LUMEN_OVERVIEW);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_LUMEN_SCREEN_PROBES);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_LUMEN_RADIANCE_CACHE);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_LUMEN_REFLECTIONS);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_LUMEN_SHORT_RANGE_AO);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_LIGHTING);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_SHADOW_MASK);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_CSM_CASCADES);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_SUBSURFACE_DIFFUSE);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_ALBEDO);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_WORLD_NORMAL);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_ROUGHNESS);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_METALLIC);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_MATERIAL_AO);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_SHADING_MODEL);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_GBUFFER_CUSTOM_DATA);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_DEPTH);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_MOTION_VECTORS);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RT_ALBEDO);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RT_WORLD_NORMAL);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RT_GEOMETRIC_NORMAL);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RT_ROUGHNESS);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RT_METALLIC);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RT_EMISSIVE);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RT_HIT_FACE);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_DDGI_INDIRECT);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_DDGI_PROBES);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RTAO);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_RT_REFLECTION);
+	BIND_ENUM_CONSTANT(DEBUG_VIEW_MAX);
 	BIND_ENUM_CONSTANT(UPSCALER_MODE_OFF);
 	BIND_ENUM_CONSTANT(UPSCALER_MODE_FSR2);
 	BIND_ENUM_CONSTANT(UPSCALER_MODE_DLSS);
@@ -2511,13 +2576,14 @@ PackedStringArray YutrelEnvironment::get_configuration_warnings() const {
 	return warnings;
 }
 
-void YutrelEnvironment::set_viewport_debug_view(RID p_viewport, int p_mode) {
+void YutrelEnvironment::set_viewport_debug_view(RID p_viewport, DebugViewMode p_mode) {
 	ERR_FAIL_COND(!p_viewport.is_valid());
+	ERR_FAIL_COND(int(p_mode) < 0 || int(p_mode) >= int(yutrel::DebugViewMode::MAX));
 	RenderingServer *rs = RenderingServer::get_singleton();
 	ERR_FAIL_NULL(rs);
 	const RID target = rs->viewport_get_render_target(p_viewport);
 	ERR_FAIL_COND(!target.is_valid());
-	if (p_mode <= 0) {
+	if (p_mode == DEBUG_VIEW_FINAL) {
 		yutrel::ViewportSettings::erase(target);
 	} else {
 		yutrel::ViewportSettings::set(target, { yutrel::DebugViewMode(p_mode) });
@@ -2525,19 +2591,19 @@ void YutrelEnvironment::set_viewport_debug_view(RID p_viewport, int p_mode) {
 	RenderingServerDefault::redraw_request();
 }
 
-int YutrelEnvironment::get_viewport_debug_view(RID p_viewport) {
+YutrelEnvironment::DebugViewMode YutrelEnvironment::get_viewport_debug_view(RID p_viewport) {
 	if (!p_viewport.is_valid()) {
-		return 0;
+		return DEBUG_VIEW_FINAL;
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!rs) {
-		return 0;
+		return DEBUG_VIEW_FINAL;
 	}
 	const RID target = rs->viewport_get_render_target(p_viewport);
 	if (!target.is_valid()) {
-		return 0;
+		return DEBUG_VIEW_FINAL;
 	}
-	return int(yutrel::ViewportSettings::get(target).debug_view);
+	return DebugViewMode(yutrel::ViewportSettings::get(target).debug_view);
 }
 
 YutrelEnvironment::~YutrelEnvironment() {

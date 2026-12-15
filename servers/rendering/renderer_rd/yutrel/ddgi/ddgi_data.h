@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  ddgi_pass.h                                                           */
+/*  ddgi_data.h                                                           */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,54 +30,48 @@
 
 #pragma once
 
-#include "ibl_pass.h"
-
-#include "core/math/random_pcg.h"
-#include "servers/rendering/renderer_rd/yutrel/ddgi_data.h"
-#include "servers/rendering/renderer_rd/yutrel/ddgi_settings.h"
-#include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
-#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
-#include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
+#include "servers/rendering/renderer_rd/yutrel/world_gi.h"
 
 namespace yutrel {
 
-class DDGIPass {
-	ComputePipeline trace;
-	ComputePipeline blend_irradiance;
-	ComputePipeline blend_distance;
-	ComputePipeline relocate;
-	ComputePipeline classify;
-	ShaderProgram debug_shader;
-	PipelineCacheRD debug_pipeline;
-	DDGIBindings inactive_ddgi;
+// Matches ddgi_common.slang's constant buffer layout.
+struct alignas(16) DDGIVolumeData {
+	float origin[3];
+	uint32_t rays_per_probe;
+	float spacing[3];
+	float max_ray_distance;
+	int32_t probe_counts[3];
+	float hysteresis;
+	float ray_rotation[4];
+	float normal_bias, view_bias, distance_exponent, irradiance_gamma;
+	float irradiance_threshold, brightness_threshold, backface_threshold, intensity;
+	uint32_t infinite_bounces, reset_history;
+	float probe_preview_radius;
+	uint32_t active;
+	float min_frontface_distance, fixed_ray_backface_threshold;
+	uint32_t relocation_enabled, classification_enabled;
+};
+static_assert(sizeof(DDGIVolumeData) == WorldGIBindings::UNIFORM_BUFFER_SIZE);
+static_assert(alignof(DDGIVolumeData) == 16);
+static_assert(offsetof(DDGIVolumeData, spacing) == 16);
+static_assert(offsetof(DDGIVolumeData, probe_counts) == 32);
+static_assert(offsetof(DDGIVolumeData, ray_rotation) == 48);
+static_assert(offsetof(DDGIVolumeData, normal_bias) == 64);
+static_assert(offsetof(DDGIVolumeData, irradiance_threshold) == 80);
+static_assert(offsetof(DDGIVolumeData, infinite_bounces) == 96);
+static_assert(offsetof(DDGIVolumeData, min_frontface_distance) == 112);
 
-public:
-	// Owned by the render buffers. Viewports can have different scenarios and RT layer masks.
-	struct History {
-		DDGIBindings bindings;
-		RID ray_data;
-		Vector3i counts;
-		int rays = 0;
-		bool used_fixed_rays = false;
-		uint64_t config_version = 0;
-		uint64_t shader_version = 0;
-		RandomPCG rotations;
-#ifdef TOOLS_ENABLED
-		uint32_t converged_frames = 0;
-		uint64_t last_state_hash = 0;
-#endif
+constexpr uint32_t DDGI_NUM_FIXED_RAYS = 32;
 
-		WorldGIBindings get_world_bindings() const { return bindings.get_world_bindings(true); }
-		void clear();
-		~History() { clear(); }
-	};
+struct DDGIBindings {
+	RID volume;
+	RID irradiance;
+	RID distance;
+	RID probe_data;
 
-	~DDGIPass();
-	WorldGIBindings get_inactive_ddgi();
-	bool update(History &r_history, const DDGISettings &p_volume, const LightSnapshot &p_lights,
-			const IBLPass &p_ibl, const SkyParams &p_sky, RayTracingScene &p_scene, double p_time_step);
-	void draw_probes(const SceneTextures &p_targets, RID p_frame_buffer, const History &p_history, const EnvironmentSettings &p_environment);
+	WorldGIBindings get_world_bindings(bool p_active) const {
+		return { volume, { irradiance, distance, probe_data }, p_active };
+	}
 };
 
 } // namespace yutrel

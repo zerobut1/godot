@@ -17,9 +17,9 @@ public Triangle load_triangle(RTSurface s, uint primitive, float2 bary)
 	return rt_scene.load_triangle(s, primitive, bary);
 }
 
-public bool accept_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 dir, bool shadow, bool include_backfaces = false, bool include_transparent = false)
+public bool accept_candidate(uint instance, uint geometry, uint primitive, float2 bary, float3 dir, bool shadow, bool include_backfaces = false)
 {
-	return rt_scene.accept_candidate(instance, geometry, primitive, bary, dir, shadow, include_backfaces, include_transparent);
+	return rt_scene.accept_candidate(instance, geometry, primitive, bary, dir, shadow, include_backfaces);
 }
 
 public bool trace_shadow_ray(float3 origin, float3 dir, float t_min, float t_max, float avoid_self_dist = 0.0)
@@ -40,8 +40,8 @@ public SurfaceData evaluate_rt_surface(RTInstance inst, RTSurface s, Triangle tr
 }
 
 public bool trace_surface(float3 origin, float3 dir, float t_min, float t_max, out RTHit hit, bool include_backfaces = false, bool distance_only = false,
-		float2 ray_cone = float2(0), bool skip_normal_map = false, bool include_transparent = false)
+		float2 ray_cone = float2(0), bool skip_normal_map = false)
 {
 	return rt_scene.trace_surface(origin, dir, t_min, t_max, hit, include_backfaces, distance_only,
-			ray_cone, skip_normal_map, include_transparent);
+			ray_cone, skip_normal_map);
 }

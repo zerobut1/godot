@@ -33,12 +33,12 @@ func run() -> void:
 	var scene := EditorInterface.get_edited_scene_root()
 	var view := EditorInterface.get_editor_viewport_3d()
 	var menu := find_menu(view.get_parent().get_parent())
-	if not menu or not scene or menu.get_popup().get_item_index(13) < 0:
+	if not menu or not scene or menu.get_popup().get_item_index(YutrelEnvironment.DEBUG_VIEW_RTAO) < 0:
 		push_error("The editor viewport is missing the RTAO debug mode")
 		get_tree().quit(1)
 		return
 	var popup := menu.get_popup()
-	var index := popup.get_item_index(13)
+	var index := popup.get_item_index(YutrelEnvironment.DEBUG_VIEW_RTAO)
 	check(popup.get_item_text(index) == "RTAO" and popup.is_item_radio_checkable(index), "RTAO is a radio menu item")
 	EditorInterface.get_selection().clear()
 	var camera := view.get_camera_3d()
@@ -54,12 +54,12 @@ func run() -> void:
 	sky.rtao_enabled = false
 	var crease := Vector2i(camera.unproject_position(corner.to_global(Vector3(-0.09, 0, 0))))
 	var open := Vector2i(camera.unproject_position(corner.to_global(Vector3(-1.5, 0, 0))))
-	popup.id_pressed.emit(0)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 	for i in 4:
 		await get_tree().process_frame
 	RenderingServer.force_draw()
 	var unlit := view.get_texture().get_image()
-	popup.id_pressed.emit(13)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_RTAO)
 	for i in 3:
 		await get_tree().process_frame
 	RenderingServer.force_draw()

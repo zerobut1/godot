@@ -95,9 +95,6 @@ class VolumetricFogPass {
 	RID dummy_storage_rgba8_3d;
 	RID dummy_storage_rgba16f_3d;
 	RID dummy_sh_buffer;
-	RID dummy_world_gi_ubo;
-	RID dummy_ddgi_rgba_array;
-	RID dummy_ddgi_rg_array;
 	RID dummy_lumen_tv_ubo;
 	RID dummy_csm_buffer;
 	RID dummy_csm_array;

@@ -61,19 +61,26 @@ bool DebugViewPass::prepare() {
 }
 
 void DebugViewPass::render(const SceneTextures &p_targets, DebugViewMode p_mode, bool p_has_primary_shadow) {
+	using TextureStorage = RendererRD::TextureStorage;
+	TextureStorage *textures = TextureStorage::get_singleton();
+	const RID white = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	const RID transparent = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_TRANSPARENT);
 	RID lighting = p_targets.scene_color;
 	if (p_mode == DebugViewMode::SUBSURFACE_DIFFUSE) {
-		lighting = p_targets.sss_diffuse.is_valid() ? p_targets.sss_diffuse : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+		lighting = p_targets.sss_diffuse.is_valid() ? p_targets.sss_diffuse : textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	}
+	const RID shadow_mask = p_targets.shadow_mask.is_valid() ? p_targets.shadow_mask : white;
+	const RID ao_texture = p_targets.ao_texture.is_valid() ? p_targets.ao_texture : white;
+	const RID rt_reflection = p_targets.rt_reflection_texture.is_valid() ? p_targets.rt_reflection_texture : transparent;
 	const RD::Uniform debug_uniforms[] = {
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.gbuffer_a),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_b),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.gbuffer_c),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_targets.scene_depth),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, lighting),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_targets.shadow_mask),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_targets.ao_texture),
-		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_targets.rt_reflection_texture),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, shadow_mask),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, ao_texture),
+		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, rt_reflection),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_targets.velocity),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, p_targets.gbuffer_d),
 	};

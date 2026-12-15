@@ -1,6 +1,23 @@
 import common;
 import gbuffer;
 
+// Must match yutrel::DebugViewMode in viewport_settings.h.
+static const uint DEBUG_VIEW_LIGHTING = 7;
+static const uint DEBUG_VIEW_SHADOW_MASK = 8;
+static const uint DEBUG_VIEW_CSM_CASCADES = 9;
+static const uint DEBUG_VIEW_SUBSURFACE_DIFFUSE = 10;
+static const uint DEBUG_VIEW_ALBEDO = 11;
+static const uint DEBUG_VIEW_WORLD_NORMAL = 12;
+static const uint DEBUG_VIEW_ROUGHNESS = 13;
+static const uint DEBUG_VIEW_METALLIC = 14;
+static const uint DEBUG_VIEW_MATERIAL_AO = 15;
+static const uint DEBUG_VIEW_SHADING_MODEL = 16;
+static const uint DEBUG_VIEW_GBUFFER_CUSTOM_DATA = 17;
+static const uint DEBUG_VIEW_DEPTH = 18;
+static const uint DEBUG_VIEW_MOTION_VECTORS = 19;
+static const uint DEBUG_VIEW_RTAO = 29;
+static const uint DEBUG_VIEW_RT_REFLECTION = 30;
+
 [[vk::binding(0, 0)]] Texture2D<float4> gbuffer_a;
 [[vk::binding(1, 0)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(2, 0)]] Texture2D<float4> gbuffer_c;
@@ -36,7 +53,7 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	float2 uv = (position.xy - debug_data.output_origin) / float2(debug_data.output_size);
 	int3 pixel = int3(debug_data.viewport_origin + int2(uv * debug_data.render_size), 0);
 	float depth = scene_depth.Load(pixel);
-	if (depth <= 0.0 && debug_data.mode != 8 && debug_data.mode != 13 && debug_data.mode != 22)
+	if (depth <= 0.0 && debug_data.mode != DEBUG_VIEW_SHADOW_MASK && debug_data.mode != DEBUG_VIEW_RTAO && debug_data.mode != DEBUG_VIEW_MOTION_VECTORS)
 	{
 		return float4(0.0, 0.0, 0.0, 1.0);
 	}
@@ -45,16 +62,15 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 	SurfaceData surface = decode_gbuffer(a, b, gbuffer_c.Load(pixel), gbuffer_d.Load(pixel));
 	float3 color = float3(0.0);
 	bool display_encoded = false;
-	// DDGI Indirect (11) and DDGI Probes (12) use the HDR output pass.
 	switch (debug_data.mode)
 	{
-		case 1: color = surface.base_color; break;
-		case 2: color = b.rgb; display_encoded = true; break;
-		case 3: color = surface.roughness; display_encoded = true; break;
-		case 4: color = surface.metallic; display_encoded = true; break;
-		case 5: color = surface.material_ao; display_encoded = true; break;
-		case 6:
-		case 37:
+		case DEBUG_VIEW_ALBEDO: color = surface.base_color; break;
+		case DEBUG_VIEW_WORLD_NORMAL: color = b.rgb; display_encoded = true; break;
+		case DEBUG_VIEW_ROUGHNESS: color = surface.roughness; display_encoded = true; break;
+		case DEBUG_VIEW_METALLIC: color = surface.metallic; display_encoded = true; break;
+		case DEBUG_VIEW_MATERIAL_AO: color = surface.material_ao; display_encoded = true; break;
+		case DEBUG_VIEW_LIGHTING:
+		case DEBUG_VIEW_SUBSURFACE_DIFFUSE:
 		{
 			// The inactive subsurface view binds the default black texture.
 			uint width, height;
@@ -63,24 +79,24 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 			color /= 1.0 + color;
 			break;
 		}
-		case 8:
+		case DEBUG_VIEW_SHADOW_MASK:
 			color = debug_data.has_primary_shadow != 0 ? shadow_mask.Load(pixel) : 1.0;
 			display_encoded = true;
 			break;
-		case 9:
+		case DEBUG_VIEW_CSM_CASCADES:
 			color = debug_data.has_primary_shadow != 0 ? lighting_texture.Load(pixel).rgb : float3(0.0);
 			break;
-		case 13:
+		case DEBUG_VIEW_RTAO:
 			color = load_viewport_ao(ao_texture, pixel.xy - debug_data.viewport_origin);
 			display_encoded = true;
 			break;
-		case 14:
+		case DEBUG_VIEW_RT_REFLECTION:
 		{
 			float4 rt = load_viewport_reflection(rt_reflection_texture, pixel.xy - debug_data.viewport_origin);
 			color = rt.a > 0 ? rt.rgb / (1 + rt.rgb) : 0;
 			break;
 		}
-		case 22:
+		case DEBUG_VIEW_MOTION_VECTORS:
 		{
 			float2 v = velocity.Load(pixel).xy * debug_data.render_size;
 			float hue = atan2(v.y, v.x) / 6.28318530718;
@@ -89,8 +105,8 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 			display_encoded = true;
 			break;
 		}
-		case 35: color = surface.custom_data.rgb; display_encoded = true; break;
-		case 36:
+		case DEBUG_VIEW_GBUFFER_CUSTOM_DATA: color = surface.custom_data.rgb; display_encoded = true; break;
+		case DEBUG_VIEW_SHADING_MODEL:
 		{
 			// Display the low three ID bits as RGB so adjacent models are distinct.
 			uint id = surface.shading_model_id;
@@ -100,7 +116,7 @@ float4 fragment_main(float4 position : SV_Position) : SV_Target0
 			display_encoded = true;
 			break;
 		}
-		case 7:
+		case DEBUG_VIEW_DEPTH:
 			// A logarithmic display curve reveals distant reverse-Z geometry.
 			color = log2(1.0 + 4095.0 * saturate(depth)) / 12.0;
 			display_encoded = true;

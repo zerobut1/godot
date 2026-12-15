@@ -71,10 +71,10 @@ func run() -> void:
 	var after := (await snapshot(view)).get_pixelv(sample_pos)
 	check(before.r - after.r > 0.03, "Live grading and vignette darken the editor sky")
 	box.material_override = StandardMaterial3D.new()
-	for mode in [10, 6]:
+	for mode in [YutrelEnvironment.DEBUG_VIEW_ALBEDO, YutrelEnvironment.DEBUG_VIEW_LIGHTING]:
 		popup.id_pressed.emit(mode)
 		check(popup.is_item_checked(popup.get_item_index(mode)), "Selected diagnostic mode %d" % mode)
-		var diagnostic_point := view.size / 2 if mode == 6 else sample_pos
+		var diagnostic_point := view.size / 2
 		var ref := (await snapshot(view)).get_pixelv(diagnostic_point)
 		check(ref.v > 0.01, "Diagnostic sample has measurable radiance")
 		env.bloom_enabled = not env.bloom_enabled
@@ -83,12 +83,12 @@ func run() -> void:
 		env.vignette_intensity = 1.0 - env.vignette_intensity
 		var changed := (await snapshot(view)).get_pixelv(diagnostic_point)
 		check(ref.is_equal_approx(changed), "Independent diagnostic output in mode %d: %s vs %s" % [mode, ref, changed])
-	popup.id_pressed.emit(38)
-	check(popup.is_item_checked(popup.get_item_index(38)), "Selected Auto Exposure Histogram debug overlay")
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_AUTO_EXPOSURE)
+	check(popup.is_item_checked(popup.get_item_index(YutrelEnvironment.DEBUG_VIEW_AUTO_EXPOSURE)), "Selected Auto Exposure Histogram debug overlay")
 	var ae_overlay := await snapshot(view)
 	var corner := ae_overlay.get_pixel(view.size.x - 24, view.size.y - 24)
 	check(corner.a > 0.5, "Auto Exposure Histogram overlay renders cleanly under sync validation")
-	popup.id_pressed.emit(0)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 	env.auto_exposure_enabled = true
 	env.bloom_enabled = true
 	await snapshot(view)

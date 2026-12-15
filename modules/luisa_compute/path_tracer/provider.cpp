@@ -389,7 +389,7 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 		job->accum_img = impl->dummy_accum;
 	}
 
-	// Accumulation invalidation hash (matching PathTracerPass + PT settings).
+	// Accumulation invalidation hash.
 	const yutrel::FrameData &frame = p_inputs.frame;
 	uint64_t hash = yutrel::rt_hash_bytes(p_inputs.rt_scene.get_scene_hash(), &frame.unjittered_view_projection, sizeof(frame.unjittered_view_projection));
 	hash = yutrel::rt_hash_bytes(hash, &frame.inv_view_projection, sizeof(frame.inv_view_projection));
@@ -437,9 +437,7 @@ bool LuisaPathTracerState::dispatch(uint64_t p_viewport_id, RID p_curr_surface, 
 			uint32_t(CLAMP(pt.max_bounces, 1, 16)),
 			spp);
 	const bool draw_sky_bg = !p_inputs.render_data.transparent_bg &&
-			(p_inputs.debug_view == yutrel::DebugViewMode::FINAL ||
-					p_inputs.debug_view == yutrel::DebugViewMode::AUTO_EXPOSURE ||
-					p_inputs.debug_view == yutrel::DebugViewMode::DDGI_PROBES);
+			yutrel::get_debug_view_traits(p_inputs.debug_view).full_post_and_sky;
 	const uint32_t bitflags =
 			(job->scene.has_sky ? 1u : 0u) |
 			(job->scene.has_tlas ? 2u : 0u) |

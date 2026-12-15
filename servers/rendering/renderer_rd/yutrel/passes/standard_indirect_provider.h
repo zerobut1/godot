@@ -30,15 +30,14 @@
 
 #pragma once
 
-#include "ddgi_pass.h"
 #include "indirect_lighting_provider.h"
 #include "rt_reflection_pass.h"
 #include "rtao_pass.h"
 
 namespace yutrel {
 
+// Handles GIMode::OFF (Sky/IBL + optional standalone RTAO & RT Reflections).
 class StandardIndirectProvider : public IndirectLightingProvider {
-	DDGIPass ddgi_pass;
 	RTAOPass rtao_pass;
 	RTReflectionPass rt_reflection_pass;
 
@@ -46,7 +45,6 @@ public:
 	class History : public IndirectLightingProvider::History {
 		friend class StandardIndirectProvider;
 
-		DDGIPass::History ddgi_history;
 		RTAOPass::History rtao_history;
 		RTReflectionPass::History rt_reflection_history;
 
@@ -60,22 +58,19 @@ public:
 	IndirectLightingOutputs prepare_indirect(IndirectLightingProvider::History &r_history, const IndirectLightingInputs &p_inputs,
 			const IndirectLightingRequirements &p_requirements, IndirectGeometryPreparer p_prepare_geometry) override;
 	void composite_opaque(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
-	void draw_debug_overlay(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs, const IndirectLightingOutputs &p_outputs) override;
-	WorldGIBindings get_inactive_world_gi() { return ddgi_pass.get_inactive_ddgi(); }
+
+	void prepare_screen_space(RTAOPass::History &r_rtao_history, RTReflectionPass::History &r_reflection_history,
+			const IndirectLightingInputs &p_inputs, bool p_want_rtao, bool p_want_reflection,
+			const IndirectLightingGeometry &p_geometry, IndirectLightingOutputs &r_outputs);
 
 private:
 	struct Plan {
-		DDGISettings volume;
-		bool has_volume = false;
-		bool ddgi = false;
 		bool rtao = false;
 		bool reflection = false;
 		bool ao_half_resolution = false;
 	};
 
 	Plan _plan(const IndirectLightingInputs &p_inputs) const;
-	WorldGIBindings _prepare_world_gi(History &r_history, const IndirectLightingInputs &p_inputs, const Plan &p_plan);
-	void _prepare_screen_space(History &r_history, const IndirectLightingInputs &p_inputs, const Plan &p_plan, const IndirectLightingGeometry &p_geometry, IndirectLightingOutputs &r_outputs);
 };
 
 } // namespace yutrel

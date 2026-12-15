@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "ddgi/ddgi_indirect_provider.h"
 #include "lumen/lumen_blue_noise.h"
 #include "lumen/lumen_indirect_provider.h"
 #include "material_system.h"
@@ -53,7 +54,6 @@
 #include "passes/motion_blur_pass.h"
 #include "passes/particle_heightfield_pass.h"
 #include "passes/particle_pass.h"
-#include "passes/path_tracer_pass.h"
 #include "passes/rt_geometry_history_pass.h"
 #include "passes/rt_shadow_pass.h"
 #include "passes/shadow_mask_pass.h"
@@ -163,33 +163,31 @@ class SceneRenderer : public RendererSceneRenderRD {
 	ComputePipeline scene_color_copy_shader;
 	DebugViewPass debug_view_pass;
 	RayTracingScene rt_scene;
-	PathTracerPass path_tracer_pass;
+	WorldGIFallback world_gi_fallback;
 	StandardIndirectProvider standard_provider;
+	DDGIIndirectProvider ddgi_provider{ standard_provider };
 	LumenIndirectProvider lumen_provider;
 	RTGeometryHistoryPass rt_geometry_history_pass;
 	RTShadowPass rt_shadow_pass;
-	bool runtime_path_tracing = false;
 #ifdef TOOLS_ENABLED
 	EditorGizmoPass editor_gizmos;
 #endif
 
 	bool _prepare_frame_and_inputs(PipelineState &r_state, FrameTemporaries &r_frame);
 	bool _upload_directional_lights(FrameTemporaries &r_frame);
-	void _render_path_tracer_path(const PipelineState &p_state, FrameTemporaries &r_frame, const Color &p_default_color);
 	bool _render_geometry_and_decals(PipelineState &r_state, FrameTemporaries &r_frame, IndirectLightingInputs &r_inputs, const Color &p_default_color);
 	bool _render_shadows_and_lighting(PipelineState &r_state, FrameTemporaries &r_frame, IndirectLightingInputs &r_inputs);
 	bool _render_atmosphere_and_translucency(const PipelineState &p_state, FrameTemporaries &r_frame, IndirectLightingInputs &r_inputs);
 	void _render_post_and_output(const PipelineState &p_state, FrameTemporaries &r_frame, const IndirectLightingInputs &p_inputs);
 
+	DebugViewMode _resolve_debug_view(RID p_render_target) const;
 	IndirectLightingProvider *_select_indirect_provider(EnvironmentSettings &r_environment);
-	bool _is_provider_debug_view(DebugViewMode p_mode) const;
 	void _copy_output_depth(const SceneTextures &p_targets, Vector2 p_jitter_px);
 	bool _copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets);
 	bool _copy_scene_color(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets);
 	void _collect_geometry(const RenderDataRD &p_data, bool p_particle_motion = false);
 	bool _prepare_targets(FrameTemporaries &r_frame, bool p_enable_upscaler, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction) const;
 	bool _prepare_passes();
-	bool _is_runtime_path_tracing() const;
 	static void _on_rd_texture_replaced(RID p_old_texture, RID p_new_texture, void *p_userdata);
 
 protected:

@@ -74,7 +74,7 @@ func run() -> void:
 	check(volume.get_gizmos().size() > 0, "The editor installs a volume gizmo")
 	var popup := menu.get_popup()
 	var images: Array[Image] = []
-	for id in [0, 11, 12]:
+	for id in [YutrelEnvironment.DEBUG_VIEW_FINAL, YutrelEnvironment.DEBUG_VIEW_DDGI_INDIRECT, YutrelEnvironment.DEBUG_VIEW_DDGI_PROBES]:
 		var index := popup.get_item_index(id)
 		check(index >= 0, "Missing viewport mode %d" % id)
 		if index < 0:
@@ -85,9 +85,9 @@ func run() -> void:
 			await get_tree().process_frame
 		var image := await snapshot(view)
 		check(not image.is_empty(), "Viewport readback for mode %d" % id)
-		if id != 0:
-			check(popup.get_item_text(index) == ("DDGI Indirect" if id == 11 else "DDGI Probes"), "DDGI menu label")
-		if id == 0 or id == 11:
+		if id != YutrelEnvironment.DEBUG_VIEW_FINAL:
+			check(popup.get_item_text(index) == ("DDGI Indirect" if id == YutrelEnvironment.DEBUG_VIEW_DDGI_INDIRECT else "DDGI Probes"), "DDGI menu label")
+		if id == YutrelEnvironment.DEBUG_VIEW_FINAL or id == YutrelEnvironment.DEBUG_VIEW_DDGI_INDIRECT:
 			var color := image.get_pixelv(Vector2i(camera.unproject_position(room.to_global(Vector3(1.25, 0, 0)))))
 			print("EDITOR RED RECEIVER mode=%d color=%s" % [id, color])
 			check(color.r > 0.02 and color.r > 1.5 * maxf(color.g, color.b), "Red indirect reaches white receiver")
@@ -125,7 +125,7 @@ func run() -> void:
 	screen.material_override = receiver
 	mesh.size = Vector2(0.3, 0.3)
 	screen.global_position = volume.global_position - camera.global_basis.z * 0.5
-	popup.id_pressed.emit(11)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_DDGI_INDIRECT)
 	var matte := await linear_red(view, center)
 	receiver.metallic_specular = 1.0
 	var glossy := await linear_red(view, center)
@@ -158,9 +158,9 @@ public SubsurfaceProfileSurface evaluate_material(SurfaceInput input, MaterialPa
 	screen.material_override = null
 	mesh.size = Vector2(10, 10)
 	screen.global_position = volume.global_position - camera.global_basis.z * 2
-	popup.id_pressed.emit(0)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 	check((await snapshot(view)).get_pixelv(center).r < 0.01, "Final sees the black screen")
-	popup.id_pressed.emit(12)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_DDGI_PROBES)
 	check((await snapshot(view)).get_pixelv(center).r > 0.95, "Probe sphere overlays the black screen with decoded irradiance")
 	volume.probe_classification = true
 	var inactive := (await snapshot(view)).get_pixelv(center)
@@ -195,7 +195,7 @@ public SubsurfaceProfileSurface evaluate_material(SurfaceInput input, MaterialPa
 
 	screen.hide()
 	camera.cull_mask = editor_layers
-	popup.id_pressed.emit(1)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_ALBEDO)
 	var with_wire := await snapshot(view)
 	for gizmo: EditorNode3DGizmo in volume.get_gizmos():
 		gizmo.set_hidden(true)

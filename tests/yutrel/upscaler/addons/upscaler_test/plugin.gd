@@ -38,8 +38,8 @@ func run() -> void:
 		get_tree().quit(1)
 		return
 	var popup := menu.get_popup()
-	var mv_index := popup.get_item_index(22)
-	check(mv_index >= 0 and popup.get_item_text(mv_index) == "Motion Vectors", "Mode 22 exposes Motion Vectors in Yutrel menu")
+	var mv_index := popup.get_item_index(YutrelEnvironment.DEBUG_VIEW_MOTION_VECTORS)
+	check(mv_index >= 0 and popup.get_item_text(mv_index) == "Motion Vectors", "DEBUG_VIEW_MOTION_VECTORS exposes Motion Vectors in Yutrel menu")
 	var camera := view.get_camera_3d()
 	var rig: Node3D = scene.get_node("Rig")
 	var opaque: MeshInstance3D = rig.get_node("Opaque")
@@ -64,7 +64,7 @@ func run() -> void:
 	EditorInterface.get_selection().clear()
 	var saved_cull := camera.cull_mask
 	camera.cull_mask = (1 << 20) - 1
-	popup.id_pressed.emit(22)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_MOTION_VECTORS)
 	for i in 3:
 		await get_tree().process_frame
 		RenderingServer.force_draw()
@@ -81,7 +81,7 @@ func run() -> void:
 	print("UPSCALER EDITOR MV moved=", moved_c)
 	check(moved_c.v > 0.05, "Moving mesh produces visible Motion Vectors in editor (%s)" % moved_c)
 	camera.cull_mask = saved_cull
-	popup.id_pressed.emit(0)
+	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_FINAL)
 	await get_tree().process_frame
 	RenderingServer.force_draw()
 	print("UPSCALER EDITOR PASS" if failures == 0 else "UPSCALER EDITOR FAIL")
