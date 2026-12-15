@@ -586,6 +586,54 @@ DecalOutput evaluate_decal(DecalInput input, MaterialParams p) {
 	await process_frame
 
 
+func test_builtin_decal_preset() -> void:
+	env_node.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	env_node.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+	env_node.sky_intensity = 0.0
+	camera.position = Vector3(0.0, 0.0, 2.2)
+	camera.rotation = Vector3.ZERO
+	sun.show()
+	sun.shadow_enabled = false
+	sun.light_energy = 1.5
+	set_sun_dir(Vector3(0.0, 0.0, 1.0))
+
+	var base_mi := make_quad(3.0, 2.0, Vector3.ZERO, make_std_mat(Color(0.85, 0.85, 0.85), 0.9, 0.0))
+
+	# Left: built-in SHADER_DECAL with BLEND_MODE_MIX (Alpha) + emissive.
+	var alpha_decal := YutrelMaterial.new()
+	alpha_decal.shader_type = YutrelMaterial.SHADER_DECAL
+	alpha_decal.blend_mode = YutrelMaterial.BLEND_MODE_MIX
+	alpha_decal.set_shader_parameter("base_color", Color(0.95, 0.1, 0.1, 1.0))
+	alpha_decal.set_shader_parameter("emissive_color", Color(0.0, 0.4, 0.0))
+	alpha_decal.set_shader_parameter("emissive_strength", 0.5)
+	var left_mi := make_quad(0.85, 0.85, Vector3(-0.6, 0.0, 0.0), alpha_decal)
+
+	# Right: built-in SHADER_DECAL sharing the same decal.slang SPIR-V with BLEND_MODE_MUL (Stain).
+	var stain_decal := YutrelMaterial.new()
+	stain_decal.shader_type = YutrelMaterial.SHADER_DECAL
+	stain_decal.blend_mode = YutrelMaterial.BLEND_MODE_MUL
+	stain_decal.set_shader_parameter("base_color", Color(0.2, 0.5, 1.0, 1.0))
+	stain_decal.set_shader_parameter("affect_normal", false)
+	stain_decal.set_shader_parameter("affect_surface", false)
+	var right_mi := make_quad(0.85, 0.85, Vector3(0.6, 0.0, 0.0), stain_decal)
+
+	var img := await snapshot(4)
+	check_image_finite(img, "builtin_decal_preset")
+	print_image_hash("builtin_decal_preset", img)
+	var c_bg := img.get_pixelv(CENTER)
+	var c_left := img.get_pixel(CENTER.x - 38, CENTER.y)
+	var c_right := img.get_pixel(CENTER.x + 38, CENTER.y)
+	print("DECAL builtin_preset bg=%s alpha=%s stain=%s" % [str(c_bg), str(c_left), str(c_right)])
+	check(c_left.r > c_left.b * 4.0 and c_left.g > 0.12, "Built-in SHADER_DECAL Alpha + Emissive renders cleanly")
+	check(c_right.b > c_right.r * 3.0 and absf(c_right.b - c_bg.b) < 0.06,
+			"Built-in SHADER_DECAL Stain (BLEND_MODE_MUL) multiplies underlying base color on shared SPIR-V")
+
+	base_mi.queue_free()
+	left_mi.queue_free()
+	right_mi.queue_free()
+	await process_frame
+
+
 func run() -> void:
 	view = SubViewport.new()
 	view.size = SIZE
@@ -619,6 +667,7 @@ func run() -> void:
 	await test_channel_masks_shading_model_and_velocity()
 	await test_rt_csm_and_lumen_exclusion()
 	await test_priority_and_next_pass()
+	await test_builtin_decal_preset()
 
 	if failures == 0:
 		print("DECAL PASS")

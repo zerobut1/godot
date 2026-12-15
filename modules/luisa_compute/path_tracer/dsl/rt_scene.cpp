@@ -42,6 +42,7 @@ constexpr uint32_t kMaskSubsurface = yutrel::RayTracingScene::MASK_SUBSURFACE;
 constexpr uint32_t kBlendMix = 0u;
 constexpr uint32_t kBlendSub = 2u;
 constexpr uint32_t kBlendMul = 3u;
+constexpr uint32_t kBlendPremul = 4u;
 
 // MaterialData::Flags (matches common.slang / material_system.h).
 constexpr uint32_t kMatHasNormalMap = 1u << 0;
@@ -405,7 +406,7 @@ PathHit RTScene::walk_translucent(Expr<float3> origin, Expr<float3> dir, Expr<fl
 		}
 		auto material = evaluate_hit_surface(hit, front, lighting_only);
 		$if(transparent) {
-			$if(material.blend_mode == kBlendMix) {
+			$if(material.blend_mode == kBlendMix | material.blend_mode == kBlendPremul) {
 				$if(material.alpha <= 0.0f | random_f(rng) >= material.alpha) {
 					$continue;
 				};

@@ -119,6 +119,10 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 		{
 			color = color * fog_res.transmittance + fog_res.inscatter;
 		}
+		else if (blend_mode == 4u)
+		{
+			color = color * fog_res.transmittance + fog_res.inscatter * surface.alpha;
+		}
 		else
 		{
 			color *= fog_res.transmittance;
@@ -136,6 +140,11 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 		// MIX via Premultiplied Alpha (ONE / ONE_MINUS_SRC_ALPHA): color * a + dst * (1 - a).
 		result.color = float4(color * surface.alpha, surface.alpha);
 	}
+	else if (blend_mode == 4u)
+	{
+		// PREMUL via Premultiplied Alpha (ONE / ONE_MINUS_SRC_ALPHA): color + dst * (1 - a).
+		result.color = float4(color, surface.alpha);
+	}
 	else if (blend_mode == 1u)
 	{
 		// ADD via Premultiplied Alpha (ONE / ONE_MINUS_SRC_ALPHA): color * a + dst * 1.
@@ -146,7 +155,7 @@ public TransparentTargets shade_transparent_surface<S : ITransparentShadows, I :
 		// SUB pipeline (SRC_ALPHA / ONE / REVERSE_SUBTRACT): dst - color * a.
 		result.color = float4(color, surface.alpha);
 	}
-	result.reactive = blend_mode == 0u ? saturate(surface.alpha * 0.9)
+	result.reactive = (blend_mode == 0u || blend_mode == 4u) ? saturate(surface.alpha * 0.9)
 			: clamp(max(surface.alpha, max(color.r, max(color.g, color.b))) * 0.9, 0.25, 0.9);
 	return result;
 }

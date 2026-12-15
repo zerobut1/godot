@@ -42,7 +42,13 @@ class YutrelMaterial : public Material {
 public:
 	enum ShaderType {
 		SHADER_STANDARD_PBR = 0,
-		SHADER_CUSTOM = 100,
+		SHADER_FOLIAGE = 1,
+		SHADER_SUBSURFACE = 2,
+		SHADER_CLEAR_COAT = 3,
+		SHADER_CLOTH = 4,
+		SHADER_DECAL = 5,
+		SHADER_PARTICLE = 6,
+		SHADER_CUSTOM = 7,
 	};
 
 	enum AlphaMode {
@@ -56,19 +62,14 @@ public:
 		BLEND_MODE_ADD,
 		BLEND_MODE_SUB,
 		BLEND_MODE_MUL,
+		BLEND_MODE_PREMUL,
 	};
 
 	enum CullMode {
-		CULL_MODE_BACK,
-		CULL_MODE_FRONT,
-		CULL_MODE_DISABLED,
-	};
-
-	enum CullOverride {
-		CULL_OVERRIDE_INHERIT,
-		CULL_OVERRIDE_BACK,
-		CULL_OVERRIDE_FRONT,
-		CULL_OVERRIDE_DISABLED,
+		CULL_MODE_AUTO = 0,
+		CULL_MODE_BACK = 1,
+		CULL_MODE_FRONT = 2,
+		CULL_MODE_DISABLED = 3,
 	};
 
 private:
@@ -84,8 +85,7 @@ private:
 	AlphaMode alpha_mode = ALPHA_MODE_OPAQUE;
 	float alpha_cutoff = 0.5f;
 	BlendMode blend_mode = BLEND_MODE_MIX;
-	CullMode cull_mode = CULL_MODE_BACK;
-	CullOverride cull_mode_override = CULL_OVERRIDE_INHERIT;
+	CullMode cull_mode = CULL_MODE_AUTO;
 	int stencil_ref_override = -1;
 
 	Ref<YutrelShader> _get_effective_shader() const;
@@ -119,8 +119,6 @@ public:
 	BlendMode get_blend_mode() const { return blend_mode; }
 	void set_cull_mode(CullMode p_value);
 	CullMode get_cull_mode() const { return cull_mode; }
-	void set_cull_mode_override(CullOverride p_value);
-	CullOverride get_cull_mode_override() const { return cull_mode_override; }
 	void set_stencil_ref_override(int p_value);
 	int get_stencil_ref_override() const { return stencil_ref_override; }
 
@@ -129,6 +127,7 @@ public:
 	void set_shader(const Ref<YutrelShader> &p_shader);
 	Ref<YutrelShader> get_shader() const { return shader; }
 	bool is_standard_shader() const;
+	bool is_builtin_surface_shader() const;
 	bool is_light_function() const;
 	bool is_sky() const;
 	bool is_volumetric_fog() const;
@@ -151,4 +150,3 @@ VARIANT_ENUM_CAST(YutrelMaterial::ShaderType);
 VARIANT_ENUM_CAST(YutrelMaterial::AlphaMode);
 VARIANT_ENUM_CAST(YutrelMaterial::BlendMode);
 VARIANT_ENUM_CAST(YutrelMaterial::CullMode);
-VARIANT_ENUM_CAST(YutrelMaterial::CullOverride);

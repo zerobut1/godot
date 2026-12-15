@@ -87,7 +87,7 @@ public:
 	static Ref<YutrelShader> get_builtin_shader(const String &p_filename);
 	static Ref<YutrelShader> get_standard_shader();
 	static RID get_standard_shader_rid();
-	static void clear_standard_shader();
+	static void clear_builtin_shaders();
 	~YutrelShader();
 };
 

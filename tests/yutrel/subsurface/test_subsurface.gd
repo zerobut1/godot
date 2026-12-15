@@ -469,6 +469,50 @@ func test_transmission(plane: MeshInstance3D) -> void:
 	plane.show()
 
 
+func test_builtin_subsurface_preset(plane: MeshInstance3D) -> void:
+	plane.hide()
+	sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	sky.sky_intensity = 0.0
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 0.5
+	camera.far = 3.0
+	camera.position = Vector3(0.0, 0.0, 1.0)
+	camera.rotation = Vector3.ZERO
+
+	var sss_profile := YutrelSubsurfaceProfile.new()
+	sss_profile.mean_free_path_color = Color(1.0, 0.35, 0.25, 1.0)
+	sss_profile.mean_free_path_distance = 1.2
+	sss_profile.world_unit_scale = 1.0
+	sss_profile.transmission_strength = 1.0
+
+	var sss_mat := YutrelMaterial.new()
+	sss_mat.shader_type = YutrelMaterial.SHADER_SUBSURFACE
+	sss_mat.subsurface_profile = sss_profile
+	sss_mat.set_shader_parameter("base_color", Color(0.95, 0.80, 0.72, 1.0))
+	sss_mat.set_shader_parameter("subsurface_opacity", 1.0)
+
+	var slab := MeshInstance3D.new()
+	var slab_mesh := BoxMesh.new()
+	slab_mesh.size = Vector3(0.6, 0.6, 0.008)
+	slab.mesh = slab_mesh
+	slab.material_override = sss_mat
+	view.add_child(slab)
+
+	sun.show()
+	sun.light_energy = 3.0
+	sun.shadow_enabled = true
+	sun.look_at_from_position(Vector3(0.0, 0.0, -1.0), Vector3.ZERO, Vector3.UP)
+	var backlit_on := (await snapshot(4)).get_pixelv(SIZE / 2)
+	sss_mat.set_shader_parameter("subsurface_opacity", 0.0)
+	var backlit_off := (await snapshot(4)).get_pixelv(SIZE / 2)
+	print("SUBSURFACE builtin_preset on=%s off=%s" % [backlit_on, backlit_off])
+	check(backlit_on.r > 0.02 and backlit_on.r > backlit_on.b * 1.5 and backlit_off.r < 0.002,
+			"Built-in SHADER_SUBSURFACE preset binds YutrelSubsurfaceProfile and evaluates transmission")
+	slab.free()
+
+
 func run_test() -> void:
 	test_resource()
 	root.disable_3d = true
@@ -510,5 +554,6 @@ func run_test() -> void:
 	await test_terminator()
 	await test_lighting_paths()
 	await test_transmission(plane)
+	await test_builtin_subsurface_preset(plane)
 	print("SUBSURFACE RUNTIME PASS" if failures == 0 else "SUBSURFACE RUNTIME FAIL")
 	quit(failures)

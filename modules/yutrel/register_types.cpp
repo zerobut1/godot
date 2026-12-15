@@ -89,7 +89,7 @@ void initialize_yutrel_module(ModuleInitializationLevel p_level) {
 void uninitialize_yutrel_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		yutrel::ShaderRegistry::set_standard_shader_provider(nullptr);
-		YutrelShader::clear_standard_shader();
+		YutrelShader::clear_builtin_shaders();
 		ResourceLoader::remove_resource_format_loader(shader_loader);
 		ResourceSaver::remove_resource_format_saver(shader_saver);
 		shader_loader.unref();

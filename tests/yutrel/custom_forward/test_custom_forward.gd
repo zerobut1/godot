@@ -194,20 +194,58 @@ func test_stencil_overrides_and_multiply() -> void:
 	check(absf(c_face_pp.r - 1.0) < 0.02, "Prepass-only shader writes stencil=64 without modifying color or depth")
 	pp_mi.queue_free()
 
-	# Test cull_mode_override on Face quad.
+	# Test unified Option B cull_mode (Auto / Front / Back / Disabled) + raster/shadow parity.
 	eye_mi.hide()
 	overlay_mi.hide()
-	face_mat.cull_mode_override = YutrelMaterial.CULL_OVERRIDE_FRONT
+	check(face_mat.cull_mode == YutrelMaterial.CULL_MODE_AUTO, "Default cull_mode is CULL_MODE_AUTO")
+	face_mat.cull_mode = YutrelMaterial.CULL_MODE_FRONT
 	var c_cull_front := (await snapshot(3)).get_pixelv(CENTER)
-	face_mat.cull_mode_override = YutrelMaterial.CULL_OVERRIDE_BACK
+	face_mat.cull_mode = YutrelMaterial.CULL_MODE_BACK
 	var c_cull_back := (await snapshot(3)).get_pixelv(CENTER)
 	face_mi.rotation.y = PI
 	var c_rot_back := (await snapshot(3)).get_pixelv(CENTER)
-	face_mat.cull_mode_override = YutrelMaterial.CULL_OVERRIDE_DISABLED
+	face_mat.cull_mode = YutrelMaterial.CULL_MODE_DISABLED
 	var c_rot_off := (await snapshot(3)).get_pixelv(CENTER)
 	print("CUSTOM_FORWARD cull front=%s back=%s rot_back=%s rot_off=%s" % [c_cull_front, c_cull_back, c_rot_back, c_rot_off])
-	check(c_cull_front.r < 0.02 and c_cull_back.r > 0.95, "cull_mode_override FRONT culls front face, BACK keeps it")
-	check(c_rot_back.r < 0.02 and c_rot_off.r > 0.95, "cull_mode_override DISABLED renders back face")
+	check(c_cull_front.r < 0.02 and c_cull_back.r > 0.95, "cull_mode FRONT culls front face, BACK keeps it")
+	check(c_rot_back.r < 0.02 and c_rot_off.r > 0.95, "cull_mode DISABLED renders back face")
+
+	# Verify raster + CSM & HWRT shadow parity when rotated PI (back-facing toward sun & camera).
+	var recv_mat := YutrelMaterial.new()
+	recv_mat.set_shader_parameter("base_color", Color.WHITE)
+	recv_mat.set_shader_parameter("roughness", 1.0)
+	var recv_mi := make_quad(2.4, 1.6, Vector3(0.0, 0.0, -0.6), recv_mat)
+	var caster_mi := make_quad(0.4, 0.4, Vector3(0.2, 0.0, 0.0), face_mat)
+	caster_mi.rotation.y = PI
+	face_mi.hide()
+	sun.show()
+	sun.light_energy = 1.0
+	sun.shadow_enabled = true
+	set_sun_dir(Vector3(0.707, 0.0, 0.707))
+	var shadow_px := Vector2i(47, 50)
+
+	# 1. CSM shadow parity: back-facing caster culled under CULL_MODE_BACK, casts shadow under CULL_MODE_DISABLED.
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+	face_mat.cull_mode = YutrelMaterial.CULL_MODE_BACK
+	var csm_lit_px := (await snapshot(4)).get_pixelv(shadow_px)
+	face_mat.cull_mode = YutrelMaterial.CULL_MODE_DISABLED
+	var csm_occ_px := (await snapshot(4)).get_pixelv(shadow_px)
+	print("CUSTOM_FORWARD csm_shadow_cull_parity back=%s disabled=%s" % [csm_lit_px, csm_occ_px])
+	check(csm_lit_px.r > 0.15 and csm_occ_px.r < 0.03, "cull_mode syncs forward CSM shadow flags")
+
+	# 2. HWRT shadow parity: outgoing ray (+L) hits caster's -Z front face -> culled under CULL_MODE_FRONT, casts shadow under CULL_MODE_DISABLED.
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
+	face_mat.cull_mode = YutrelMaterial.CULL_MODE_FRONT
+	var rt_lit_px := (await snapshot(4)).get_pixelv(shadow_px)
+	face_mat.cull_mode = YutrelMaterial.CULL_MODE_DISABLED
+	var rt_occ_px := (await snapshot(4)).get_pixelv(shadow_px)
+	print("CUSTOM_FORWARD rt_shadow_cull_parity front=%s disabled=%s" % [rt_lit_px, rt_occ_px])
+	check(rt_lit_px.r > 0.15 and rt_occ_px.r < 0.03, "cull_mode syncs forward HWRT shadow flags")
+
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+	sun.hide()
+	caster_mi.queue_free()
+	recv_mi.queue_free()
 
 	face_mi.queue_free()
 	eye_mi.queue_free()

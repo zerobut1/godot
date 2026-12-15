@@ -668,7 +668,11 @@ Ref<YutrelShader> YutrelShader::get_builtin_shader(const String &p_filename) {
 	}
 	Ref<YutrelShader> created;
 	created.instantiate();
-	created->set_name(p_filename == "standard_pbr.slang" ? String("StandardPBR") : p_filename.get_basename());
+	String display_name = p_filename.get_basename().to_pascal_case();
+	if (p_filename == "standard_pbr.slang") {
+		display_name = "StandardPBR";
+	}
+	created->set_name(display_name);
 	created->_compile(builtin_code, builtin_path);
 	ERR_FAIL_COND_V_MSG(created->get_version() == 0, Ref<YutrelShader>(), vformat("Yutrel: Failed to compile built-in %s shader.", p_filename));
 	g_builtin_shaders.insert(p_filename, created);
@@ -687,7 +691,7 @@ RID YutrelShader::get_standard_shader_rid() {
 	return std_shader.is_valid() ? std_shader->get_rid() : RID();
 }
 
-void YutrelShader::clear_standard_shader() {
+void YutrelShader::clear_builtin_shaders() {
 	MutexLock lock(g_builtin_shaders_mutex);
 	g_builtin_shaders_shutdown = true;
 	yutrel::ShaderRegistry::set_standard_shader_rid(RID());

@@ -982,6 +982,7 @@ ForwardInput make_forward_input(VertexOutput v, bool front)
 	fin.curr_clip = v.curr_clip;
 	fin.prev_clip = v.prev_clip;
 	fin.frame_index = yutrel_frame.frame_index;
+	fin.blend_mode = yutrel_materials[v.material_id].blend_mode;
 	fin.is_front_face = front;
 	fin.has_temporal_aa = yutrel_frame.camera_position.w != 0.0;
 	fin.instance = yutrel_instances[v.draw_instance_id];
@@ -1088,7 +1089,7 @@ String decal_pass_source(const ShaderRenderConfig &p_cfg) {
 	const String vertex_call = p_cfg.has_custom_vertex ? "evaluate_vertex(vin, g_material_params[material.param_index])" : "default_decal_vertex(vin)";
 	const String color_expr = p_cfg.decal.color_blend == DecalBlendMode::STAIN
 			? "float4(lerp(float3(1.0, 1.0, 1.0), saturate(sanitize_finite(d.base_color)), base_a), 1.0)"
-			: "float4(saturate(sanitize_finite(d.base_color)), base_a)";
+			: "(yutrel_materials[v.material_id].blend_mode == 3u ? float4(lerp(float3(1.0, 1.0, 1.0), saturate(sanitize_finite(d.base_color)), base_a), 1.0) : float4(saturate(sanitize_finite(d.base_color)), base_a))";
 	return vformat(R"(
 [[vk::push_constant]] ConstantBuffer<DecalDrawData> draw;
 

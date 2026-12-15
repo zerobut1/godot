@@ -234,6 +234,7 @@ public struct ForwardInput
 	public float4 curr_clip;
 	public float4 prev_clip;
 	public uint frame_index;
+	public uint blend_mode;
 	public bool is_front_face;
 	public bool has_temporal_aa;
 	public InstanceData instance;
@@ -287,6 +288,22 @@ public float yutrel_sample_scene_depth(float2 uv)
 public float3 yutrel_reconstruct_scene_world_pos(float2 pixel_xy, float depth)
 {
 	return reconstruct_world_position(pixel_xy, depth, yutrel_frame);
+}
+
+public float yutrel_soft_particle_fade(ForwardInput input, float fade_distance)
+{
+	if (fade_distance <= 0.0)
+	{
+		return 1.0;
+	}
+	float scene_d = yutrel_load_scene_depth(int2(input.frag_coord.xy));
+	if (scene_d <= 0.0)
+	{
+		return 1.0;
+	}
+	float3 scene_ws = yutrel_reconstruct_scene_world_pos(input.frag_coord.xy, scene_d);
+	float depth_diff = dot(input.world_pos - scene_ws, yutrel_frame.camera_forward.xyz);
+	return saturate(depth_diff / fade_distance);
 }
 
 public float4 yutrel_load_prepass_aux(int2 pixel)

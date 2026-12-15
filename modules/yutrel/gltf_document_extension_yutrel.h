@@ -39,6 +39,9 @@ class GLTFDocumentExtensionYutrel : public GLTFDocumentExtension {
 	GDCLASS(GLTFDocumentExtensionYutrel, GLTFDocumentExtension);
 
 public:
+	Vector<String> get_supported_extensions() override {
+		return { "KHR_materials_clearcoat", "KHR_materials_sheen" };
+	}
 	Error import_post_parse(Ref<GLTFState> p_state) override;
 };
 #endif // MODULE_GLTF_ENABLED

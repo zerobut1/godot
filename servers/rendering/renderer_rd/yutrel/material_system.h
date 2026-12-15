@@ -68,6 +68,7 @@ public:
 	static constexpr BlendMode BLEND_ADD = yutrel::MATERIAL_BLEND_ADD;
 	static constexpr BlendMode BLEND_SUB = yutrel::MATERIAL_BLEND_SUB;
 	static constexpr BlendMode BLEND_MUL = yutrel::MATERIAL_BLEND_MUL;
+	static constexpr BlendMode BLEND_PREMUL = yutrel::MATERIAL_BLEND_PREMUL;
 	static constexpr BlendMode BLEND_MODE_COUNT = yutrel::MATERIAL_BLEND_MODE_COUNT;
 
 	using TextureSlot = yutrel::MaterialTextureSlot;

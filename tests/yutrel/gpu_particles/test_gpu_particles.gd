@@ -1211,6 +1211,91 @@ void process() {
 	await process_frame
 
 
+func test_builtin_particle_preset() -> void:
+	sky.sky_intensity = 0.0
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
+	sun.hide()
+
+	# 1. Soft particle fade against opaque background wall.
+	var wall := MeshInstance3D.new()
+	wall.mesh = make_quad_mesh(1.5, 1.0)
+	wall.material_override = make_unlit_mat(Color(0.0, 0.0, 0.0))
+	wall.position.z = 0.0
+	view.add_child(wall)
+
+	var p_soft := GPUParticles3D.new()
+	configure_deterministic_emitter(p_soft, 1, true)
+	p_soft.position = Vector3(0.0, 0.0, 0.08) # 0.08m in front of wall
+	p_soft.process_material = make_static_process_mat(Color(1.0, 0.5, 0.25, 1.0))
+	var pmat := YutrelMaterial.new()
+	pmat.shader_type = YutrelMaterial.SHADER_PARTICLE
+	pmat.blend_mode = YutrelMaterial.BLEND_MODE_MIX
+	pmat.set_shader_parameter("soft_fade_distance", 0.0)
+	var pmesh := make_quad_mesh(0.35, 0.35)
+	pmesh.surface_set_material(0, pmat)
+	p_soft.draw_pass_1 = pmesh
+	view.add_child(p_soft)
+
+	var px_hard := sample_world(await snapshot(4), Vector3(0.0, 0.0, 0.08))
+	pmat.set_shader_parameter("soft_fade_distance", 0.40) # 0.08 / 0.40 = 0.20 fade!
+	var px_soft := sample_world(await snapshot(4), Vector3(0.0, 0.0, 0.08))
+	check(px_hard.r > 0.85 and px_soft.r > 0.10 and px_soft.r < px_hard.r * 0.35,
+			"Built-in SHADER_PARTICLE soft_fade_distance attenuates near wall (hard=%.3f soft=%.3f)" % [px_hard.r, px_soft.r])
+
+	# 2. 2x1 Flipbook atlas via CUSTOM.z + BLEND_MODE_ADD / BLEND_MODE_PREMUL.
+	wall.material_override = make_unlit_mat(Color(0.2, 0.2, 0.2))
+	var atlas := Image.create_empty(8, 4, false, Image.FORMAT_RGBA8)
+	for y in 4:
+		for x in 8:
+			atlas.set_pixel(x, y, Color(1, 0, 0, 1) if x < 4 else Color(0, 1, 0, 1))
+	atlas.generate_mipmaps()
+	var atlas_tex := ImageTexture.create_from_image(atlas)
+
+	pmat.set_shader_parameter("soft_fade_distance", 0.0)
+	pmat.set_shader_parameter("albedo_texture", atlas_tex)
+	pmat.set_shader_parameter("flipbook_h_frames", 2)
+	pmat.set_shader_parameter("flipbook_v_frames", 1)
+	pmat.blend_mode = YutrelMaterial.BLEND_MODE_ADD
+
+	p_soft.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() {
+	TRANSFORM = mat4(1.0);
+	COLOR = vec4(1.0);
+	CUSTOM = vec4(0.0, 0.0, 0.1, 0.0);
+}
+void process() {
+	CUSTOM.z = 0.1;
+}
+""")
+	p_soft.restart()
+	var px_frame0 := sample_world(await snapshot(4), Vector3(0.0, 0.0, 0.08))
+
+	p_soft.process_material = make_shader_process_mat("""
+shader_type particles;
+void start() {
+	TRANSFORM = mat4(1.0);
+	COLOR = vec4(1.0);
+	CUSTOM = vec4(0.0, 0.0, 0.75, 0.0);
+}
+void process() {
+	CUSTOM.z = 0.75;
+}
+""")
+	p_soft.restart()
+	var px_frame1 := sample_world(await snapshot(4), Vector3(0.0, 0.0, 0.08))
+	check(px_frame0.r > 0.95 and px_frame0.g < 0.10 and px_frame1.g > 0.95 and px_frame1.r < 0.10,
+			"Built-in SHADER_PARTICLE flipbook selects frame 0 (R) vs frame 1 (G) + BLEND_MODE_ADD: f0=%s f1=%s" % [px_frame0, px_frame1])
+
+	pmat.blend_mode = YutrelMaterial.BLEND_MODE_PREMUL
+	check_all_finite(await snapshot(3), "Built-in SHADER_PARTICLE BLEND_MODE_PREMUL")
+
+	p_soft.queue_free()
+	wall.queue_free()
+	await process_frame
+
+
 func emit_deterministic_image_hash() -> void:
 	sky.sky_intensity = 0.0
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
@@ -1238,6 +1323,19 @@ func emit_deterministic_image_hash() -> void:
 	p_fwd.draw_pass_1 = m_fwd
 	view.add_child(p_fwd)
 
+	var p_preset := GPUParticles3D.new()
+	configure_deterministic_emitter(p_preset, 2, true)
+	p_preset.position = Vector3(0.0, 0.35, 0.0)
+	p_preset.process_material = make_static_process_mat(Color(0.3, 0.95, 0.4, 0.8))
+	var pm := YutrelMaterial.new()
+	pm.shader_type = YutrelMaterial.SHADER_PARTICLE
+	pm.blend_mode = YutrelMaterial.BLEND_MODE_ADD
+	pm.set_shader_parameter("soft_fade_distance", 0.0)
+	var m_preset := make_quad_mesh(0.22, 0.22)
+	m_preset.surface_set_material(0, pm)
+	p_preset.draw_pass_1 = m_preset
+	view.add_child(p_preset)
+
 	var img := await snapshot(5)
 	check_all_finite(img, "Deterministic hash image")
 	var ctx := HashingContext.new()
@@ -1254,6 +1352,7 @@ func emit_deterministic_image_hash() -> void:
 
 	p_def.queue_free()
 	p_fwd.queue_free()
+	p_preset.queue_free()
 	await process_frame
 
 
@@ -1307,6 +1406,7 @@ func run_test() -> void:
 	await test_trail_motion_vectors()
 	await test_collision_heightfield()
 	await test_trail_simulation_and_churn()
+	await test_builtin_particle_preset()
 	await emit_deterministic_image_hash()
 
 	if failures == 0:

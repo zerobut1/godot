@@ -56,7 +56,40 @@ static Ref<YutrelMaterial> import_material(const Ref<GLTFState> &p_state, const 
 
 	const Dictionary extensions = p_material.get("extensions", Dictionary());
 	if (extensions.has("KHR_materials_unlit")) {
+		material->set_shader_type(YutrelMaterial::SHADER_STANDARD_PBR);
 		material->set_shader_parameter("shading_model", 1);
+	} else {
+		if (extensions.has("KHR_materials_clearcoat")) {
+			const Dictionary cc = extensions.get("KHR_materials_clearcoat", Dictionary());
+			const float cc_factor = float(cc.get("clearcoatFactor", 0.0));
+			if (cc_factor > 0.0f) {
+				material->set_shader_type(YutrelMaterial::SHADER_CLEAR_COAT);
+				material->set_shader_parameter("clear_coat", cc_factor);
+				material->set_shader_parameter("clear_coat_texture", get_gltf_texture(p_state, cc.get("clearcoatTexture", Dictionary())));
+				material->set_shader_parameter("clear_coat_channel", 0);
+				material->set_shader_parameter("clear_coat_roughness", float(cc.get("clearcoatRoughnessFactor", 0.0)));
+				material->set_shader_parameter("clear_coat_roughness_texture", get_gltf_texture(p_state, cc.get("clearcoatRoughnessTexture", Dictionary())));
+				material->set_shader_parameter("clear_coat_roughness_channel", 1);
+				const Dictionary cc_normal = cc.get("clearcoatNormalTexture", Dictionary());
+				material->set_shader_parameter("clear_coat_normal_texture", get_gltf_texture(p_state, cc_normal));
+				material->set_shader_parameter("clear_coat_normal_scale", float(cc_normal.get("scale", 1.0)));
+				material->set_shader_parameter("clear_coat_inherit_base_normal", false);
+			}
+		}
+		if (material->get_shader_type() == YutrelMaterial::SHADER_STANDARD_PBR && extensions.has("KHR_materials_sheen")) {
+			const Dictionary sheen = extensions.get("KHR_materials_sheen", Dictionary());
+			const Array sc = sheen.get("sheenColorFactor", Array());
+			const Color linear_sheen = sc.size() >= 3 ? Color(float(sc[0]), float(sc[1]), float(sc[2])) : Color(0.0f, 0.0f, 0.0f);
+			if (MAX(linear_sheen.r, MAX(linear_sheen.g, linear_sheen.b)) > 0.0f) {
+				material->set_shader_type(YutrelMaterial::SHADER_CLOTH);
+				material->set_shader_parameter("fuzz_color", linear_sheen.linear_to_srgb());
+				material->set_shader_parameter("fuzz_color_texture", get_gltf_texture(p_state, sheen.get("sheenColorTexture", Dictionary())));
+				material->set_shader_parameter("fuzz_roughness", float(sheen.get("sheenRoughnessFactor", 0.0)));
+				material->set_shader_parameter("fuzz_roughness_texture", get_gltf_texture(p_state, sheen.get("sheenRoughnessTexture", Dictionary())));
+				material->set_shader_parameter("fuzz_roughness_channel", 3);
+				material->set_shader_parameter("cloth_weight", 1.0f);
+			}
+		}
 	}
 	const Dictionary strength = extensions.get("KHR_materials_emissive_strength", Dictionary());
 	if (strength.has("emissiveStrength")) {

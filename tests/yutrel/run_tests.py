@@ -300,7 +300,7 @@ SUITES = {
         "has_editor": False, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
         "pass_marker": "DECAL PASS",
         "image_pattern": r"^IMAGE .+$",
-        "expected_images": 3,
+        "expected_images": 4,
         "reload_deps": {},
     },
     "skinning": {

@@ -434,11 +434,151 @@ func test_texture_replace_compatible() -> void:
 		await RenderingServer.frame_post_draw
 
 
+# --- Part 4: glTF 2.0 KHR_materials_clearcoat / KHR_materials_sheen + YutrelMaterial Inspector ---
+func _prop_usage(mat: YutrelMaterial, prop_name: String) -> int:
+	for p in mat.get_property_list():
+		if p["name"] == prop_name:
+			return int(p["usage"])
+	return -1
+
+
+func test_gltf_clearcoat_sheen_and_material_inspector() -> void:
+	var png_b64 := Marshalls.raw_to_base64(make_solid_image(4, Color(0.8, 0.6, 0.4, 0.9)).save_png_to_buffer())
+	var gltf_dict := {
+		"asset": { "version": "2.0" },
+		"extensionsUsed": ["KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_unlit"],
+		"extensionsRequired": ["KHR_materials_clearcoat", "KHR_materials_sheen"],
+		"images": [{ "uri": "data:image/png;base64," + png_b64 }],
+		"textures": [{ "source": 0 }],
+		"materials": [
+			{
+				"name": "ClearCoatPaint",
+				"pbrMetallicRoughness": { "baseColorFactor": [0.1, 0.2, 0.8, 1.0], "roughnessFactor": 0.6 },
+				"extensions": {
+					"KHR_materials_clearcoat": {
+						"clearcoatFactor": 0.85,
+						"clearcoatTexture": { "index": 0 },
+						"clearcoatRoughnessFactor": 0.12,
+						"clearcoatRoughnessTexture": { "index": 0 },
+						"clearcoatNormalTexture": { "index": 0, "scale": 0.75 },
+					}
+				}
+			},
+			{
+				"name": "VelvetSheen",
+				"doubleSided": true,
+				"pbrMetallicRoughness": { "baseColorFactor": [0.05, 0.05, 0.08, 1.0], "roughnessFactor": 0.7 },
+				"extensions": {
+					"KHR_materials_sheen": {
+						"sheenColorFactor": [0.214041, 0.5, 0.8],
+						"sheenColorTexture": { "index": 0 },
+						"sheenRoughnessFactor": 0.35,
+						"sheenRoughnessTexture": { "index": 0 },
+					}
+				}
+			},
+			{
+				"name": "UnlitPrecedence",
+				"extensions": {
+					"KHR_materials_unlit": {},
+					"KHR_materials_clearcoat": { "clearcoatFactor": 1.0 },
+				}
+			},
+			{
+				"name": "StandardDefault",
+				"pbrMetallicRoughness": { "roughnessFactor": 0.5 },
+			}
+		]
+	}
+
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_buffer(JSON.stringify(gltf_dict).to_utf8_buffer(), "", state)
+	check(err == OK, "GLTFDocument imports extensionsRequired clearcoat+sheen without ERR_UNAVAILABLE (err=%d)" % err)
+	if err == OK:
+		var mats := state.get_materials()
+		check(mats.size() == 4, "Imported 4 glTF YutrelMaterials (got %d)" % mats.size())
+		if mats.size() == 4:
+			var m_cc := mats[0] as YutrelMaterial
+			check(m_cc != null and m_cc.shader_type == YutrelMaterial.SHADER_CLEAR_COAT, "KHR_materials_clearcoat maps to SHADER_CLEAR_COAT")
+			check(absf(float(m_cc.get_shader_parameter("clear_coat")) - 0.85) < 1e-4, "clearcoatFactor mapped")
+			check(absf(float(m_cc.get_shader_parameter("clear_coat_roughness")) - 0.12) < 1e-4, "clearcoatRoughnessFactor mapped")
+			check(absf(float(m_cc.get_shader_parameter("clear_coat_normal_scale")) - 0.75) < 1e-4, "clearcoatNormalTexture.scale mapped")
+			check(m_cc.get_shader_parameter("clear_coat_texture") != null and m_cc.get_shader_parameter("clear_coat_normal_texture") != null,
+					"clearcoat textures bound")
+
+			var m_sh := mats[1] as YutrelMaterial
+			check(m_sh != null and m_sh.shader_type == YutrelMaterial.SHADER_CLOTH, "KHR_materials_sheen maps to SHADER_CLOTH")
+			var expected_srgb := Color(0.214041, 0.5, 0.8).linear_to_srgb()
+			var got_fuzz: Color = m_sh.get_shader_parameter("fuzz_color")
+			check(absf(got_fuzz.r - expected_srgb.r) < 1e-4 and absf(got_fuzz.g - expected_srgb.g) < 1e-4 and absf(got_fuzz.b - expected_srgb.b) < 1e-4,
+					"Linear sheenColorFactor converted to sRGB @color parameter: got=%s expected=%s" % [got_fuzz, expected_srgb])
+			check(absf(float(m_sh.get_shader_parameter("fuzz_roughness")) - 0.35) < 1e-4, "sheenRoughnessFactor mapped")
+			check(int(m_sh.get_shader_parameter("fuzz_roughness_channel")) == 3, "sheenRoughnessTexture reads Alpha channel (3)")
+			check(m_sh.cull_mode == YutrelMaterial.CULL_MODE_DISABLED, "doubleSided=true maps to CULL_MODE_DISABLED")
+
+			var m_unlit := mats[2] as YutrelMaterial
+			check(m_unlit != null and m_unlit.shader_type == YutrelMaterial.SHADER_STANDARD_PBR and int(m_unlit.get_shader_parameter("shading_model")) == 1,
+					"KHR_materials_unlit retains highest precedence over clearcoat")
+
+			var m_std := mats[3] as YutrelMaterial
+			check(m_std != null and m_std.shader_type == YutrelMaterial.SHADER_STANDARD_PBR and m_std.cull_mode == YutrelMaterial.CULL_MODE_AUTO,
+					"Default single-sided glTF material keeps CULL_MODE_AUTO")
+
+	# Inspector _validate_property hygiene checks across all 8 ShaderTypes & domains.
+	var mat := YutrelMaterial.new()
+	check(_prop_usage(mat, "cull_mode_override") == -1, "cull_mode_override is completely removed (Option B)")
+	for st in [
+		YutrelMaterial.SHADER_STANDARD_PBR,
+		YutrelMaterial.SHADER_FOLIAGE,
+		YutrelMaterial.SHADER_SUBSURFACE,
+		YutrelMaterial.SHADER_CLEAR_COAT,
+		YutrelMaterial.SHADER_CLOTH,
+		YutrelMaterial.SHADER_DECAL,
+		YutrelMaterial.SHADER_PARTICLE,
+	]:
+		mat.shader_type = st
+		check((_prop_usage(mat, "shader") & PROPERTY_USAGE_EDITOR) == 0, "shader hidden on preset %d" % st)
+		check((_prop_usage(mat, "rt_base_color") & PROPERTY_USAGE_EDITOR) == 0, "rt_base_color hidden on preset %d" % st)
+		var sss_vis := (_prop_usage(mat, "subsurface_profile") & PROPERTY_USAGE_EDITOR) != 0
+		check(sss_vis == (st == YutrelMaterial.SHADER_SUBSURFACE), "subsurface_profile visibility exact on preset %d" % st)
+
+	mat.shader_type = YutrelMaterial.SHADER_STANDARD_PBR
+	mat.alpha_mode = YutrelMaterial.ALPHA_MODE_OPAQUE
+	check((_prop_usage(mat, "alpha_cutoff") & PROPERTY_USAGE_EDITOR) == 0 and (_prop_usage(mat, "blend_mode") & PROPERTY_USAGE_EDITOR) == 0,
+			"alpha_cutoff & blend_mode hidden on OPAQUE surface")
+	mat.alpha_mode = YutrelMaterial.ALPHA_MODE_MASK
+	check((_prop_usage(mat, "alpha_cutoff") & PROPERTY_USAGE_EDITOR) != 0 and (_prop_usage(mat, "blend_mode") & PROPERTY_USAGE_EDITOR) == 0,
+			"alpha_cutoff shown & blend_mode hidden on MASK surface")
+	mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	check((_prop_usage(mat, "alpha_cutoff") & PROPERTY_USAGE_EDITOR) == 0 and (_prop_usage(mat, "blend_mode") & PROPERTY_USAGE_EDITOR) != 0,
+			"blend_mode shown & alpha_cutoff hidden on BLEND surface")
+
+	mat.shader_type = YutrelMaterial.SHADER_DECAL
+	check((_prop_usage(mat, "alpha_mode") & PROPERTY_USAGE_EDITOR) == 0 and (_prop_usage(mat, "blend_mode") & PROPERTY_USAGE_EDITOR) != 0,
+			"SHADER_DECAL hides alpha_mode and exposes blend_mode")
+	mat.shader_type = YutrelMaterial.SHADER_PARTICLE
+	check((_prop_usage(mat, "alpha_mode") & PROPERTY_USAGE_EDITOR) == 0 and (_prop_usage(mat, "blend_mode") & PROPERTY_USAGE_EDITOR) != 0,
+			"SHADER_PARTICLE hides alpha_mode and exposes blend_mode")
+
+	var sky_sh := YutrelShader.new()
+	sky_sh.code = """// @domain(sky)
+import yutrel_sky;
+struct MaterialParams {};
+float3 evaluate_sky(SkyInput input, MaterialParams p) { return float3(0.0); }
+"""
+	mat.shader = sky_sh
+	check(mat.shader_type == YutrelMaterial.SHADER_CUSTOM, "Assigning YutrelShader switches to SHADER_CUSTOM (7)")
+	check((_prop_usage(mat, "cull_mode") & PROPERTY_USAGE_EDITOR) == 0 and (_prop_usage(mat, "next_pass") & PROPERTY_USAGE_EDITOR) == 0,
+			"@domain(sky) hides cull_mode and next_pass in editor")
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	await test_driver_resource_handles()
 	await test_multi_subviewport_persistent_ubos()
 	await test_texture_replace_compatible()
+	test_gltf_clearcoat_sheen_and_material_inspector()
 
 	if failures == 0:
 		print("CORE_48_INTEROP PASS")

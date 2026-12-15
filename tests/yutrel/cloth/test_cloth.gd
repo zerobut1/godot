@@ -256,6 +256,73 @@ func test_local_and_transparent_cloth() -> void:
 	spot.queue_free()
 
 
+func test_builtin_presets_cloth_clearcoat_foliage() -> void:
+	sun.shadow_enabled = false
+	sun.show()
+	sky.sky_intensity = 0.0
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	set_sun_dir(Vector3(0.45, 0.0, 0.89))
+
+	# 1. Built-in SHADER_CLOTH preset + auto-HWRT MaterialData packing.
+	var preset_cloth := YutrelMaterial.new()
+	preset_cloth.shader_type = YutrelMaterial.SHADER_CLOTH
+	preset_cloth.set_shader_parameter("base_color", Color(0.15, 0.15, 0.25, 1.0))
+	preset_cloth.set_shader_parameter("roughness", 0.70)
+	preset_cloth.set_shader_parameter("specular", 0.25)
+	preset_cloth.set_shader_parameter("fuzz_color", Color(0.95, 0.35, 0.20))
+	preset_cloth.set_shader_parameter("fuzz_roughness", 0.35)
+	preset_cloth.set_shader_parameter("cloth_weight", 1.0)
+	sphere.material_override = preset_cloth
+	var img_pc := await snapshot()
+	var pc_c := img_pc.get_pixelv(CENTER)
+	var pc_r := img_pc.get_pixelv(RIM_RIGHT)
+	check(pc_r.r > pc_c.r * 2.5 and pc_r.r > pc_r.b * 2.0, "Built-in SHADER_CLOTH preset produces velvet grazing sheen")
+
+	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), YutrelEnvironment.DEBUG_VIEW_RT_ROUGHNESS)
+	var rt_rough_px := (await snapshot(3)).get_pixelv(CENTER).linear_to_srgb()
+	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), YutrelEnvironment.DEBUG_VIEW_FINAL)
+	check(absf(rt_rough_px.r - 0.70) < 0.03, "Built-in SHADER_CLOTH auto-packs roughness into HWRT MaterialData: %.3f" % rt_rough_px.r)
+
+	# 2. Built-in SHADER_CLEAR_COAT preset.
+	set_sun_dir(Vector3(0.0, 0.0, 1.0))
+	var preset_cc := YutrelMaterial.new()
+	preset_cc.shader_type = YutrelMaterial.SHADER_CLEAR_COAT
+	preset_cc.set_shader_parameter("base_color", Color(0.08, 0.12, 0.35, 1.0))
+	preset_cc.set_shader_parameter("roughness", 0.85)
+	preset_cc.set_shader_parameter("specular", 0.2)
+	preset_cc.set_shader_parameter("clear_coat", 1.0)
+	preset_cc.set_shader_parameter("clear_coat_roughness", 0.06)
+	sphere.material_override = preset_cc
+	var cc_on := (await snapshot()).get_pixelv(CENTER)
+	preset_cc.set_shader_parameter("clear_coat", 0.0)
+	var cc_off := (await snapshot()).get_pixelv(CENTER)
+	check(cc_on.r > cc_off.r * 3.0, "Built-in SHADER_CLEAR_COAT adds crisp specular coat highlight over rough base")
+
+	# 3. Built-in SHADER_FOLIAGE preset (CULL_MODE_AUTO resolves to two-sided Disabled + backlit transmission).
+	sphere.hide()
+	var leaf := MeshInstance3D.new()
+	var leaf_quad := QuadMesh.new()
+	leaf_quad.size = Vector2(0.9, 0.9)
+	leaf.mesh = leaf_quad
+	leaf.rotation.y = PI # Back-facing toward camera!
+	var preset_foliage := YutrelMaterial.new()
+	preset_foliage.shader_type = YutrelMaterial.SHADER_FOLIAGE
+	preset_foliage.set_shader_parameter("base_color", Color(0.2, 0.5, 0.15, 1.0))
+	preset_foliage.set_shader_parameter("subsurface_color", Color(0.45, 0.85, 0.20))
+	preset_foliage.set_shader_parameter("subsurface_opacity", 0.9)
+	leaf.material_override = preset_foliage
+	view.add_child(leaf)
+	set_sun_dir(Vector3(0.0, 0.0, -1.0)) # Sun behind leaf!
+	var fol_on := (await snapshot()).get_pixelv(CENTER)
+	preset_foliage.set_shader_parameter("subsurface_opacity", 0.0)
+	var fol_off := (await snapshot()).get_pixelv(CENTER)
+	check(fol_on.g > 0.05 and fol_on.g > fol_off.g + 0.05 and fol_on.g > fol_on.b * 2.5,
+			"Built-in SHADER_FOLIAGE renders two-sided under CULL_MODE_AUTO and transmits backlit green")
+	leaf.queue_free()
+	sphere.show()
+	sphere.material_override = cloth_mat
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	view = SubViewport.new()
@@ -307,5 +374,6 @@ func run_test() -> void:
 	await test_direct_sheen_and_fuzz_roughness()
 	await test_ibl_furnace_and_lumen()
 	await test_local_and_transparent_cloth()
+	await test_builtin_presets_cloth_clearcoat_foliage()
 	print("CLOTH RUNTIME PASS" if failures == 0 else "CLOTH RUNTIME FAIL")
 	quit(failures)
