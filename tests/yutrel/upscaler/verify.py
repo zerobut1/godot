@@ -8,15 +8,16 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 
 FIXTURE = Path(__file__).resolve().parent
-SHADERS = ("depth_prepass.slang", "skybox.slang")
+SHADERS = ("common/depth_prepass.slang", "sky_clouds/skybox.slang")
 RELOAD_DEPENDENCIES = {shader: [shader] for shader in SHADERS}
 
 if __name__ == "__main__":
     sys.path.insert(0, str(FIXTURE.parent))
-    from validation import verify_fixture
+    from validation import slang_include_args, verify_fixture
 
     root = FIXTURE.parents[2]
     shaders = root / "servers/rendering/renderer_rd/shaders/yutrel"
+    inc_args = slang_include_args(shaders)
     work = root / "bin/yutrel-validation/upscaler"
     work.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=work) as directory:
@@ -55,10 +56,10 @@ if __name__ == "__main__":
             encoding="utf-8",
         )
         for stage in ("vertex", "fragment"):
-            subprocess.run(["slangc", wrapper, "-I", wrap_dir, "-I", shaders, "-entry", f"{stage}_main",
+            subprocess.run(["slangc", wrapper, "-I", wrap_dir, *inc_args, "-entry", f"{stage}_main",
                             "-target", "spirv", "-profile", "spirv_1_6", "-emit-spirv-directly",
                             "-o", Path(directory) / f"base_pass-{stage}.spv"], check=True)
-            subprocess.run(["slangc", shaders / "skybox.slang", "-I", shaders, "-entry", f"{stage}_main",
+            subprocess.run(["slangc", shaders / "sky_clouds/skybox.slang", *inc_args, "-entry", f"{stage}_main",
                             "-target", "spirv", "-profile", "spirv_1_6", "-emit-spirv-directly",
                             "-o", Path(directory) / f"skybox-{stage}.spv"], check=True)
         os.environ["YUTREL_VELOCITY_SPIRV_DIR"] = directory

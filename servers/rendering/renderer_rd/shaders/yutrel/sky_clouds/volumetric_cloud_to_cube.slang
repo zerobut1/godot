@@ -1,4 +1,3 @@
-import common;
 import ibl_common;
 import sky_atmosphere_common;
 import volumetric_cloud_common;

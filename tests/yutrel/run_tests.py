@@ -29,6 +29,30 @@ import time
 TESTS_DIR = Path(__file__).resolve().parent
 ROOT = TESTS_DIR.parents[1]
 SHADERS_DIR = ROOT / "servers/rendering/renderer_rd/shaders/yutrel"
+YUTREL_SHADER_SUBDIRS = (
+    "common",
+    "materials",
+    "lumen",
+    "ddgi",
+    "sky_clouds",
+    "fog",
+    "shadows",
+    "lighting",
+    "reflections_ao",
+    "vfx",
+    "post",
+    "debug",
+)
+
+
+def slang_include_args() -> list[str]:
+    return [
+        arg
+        for inc in (SHADERS_DIR, *(SHADERS_DIR / sub for sub in YUTREL_SHADER_SUBDIRS))
+        for arg in ("-I", str(inc))
+    ]
+
+
 WORK_ROOT = ROOT / "bin/yutrel-validation/_unified"
 # Prefer the main .exe over .console.exe: run_tests.py redirects stdout/stderr
 # directly to a log file, whereas console_wrapper_windows.cpp waits on
@@ -38,33 +62,33 @@ DEFAULT_EXE = ROOT / "bin/godot.windows.editor.dev.x86_64.yutrel.exe"
 
 IBL_BAKE_MARKER = "Yutrel: baked IBL."
 IBL_RELOAD_ORDER = [
-    ("ibl_common.slang", ["ibl.slang", "skybox.slang", "ibl_equirect_to_cube.slang",
-                          "ibl_prefilter_specular.slang", "ibl_convolve_sh.slang"], 1),
-    ("ibl_equirect_to_cube.slang", ["ibl_equirect_to_cube.slang"], 1),
-    ("ibl_downsample_cube.slang", ["ibl_downsample_cube.slang"], 1),
-    ("ibl_prefilter_specular.slang", ["ibl_prefilter_specular.slang"], 1),
-    ("ibl_convolve_sh.slang", ["ibl_convolve_sh.slang"], 1),
-    ("ibl.slang", ["ibl.slang"], 0),
-    ("skybox.slang", ["skybox.slang"], 0),
+    ("sky_clouds/ibl_common.slang", ["sky_clouds/ibl.slang", "sky_clouds/skybox.slang", "sky_clouds/ibl_equirect_to_cube.slang",
+                                     "sky_clouds/ibl_prefilter_specular.slang", "sky_clouds/ibl_convolve_sh.slang"], 1),
+    ("sky_clouds/ibl_equirect_to_cube.slang", ["sky_clouds/ibl_equirect_to_cube.slang"], 1),
+    ("sky_clouds/ibl_downsample_cube.slang", ["sky_clouds/ibl_downsample_cube.slang"], 1),
+    ("sky_clouds/ibl_prefilter_specular.slang", ["sky_clouds/ibl_prefilter_specular.slang"], 1),
+    ("sky_clouds/ibl_convolve_sh.slang", ["sky_clouds/ibl_convolve_sh.slang"], 1),
+    ("sky_clouds/ibl.slang", ["sky_clouds/ibl.slang"], 0),
+    ("sky_clouds/skybox.slang", ["sky_clouds/skybox.slang"], 0),
 ]
 
 RT_REFL_STAGES = [
-    f"rt_reflection_{s}.slang"
+    f"reflections_ao/rt_reflection_{s}.slang"
     for s in ("classify", "trace", "reproject", "prefilter", "temporal", "upsample")
 ]
 RT_SHADOW_STAGES = (
-    "rt_shadow_trace.slang", "rt_shadow_temporal.slang",
-    "rt_shadow_denoise.slang", "rt_shadow_upsample.slang",
+    "shadows/rt_shadow_trace.slang", "shadows/rt_shadow_temporal.slang",
+    "shadows/rt_shadow_denoise.slang", "shadows/rt_shadow_upsample.slang",
 )
 RTAO_STAGES = (
-    "rtao_trace.slang", "rtao_temporal.slang",
-    "rtao_denoise.slang", "rtao_upsample.slang",
+    "reflections_ao/rtao_trace.slang", "reflections_ao/rtao_temporal.slang",
+    "reflections_ao/rtao_denoise.slang", "reflections_ao/rtao_upsample.slang",
 )
 VOLUMETRIC_CLOUD_STAGES = (
-    "volumetric_cloud_noise_bake.slang", "volumetric_cloud_shadow.slang",
-    "volumetric_cloud_shadow_apply.slang", "volumetric_cloud_render.slang",
-    "volumetric_cloud_reproject.slang", "volumetric_cloud_composite.slang",
-    "volumetric_cloud_to_cube.slang", "volumetric_cloud_cube_composite.slang",
+    "sky_clouds/volumetric_cloud_noise_bake.slang", "sky_clouds/volumetric_cloud_shadow.slang",
+    "sky_clouds/volumetric_cloud_shadow_apply.slang", "sky_clouds/volumetric_cloud_render.slang",
+    "sky_clouds/volumetric_cloud_reproject.slang", "sky_clouds/volumetric_cloud_composite.slang",
+    "sky_clouds/volumetric_cloud_to_cube.slang", "sky_clouds/volumetric_cloud_cube_composite.slang",
 )
 
 # Milliseconds from validation runs. Keep a single static table across core and
@@ -85,9 +109,9 @@ SUITES = {
     "csm": {
         "has_editor": True, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {
-            "shadow_caster.slang": ["shadow_caster.slang"],
-            "shadow_mask.slang": ["shadow_mask.slang"],
-            "directional_light.slang": ["directional_light.slang"],
+            "shadows/shadow_caster.slang": ["shadows/shadow_caster.slang"],
+            "shadows/shadow_mask.slang": ["shadows/shadow_mask.slang"],
+            "lighting/directional_light.slang": ["lighting/directional_light.slang"],
         },
     },
     "ibl": {
@@ -104,17 +128,17 @@ SUITES = {
         "image_pattern": r"^IMAGE .+$",
         "expected_images": 3,
         "reload_deps": {
-            "sky_atmosphere_common.slang": [
-                "sky_atmosphere_transmittance.slang",
-                "sky_atmosphere_multiscatter.slang",
-                "sky_atmosphere_skyview.slang",
-                "sky_atmosphere_to_cube.slang",
-                "sky_atmosphere_aerial_volume.slang",
-                "sky_atmosphere_sky.slang",
-                "sky_atmosphere_aerial_apply.slang",
+            "sky_clouds/sky_atmosphere_common.slang": [
+                "sky_clouds/sky_atmosphere_transmittance.slang",
+                "sky_clouds/sky_atmosphere_multiscatter.slang",
+                "sky_clouds/sky_atmosphere_skyview.slang",
+                "sky_clouds/sky_atmosphere_to_cube.slang",
+                "sky_clouds/sky_atmosphere_aerial_volume.slang",
+                "sky_clouds/sky_atmosphere_sky.slang",
+                "sky_clouds/sky_atmosphere_aerial_apply.slang",
             ],
-            "sky_atmosphere_sky.slang": ["sky_atmosphere_sky.slang"],
-            "sky_atmosphere_aerial_apply.slang": ["sky_atmosphere_aerial_apply.slang"],
+            "sky_clouds/sky_atmosphere_sky.slang": ["sky_clouds/sky_atmosphere_sky.slang"],
+            "sky_clouds/sky_atmosphere_aerial_apply.slang": ["sky_clouds/sky_atmosphere_aerial_apply.slang"],
         },
     },
     "volumetric_cloud": {
@@ -123,12 +147,12 @@ SUITES = {
         "image_pattern": r"^IMAGE (?:noon|sunset|overcast) [0-9a-f]{64}$",
         "expected_images": 3,
         "reload_deps": {
-            "volumetric_cloud_common.slang": [
-                "volumetric_cloud_render.slang", "volumetric_cloud_reproject.slang",
-                "volumetric_cloud_shadow.slang", "volumetric_cloud_to_cube.slang",
+            "sky_clouds/volumetric_cloud_common.slang": [
+                "sky_clouds/volumetric_cloud_render.slang", "sky_clouds/volumetric_cloud_reproject.slang",
+                "sky_clouds/volumetric_cloud_shadow.slang", "sky_clouds/volumetric_cloud_to_cube.slang",
             ],
-            "volumetric_cloud_view.slang": ["volumetric_cloud_render.slang", "volumetric_cloud_reproject.slang"],
-            "volumetric_cloud_shadow_common.slang": ["volumetric_cloud_shadow.slang", "volumetric_cloud_shadow_apply.slang"],
+            "sky_clouds/volumetric_cloud_view.slang": ["sky_clouds/volumetric_cloud_render.slang", "sky_clouds/volumetric_cloud_reproject.slang"],
+            "sky_clouds/volumetric_cloud_shadow_common.slang": ["sky_clouds/volumetric_cloud_shadow.slang", "sky_clouds/volumetric_cloud_shadow_apply.slang"],
             **{name: [name] for name in VOLUMETRIC_CLOUD_STAGES},
         },
     },
@@ -149,65 +173,65 @@ SUITES = {
     "transparent": {
         "has_editor": True, "has_embedded": True, "embedded_editor": False, "compare_editor_image": False,
         "reload_deps": {
-            "csm.slang": ["shadow_mask.slang"],
+            "shadows/csm.slang": ["shadows/shadow_mask.slang"],
         },
     },
     "local_lights": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": True,
         "reload_deps": {
-            "local_lights.slang": ["cluster_build.slang", "local_light.slang", "local_light_rt.slang"],
-            "cluster_build.slang": ["cluster_build.slang"],
-            "local_light.slang": ["local_light.slang", "local_light_rt.slang"],
-            "local_light_rt.slang": ["local_light_rt.slang"],
+            "lighting/local_lights.slang": ["lighting/cluster_build.slang", "lighting/local_light.slang", "lighting/local_light_rt.slang"],
+            "lighting/cluster_build.slang": ["lighting/cluster_build.slang"],
+            "lighting/local_light.slang": ["lighting/local_light.slang", "lighting/local_light_rt.slang"],
+            "lighting/local_light_rt.slang": ["lighting/local_light_rt.slang"],
         },
     },
     "rect_light": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": True,
         "reload_deps": {
-            "rect_light_common.slang": ["cluster_build.slang", "local_light.slang", "local_light_rt.slang"],
-            "local_lights.slang": ["cluster_build.slang", "local_light.slang", "local_light_rt.slang"],
-            "cluster_build.slang": ["cluster_build.slang"],
-            "local_light.slang": ["local_light.slang", "local_light_rt.slang"],
-            "local_light_rt.slang": ["local_light_rt.slang"],
+            "lighting/rect_light_common.slang": ["lighting/cluster_build.slang", "lighting/local_light.slang", "lighting/local_light_rt.slang"],
+            "lighting/local_lights.slang": ["lighting/cluster_build.slang", "lighting/local_light.slang", "lighting/local_light_rt.slang"],
+            "lighting/cluster_build.slang": ["lighting/cluster_build.slang"],
+            "lighting/local_light.slang": ["lighting/local_light.slang", "lighting/local_light_rt.slang"],
+            "lighting/local_light_rt.slang": ["lighting/local_light_rt.slang"],
         },
     },
     "rt_shadow": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": True,
         "reload_deps": {
-            "rt_geometry_prepare.slang": ["rt_geometry_prepare.slang"],
-            "rt_shadow_common.slang": list(RT_SHADOW_STAGES),
+            "common/rt_geometry_prepare.slang": ["common/rt_geometry_prepare.slang"],
+            "shadows/rt_shadow_common.slang": list(RT_SHADOW_STAGES),
             **{s: [s] for s in RT_SHADOW_STAGES},
-            "rt_scene_core.slang": ["rt_shadow_trace.slang"],
-            "rt_scene.slang": ["rt_shadow_trace.slang"],
+            "common/rt_scene_core.slang": ["shadows/rt_shadow_trace.slang"],
+            "common/rt_scene.slang": ["shadows/rt_shadow_trace.slang"],
         },
     },
     "rtao": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": True,
         "reload_deps": {
-            "rtao_common.slang": [*RTAO_STAGES, "rt_geometry_prepare.slang"],
-            "rt_geometry_prepare.slang": ["rt_geometry_prepare.slang"],
+            "reflections_ao/rtao_common.slang": [*RTAO_STAGES, "common/rt_geometry_prepare.slang"],
+            "common/rt_geometry_prepare.slang": ["common/rt_geometry_prepare.slang"],
             **{s: [s] for s in RTAO_STAGES},
         },
     },
     "rt_reflection": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": True,
         "reload_deps": {
-            "rt_reflection_common.slang": RT_REFL_STAGES,
-            "rt_scene.slang": ["rt_reflection_trace.slang"],
+            "reflections_ao/rt_reflection_common.slang": RT_REFL_STAGES,
+            "common/rt_scene.slang": ["reflections_ao/rt_reflection_trace.slang"],
             **{s: [s] for s in RT_REFL_STAGES},
         },
     },
     "ddgi": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": False,
         "reload_deps": {
-            "ddgi_common.slang": [
-                "ddgi_probe_trace.slang", "ddgi_blend_irradiance.slang", "ddgi_blend_distance.slang",
-                "ddgi_probe_relocation.slang", "ddgi_probe_classification.slang", "ibl.slang",
+            "ddgi/ddgi_common.slang": [
+                "ddgi/ddgi_probe_trace.slang", "ddgi/ddgi_blend_irradiance.slang", "ddgi/ddgi_blend_distance.slang",
+                "ddgi/ddgi_probe_relocation.slang", "ddgi/ddgi_probe_classification.slang", "sky_clouds/ibl.slang",
             ],
-            "ddgi_probe_trace.slang": ["ddgi_probe_trace.slang"],
-            "ddgi_blend_irradiance.slang": ["ddgi_blend_irradiance.slang"],
-            "ddgi_probe_relocation.slang": ["ddgi_probe_relocation.slang"],
-            "ddgi_probe_classification.slang": ["ddgi_probe_classification.slang"],
+            "ddgi/ddgi_probe_trace.slang": ["ddgi/ddgi_probe_trace.slang"],
+            "ddgi/ddgi_blend_irradiance.slang": ["ddgi/ddgi_blend_irradiance.slang"],
+            "ddgi/ddgi_probe_relocation.slang": ["ddgi/ddgi_probe_relocation.slang"],
+            "ddgi/ddgi_probe_classification.slang": ["ddgi/ddgi_probe_classification.slang"],
         },
     },
     "lumen": {
@@ -227,8 +251,8 @@ SUITES = {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": True,
         "reload_deps": {
             m: [m] for m in (
-                "auto_exposure_histogram.slang", "bloom_prefilter.slang",
-                "color_grading_lut.slang", "output.slang",
+                "post/auto_exposure_histogram.slang", "post/bloom_prefilter.slang",
+                "post/color_grading_lut.slang", "post/output.slang",
             )
         },
     },
@@ -238,18 +262,18 @@ SUITES = {
         "image_pattern": r"^CINEMATIC_POST IMAGE ([0-9a-f]{64})$",
         "expected_images": 1,
         "reload_deps": {
-            "camera_post_common.slang": ["dof_coc.slang", "motion_blur_tile_max.slang", "motion_blur_gather.slang"],
+            "post/camera_post_common.slang": ["post/dof_coc.slang", "post/motion_blur_tile_max.slang", "post/motion_blur_gather.slang"],
             **{m: [m] for m in (
-                "dof_coc.slang", "dof_setup.slang", "dof_dilate.slang", "dof_gather.slang", "dof_combine.slang",
-                "motion_blur_tile_max.slang", "motion_blur_neighbor_max.slang", "motion_blur_gather.slang",
-                "lens_flare_prefilter.slang", "lens_flare_generate.slang", "lens_flare_blur.slang", "output.slang",
+                "post/dof_coc.slang", "post/dof_setup.slang", "post/dof_dilate.slang", "post/dof_gather.slang", "post/dof_combine.slang",
+                "post/motion_blur_tile_max.slang", "post/motion_blur_neighbor_max.slang", "post/motion_blur_gather.slang",
+                "post/lens_flare_prefilter.slang", "post/lens_flare_generate.slang", "post/lens_flare_blur.slang", "post/output.slang",
             )},
         },
     },
     "upscaler": {
         "has_editor": True, "has_embedded": True, "embedded_editor": True, "compare_editor_image": False,
         "reload_deps": {
-            m: [m] for m in ("depth_prepass.slang", "skybox.slang")
+            m: [m] for m in ("common/depth_prepass.slang", "sky_clouds/skybox.slang")
         },
     },
     "subsurface": {
@@ -299,7 +323,7 @@ SUITES = {
         "image_pattern": r"^GPU_PARTICLES IMAGE ([0-9a-f]{64})$",
         "expected_images": 1,
         "reload_deps": {
-            "particle_expand.slang": ["particle_expand.slang"],
+            "vfx/particle_expand.slang": ["vfx/particle_expand.slang"],
         },
     },
     "luisa_compute": {
@@ -663,17 +687,18 @@ def stage_unified_project(project_dir: Path, suites: list[str], *, enable_editor
 
 def prepare_helper_spirvs(spirv_dir: Path, suites: list[str]) -> dict[str, str]:
     spirv_dir.mkdir(parents=True, exist_ok=True)
+    inc_args = slang_include_args()
     newest_shader_ns = max(
-        max((p.stat().st_mtime_ns for p in SHADERS_DIR.glob("*.slang")), default=0),
+        max((p.stat().st_mtime_ns for p in SHADERS_DIR.rglob("*.slang")), default=0),
         Path(__file__).stat().st_mtime_ns,
     )
     jobs = []
     env_extra: dict[str, str] = {}
     if "rt_reflection" in suites:
-        for shader, binary in (("rt_reflection_upsample", "upsample.spv"), ("dlss_rr_guides", "guides.spv")):
+        for shader, binary in (("reflections_ao/rt_reflection_upsample", "upsample.spv"), ("post/dlss_rr_guides", "guides.spv")):
             out = spirv_dir / binary
             if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
-                jobs.append(["slangc", str(SHADERS_DIR / f"{shader}.slang"), "-I", str(SHADERS_DIR),
+                jobs.append(["slangc", str(SHADERS_DIR / f"{shader}.slang"), *inc_args,
                              "-entry", "compute_main", "-target", "spirv", "-profile", "spirv_1_6",
                              "-emit-spirv-directly", "-o", str(out)])
         env_extra["YUTREL_REFLECTION_REGION_SPIRV"] = str(spirv_dir / "upsample.spv")
@@ -726,12 +751,12 @@ def prepare_helper_spirvs(spirv_dir: Path, suites: list[str]) -> dict[str, str]:
         for stage in ("vertex", "fragment"):
             out = vel_dir / f"base_pass-{stage}.spv"
             if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
-                jobs.append(["slangc", str(std_wrapper), "-I", str(std_wrap_dir), "-I", str(SHADERS_DIR),
+                jobs.append(["slangc", str(std_wrapper), "-I", str(std_wrap_dir), *inc_args,
                              "-entry", f"{stage}_main", "-target", "spirv", "-profile", "spirv_1_6",
                              "-emit-spirv-directly", "-o", str(out)])
             out_sky = vel_dir / f"skybox-{stage}.spv"
             if not out_sky.exists() or out_sky.stat().st_mtime_ns < newest_shader_ns:
-                jobs.append(["slangc", str(SHADERS_DIR / "skybox.slang"), "-I", str(SHADERS_DIR),
+                jobs.append(["slangc", str(SHADERS_DIR / "sky_clouds/skybox.slang"), *inc_args,
                              "-entry", f"{stage}_main", "-target", "spirv", "-profile", "spirv_1_6",
                              "-emit-spirv-directly", "-o", str(out_sky)])
         env_extra["YUTREL_VELOCITY_SPIRV_DIR"] = str(vel_dir)
@@ -783,19 +808,21 @@ def validate_all_spirv_and_embedded_header(work_dir: Path) -> float:
     stage_count = cache.get("stage_count") if isinstance(cache, dict) else None
     cached = isinstance(stage_count, int) and stage_count >= 17 and cache.get("fingerprint") == fingerprint
 
+    inc_args = slang_include_args()
+
     def _check(src: Path) -> int:
         stages = re.findall(r'^\[shader\("(\w+)"\)\]', src.read_text(encoding="utf-8"), re.M)
         if not stages:
             return 0
         spv = out_dir / f"{src.stem}.spv"
-        subprocess.run([tools["slangc"], str(src), "-I", str(SHADERS_DIR),
+        subprocess.run([tools["slangc"], str(src), *inc_args,
                         "-target", "spirv", "-profile", "spirv_1_6",
                         "-emit-spirv-directly", "-o", str(spv)], check=True)
         subprocess.run([tools["spirv-val"], "--target-env", "vulkan1.4", str(spv)], check=True)
         return len(stages)
 
     if not cached:
-        slang_files = sorted(SHADERS_DIR.glob("*.slang"))
+        slang_files = sorted(SHADERS_DIR.rglob("*.slang"))
         with ThreadPoolExecutor(max_workers=12) as pool:
             stage_count = sum(pool.map(_check, slang_files))
         if stage_count < 17:

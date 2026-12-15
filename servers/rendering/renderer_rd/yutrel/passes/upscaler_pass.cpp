@@ -188,7 +188,7 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 		}
 		const bool use_rr = p_rr_inputs.enabled && p_rr_inputs.frame_buffer.is_valid() && p_rr_inputs.dfg_lut.is_valid() && is_dlss_ray_reconstruction_available();
 		YutrelDLSS::EvalParams params;
-		if (use_rr && rr_guides_shader.prepare("dlss_rr_guides.slang", nullptr, 0) && h.ensure_rr_guides(size)) {
+		if (use_rr && rr_guides_shader.prepare("post/dlss_rr_guides.slang", nullptr, 0) && h.ensure_rr_guides(size)) {
 			const ScopedGpuLabel guides_label("Yutrel DLSS-RR Guides", Color(0.35, 0.8, 0.55));
 			RD *rd = RD::get_singleton();
 			const RID linear_sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

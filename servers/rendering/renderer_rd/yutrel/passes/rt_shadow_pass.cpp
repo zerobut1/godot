@@ -158,9 +158,9 @@ bool RTShadowPass::render(History &h, const RTGeometryHistoryPass::View &p_geo, 
 	const Size2i full_size = p_targets.region.size;
 	const Size2i size = p_geo.work_size;
 	const ShadowGrid grid = { full_size, p_geo.pixel_scale, 0 };
-	ERR_FAIL_COND_V(p_blue_noise.is_null() || !trace.prepare("rt_shadow_trace.slang", nullptr, 0), false);
-	ERR_FAIL_COND_V(resolve && !upsample.prepare("rt_shadow_upsample.slang", nullptr, 0), false);
-	ERR_FAIL_COND_V(is_soft && (!temporal.prepare("rt_shadow_temporal.slang", nullptr, 0) || !denoise.prepare("rt_shadow_denoise.slang", nullptr, 0)), false);
+	ERR_FAIL_COND_V(p_blue_noise.is_null() || !trace.prepare("shadows/rt_shadow_trace.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(resolve && !upsample.prepare("shadows/rt_shadow_upsample.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(is_soft && (!temporal.prepare("shadows/rt_shadow_temporal.slang", nullptr, 0) || !denoise.prepare("shadows/rt_shadow_denoise.slang", nullptr, 0)), false);
 	ERR_FAIL_COND_V(!h.ensure_size(full_size, p_geo, is_soft), false);
 
 	using Uniform = RD::Uniform;

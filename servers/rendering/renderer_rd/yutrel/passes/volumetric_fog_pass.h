@@ -36,7 +36,7 @@
 #include "indirect_lighting_provider.h"
 #include "light_function_pass.h"
 
-#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_shader_program.h"
 #include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/fog_volume_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"

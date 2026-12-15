@@ -72,7 +72,7 @@ ParticlePass::~ParticlePass() {
 }
 
 bool ParticlePass::prepare() {
-	if (!expand_shader.prepare("particle_expand.slang", nullptr, 0)) {
+	if (!expand_shader.prepare("vfx/particle_expand.slang", nullptr, 0)) {
 		return false;
 	}
 	if (dummy_buffer.is_null()) {
@@ -363,7 +363,7 @@ bool ParticlePass::dispatch_pending(GeometryPool &p_pool) {
 	if (pending_skins.is_empty()) {
 		return true;
 	}
-	ERR_FAIL_COND_V(!trail_shader.prepare("particle_trail_skin.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(!trail_shader.prepare("vfx/particle_trail_skin.slang", nullptr, 0), false);
 	ERR_FAIL_COND_V(!p_pool.ensure_capacity(), false);
 	RD *rd = RD::get_singleton();
 	const ScopedGpuLabel label("Yutrel Particle Trail Skinning", Color(0.95, 0.65, 0.3));

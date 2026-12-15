@@ -31,7 +31,9 @@
 #include "custom_sky_pass.h"
 
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_material_compiler.h"
 #include "servers/rendering/renderer_rd/yutrel/material_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/directional_light_pass.h"
 
 namespace yutrel {
@@ -115,7 +117,7 @@ bool CustomSkyPass::_ensure_params_buffer() {
 	return true;
 }
 
-bool CustomSkyPass::_pack_material_params(RID p_material_rid, const MaterialSystem::Material &p_material,
+bool CustomSkyPass::_pack_material_params(RID p_material_rid, const CustomMaterialData &p_material,
 		MaterialSystem &p_bridge, RID &r_param_buffer) {
 	r_param_buffer = RID();
 	const uint32_t param_size = uint32_t(p_material.custom_ubo_bytes.size());

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  custom_material.h                                                     */
+/*  custom_shader_program.h                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,71 +30,17 @@
 
 #pragma once
 
-#include "material_system.h"
+#include "material_types.h"
 
-#include "core/os/mutex.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
+#include "core/templates/pair.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-
-#include "modules/slang/slang_compiler.h"
 
 namespace yutrel {
 
-enum class CustomPass {
-	BASE,
-	DEPTH,
-	SHADOW,
-	TRANSPARENT,
-	TRANSPARENT_RT,
-	TRANSPARENT_LUMEN,
-	TRANSPARENT_LUMEN_RT,
-	FORWARD_PREPASS,
-	FORWARD,
-	FORWARD_RT,
-	FORWARD_TRANSPARENT,
-	FORWARD_TRANSPARENT_RT,
-	FORWARD_SHADOW,
-	LIGHT_FUNCTION_SCREEN,
-	LIGHT_FUNCTION_WORLD_CACHE,
-	LIGHT_FUNCTION_VOLUMETRIC,
-	SKY_SCREEN,
-	SKY_IBL_CUBE,
-	VOLUMETRIC_FOG_SETUP,
-	DECAL
-};
-
-struct ShaderSource {
-	String code;
-	String path;
-	uint64_t version = 0;
-	ShaderRenderConfig render_config;
-};
-
-class ShaderRegistry {
-	static inline Mutex mutex;
-	using CompileResult = SlangCompilerService::SlangCompileResult;
-	struct Entry {
-		ShaderSource source;
-		HashMap<CustomPass, CompileResult> passes;
-	};
-	static inline HashMap<RID, Entry> sources;
-	static inline HashMap<RID, HashMap<String, uint64_t>> watched;
-	static inline RID standard_shader_rid;
-	static inline RID (*standard_shader_provider)() = nullptr;
-
-public:
-	static void publish(RID p_id, const ShaderSource &p_source, const CompileResult &p_initial, CustomPass p_initial_pass = CustomPass::BASE);
-	static Error compile_pass(RID p_id, const ShaderSource &p_source, CustomPass p_pass, CompileResult &r_result);
-	static bool get(RID p_id, ShaderSource &r_source);
-	static uint64_t get_version(RID p_id);
-	static bool get_reflection(RID p_id, SlangCompilerService::SlangMaterialReflection &r_reflection, uint64_t &r_version);
-	static void set_standard_shader_rid(RID p_id);
-	static void set_standard_shader_provider(RID (*p_provider)());
-	static RID get_standard_shader_rid();
-	static bool load_builtin_material_source(const char *p_filename, String &r_code, String &r_path);
-	static void erase(RID p_id);
-	static void watch(RID p_id, const Vector<String> &p_paths, uint64_t p_version = 0);
-	static void poll();
-};
+class MaterialSystem;
+struct ShaderSource;
 
 struct ForwardStateTracker {
 	bool initialized = false;
@@ -131,11 +77,20 @@ struct DecalStateTracker {
 	uint32_t stencil_reference = 0;
 };
 
+struct ShaderBindingUsage {
+	HashMap<uint32_t, Vector<uint32_t>> active_bindings;
+
+	bool uses(uint32_t p_set, uint32_t p_binding) const {
+		const Vector<uint32_t> *bindings = active_bindings.getptr(p_set);
+		return bindings && bindings->has(p_binding);
+	}
+};
+
 struct CustomShaderProgram {
 	RID shader;
 	uint64_t version = 0;
-	SlangCompilerService::SlangMaterialReflection reflection;
-	PipelineCacheRD pipelines[MaterialSystem::BLEND_MODE_COUNT];
+	ShaderBindingUsage reflection;
+	PipelineCacheRD pipelines[MATERIAL_BLEND_MODE_COUNT];
 	HashMap<uint64_t, RID> state_pipelines;
 	RID compute_pipeline;
 	mutable RID cached_material_set;
@@ -143,6 +98,7 @@ struct CustomShaderProgram {
 	mutable uint64_t cached_texture_gen = 0;
 	mutable uint64_t cached_texture_array_gen = 0;
 	mutable uint64_t cached_texture_3d_gen = 0;
+
 	bool compile(const ShaderSource &p_source, CustomPass p_pass, RID p_id);
 	RID get_compute_pipeline();
 	RID get_state_pipeline(RD::VertexFormatID p_vertex_format, RD::FramebufferFormatID p_fb_format,
@@ -158,62 +114,31 @@ struct CustomShaderProgram {
 class CustomPipelineCache {
 	HashMap<Pair<RID, int>, CustomShaderProgram *> programs;
 
+	CustomShaderProgram *_get_or_compile_impl(RID p_shader_rid, uint64_t p_version, CustomPass p_pass, bool &r_freshly_compiled);
+
 public:
 	CustomPipelineCache() = default;
 	CustomPipelineCache(const CustomPipelineCache &) = delete;
 	CustomPipelineCache &operator=(const CustomPipelineCache &) = delete;
 	~CustomPipelineCache() { clear(); }
 
-	void clear() {
-		for (const KeyValue<Pair<RID, int>, CustomShaderProgram *> &kv : programs) {
-			if (kv.value) {
-				memdelete(kv.value);
-			}
-		}
-		programs.clear();
-	}
-
-	void evict_stale() {
-		for (auto it = programs.begin(); it;) {
-			const auto cur = it;
-			++it;
-			if (!cur->value || ShaderRegistry::get_version(cur->key.first) != cur->value->version) {
-				if (cur->value) {
-					memdelete(cur->value);
-				}
-				programs.remove(cur);
-			}
-		}
-	}
+	void clear();
+	void evict_stale();
 
 	template <typename SetupFn>
 	CustomShaderProgram *get_or_compile(RID p_shader_rid, uint64_t p_version, CustomPass p_pass, SetupFn &&p_setup) {
-		const Pair<RID, int> key(p_shader_rid, int(p_pass));
-		if (CustomShaderProgram **cached = programs.getptr(key); cached && *cached && (*cached)->version == p_version) {
-			return (*cached)->shader.is_valid() ? *cached : nullptr;
+		bool freshly_compiled = false;
+		CustomShaderProgram *program = _get_or_compile_impl(p_shader_rid, p_version, p_pass, freshly_compiled);
+		if (program && freshly_compiled) {
+			p_setup(*program);
 		}
-		ShaderSource source;
-		if (!ShaderRegistry::get(p_shader_rid, source) || source.version != p_version) {
-			return nullptr;
-		}
-		if (CustomShaderProgram **cached = programs.getptr(key); cached && *cached) {
-			memdelete(*cached);
-			*cached = nullptr;
-		}
-		CustomShaderProgram *program = memnew(CustomShaderProgram);
-		programs[key] = program;
-		if (!program->compile(source, p_pass, p_shader_rid)) {
-			return nullptr;
-		}
-		p_setup(*program);
 		return program;
 	}
 
 	CustomShaderProgram *get_or_compile(RID p_shader_rid, uint64_t p_version, CustomPass p_pass) {
-		return get_or_compile(p_shader_rid, p_version, p_pass, [](CustomShaderProgram &) {});
+		bool freshly_compiled = false;
+		return _get_or_compile_impl(p_shader_rid, p_version, p_pass, freshly_compiled);
 	}
 };
-
-Error compile_custom_material(const ShaderSource &p_source, CustomPass p_pass, SlangCompilerService::SlangCompileResult &r_result);
 
 } // namespace yutrel

@@ -30,7 +30,7 @@
 
 #include "material_system.h"
 
-#include "custom_material.h"
+#include "custom_material_compiler.h"
 #include "material_settings.h"
 #include "rd_helpers.h"
 
@@ -476,33 +476,32 @@ RID MaterialSystem::get_empty_sh_buffer() {
 	return empty_sh_buffer;
 }
 
-void MaterialSystem::_ensure_bindless_initialized() {
-	if (!bindless_textures.is_empty()) {
+void MaterialSystem::BindlessSlotTable::ensure_initialized(uint32_t p_capacity, RID p_white, RID p_flat_normal) {
+	if (!textures.is_empty()) {
 		return;
 	}
-	const RID white = get_white_texture();
-	const RID flat_normal = get_flat_normal_texture();
-	ERR_FAIL_COND(white.is_null() || flat_normal.is_null());
-	bindless_textures.resize(MAX_BINDLESS_TEXTURES);
-	RID *dst = bindless_textures.ptrw();
-	dst[BINDLESS_SLOT_WHITE] = white;
-	dst[BINDLESS_SLOT_FLAT_NORMAL] = flat_normal;
-	for (uint32_t i = 2; i < MAX_BINDLESS_TEXTURES; ++i) {
-		dst[i] = white;
+	ERR_FAIL_COND(p_white.is_null() || p_flat_normal.is_null());
+	textures.resize(p_capacity);
+	RID *dst = textures.ptrw();
+	dst[BINDLESS_SLOT_WHITE] = p_white;
+	dst[BINDLESS_SLOT_FLAT_NORMAL] = p_flat_normal;
+	for (uint32_t i = 2; i < p_capacity; ++i) {
+		dst[i] = p_white;
 	}
-	bindless_texture_slots.clear();
-	bindless_used_count = 2;
-	++bindless_texture_generation;
+	slots.clear();
+	used_count = 2;
+	++generation;
 }
 
-void MaterialSystem::_prune_dead_bindless_textures() {
-	_ensure_bindless_initialized();
+void MaterialSystem::BindlessSlotTable::prune_dead(RID p_white) {
+	if (textures.is_empty()) {
+		return;
+	}
 	RD *rd = RD::get_singleton();
-	const RID white = get_white_texture();
-	RID *dst = bindless_textures.ptrw();
+	RID *dst = textures.ptrw();
 	uint32_t write_idx = 2;
 	bool changed = false;
-	for (uint32_t i = 2; i < bindless_used_count; ++i) {
+	for (uint32_t i = 2; i < used_count; ++i) {
 		const RID tex = dst[i];
 		if (tex.is_valid() && rd->texture_is_valid(tex)) {
 			if (write_idx != i) {
@@ -517,119 +516,99 @@ void MaterialSystem::_prune_dead_bindless_textures() {
 	if (!changed) {
 		return;
 	}
-	for (uint32_t i = write_idx; i < bindless_used_count; ++i) {
-		dst[i] = white;
+	for (uint32_t i = write_idx; i < used_count; ++i) {
+		dst[i] = p_white;
 	}
-	bindless_used_count = write_idx;
-	bindless_texture_slots.clear();
-	for (uint32_t i = 2; i < bindless_used_count; ++i) {
-		bindless_texture_slots.insert(dst[i], i);
+	used_count = write_idx;
+	slots.clear();
+	for (uint32_t i = 2; i < used_count; ++i) {
+		slots.insert(dst[i], i);
 	}
-	++bindless_texture_generation;
+	++generation;
+}
+
+void MaterialSystem::BindlessSlotTable::check_and_prune(RID p_white) {
+	if (textures.is_empty()) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	const RID *ptr = textures.ptr();
+	for (uint32_t i = 2; i < used_count; ++i) {
+		if (!rd->texture_is_valid(ptr[i])) {
+			prune_dead(p_white);
+			break;
+		}
+	}
+}
+
+void MaterialSystem::BindlessSlotTable::replace(RID p_old_texture, RID p_new_texture, RID p_fallback) {
+	if (textures.is_empty() || used_count <= 2) {
+		return;
+	}
+	const RID replacement = p_new_texture.is_valid() ? p_new_texture : p_fallback;
+	uint32_t first_slot = UINT32_MAX;
+	RID *dst = textures.ptrw();
+	for (uint32_t i = 2; i < used_count; ++i) {
+		if (dst[i] == p_old_texture) {
+			dst[i] = replacement;
+			if (first_slot == UINT32_MAX) {
+				first_slot = i;
+			}
+		}
+	}
+	if (first_slot != UINT32_MAX) {
+		slots.erase(p_old_texture);
+		if (p_new_texture.is_valid() && p_new_texture != p_fallback && !slots.has(p_new_texture)) {
+			slots.insert(p_new_texture, first_slot);
+		}
+		++generation;
+	}
+}
+
+uint32_t MaterialSystem::BindlessSlotTable::resolve_rd(RID p_rd_texture, bool p_is_normal_hint, uint32_t p_capacity,
+		RID p_white, RID p_flat_normal, int p_required_rd_type, const char *p_type_warn, const char *p_full_warn) {
+	ensure_initialized(p_capacity, p_white, p_flat_normal);
+	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
+	if (p_rd_texture.is_null() || p_rd_texture == p_white || p_rd_texture == p_flat_normal) {
+		return fallback;
+	}
+	if (const uint32_t *existing = slots.getptr(p_rd_texture)) {
+		return BINDLESS_BOUND_BIT | *existing;
+	}
+	if (p_required_rd_type >= 0) {
+		RD *rd = RD::get_singleton();
+		if (!rd->texture_is_valid(p_rd_texture) || int(rd->texture_get_format(p_rd_texture).texture_type) != p_required_rd_type) {
+			WARN_PRINT_ONCE(p_type_warn);
+			return fallback;
+		}
+	}
+	if (used_count >= p_capacity) {
+		prune_dead(p_white);
+		if (const uint32_t *existing = slots.getptr(p_rd_texture)) {
+			return BINDLESS_BOUND_BIT | *existing;
+		}
+		if (used_count >= p_capacity) {
+			WARN_PRINT_ONCE(p_full_warn);
+			return fallback;
+		}
+	}
+	const uint32_t slot = used_count++;
+	textures.write[slot] = p_rd_texture;
+	slots.insert(p_rd_texture, slot);
+	++generation;
+	return BINDLESS_BOUND_BIT | slot;
+}
+
+void MaterialSystem::_ensure_bindless_initialized() {
+	bindless_2d.ensure_initialized(MAX_BINDLESS_TEXTURES, get_white_texture(), get_flat_normal_texture());
 }
 
 void MaterialSystem::_ensure_bindless_arrays_initialized() {
-	if (!bindless_texture_arrays.is_empty()) {
-		return;
-	}
-	const RID white = get_white_texture_array();
-	const RID flat_normal = get_flat_normal_texture_array();
-	ERR_FAIL_COND(white.is_null() || flat_normal.is_null());
-	bindless_texture_arrays.resize(MAX_BINDLESS_TEXTURE_ARRAYS);
-	RID *dst = bindless_texture_arrays.ptrw();
-	dst[BINDLESS_SLOT_WHITE] = white;
-	dst[BINDLESS_SLOT_FLAT_NORMAL] = flat_normal;
-	for (uint32_t i = 2; i < MAX_BINDLESS_TEXTURE_ARRAYS; ++i) {
-		dst[i] = white;
-	}
-	bindless_texture_array_slots.clear();
-	bindless_array_used_count = 2;
-	++bindless_texture_array_generation;
-}
-
-void MaterialSystem::_prune_dead_bindless_texture_arrays() {
-	_ensure_bindless_arrays_initialized();
-	RD *rd = RD::get_singleton();
-	const RID white = get_white_texture_array();
-	RID *dst = bindless_texture_arrays.ptrw();
-	uint32_t write_idx = 2;
-	bool changed = false;
-	for (uint32_t i = 2; i < bindless_array_used_count; ++i) {
-		const RID tex = dst[i];
-		if (tex.is_valid() && rd->texture_is_valid(tex)) {
-			if (write_idx != i) {
-				dst[write_idx] = tex;
-				changed = true;
-			}
-			++write_idx;
-		} else {
-			changed = true;
-		}
-	}
-	if (!changed) {
-		return;
-	}
-	for (uint32_t i = write_idx; i < bindless_array_used_count; ++i) {
-		dst[i] = white;
-	}
-	bindless_array_used_count = write_idx;
-	bindless_texture_array_slots.clear();
-	for (uint32_t i = 2; i < bindless_array_used_count; ++i) {
-		bindless_texture_array_slots.insert(dst[i], i);
-	}
-	++bindless_texture_array_generation;
+	bindless_2d_array.ensure_initialized(MAX_BINDLESS_TEXTURE_ARRAYS, get_white_texture_array(), get_flat_normal_texture_array());
 }
 
 void MaterialSystem::_ensure_bindless_3d_initialized() {
-	if (!bindless_textures_3d.is_empty()) {
-		return;
-	}
-	const RID white = get_white_texture_3d();
-	const RID flat_normal = get_flat_normal_texture_3d();
-	ERR_FAIL_COND(white.is_null() || flat_normal.is_null());
-	bindless_textures_3d.resize(MAX_BINDLESS_TEXTURES_3D);
-	RID *dst = bindless_textures_3d.ptrw();
-	dst[BINDLESS_SLOT_WHITE] = white;
-	dst[BINDLESS_SLOT_FLAT_NORMAL] = flat_normal;
-	for (uint32_t i = 2; i < MAX_BINDLESS_TEXTURES_3D; ++i) {
-		dst[i] = white;
-	}
-	bindless_texture_3d_slots.clear();
-	bindless_3d_used_count = 2;
-	++bindless_texture_3d_generation;
-}
-
-void MaterialSystem::_prune_dead_bindless_textures_3d() {
-	_ensure_bindless_3d_initialized();
-	RD *rd = RD::get_singleton();
-	const RID white = get_white_texture_3d();
-	RID *dst = bindless_textures_3d.ptrw();
-	uint32_t write_idx = 2;
-	bool changed = false;
-	for (uint32_t i = 2; i < bindless_3d_used_count; ++i) {
-		const RID tex = dst[i];
-		if (tex.is_valid() && rd->texture_is_valid(tex)) {
-			if (write_idx != i) {
-				dst[write_idx] = tex;
-				changed = true;
-			}
-			++write_idx;
-		} else {
-			changed = true;
-		}
-	}
-	if (!changed) {
-		return;
-	}
-	for (uint32_t i = write_idx; i < bindless_3d_used_count; ++i) {
-		dst[i] = white;
-	}
-	bindless_3d_used_count = write_idx;
-	bindless_texture_3d_slots.clear();
-	for (uint32_t i = 2; i < bindless_3d_used_count; ++i) {
-		bindless_texture_3d_slots.insert(dst[i], i);
-	}
-	++bindless_texture_3d_generation;
+	bindless_3d.ensure_initialized(MAX_BINDLESS_TEXTURES_3D, get_white_texture_3d(), get_flat_normal_texture_3d());
 }
 
 void MaterialSystem::notify_rd_texture_replaced(RID p_old_texture, RID p_new_texture) {
@@ -637,225 +616,92 @@ void MaterialSystem::notify_rd_texture_replaced(RID p_old_texture, RID p_new_tex
 		return;
 	}
 	checked_mipmap_textures.erase(p_old_texture);
-
-	auto replace_table = [&](Vector<RID> &r_table, HashMap<RID, uint32_t> &r_slots, uint32_t p_used_count, RID p_fallback, uint64_t &r_generation) {
-		if (r_table.is_empty() || p_used_count <= 2) {
-			return;
-		}
-		const RID replacement = p_new_texture.is_valid() ? p_new_texture : p_fallback;
-		uint32_t first_slot = UINT32_MAX;
-		RID *dst = r_table.ptrw();
-		for (uint32_t i = 2; i < p_used_count; ++i) {
-			if (dst[i] == p_old_texture) {
-				dst[i] = replacement;
-				if (first_slot == UINT32_MAX) {
-					first_slot = i;
-				}
-			}
-		}
-		if (first_slot != UINT32_MAX) {
-			r_slots.erase(p_old_texture);
-			if (p_new_texture.is_valid() && p_new_texture != p_fallback && !r_slots.has(p_new_texture)) {
-				r_slots.insert(p_new_texture, first_slot);
-			}
-			++r_generation;
-		}
-	};
-
-	replace_table(bindless_textures, bindless_texture_slots, bindless_used_count, white_texture, bindless_texture_generation);
-	replace_table(bindless_texture_arrays, bindless_texture_array_slots, bindless_array_used_count, white_texture_array, bindless_texture_array_generation);
-	replace_table(bindless_textures_3d, bindless_texture_3d_slots, bindless_3d_used_count, white_texture_3d, bindless_texture_3d_generation);
+	bindless_2d.replace(p_old_texture, p_new_texture, white_texture);
+	bindless_2d_array.replace(p_old_texture, p_new_texture, white_texture_array);
+	bindless_3d.replace(p_old_texture, p_new_texture, white_texture_3d);
 }
 
 void MaterialSystem::begin_frame() {
 	_ensure_bindless_initialized();
-	RD *rd = RD::get_singleton();
-	const RID *tex_ptr = bindless_textures.ptr();
-	for (uint32_t i = 2; i < bindless_used_count; ++i) {
-		if (!rd->texture_is_valid(tex_ptr[i])) {
-			_prune_dead_bindless_textures();
-			break;
-		}
+	bindless_2d.check_and_prune(get_white_texture());
+	bindless_2d_array.check_and_prune(white_texture_array);
+	bindless_3d.check_and_prune(white_texture_3d);
+}
+
+uint32_t MaterialSystem::_resolve_rs_texture_common(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint,
+		const String *p_slot_name, bool p_check_mipmaps_and_editor, RID &r_rd_tex) {
+	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
+	if (p_rs_texture.is_null()) {
+		r_rd_tex = RID();
+		return fallback;
 	}
-	if (!bindless_texture_arrays.is_empty()) {
-		const RID *arr_ptr = bindless_texture_arrays.ptr();
-		for (uint32_t i = 2; i < bindless_array_used_count; ++i) {
-			if (!rd->texture_is_valid(arr_ptr[i])) {
-				_prune_dead_bindless_texture_arrays();
-				break;
-			}
-		}
+	auto *storage = TextureStorage::get_singleton();
+	r_rd_tex = storage->texture_get_rd_texture(p_rs_texture, p_srgb);
+	if (r_rd_tex.is_null()) {
+		return fallback;
 	}
-	if (!bindless_textures_3d.is_empty()) {
-		const RID *t3d_ptr = bindless_textures_3d.ptr();
-		for (uint32_t i = 2; i < bindless_3d_used_count; ++i) {
-			if (!rd->texture_is_valid(t3d_ptr[i])) {
-				_prune_dead_bindless_textures_3d();
-				break;
-			}
+	if (p_check_mipmaps_and_editor) {
+		if (p_slot_name && !checked_mipmap_textures.has(r_rd_tex)) {
+			warn_if_missing_mipmaps(p_rs_texture, r_rd_tex, *p_slot_name);
 		}
+#ifdef TOOLS_ENABLED
+		if (!detected_3d_textures.has(p_rs_texture)) {
+			detected_3d_textures.insert(p_rs_texture);
+			storage->texture_trigger_detect_3d(p_rs_texture);
+		}
+		if (p_is_normal_hint && !detected_normal_textures.has(p_rs_texture)) {
+			detected_normal_textures.insert(p_rs_texture);
+			storage->texture_trigger_detect_normal(p_rs_texture);
+		}
+#endif
 	}
+	return fallback;
 }
 
 uint32_t MaterialSystem::resolve_bindless_rd_texture(RID p_rd_texture, bool p_is_normal_hint) {
-	_ensure_bindless_initialized();
-	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
-	if (p_rd_texture.is_null() || p_rd_texture == white_texture || p_rd_texture == flat_normal_texture) {
-		return fallback;
-	}
-	if (const uint32_t *existing = bindless_texture_slots.getptr(p_rd_texture)) {
-		return BINDLESS_BOUND_BIT | *existing;
-	}
-	if (bindless_used_count >= MAX_BINDLESS_TEXTURES) {
-		_prune_dead_bindless_textures();
-		if (const uint32_t *existing = bindless_texture_slots.getptr(p_rd_texture)) {
-			return BINDLESS_BOUND_BIT | *existing;
-		}
-		if (bindless_used_count >= MAX_BINDLESS_TEXTURES) {
-			WARN_PRINT_ONCE("Yutrel: Bindless material texture table reached MAX_BINDLESS_TEXTURES (2048); additional textures will fall back to default.");
-			return fallback;
-		}
-	}
-	const uint32_t slot = bindless_used_count++;
-	bindless_textures.write[slot] = p_rd_texture;
-	bindless_texture_slots.insert(p_rd_texture, slot);
-	++bindless_texture_generation;
-	return BINDLESS_BOUND_BIT | slot;
+	return bindless_2d.resolve_rd(p_rd_texture, p_is_normal_hint, MAX_BINDLESS_TEXTURES,
+			get_white_texture(), get_flat_normal_texture(), -1, nullptr,
+			"Yutrel: Bindless material texture table reached MAX_BINDLESS_TEXTURES (2048); additional textures will fall back to default.");
 }
 
 uint32_t MaterialSystem::resolve_bindless_texture(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name) {
 	_ensure_bindless_initialized();
-	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
-	if (p_rs_texture.is_null()) {
-		return fallback;
-	}
-	auto *storage = TextureStorage::get_singleton();
-	const RID rd_tex = storage->texture_get_rd_texture(p_rs_texture, p_srgb);
-	if (rd_tex.is_null()) {
-		return fallback;
-	}
-	if (p_slot_name && !checked_mipmap_textures.has(rd_tex)) {
-		warn_if_missing_mipmaps(p_rs_texture, rd_tex, *p_slot_name);
-	}
-#ifdef TOOLS_ENABLED
-	if (!detected_3d_textures.has(p_rs_texture)) {
-		detected_3d_textures.insert(p_rs_texture);
-		storage->texture_trigger_detect_3d(p_rs_texture);
-	}
-	if (p_is_normal_hint && !detected_normal_textures.has(p_rs_texture)) {
-		detected_normal_textures.insert(p_rs_texture);
-		storage->texture_trigger_detect_normal(p_rs_texture);
-	}
-#endif
-	return resolve_bindless_rd_texture(rd_tex, p_is_normal_hint);
+	RID rd_tex;
+	const uint32_t fallback = _resolve_rs_texture_common(p_rs_texture, p_srgb, p_is_normal_hint, p_slot_name, true, rd_tex);
+	return rd_tex.is_valid() ? resolve_bindless_rd_texture(rd_tex, p_is_normal_hint) : fallback;
 }
 
 const Vector<RID> &MaterialSystem::get_bindless_textures() {
 	_ensure_bindless_initialized();
-	return bindless_textures;
+	return bindless_2d.textures;
 }
 
 uint32_t MaterialSystem::resolve_bindless_rd_texture_array(RID p_rd_texture, bool p_is_normal_hint) {
-	_ensure_bindless_arrays_initialized();
-	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
-	if (p_rd_texture.is_null() || p_rd_texture == white_texture_array || p_rd_texture == flat_normal_texture_array) {
-		return fallback;
-	}
-	if (const uint32_t *existing = bindless_texture_array_slots.getptr(p_rd_texture)) {
-		return BINDLESS_BOUND_BIT | *existing;
-	}
-	RD *rd = RD::get_singleton();
-	if (!rd->texture_is_valid(p_rd_texture) || rd->texture_get_format(p_rd_texture).texture_type != RD::TEXTURE_TYPE_2D_ARRAY) {
-		WARN_PRINT_ONCE("Yutrel: Expected a TEXTURE_TYPE_2D_ARRAY resource for Tex2DArray shader parameter; falling back to default.");
-		return fallback;
-	}
-	if (bindless_array_used_count >= MAX_BINDLESS_TEXTURE_ARRAYS) {
-		_prune_dead_bindless_texture_arrays();
-		if (const uint32_t *existing = bindless_texture_array_slots.getptr(p_rd_texture)) {
-			return BINDLESS_BOUND_BIT | *existing;
-		}
-		if (bindless_array_used_count >= MAX_BINDLESS_TEXTURE_ARRAYS) {
-			WARN_PRINT_ONCE("Yutrel: Bindless material texture array table reached MAX_BINDLESS_TEXTURE_ARRAYS (256); additional texture arrays will fall back to default.");
-			return fallback;
-		}
-	}
-	const uint32_t slot = bindless_array_used_count++;
-	bindless_texture_arrays.write[slot] = p_rd_texture;
-	bindless_texture_array_slots.insert(p_rd_texture, slot);
-	++bindless_texture_array_generation;
-	return BINDLESS_BOUND_BIT | slot;
+	return bindless_2d_array.resolve_rd(p_rd_texture, p_is_normal_hint, MAX_BINDLESS_TEXTURE_ARRAYS,
+			get_white_texture_array(), get_flat_normal_texture_array(), int(RD::TEXTURE_TYPE_2D_ARRAY),
+			"Yutrel: Expected a TEXTURE_TYPE_2D_ARRAY resource for Tex2DArray shader parameter; falling back to default.",
+			"Yutrel: Bindless material texture array table reached MAX_BINDLESS_TEXTURE_ARRAYS (256); additional texture arrays will fall back to default.");
 }
 
 uint32_t MaterialSystem::resolve_bindless_texture_array(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String *p_slot_name) {
 	_ensure_bindless_arrays_initialized();
-	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
-	if (p_rs_texture.is_null()) {
-		return fallback;
-	}
-	auto *storage = TextureStorage::get_singleton();
-	const RID rd_tex = storage->texture_get_rd_texture(p_rs_texture, p_srgb);
-	if (rd_tex.is_null()) {
-		return fallback;
-	}
-	if (p_slot_name && !checked_mipmap_textures.has(rd_tex)) {
-		warn_if_missing_mipmaps(p_rs_texture, rd_tex, *p_slot_name);
-	}
-#ifdef TOOLS_ENABLED
-	if (!detected_3d_textures.has(p_rs_texture)) {
-		detected_3d_textures.insert(p_rs_texture);
-		storage->texture_trigger_detect_3d(p_rs_texture);
-	}
-	if (p_is_normal_hint && !detected_normal_textures.has(p_rs_texture)) {
-		detected_normal_textures.insert(p_rs_texture);
-		storage->texture_trigger_detect_normal(p_rs_texture);
-	}
-#endif
-	return resolve_bindless_rd_texture_array(rd_tex, p_is_normal_hint);
+	RID rd_tex;
+	const uint32_t fallback = _resolve_rs_texture_common(p_rs_texture, p_srgb, p_is_normal_hint, p_slot_name, true, rd_tex);
+	return rd_tex.is_valid() ? resolve_bindless_rd_texture_array(rd_tex, p_is_normal_hint) : fallback;
 }
 
 uint32_t MaterialSystem::resolve_bindless_rd_texture_3d(RID p_rd_texture, bool p_is_normal_hint) {
-	_ensure_bindless_3d_initialized();
-	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
-	if (p_rd_texture.is_null() || p_rd_texture == white_texture_3d || p_rd_texture == flat_normal_texture_3d) {
-		return fallback;
-	}
-	if (const uint32_t *existing = bindless_texture_3d_slots.getptr(p_rd_texture)) {
-		return BINDLESS_BOUND_BIT | *existing;
-	}
-	RD *rd = RD::get_singleton();
-	if (!rd->texture_is_valid(p_rd_texture) || rd->texture_get_format(p_rd_texture).texture_type != RD::TEXTURE_TYPE_3D) {
-		WARN_PRINT_ONCE("Yutrel: Expected a TEXTURE_TYPE_3D resource for Tex3D shader parameter; falling back to default.");
-		return fallback;
-	}
-	if (bindless_3d_used_count >= MAX_BINDLESS_TEXTURES_3D) {
-		_prune_dead_bindless_textures_3d();
-		if (const uint32_t *existing = bindless_texture_3d_slots.getptr(p_rd_texture)) {
-			return BINDLESS_BOUND_BIT | *existing;
-		}
-		if (bindless_3d_used_count >= MAX_BINDLESS_TEXTURES_3D) {
-			WARN_PRINT_ONCE("Yutrel: Bindless material 3D texture table reached MAX_BINDLESS_TEXTURES_3D (256); additional 3D textures will fall back to default.");
-			return fallback;
-		}
-	}
-	const uint32_t slot = bindless_3d_used_count++;
-	bindless_textures_3d.write[slot] = p_rd_texture;
-	bindless_texture_3d_slots.insert(p_rd_texture, slot);
-	++bindless_texture_3d_generation;
-	return BINDLESS_BOUND_BIT | slot;
+	return bindless_3d.resolve_rd(p_rd_texture, p_is_normal_hint, MAX_BINDLESS_TEXTURES_3D,
+			get_white_texture_3d(), get_flat_normal_texture_3d(), int(RD::TEXTURE_TYPE_3D),
+			"Yutrel: Expected a TEXTURE_TYPE_3D resource for Tex3D shader parameter; falling back to default.",
+			"Yutrel: Bindless material 3D texture table reached MAX_BINDLESS_TEXTURES_3D (256); additional 3D textures will fall back to default.");
 }
 
 uint32_t MaterialSystem::resolve_bindless_texture_3d(RID p_rs_texture, bool p_srgb, bool p_is_normal_hint, const String * /*p_slot_name*/) {
 	_ensure_bindless_3d_initialized();
-	const uint32_t fallback = p_is_normal_hint ? BINDLESS_SLOT_FLAT_NORMAL : BINDLESS_SLOT_WHITE;
-	if (p_rs_texture.is_null()) {
-		return fallback;
-	}
-	auto *storage = TextureStorage::get_singleton();
-	const RID rd_tex = storage->texture_get_rd_texture(p_rs_texture, p_srgb);
-	if (rd_tex.is_null()) {
-		return fallback;
-	}
-	return resolve_bindless_rd_texture_3d(rd_tex, p_is_normal_hint);
+	RID rd_tex;
+	const uint32_t fallback = _resolve_rs_texture_common(p_rs_texture, p_srgb, p_is_normal_hint, nullptr, false, rd_tex);
+	return rd_tex.is_valid() ? resolve_bindless_rd_texture_3d(rd_tex, p_is_normal_hint) : fallback;
 }
 
 uint32_t MaterialSystem::resolve_custom_texture(const CustomTextureBinding &p_binding) {
@@ -876,12 +722,12 @@ uint32_t MaterialSystem::resolve_custom_texture(const CustomTextureBinding &p_bi
 
 const Vector<RID> &MaterialSystem::get_bindless_texture_arrays() {
 	_ensure_bindless_arrays_initialized();
-	return bindless_texture_arrays;
+	return bindless_2d_array.textures;
 }
 
 const Vector<RID> &MaterialSystem::get_bindless_textures_3d() {
 	_ensure_bindless_3d_initialized();
-	return bindless_textures_3d;
+	return bindless_3d.textures;
 }
 
 static int channel_index_from_mask(const float (&p_mask)[4]) {

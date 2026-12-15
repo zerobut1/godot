@@ -32,7 +32,7 @@
 
 #include "geometry_pool.h"
 #include "gpu_types.h"
-#include "material_system.h"
+#include "material_types.h"
 #include "passes/particle_pass.h"
 #include "rd_helpers.h"
 
@@ -44,6 +44,7 @@ class RenderGeometryInstanceBase;
 
 namespace yutrel {
 
+class MaterialSystem;
 class SkinningPass;
 
 struct alignas(16) GPUDrawRecord {

@@ -46,11 +46,11 @@ DirectionalLightPass::~DirectionalLightPass() {
 }
 
 bool DirectionalLightPass::prepare(bool p_split) {
-	return lighting[p_split].prepare("directional_light.slang", p_split, nullptr, true, "vertex_main", 0).is_valid();
+	return lighting[p_split].prepare("lighting/directional_light.slang", p_split, nullptr, true, "vertex_main", 0).is_valid();
 }
 
 void DirectionalLightPass::initialize_dfg_lut() {
-	dfg_shader.load("dfg_lut.slang", {}, 0);
+	dfg_shader.load("lighting/dfg_lut.slang", {}, 0);
 	if (dfg_shader.get_shader().is_valid()) {
 		_bake_dfg_lut();
 	}

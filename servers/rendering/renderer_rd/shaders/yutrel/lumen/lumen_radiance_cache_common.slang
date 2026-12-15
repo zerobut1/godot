@@ -1,4 +1,4 @@
-// UE 5.8.4 LumenRadianceCacheInterpolation, MarkCommon and TracingCommon.
+// UE 5.9 LumenRadianceCacheInterpolation, MarkCommon and TracingCommon.
 // Clipmap geometry is relative to the current camera, including last-frame corners.
 __exported import lumen_common;
 
@@ -185,7 +185,7 @@ public bool radiance_cache_corners_valid(LumenRadianceCacheUniforms rc, Texture3
 	return valid;
 }
 
-// Match UE 5.8.4 GetRadianceCacheCoverageWithUncertainCoverage (LumenRadianceCacheCommon.ush:11-51):
+// Match UE 5.9 GetRadianceCacheCoverageWithUncertainCoverage (LumenRadianceCacheCommon.ush:11-51):
 // verify all 8 trilinear probe corners are allocated before shortening reflection traces.
 public RadianceCacheCoverage get_radiance_cache_coverage_with_indirection(LumenRadianceCacheUniforms rc,
 		Texture3D<uint> indirection, float3 world_pos, float dither)

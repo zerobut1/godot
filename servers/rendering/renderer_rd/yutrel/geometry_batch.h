@@ -30,10 +30,12 @@
 
 #pragma once
 
-#include "custom_material.h"
+#include "custom_shader_program.h"
 #include "gpu_types.h"
 #include "passes/particle_pass.h"
 #include "rd_helpers.h"
+
+class RenderGeometryInstanceBase;
 
 namespace yutrel {
 

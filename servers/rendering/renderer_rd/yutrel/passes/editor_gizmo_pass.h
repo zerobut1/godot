@@ -66,19 +66,24 @@ class EditorGizmoPass {
 	static_assert(offsetof(GizmoFrameGPU, inverse_viewport_size) == 128);
 	static_assert(offsetof(GizmoFrameGPU, convert_to_srgb) == 140);
 
+	static constexpr uint32_t GIZMO_COMPRESSED = 1u << 9;
+
 	struct GizmoData {
 		InstanceData instance;
-		float albedo[4];
-		float modulation[4];
-		float uv_scale[2];
-		float alpha_scissor;
-		float grid_size;
-		float point_size;
-		uint32_t flags;
+		float albedo[4] = {};
+		float modulation[4] = {};
+		float aabb_position[4] = {};
+		float aabb_size[4] = {};
+		float uv_scale[2] = {};
+		float alpha_scissor = 0.0f;
+		float grid_size = 0.0f;
+		float point_size = 0.0f;
+		uint32_t flags = 0;
 		float padding[2] = {};
 	};
 	static_assert(sizeof(GizmoData) == 288);
-	static_assert(offsetof(GizmoData, albedo) == 224);
+	static_assert(offsetof(GizmoData, albedo) == 192);
+	static_assert(offsetof(GizmoData, aabb_position) == 224);
 	static_assert(offsetof(GizmoData, uv_scale) == 256);
 	static_assert(offsetof(GizmoData, flags) == 276);
 

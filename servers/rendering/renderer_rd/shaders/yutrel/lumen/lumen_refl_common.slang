@@ -79,7 +79,6 @@ public float3 view_dir(float3 world)
 {
 	return frame.camera_forward.w != 0 ? frame.camera_forward.xyz : normalize_or(frame.camera_position.xyz - world, frame.camera_forward.xyz);
 }
-public float2 previous_uv(float2 uv, float3 motion) { return uv + motion.xy + frame.prev_jitter_uv - frame.jitter_uv; }
 public bool reflective(uint2 px, out float roughness)
 {
 	uint2 pos = rf.viewport_origin + px;
@@ -133,7 +132,7 @@ public float4 importance_sample_visible_ggx_pdf(float2 e, float alpha, float3 ta
 {
 	float NoV = max(tangent_v.z, 1e-4);
 	float3 stretched = normalize_or(float3(alpha * tangent_v.xy, NoV), float3(0, 0, 1));
-	// Bounded VNDF spherical cap (Dupuy & Benyoub 2023 / UE 5.8.4 MonteCarlo.ush:451-472)
+	// Bounded VNDF spherical cap (Dupuy & Benyoub 2023 / UE 5.9 MonteCarlo.ush:451-472)
 	// keeps reflected directions in the upper hemisphere and outputs half-vector PDF for Resolve.
 	float a = saturate(alpha);
 	float s = 1.0 + length(tangent_v.xy);

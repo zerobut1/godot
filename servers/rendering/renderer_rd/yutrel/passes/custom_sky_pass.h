@@ -32,7 +32,7 @@
 
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
-#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_shader_program.h"
 #include "servers/rendering/renderer_rd/yutrel/environment_settings.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
@@ -42,7 +42,7 @@ namespace yutrel {
 
 struct AtmosphereSunLight;
 
-// Must match CustomSkyUniforms in custom_material.cpp (64 bytes, 4 x float4).
+// Must match CustomSkyUniforms in custom_material_compiler.cpp (64 bytes, 4 x float4).
 struct CustomSkyParamsGPU {
 	float sun_dir_cos_half[4] = {};
 	float sun_color_intensity[4] = {};
@@ -83,7 +83,7 @@ class CustomSkyPass {
 	bool ready = false;
 
 	bool _ensure_params_buffer();
-	bool _pack_material_params(RID p_material_rid, const MaterialSystem::Material &p_material, MaterialSystem &p_bridge, RID &r_param_buffer);
+	bool _pack_material_params(RID p_material_rid, const CustomMaterialData &p_material, MaterialSystem &p_bridge, RID &r_param_buffer);
 	SkyScreenPipelines *_get_screen_pipelines(RID p_shader_rid, uint64_t p_shader_version, RID p_rd_shader);
 
 public:

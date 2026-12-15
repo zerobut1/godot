@@ -9,7 +9,7 @@ import sky_atmosphere_common;
 groupshared float3 gs_luminance[64];
 groupshared float3 gs_fms[64];
 
-// 64-direction Fibonacci sphere uniform sampling (UE 5.8.4 high-quality multi-scattering).
+// 64-direction Fibonacci sphere uniform sampling (UE 5.9 high-quality multi-scattering).
 float3 fibonacci_sphere_dir(uint index, uint count)
 {
 	const float golden_angle = 2.39996322972865332;

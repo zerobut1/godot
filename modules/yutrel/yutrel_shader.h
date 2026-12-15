@@ -34,7 +34,7 @@
 #include "core/io/resource_saver.h"
 
 #include "modules/slang/slang_compiler.h"
-#include "servers/rendering/renderer_rd/yutrel/material_system.h"
+#include "servers/rendering/renderer_rd/yutrel/material_types.h"
 
 class YutrelShader : public Resource {
 	GDCLASS(YutrelShader, Resource);

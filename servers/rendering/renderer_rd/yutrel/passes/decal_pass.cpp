@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_scene.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 
 namespace yutrel {
 

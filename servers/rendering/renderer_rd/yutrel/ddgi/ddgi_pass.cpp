@@ -97,11 +97,11 @@ void DDGIPass::History::clear() {
 
 bool DDGIPass::update(History &h, const DDGISettings &v, const LightSnapshot &p_lights,
 		const IBLPass &p_ibl, const SkyParams &p_sky, RayTracingScene &p_scene, double p_time_step) {
-	const bool trace_ready = trace.prepare("ddgi_probe_trace.slang", nullptr, 0);
-	const bool irr_ready = blend_irradiance.prepare("ddgi_blend_irradiance.slang", nullptr, 0);
-	const bool dist_ready = blend_distance.prepare("ddgi_blend_distance.slang", nullptr, 0);
-	const bool relocation_ready = relocate.prepare("ddgi_probe_relocation.slang", nullptr, 0);
-	const bool classification_ready = classify.prepare("ddgi_probe_classification.slang", nullptr, 0);
+	const bool trace_ready = trace.prepare("ddgi/ddgi_probe_trace.slang", nullptr, 0);
+	const bool irr_ready = blend_irradiance.prepare("ddgi/ddgi_blend_irradiance.slang", nullptr, 0);
+	const bool dist_ready = blend_distance.prepare("ddgi/ddgi_blend_distance.slang", nullptr, 0);
+	const bool relocation_ready = relocate.prepare("ddgi/ddgi_probe_relocation.slang", nullptr, 0);
+	const bool classification_ready = classify.prepare("ddgi/ddgi_probe_classification.slang", nullptr, 0);
 	ERR_FAIL_COND_V(!trace_ready || !irr_ready || !dist_ready || !relocation_ready || !classification_ready, false);
 
 	RD *rd = RD::get_singleton();
@@ -244,7 +244,7 @@ bool DDGIPass::update(History &h, const DDGISettings &v, const LightSnapshot &p_
 }
 
 void DDGIPass::draw_probes(const SceneTextures &p_targets, RID p_frame_buffer, const History &p_history, const EnvironmentSettings &p_environment) {
-	if (refresh_shader(debug_shader, "ddgi_probe_debug.slang", false, {}, 0)) {
+	if (refresh_shader(debug_shader, "ddgi/ddgi_probe_debug.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = true;

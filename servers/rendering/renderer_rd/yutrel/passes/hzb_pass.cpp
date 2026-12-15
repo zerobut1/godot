@@ -93,7 +93,7 @@ HZBPass::View HZBPass::History::get_view() const {
 void HZBPass::build(History &r_history, RID p_scene_depth, const Rect2i &p_region) {
 	// Publish a view only once the entire chain for this frame has been recorded.
 	r_history.view_size = Size2i();
-	ERR_FAIL_COND(p_scene_depth.is_null() || !p_region.has_area() || !shader.prepare("hzb_build.slang", nullptr, 0));
+	ERR_FAIL_COND(p_scene_depth.is_null() || !p_region.has_area() || !shader.prepare("common/hzb_build.slang", nullptr, 0));
 	const Size2i hzb_size(MAX(1u, Math::next_power_of_2(uint32_t(p_region.size.x)) >> 1),
 			MAX(1u, Math::next_power_of_2(uint32_t(p_region.size.y)) >> 1));
 	ERR_FAIL_COND(!r_history.ensure_size(hzb_size));

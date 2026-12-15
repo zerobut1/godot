@@ -66,9 +66,9 @@ bool LensFlarePass::History::allocate(Size2i p_size) {
 }
 
 RID LensFlarePass::render(History &h, RID p_hdr, Rect2i p_hdr_region, RID p_exposure, const EnvironmentSettings &p_environment) {
-	ERR_FAIL_COND_V(!prefilter.prepare("lens_flare_prefilter.slang", nullptr, 0) ||
-					!generate.prepare("lens_flare_generate.slang", nullptr, 0) ||
-					!blur.prepare("lens_flare_blur.slang", nullptr, 0),
+	ERR_FAIL_COND_V(!prefilter.prepare("post/lens_flare_prefilter.slang", nullptr, 0) ||
+					!generate.prepare("post/lens_flare_generate.slang", nullptr, 0) ||
+					!blur.prepare("post/lens_flare_blur.slang", nullptr, 0),
 			RID());
 	const Size2i size = ((p_hdr_region.size + Size2i(3, 3)) / 4).max(Size2i(1, 1));
 	ERR_FAIL_COND_V(!h.allocate(size), RID());

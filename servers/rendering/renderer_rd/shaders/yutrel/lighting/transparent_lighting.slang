@@ -3,7 +3,6 @@ import fog_common;
 import pbr;
 import surface;
 import local_lights;
-import brdf;
 import yutrel_material;
 
 public struct TransparentDirectionalLight

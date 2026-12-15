@@ -17,6 +17,8 @@ struct GizmoData
 	InstanceData instance;
 	float4 albedo;
 	float4 modulation;
+	float4 aabb_position;
+	float4 aabb_size;
 	float2 uv_scale;
 	float alpha_scissor;
 	float grid_size;
@@ -34,6 +36,7 @@ static const uint AXIS_RING = 1 << 5;
 static const uint VIEW_RING = 1 << 6;
 static const uint ORIGIN_AXIS = 1 << 7;
 static const uint POINT_SPRITE = 1 << 8;
+static const uint GIZMO_COMPRESSED = 1 << 9;
 
 [[vk::binding(0, 0)]] ConstantBuffer<GizmoFrame> frame;
 [[vk::binding(1, 0)]] StructuredBuffer<GizmoData> gizmos;
@@ -108,10 +111,11 @@ VertexOutput vertex_main(VertexInput input, out float point_size : SV_PointSize)
 {
 	GizmoData gizmo = gizmos[draw.draw_id];
 	InstanceData instance = gizmo.instance;
-	float3 local = unpack_position(input.position, instance);
-	float3 origin = mul_3x4(instance.model, float4(0.0, 0.0, 0.0, 1.0));
-	float3 normal = unpack_normal(input.normal, input.position.w, instance.flags);
 	uint flags = gizmo.flags;
+	bool compressed = (flags & GIZMO_COMPRESSED) != 0;
+	float3 local = compressed ? input.position.xyz * gizmo.aabb_size.xyz + gizmo.aabb_position.xyz : input.position.xyz;
+	float3 origin = mul_3x4(instance.model, float4(0.0, 0.0, 0.0, 1.0));
+	float3 normal = unpack_normal(input.normal, input.position.w, instance.flags | (compressed ? INSTANCE_COMPRESSED : 0u));
 
 	VertexOutput output;
 	point_size = 1.0;

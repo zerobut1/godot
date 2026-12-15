@@ -52,8 +52,8 @@ void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 		const LocalLightPass *p_local_lights, RayTracingScene *p_rt_scene) {
 	const bool write_guide = p_targets.sss_guide.is_valid();
 	ComputePipeline &blur = write_guide ? burley_with_guide : burley;
-	ERR_FAIL_COND(!classify.prepare("subsurface_classify.slang", nullptr, 0) ||
-			!blur.prepare("subsurface_burley.slang", write_guide ? "compute_main_guide" : "compute_main", 0));
+	ERR_FAIL_COND(!classify.prepare("lighting/subsurface_classify.slang", nullptr, 0) ||
+			!blur.prepare("lighting/subsurface_burley.slang", write_guide ? "compute_main_guide" : "compute_main", 0));
 	RD *rd = RD::get_singleton();
 	const Rect2i region = p_targets.region;
 	ERR_FAIL_COND(!region.has_area());
@@ -121,7 +121,7 @@ void SubsurfacePass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 	const bool run_transmission = p_rt_scene && p_local_lights && p_lights.directional_buffer.is_valid() &&
 			(p_lights.get_directional_count() > 0 || p_lights.get_local_count() > 0) &&
 			SubsurfaceProfileRegistry::has_transmission() &&
-			transmission.prepare("subsurface_transmission.slang", nullptr, 0);
+			transmission.prepare("lighting/subsurface_transmission.slang", nullptr, 0);
 	const Uniform trans_uniforms[] = {
 		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.gbuffer_a),

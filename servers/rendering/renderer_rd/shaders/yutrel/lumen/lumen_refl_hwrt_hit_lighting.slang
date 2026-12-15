@@ -100,7 +100,7 @@ void trace_hit_lighting(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 	bool use_rc;
 	RayDesc ray = primary_reflection_ray(px, world, solid_angle, first_hit_dist, use_rc);
 	float2 ray_cone = float2(0.001, clamp(sqrt(solid_angle / PI), 0.001, 0.5));
-	// Match UE 5.8.4 LumenHardwareRayTracingCommon.ush:997: accumulate path roughness
+	// Match UE 5.9 LumenHardwareRayTracingCommon.ush:997: accumulate path roughness
 	// starting at 0 on the already-qualified primary ray so subsequent bounces combine hit roughnesses only.
 	float path_roughness = 0.0;
 	float3 throughput = 1;

@@ -4,13 +4,13 @@ import sys
 from pathlib import Path
 
 FIXTURE = Path(__file__).resolve().parent
-PASSES = ["cluster_build.slang", "local_light.slang", "local_light_rt.slang"]
+PASSES = ["lighting/cluster_build.slang", "lighting/local_light.slang", "lighting/local_light_rt.slang"]
 RELOAD_DEPENDENCIES = {
-    "rect_light_common.slang": PASSES,
-    "local_lights.slang": PASSES,
-    "cluster_build.slang": ["cluster_build.slang"],
-    "local_light.slang": ["local_light.slang", "local_light_rt.slang"],
-    "local_light_rt.slang": ["local_light_rt.slang"],
+    "lighting/rect_light_common.slang": PASSES,
+    "lighting/local_lights.slang": PASSES,
+    "lighting/cluster_build.slang": ["lighting/cluster_build.slang"],
+    "lighting/local_light.slang": ["lighting/local_light.slang", "lighting/local_light_rt.slang"],
+    "lighting/local_light_rt.slang": ["lighting/local_light_rt.slang"],
 }
 
 if __name__ == "__main__":

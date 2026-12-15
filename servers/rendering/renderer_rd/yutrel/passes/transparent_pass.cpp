@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 
 namespace yutrel {

@@ -152,7 +152,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 		}
 		else if (shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
 		{
-			// Match UE 5.8.4 LumenScreenProbeGather.usf:988, 1002-1003 so backface indirect
+			// Match UE 5.9 LumenScreenProbeGather.usf:988, 1002-1003 so backface indirect
 			// uses the same jittered & adaptive-probe-interpolated SH and full temporal filter.
 			ProbeLightingSH probe_sh = interpolate_probe_sh(probes);
 			diffuse = 4.0 * evaluate_sh_irradiance(lighting_normal, ao, probe_sh);

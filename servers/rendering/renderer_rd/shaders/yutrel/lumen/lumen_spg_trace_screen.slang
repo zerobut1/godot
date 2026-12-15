@@ -18,7 +18,7 @@ void ScreenProbeTraceScreenTexturesCS(uint3 tid : SV_DispatchThreadID)
 	ProbeRay ray = get_probe_ray(index, tid.xy % sp.tracing_oct_res);
 	float3 probe_n = get_screen_probe_normal(atlas);
 	uint spd = ray.speed;
-	// Match UE 5.8.4 LumenScreenProbeTracing.usf: skip screen-space HZB trace for backface hemisphere
+	// Match UE 5.9 LumenScreenProbeTracing.usf: skip screen-space HZB trace for backface hemisphere
 	// rays on two-sided probes so HWRT traces them directly from t = 0 without depth self-hits.
 	if ((decode_screen_probe_is_foliage(spd) || decode_screen_probe_is_hair(spd)) && dot(ray.direction, probe_n) < 0.0)
 		return;

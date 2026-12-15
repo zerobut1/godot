@@ -33,11 +33,10 @@ public struct InstanceData
 	public float4 model[3];
 	public float4 normal[3];
 	public float4 prev_model[3];
-	public float3 aabb_position;
 	public uint flags;
-	public float3 aabb_size;
 	public uint material_id;
-	public float4 uv_scale;
+	public uint _pad0;
+	public uint _pad1;
 	public float4 instance_color;
 	public float4 instance_custom;
 };
@@ -227,21 +226,6 @@ public float3 normalize_or(float3 value, float3 fallback)
 {
 	float length_squared = dot(value, value);
 	return length_squared > 1e-12 ? value * rsqrt(length_squared) : fallback;
-}
-
-public float3 unpack_position(float4 position, InstanceData instance)
-{
-	return (instance.flags & INSTANCE_COMPRESSED) != 0 ? position.xyz * instance.aabb_size + instance.aabb_position : position.xyz;
-}
-
-public float2 unpack_uv(float2 uv, InstanceData instance)
-{
-	return (instance.flags & INSTANCE_COMPRESSED) != 0 && any(instance.uv_scale != 0.0) ? (uv - 0.5) * instance.uv_scale.xy : uv;
-}
-
-public float2 unpack_uv2(float2 uv2, InstanceData instance)
-{
-	return (instance.flags & INSTANCE_COMPRESSED) != 0 && any(instance.uv_scale != 0.0) ? (uv2 - 0.5) * instance.uv_scale.zw : uv2;
 }
 
 public float3 unpack_octahedral_normal(float2 encoded)

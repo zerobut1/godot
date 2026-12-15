@@ -157,13 +157,13 @@ VolumetricCloudPass::~VolumetricCloudPass() {
 }
 
 bool VolumetricCloudPass::_prepare_shaders() {
-	const bool noise_ready = noise_bake.prepare("volumetric_cloud_noise_bake.slang", nullptr, 0);
-	const bool shadow_ready = shadow.prepare("volumetric_cloud_shadow.slang", nullptr, 0);
-	const bool mask_ready = shadow_apply.prepare("volumetric_cloud_shadow_apply.slang", nullptr, 0);
-	const bool trace_ready = trace.prepare("volumetric_cloud_render.slang", nullptr, 0);
-	const bool reproject_ready = reproject.prepare("volumetric_cloud_reproject.slang", nullptr, 0);
-	const bool cube_ready = to_cube.prepare("volumetric_cloud_to_cube.slang", nullptr, 0);
-	if (refresh_shader(composite, "volumetric_cloud_composite.slang", false, {}, 0)) {
+	const bool noise_ready = noise_bake.prepare("sky_clouds/volumetric_cloud_noise_bake.slang", nullptr, 0);
+	const bool shadow_ready = shadow.prepare("sky_clouds/volumetric_cloud_shadow.slang", nullptr, 0);
+	const bool mask_ready = shadow_apply.prepare("sky_clouds/volumetric_cloud_shadow_apply.slang", nullptr, 0);
+	const bool trace_ready = trace.prepare("sky_clouds/volumetric_cloud_render.slang", nullptr, 0);
+	const bool reproject_ready = reproject.prepare("sky_clouds/volumetric_cloud_reproject.slang", nullptr, 0);
+	const bool cube_ready = to_cube.prepare("sky_clouds/volumetric_cloud_to_cube.slang", nullptr, 0);
+	if (refresh_shader(composite, "sky_clouds/volumetric_cloud_composite.slang", false, {}, 0)) {
 		RD::PipelineColorBlendState blend;
 		RD::PipelineColorBlendState::Attachment att;
 		att.enable_blend = true;

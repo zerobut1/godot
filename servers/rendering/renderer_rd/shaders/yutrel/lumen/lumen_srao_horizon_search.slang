@@ -21,7 +21,6 @@ struct SraoUniforms
 };
 
 [[vk::binding(0)]] ConstantBuffer<SraoUniforms> srao;
-[[vk::binding(1)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(2)]] Texture2D<float4> gbuffer_c;
 [[vk::binding(3)]] Texture2D<float4> gbuffer_b;
 [[vk::binding(4)]] Texture2D<float> scene_depth;

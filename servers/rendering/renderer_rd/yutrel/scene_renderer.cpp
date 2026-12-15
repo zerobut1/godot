@@ -326,7 +326,7 @@ RID SceneRenderer::_render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD
 }
 
 void SceneRenderer::_copy_output_depth(const SceneTextures &p_targets, Vector2 p_jitter_px) {
-	if (refresh_shader(depth_copy_shader, "depth_copy.slang", false, {}, 0)) {
+	if (refresh_shader(depth_copy_shader, "common/depth_copy.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = true;
@@ -342,7 +342,7 @@ void SceneRenderer::_copy_output_depth(const SceneTextures &p_targets, Vector2 p
 }
 
 bool SceneRenderer::_copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets) {
-	ERR_FAIL_COND_V(!scene_depth_copy_shader.prepare("scene_depth_copy.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(!scene_depth_copy_shader.prepare("common/scene_depth_copy.slang", nullptr, 0), false);
 	const Size2i render_size = RD::get_singleton()->texture_get_format(r_targets.scene_depth).width > 0
 			? Size2i(RD::get_singleton()->texture_get_format(r_targets.scene_depth).width, RD::get_singleton()->texture_get_format(r_targets.scene_depth).height)
 			: r_targets.region.size;
@@ -371,7 +371,7 @@ bool SceneRenderer::_copy_scene_depth(const Ref<RenderSceneBuffersRD> &p_buffers
 }
 
 bool SceneRenderer::_copy_scene_color(const Ref<RenderSceneBuffersRD> &p_buffers, SceneTextures &r_targets) {
-	ERR_FAIL_COND_V(!scene_color_copy_shader.prepare("scene_color_copy.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(!scene_color_copy_shader.prepare("common/scene_color_copy.slang", nullptr, 0), false);
 	const RD::TextureFormat fmt = RD::get_singleton()->texture_get_format(r_targets.scene_color);
 	const Size2i render_size = fmt.width > 0 ? Size2i(fmt.width, fmt.height) : r_targets.region.size;
 	r_targets.scene_color_copy = p_buffers->create_texture(SNAME("Yutrel"), SNAME("SceneColorCopy"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT,
@@ -912,11 +912,12 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	r_inputs.has_transparent_draws = gpu_scene.has_transparent_draws() && traits.evaluates_forward_and_transparent;
 	r_inputs.wants_volumetric_indirect = r_state.fog_volumetric_active && environment.fog.volumetric_indirect_intensity > 0.0f;
 	r_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
-	if (r_inputs.is_lighting_view() && !environment.path_tracing.accumulate && r_state.active_provider == ExternalIndirectProviderRegistry::get_path_tracer_provider()) {
-		r_inputs.blue_noise = shared_blue_noise.get_texture();
-	}
 	r_state.provider_debug = traits.output_route == DebugViewOutputRoute::PROVIDER_VISUALIZE && r_state.active_provider->handles_debug_view(r_state.debug_view);
 	r_state.indirect_requirements = r_state.active_provider->get_requirements(r_inputs);
+	if ((r_state.active_provider == &lumen_provider && r_state.indirect_requirements.needs_rt_scene()) ||
+			(r_inputs.is_lighting_view() && !environment.path_tracing.accumulate && r_state.active_provider == ExternalIndirectProviderRegistry::get_path_tracer_provider())) {
+		r_inputs.blue_noise = shared_blue_noise.get_texture();
+	}
 	r_state.needs_frame_history = !traits.bypasses_deferred_lighting && r_state.indirect_requirements.needs_frame_history();
 	if (environment.shadow_mode != ShadowMode::RAY_TRACED && !r_state.indirect_requirements.needs_half_geo() && !r_state.indirect_requirements.needs_full_geo()) {
 		custom->rt_geometry_history.clear();

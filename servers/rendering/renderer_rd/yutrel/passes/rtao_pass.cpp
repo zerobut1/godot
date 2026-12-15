@@ -110,10 +110,10 @@ bool RTAOPass::render(History &h, const RTGeometryHistoryPass::View &p_geo, cons
 	const Size2i full_size = p_targets.region.size;
 	const Size2i work_size = p_geo.work_size;
 	const uint32_t pixel_scale = p_geo.pixel_scale;
-	const bool trace_ready = trace.prepare("rtao_trace.slang", nullptr, 0);
-	const bool temporal_ready = temporal.prepare("rtao_temporal.slang", nullptr, 0);
-	const bool denoise_ready = denoise.prepare("rtao_denoise.slang", nullptr, 0);
-	const bool upsample_ready = !half_res || upsample.prepare("rtao_upsample.slang", nullptr, 0);
+	const bool trace_ready = trace.prepare("reflections_ao/rtao_trace.slang", nullptr, 0);
+	const bool temporal_ready = temporal.prepare("reflections_ao/rtao_temporal.slang", nullptr, 0);
+	const bool denoise_ready = denoise.prepare("reflections_ao/rtao_denoise.slang", nullptr, 0);
+	const bool upsample_ready = !half_res || upsample.prepare("reflections_ao/rtao_upsample.slang", nullptr, 0);
 	ERR_FAIL_COND_V(!trace_ready || !temporal_ready || !denoise_ready || !upsample_ready || !h.ensure_size(full_size, work_size), false);
 	const uint64_t version = p_geo.shader_version + trace.shader.get_version() + temporal.shader.get_version() + denoise.shader.get_version() + (half_res ? upsample.shader.get_version() : 0);
 	const bool reuse = h.has_history && p_geo.has_history && h.shader_version == version && h.last_half_resolution == half_res &&

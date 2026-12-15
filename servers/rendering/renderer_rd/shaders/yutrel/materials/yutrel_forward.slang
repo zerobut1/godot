@@ -130,25 +130,6 @@ public VertexTransformOutput default_vertex_transform(VertexTransformInput input
 	return o;
 }
 
-public VertexTransformInput make_vertex_transform_input(VertexInput input, InstanceData instance, RasterMaterialData material, FrameData frame)
-{
-	VertexTransformInput o;
-	o.position_os = unpack_position(input.position, instance);
-	o.prev_position_os = o.position_os;
-	unpack_tbn(input.axis_tangent, input.position.w, instance.flags, o.normal_os, o.tangent_os, o.binormal_os);
-	o.tangent_sign = dot(cross(o.normal_os, o.tangent_os), o.binormal_os) < 0.0 ? -1.0 : 1.0;
-	float2 uv0_raw = unpack_uv(input.uv, instance);
-	o.uv0 = uv0_raw;
-	o.uv1 = (instance.flags & INSTANCE_HAS_UV2) != 0 ? unpack_uv2(input.uv2, instance) : uv0_raw;
-	o.vertex_color = (instance.flags & INSTANCE_HAS_COLOR) != 0 ? input.color : float4(1.0);
-	o.instance = instance;
-	o.frame = frame;
-	o.sampler = yutrel_linear_repeat;
-	o.linear_clamp = yutrel_linear_clamp;
-	o.point_clamp = yutrel_point_clamp;
-	return o;
-}
-
 public VertexTransformInput make_pulled_vertex_transform_input(uint vertex_id, uint draw_id, InstanceData instance, RasterMaterialData material, FrameData frame, bool use_prev_delta)
 {
 	GpuVertexPosition gp = yutrel_mega_positions[vertex_id];

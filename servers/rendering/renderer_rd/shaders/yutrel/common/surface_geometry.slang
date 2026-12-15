@@ -1,14 +1,5 @@
 import common;
 
-public struct VertexInput
-{
-	[[vk::location(0)]] public float4 position : POSITION0;
-	[[vk::location(1)]] public float4 axis_tangent : NORMAL0;
-	[[vk::location(3)]] public float4 color : COLOR0;
-	[[vk::location(4)]] public float2 uv : TEXCOORD0;
-	[[vk::location(5)]] public float2 uv2 : TEXCOORD1;
-};
-
 public struct VertexOutput
 {
 	public precise float4 position : SV_Position;
@@ -27,29 +18,6 @@ public struct VertexOutput
 	[[vk::location(12)]] public nointerpolation float4 instance_custom : TEXCOORD8;
 	[[vk::location(13)]] public nointerpolation uint draw_instance_id : TEXCOORD9;
 };
-
-public VertexOutput transform_geometry(VertexInput input, InstanceData instance, float3 local)
-{
-	float3 world = mul_3x4(instance.model, float4(local, 1.0));
-	float3 normal, tangent, binormal;
-	unpack_tbn(input.axis_tangent, input.position.w, instance.flags, normal, tangent, binormal);
-
-	VertexOutput output = {};
-	output.world_pos = world;
-	output.normal = normalize(mul_normal_3x3(instance.normal, normal));
-	output.tangent = mul_normal_3x3(instance.model, tangent);
-	output.binormal = mul_normal_3x3(instance.model, binormal);
-	output.raw_color = (instance.flags & INSTANCE_HAS_COLOR) != 0 ? input.color : float4(1.0);
-	float2 uv0_raw = unpack_uv(input.uv, instance);
-	float2 uv1_raw = (instance.flags & INSTANCE_HAS_UV2) != 0 ? unpack_uv2(input.uv2, instance) : uv0_raw;
-	output.raw_uv = uv0_raw;
-	output.uv2 = uv1_raw;
-	output.material_id = instance.material_id;
-	output.instance_flags = instance.flags;
-	output.instance_color = instance.instance_color;
-	output.instance_custom = instance.instance_custom;
-	return output;
-}
 
 public VertexOutput transform_pulled_geometry(GpuVertexPosition pos, GpuVertexAttributes attr, InstanceData instance)
 {

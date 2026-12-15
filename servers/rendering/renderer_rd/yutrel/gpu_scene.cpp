@@ -30,9 +30,9 @@
 
 #include "gpu_scene.h"
 
+#include "custom_material_compiler.h"
+#include "material_system.h"
 #include "passes/skinning_pass.h"
-
-#include "custom_material.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -166,10 +166,10 @@ bool GPUScene::prepare() {
 	if (!geometry_pool.prepare()) {
 		return false;
 	}
-	if (!scatter_shader.prepare("gpu_scene_scatter.slang", nullptr, 0)) {
+	if (!scatter_shader.prepare("common/gpu_scene_scatter.slang", nullptr, 0)) {
 		return false;
 	}
-	if (!cull_shader.prepare("gpu_cull.slang", nullptr, 0)) {
+	if (!cull_shader.prepare("common/gpu_cull.slang", nullptr, 0)) {
 		return false;
 	}
 	return _ensure_slot_buffers(INITIAL_SLOT_CAPACITY);

@@ -77,9 +77,9 @@ bool MotionBlurPass::History::allocate(Size2i p_size) {
 }
 
 RID MotionBlurPass::render(History &h, RID p_hdr, Rect2i p_hdr_region, const SceneTextures &p_targets, RID p_frame_buffer, const MotionBlurSettings &p_settings) {
-	ERR_FAIL_COND_V(!tile_max.prepare("motion_blur_tile_max.slang", nullptr, 0) ||
-					!neighbor_max.prepare("motion_blur_neighbor_max.slang", nullptr, 0) ||
-					!gather.prepare("motion_blur_gather.slang", nullptr, 0),
+	ERR_FAIL_COND_V(!tile_max.prepare("post/motion_blur_tile_max.slang", nullptr, 0) ||
+					!neighbor_max.prepare("post/motion_blur_neighbor_max.slang", nullptr, 0) ||
+					!gather.prepare("post/motion_blur_gather.slang", nullptr, 0),
 			RID());
 	ERR_FAIL_COND_V(!h.allocate(p_hdr_region.size), RID());
 	RENDER_TIMESTAMP("Yutrel Motion Blur");

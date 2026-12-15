@@ -32,7 +32,7 @@
 
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
-#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_material_compiler.h"
 
 #include "core/string/regex.h"
 
@@ -487,7 +487,7 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 
 void YutrelShader::_reflect(const Reflection &p_reflection) {
 	ubo_size = p_reflection.ubo_size;
-	shading_model_mask = yutrel::MaterialSystem::shading_model_mask_from_return_type(p_reflection.reflected_return_type);
+	shading_model_mask = yutrel::shading_model_mask_from_return_type(p_reflection.reflected_return_type);
 	parameters.clear();
 	HashMap<String, ParamDef> fields;
 	static constexpr Variant::Type types[] = { Variant::FLOAT, Variant::VECTOR2, Variant::VECTOR3, Variant::VECTOR4, Variant::INT, Variant::INT, Variant::BOOL };
@@ -602,7 +602,7 @@ void YutrelShader::_compile(const String &p_code, const String &p_path) {
 		render_config = parsed;
 		_reflect(result.reflection);
 		if (render_config.domain == yutrel::ShaderDomain::FORWARD) {
-			shading_model_mask = yutrel::MaterialSystem::shading_model_bit(yutrel::MaterialSystem::SHADING_UNLIT);
+			shading_model_mask = yutrel::shading_model_bit(yutrel::SHADING_UNLIT);
 		} else if (render_config.domain == yutrel::ShaderDomain::LIGHT_FUNCTION || render_config.domain == yutrel::ShaderDomain::SKY ||
 				render_config.domain == yutrel::ShaderDomain::VOLUMETRIC_FOG || render_config.domain == yutrel::ShaderDomain::DECAL) {
 			shading_model_mask = 0;

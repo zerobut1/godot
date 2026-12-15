@@ -80,7 +80,7 @@ bool BloomPass::History::allocate(Size2i p_size) {
 }
 
 RID BloomPass::render(History &h, RID p_hdr, RID p_exposure, Rect2i p_region, Size2i p_base_size, const EnvironmentSettings &p_environment) {
-	ERR_FAIL_COND_V(!prefilter.prepare("bloom_prefilter.slang", nullptr, 0) || !downsample.prepare("bloom_downsample.slang", nullptr, 0) || !upsample.prepare("bloom_upsample.slang", nullptr, 0), RID());
+	ERR_FAIL_COND_V(!prefilter.prepare("post/bloom_prefilter.slang", nullptr, 0) || !downsample.prepare("post/bloom_downsample.slang", nullptr, 0) || !upsample.prepare("post/bloom_upsample.slang", nullptr, 0), RID());
 	ERR_FAIL_COND_V(!h.allocate(p_base_size), RID());
 	RENDER_TIMESTAMP("Yutrel Bloom");
 	using Uniform = RD::Uniform;

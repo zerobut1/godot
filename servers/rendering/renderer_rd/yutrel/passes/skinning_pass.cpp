@@ -246,7 +246,7 @@ bool SkinningPass::_ensure_rt_vertex_pool(uint32_t p_min_vertices) {
 }
 
 bool SkinningPass::prepare() {
-	if (!skinning_shader.prepare("skinning.slang", nullptr, 0)) {
+	if (!skinning_shader.prepare("vfx/skinning.slang", nullptr, 0)) {
 		return false;
 	}
 	return _ensure_rt_dummy_buffer();

@@ -1,5 +1,3 @@
-import common;
-
 [[vk::binding(0, 0)]] Texture2D<float4> near_source;
 [[vk::binding(1, 0)]] Texture2D<float4> far_source;
 [[vk::binding(2, 0)]] Texture2D<float> dilated_near_coc;

@@ -34,10 +34,12 @@
 #include "fog_pass.h"
 #include "ibl_pass.h"
 #include "particle_pass.h"
-#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_shader_program.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_types.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
+
+class RenderGeometryInstanceBase;
 
 namespace yutrel {
 
@@ -194,7 +196,7 @@ class ForwardPass {
 			const Vector3 &p_camera_up, const Transform3D &p_prev_transform, const real_t *p_determinant);
 
 public:
-	static constexpr uint32_t RT_SAMPLED_IMAGES = MaterialSystem::MAX_BINDLESS_TEXTURES + 15 + FogPass::INLINE_SAMPLED_IMAGES;
+	static constexpr uint32_t RT_SAMPLED_IMAGES = MAX_BINDLESS_TEXTURES + 15 + FogPass::INLINE_SAMPLED_IMAGES;
 
 	~ForwardPass();
 

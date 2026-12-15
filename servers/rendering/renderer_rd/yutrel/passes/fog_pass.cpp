@@ -139,7 +139,7 @@ bool FogPass::_initialize_resources() {
 }
 
 bool FogPass::_prepare_shaders() {
-	if (refresh_shader(composite_shader, "fog_composite.slang", false, {}, -1)) {
+	if (refresh_shader(composite_shader, "fog/fog_composite.slang", false, {}, -1)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = false;
 		depth.enable_depth_write = false;
@@ -157,7 +157,7 @@ bool FogPass::_prepare_shaders() {
 		a.write_r = a.write_g = a.write_b = a.write_a = true;
 		composite_pipeline.setup(composite_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, depth, blend, 0);
 	}
-	if (refresh_shader(dual_src_shader, "fog_composite_dual_src.slang", false, {}, -1)) {
+	if (refresh_shader(dual_src_shader, "fog/fog_composite_dual_src.slang", false, {}, -1)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = false;
 		depth.enable_depth_write = false;

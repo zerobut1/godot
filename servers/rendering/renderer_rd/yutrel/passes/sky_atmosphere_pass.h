@@ -130,7 +130,6 @@ public:
 	RID get_skyview_lut() const { return skyview_lut; }
 	RID get_aerial_perspective_lut() const { return ap_volume_lut; }
 	RID get_linear_clamp_sampler() const { return linear_clamp_sampler; }
-	RID get_skyview_sampler() const { return skyview_sampler; }
 };
 
 } // namespace yutrel

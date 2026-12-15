@@ -31,6 +31,7 @@
 #include "light_function_pass.h"
 
 #include "servers/rendering/renderer_rd/yutrel/material_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 
 namespace yutrel {
 

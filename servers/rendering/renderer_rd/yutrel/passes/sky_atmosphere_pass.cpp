@@ -158,13 +158,13 @@ bool SkyAtmospherePass::_initialize_resources() {
 }
 
 bool SkyAtmospherePass::_prepare_shaders() {
-	const bool t_ok = transmittance_shader.prepare("sky_atmosphere_transmittance.slang", nullptr, 0);
-	const bool ms_ok = multiscatter_shader.prepare("sky_atmosphere_multiscatter.slang", nullptr, 0);
-	const bool sv_ok = skyview_shader.prepare("sky_atmosphere_skyview.slang", nullptr, 0);
-	const bool cube_ok = to_cube_shader.prepare("sky_atmosphere_to_cube.slang", nullptr, 0);
-	const bool ap_vol_ok = ap_volume_shader.prepare("sky_atmosphere_aerial_volume.slang", nullptr, 0);
+	const bool t_ok = transmittance_shader.prepare("sky_clouds/sky_atmosphere_transmittance.slang", nullptr, 0);
+	const bool ms_ok = multiscatter_shader.prepare("sky_clouds/sky_atmosphere_multiscatter.slang", nullptr, 0);
+	const bool sv_ok = skyview_shader.prepare("sky_clouds/sky_atmosphere_skyview.slang", nullptr, 0);
+	const bool cube_ok = to_cube_shader.prepare("sky_clouds/sky_atmosphere_to_cube.slang", nullptr, 0);
+	const bool ap_vol_ok = ap_volume_shader.prepare("sky_clouds/sky_atmosphere_aerial_volume.slang", nullptr, 0);
 
-	if (refresh_shader(sky_shader, "sky_atmosphere_sky.slang", false, {}, 0)) {
+	if (refresh_shader(sky_shader, "sky_clouds/sky_atmosphere_sky.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = false;
@@ -176,7 +176,7 @@ bool SkyAtmospherePass::_prepare_shaders() {
 		sky_velocity_only.setup(sky_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, depth, blend);
 	}
 
-	if (refresh_shader(ap_apply_shader, "sky_atmosphere_aerial_apply.slang", false, {}, 0)) {
+	if (refresh_shader(ap_apply_shader, "sky_clouds/sky_atmosphere_aerial_apply.slang", false, {}, 0)) {
 		RD::PipelineColorBlendState blend;
 		RD::PipelineColorBlendState::Attachment att;
 		att.enable_blend = true;

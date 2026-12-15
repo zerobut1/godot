@@ -181,14 +181,14 @@ bool IBLPass::_initialize_resources() {
 bool IBLPass::prepare_environment(const EnvironmentSettings &p_environment, const SkyAtmospherePass *p_atmosphere,
 		const CustomSkyPass *p_custom_sky, MaterialSystem *p_bridge, const VolumetricCloudPass *p_clouds) {
 	// Poll all bake shaders independently, including imported Slang modules.
-	const bool equirect_ready = equirect.prepare("ibl_equirect_to_cube.slang", nullptr, 0);
-	const bool downsample_ready = downsample.prepare("ibl_downsample_cube.slang", nullptr, 0);
-	const bool prefilter_ready = prefilter.prepare("ibl_prefilter_specular.slang", nullptr, 0);
-	const bool sh_ready = convolve_sh.prepare("ibl_convolve_sh.slang", nullptr, 0);
-	const bool clouds_ready = !p_clouds || composite_clouds.prepare("volumetric_cloud_cube_composite.slang", nullptr, 0);
-	lighting[0].prepare("ibl.slang", false, nullptr, true, "vertex_main", 0);
+	const bool equirect_ready = equirect.prepare("sky_clouds/ibl_equirect_to_cube.slang", nullptr, 0);
+	const bool downsample_ready = downsample.prepare("sky_clouds/ibl_downsample_cube.slang", nullptr, 0);
+	const bool prefilter_ready = prefilter.prepare("sky_clouds/ibl_prefilter_specular.slang", nullptr, 0);
+	const bool sh_ready = convolve_sh.prepare("sky_clouds/ibl_convolve_sh.slang", nullptr, 0);
+	const bool clouds_ready = !p_clouds || composite_clouds.prepare("sky_clouds/volumetric_cloud_cube_composite.slang", nullptr, 0);
+	lighting[0].prepare("sky_clouds/ibl.slang", false, nullptr, true, "vertex_main", 0);
 	if (lighting[1].shader.is_loaded()) {
-		lighting[1].prepare("ibl.slang", true, nullptr, true, "vertex_main", 0);
+		lighting[1].prepare("sky_clouds/ibl.slang", true, nullptr, true, "vertex_main", 0);
 	}
 	if (!equirect_ready || !downsample_ready || !prefilter_ready || !sh_ready || !clouds_ready) {
 		return false;
@@ -371,7 +371,7 @@ RID IBLPass::get_source_equirect() {
 	if (!baked || source.texture.is_null() || cube_sampler.is_null()) {
 		return RID();
 	}
-	if (!cube_to_equirect.prepare("ibl_cube_to_equirect.slang", nullptr, 0)) {
+	if (!cube_to_equirect.prepare("sky_clouds/ibl_cube_to_equirect.slang", nullptr, 0)) {
 		return RID();
 	}
 	constexpr uint32_t EQUIRECT_W = 1024;
@@ -413,7 +413,7 @@ void IBLPass::render(const SceneTextures &p_targets, RID p_frame_buffer, RID p_d
 		return;
 	}
 	const bool split = p_targets.sss_lighting_framebuffer.is_valid();
-	const RID shader = lighting[split].prepare("ibl.slang", split, nullptr, true, "vertex_main", 0);
+	const RID shader = lighting[split].prepare("sky_clouds/ibl.slang", split, nullptr, true, "vertex_main", 0);
 	ERR_FAIL_COND(shader.is_null());
 
 	const RID linear_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

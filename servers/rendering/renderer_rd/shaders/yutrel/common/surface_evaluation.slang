@@ -1,6 +1,6 @@
 import common;
 
-// Slots follow YutrelMaterialBridge::TextureSlot. Raster uses derivatives, RT uses ray-cone LODs.
+// Slots follow MaterialSystem::TextureSlot. Raster uses derivatives, RT uses ray-cone LODs.
 public enum SurfaceTexture : uint
 {
 	Albedo, Normal, Roughness, Metallic, Occlusion, Emissive

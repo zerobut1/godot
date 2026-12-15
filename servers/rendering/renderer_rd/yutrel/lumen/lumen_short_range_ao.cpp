@@ -149,7 +149,6 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 	const RID point_clamp = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RD::Uniform uniforms[] = {
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, active_ubo),
-		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.frame_buffer),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, targets.gbuffer_c),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, targets.gbuffer_b),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, targets.scene_depth),

@@ -30,6 +30,7 @@
 
 #include "base_pass.h"
 
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace yutrel {
@@ -50,7 +51,7 @@ bool BasePass::prepare() {
 		base_blend = RD::PipelineColorBlendState::create_disabled(6);
 		templates_ready = true;
 	}
-	if (refresh_shader(depth_shader, "depth_prepass.slang", false, {}, 0)) {
+	if (refresh_shader(depth_shader, "common/depth_prepass.slang", false, {}, 0)) {
 		setup_dynamic_cull_pipeline(depth_opaque_pipeline, depth_shader.get_shader(), depth_state, depth_blend);
 	}
 	programs.evict_stale();

@@ -38,7 +38,7 @@
 #include "yutrel_subsurface_profile.h"
 
 #include "scene/main/scene_tree.h"
-#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_material_compiler.h"
 
 #ifdef TOOLS_ENABLED
 #include "yutrel_ddgi_gizmo.h"

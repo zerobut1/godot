@@ -227,7 +227,7 @@ public struct RTScene
 		if (avoid_self_dist > 0.0 && q.CommittedRayT() < avoid_self_dist &&
 				is_shadow_backface_hit(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex(), dir))
 		{
-			// UE 5.8.4 AvoidSelfIntersectionTrace: retry with near-field backface culling to skip
+			// UE 5.9 AvoidSelfIntersectionTrace: retry with near-field backface culling to skip
 			// exiting self-intersections at curved mesh terminators while keeping all real occluders.
 			RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_NON_OPAQUE> q2;
 			q2.TraceRayInline(tlas, RAY_FLAG_NONE, MASK_SHADOW, ray);

@@ -31,6 +31,7 @@
 #include "ray_tracing_scene.h"
 
 #include "geometry_pool.h"
+#include "material_system.h"
 #include "passes/skinning_pass.h"
 
 #include "core/io/marshalls.h"
@@ -190,27 +191,18 @@ struct RTMaterials {
 
 } // namespace
 
-RTGeometryHash::RTGeometryHash(uint32_t p_triangle_count) {
-	uint8_t bytes[4];
-	encode_uint32(p_triangle_count, bytes);
-	append(bytes, sizeof(bytes));
-}
-
-void RTGeometryHash::add_position(const Vector3 &p_position) {
-	uint8_t bytes[12];
-	for (int axis = 0; axis < 3; ++axis) {
-		const float value = float(p_position[axis]);
-		encode_float(value == 0.0f ? 0.0f : value, bytes + 4 * axis);
-	}
-	append(bytes, sizeof(bytes));
-}
-
 struct RayTracingScene::MeshEntry {
-	LocalVector<MeshGeometryView::Surface> surfaces;
+	struct Surface {
+		int mesh_surface = 0;
+		uint32_t first_index = 0;
+		uint32_t index_count = 0;
+		uint32_t first_vertex = 0;
+		uint32_t vertex_count = 0;
+	};
+	LocalVector<Surface> surfaces;
 	LocalVector<uint8_t> surface_default_opaque;
 	LocalVector<RTVertex> vertices;
 	LocalVector<uint32_t> indices;
-	AABB local_aabb;
 	RID vertex_buffer, index_buffer, blas;
 	RayTracingScene *owner = nullptr;
 	DependencyTracker dependency;
@@ -267,7 +259,6 @@ struct RayTracingScene::MeshEntry {
 			const PackedInt32Array triangle_indices = arrays[RSE::ARRAY_INDEX];
 			const uint32_t first_vertex = vertices.size();
 			const uint32_t first_index = indices.size();
-			RTGeometryHash geometry_hash(count / 3);
 			for (uint32_t j = 0; j < sd.vertex_count; j++) {
 				RTVertex vertex = {};
 				const Vector3 normal = (j < uint32_t(normals.size())) ? normals[j] : Vector3(0.0f, 1.0f, 0.0f);
@@ -289,15 +280,9 @@ struct RayTracingScene::MeshEntry {
 			for (uint32_t j = 0; j < count; j++) {
 				const uint32_t index = triangle_indices.is_empty() ? j : uint32_t(triangle_indices[j]);
 				ERR_FAIL_UNSIGNED_INDEX_V(index, sd.vertex_count, false);
-				if (indices.is_empty()) {
-					local_aabb.position = positions[index];
-				} else {
-					local_aabb.expand_to(positions[index]);
-				}
 				indices.push_back(index);
-				geometry_hash.add_position(positions[index]);
 			}
-			surfaces.push_back({ i, first_index, count, geometry_hash.lo, geometry_hash.hi, first_vertex, sd.vertex_count });
+			surfaces.push_back({ i, first_index, count, first_vertex, sd.vertex_count });
 		}
 		if (surfaces.is_empty()) {
 			return true;
@@ -314,7 +299,7 @@ struct RayTracingScene::MeshEntry {
 		surface_default_opaque.clear();
 		surface_default_opaque.reserve(surfaces.size());
 		MaterialSystem::Material surface_mat;
-		for (const MeshGeometryView::Surface &s : surfaces) {
+		for (const Surface &s : surfaces) {
 			bool default_opaque = false;
 			if (p_bridge.get_material(MaterialSystem::get_surface_material(p_seed_instance, p_mesh, s.mesh_surface), surface_mat) &&
 					!surface_mat.is_decal() && (!surface_mat.is_forward() || surface_mat.render_config.cast_shadow)) {
@@ -342,7 +327,7 @@ struct RayTracingScene::MeshEntry {
 		LocalVector<RD::AccelerationStructureGeometry> geometries;
 		geometries.reserve(surfaces.size());
 		for (uint32_t si = 0; si < surfaces.size(); ++si) {
-			const MeshGeometryView::Surface &s = surfaces[si];
+			const Surface &s = surfaces[si];
 			RD::AccelerationStructureGeometry geometry;
 			geometry.vertex_buffer = vertex_buffer;
 			geometry.vertex_offset = s.first_vertex * sizeof(RTVertex);
@@ -373,29 +358,29 @@ struct RayTracingScene::MeshEntry {
 	}
 };
 
-bool RayTracingScene::get_mesh_geometry(RID p_mesh, MeshGeometryView &r_view) const {
-	MeshEntry *const *entry = meshes.getptr(p_mesh);
-	if (!entry) {
-		r_view = {};
-		return false;
-	}
-	const MeshEntry &mesh = **entry;
-	r_view = { { mesh.surfaces.ptr(), mesh.surfaces.size() }, { mesh.vertices.ptr(), mesh.vertices.size() }, { mesh.indices.ptr(), mesh.indices.size() } };
-	return true;
-}
-
 // Plan against the last published scene. A failed GPU update can retry with the same
-// slot IDs, generations and delta, including when switching between viewport worlds.
+// slot IDs and generations, including when switching between viewport worlds.
 struct RayTracingScene::InstanceUpdate {
 	LocalVector<SceneInstanceSnapshot> active;
 	LocalVector<bool> retained;
-	SceneDelta delta;
+	LocalVector<uint32_t> added_slots;
+	LocalVector<uint32_t> removed_slots;
+	bool full_reset = false;
+	bool any_change = false;
 	uint32_t remaining_free = 0;
 	uint32_t slot_count = 0;
 
+	void reset(bool p_full_reset) {
+		active.clear();
+		added_slots.clear();
+		removed_slots.clear();
+		full_reset = p_full_reset;
+		any_change = p_full_reset;
+	}
+
 	bool assign_slots(const ScenarioState &p_state) {
 		const auto &previous = p_state.snapshot.instances;
-		if (delta.full_reset) {
+		if (full_reset) {
 			slot_count = 0;
 			remaining_free = 0;
 			const uint32_t next_gen = p_state.reset_generation + 1;
@@ -403,11 +388,11 @@ struct RayTracingScene::InstanceUpdate {
 				ERR_FAIL_COND_V_MSG(slot_count >= (1u << 24), false, "Yutrel RT exceeded the Vulkan 24-bit instance index limit.");
 				item.slot_id = slot_count++;
 				item.generation = next_gen;
-				delta.added_slots.push_back(item.slot_id);
+				added_slots.push_back(item.slot_id);
 			}
 			for (const SceneInstanceSnapshot &old : previous) {
 				if (old.active) {
-					delta.removed_slots.push_back(old.slot_id);
+					removed_slots.push_back(old.slot_id);
 				}
 			}
 			return true;
@@ -423,14 +408,12 @@ struct RayTracingScene::InstanceUpdate {
 				retained[*slot] = true;
 				item.slot_id = *slot;
 				item.generation = old.generation;
-				if (item.transform_hash != old.transform_hash) {
-					delta.transform_changed_slots.push_back(*slot);
-				}
-				if (item.mesh_rid != old.mesh_rid || item.mesh_version != old.mesh_version || item.is_dynamic_skinned != old.is_dynamic_skinned || item.pose_revision != old.pose_revision) {
-					delta.mesh_changed_slots.push_back(*slot);
-				}
-				if (item.material_hash != old.material_hash || item.ray_mask != old.ray_mask || item.shadows_only != old.shadows_only || item.casts_shadow != old.casts_shadow) {
-					delta.material_changed_slots.push_back(*slot);
+				if (item.transform_hash != old.transform_hash ||
+						item.mesh_rid != old.mesh_rid || item.mesh_version != old.mesh_version ||
+						item.is_dynamic_skinned != old.is_dynamic_skinned || item.pose_revision != old.pose_revision ||
+						item.material_hash != old.material_hash || item.ray_mask != old.ray_mask ||
+						item.shadows_only != old.shadows_only || item.casts_shadow != old.casts_shadow) {
+					any_change = true;
 				}
 			} else {
 				// Only slots retired by earlier updates are eligible for reuse.
@@ -441,12 +424,14 @@ struct RayTracingScene::InstanceUpdate {
 					ERR_FAIL_COND_V_MSG(slot_count >= (1u << 24), false, "Yutrel RT exceeded the Vulkan 24-bit instance index limit.");
 					item.slot_id = slot_count++;
 				}
-				delta.added_slots.push_back(item.slot_id);
+				added_slots.push_back(item.slot_id);
+				any_change = true;
 			}
 		}
 		for (const SceneInstanceSnapshot &old : previous) {
 			if (old.active && !retained[old.slot_id]) {
-				delta.removed_slots.push_back(old.slot_id);
+				removed_slots.push_back(old.slot_id);
+				any_change = true;
 			}
 		}
 		return true;
@@ -454,7 +439,7 @@ struct RayTracingScene::InstanceUpdate {
 
 	void publish(ScenarioState &r_state, uint64_t p_hash) {
 		SceneSnapshot &out = r_state.snapshot;
-		if (delta.full_reset) {
+		if (full_reset) {
 			++r_state.reset_generation;
 			r_state.free_slots.clear();
 			r_state.geometry_to_slot.clear();
@@ -462,7 +447,7 @@ struct RayTracingScene::InstanceUpdate {
 			out.instances.clear();
 		} else {
 			r_state.free_slots.resize(remaining_free);
-			for (uint32_t slot : delta.removed_slots) {
+			for (uint32_t slot : removed_slots) {
 				SceneInstanceSnapshot &old = out.instances[slot];
 				if (old.geometry) {
 					r_state.geometry_to_slot.erase(ScenarioState::make_instance_key(old.geometry, old.sub_index));
@@ -477,7 +462,7 @@ struct RayTracingScene::InstanceUpdate {
 		for (const SceneInstanceSnapshot &item : active) {
 			out.instances[item.slot_id] = item;
 		}
-		for (uint32_t slot : delta.added_slots) {
+		for (uint32_t slot : added_slots) {
 			const SceneInstanceSnapshot &inst = out.instances[slot];
 			r_state.geometry_to_slot.insert(ScenarioState::make_instance_key(inst.geometry, inst.sub_index), slot);
 			uint32_t &max_sub = r_state.geometry_max_sub[inst.geometry];
@@ -485,8 +470,6 @@ struct RayTracingScene::InstanceUpdate {
 				max_sub = inst.sub_index + 1;
 			}
 		}
-		delta.revision = out.delta.revision + uint64_t(delta.has_changes() || p_hash != out.scene_hash);
-		SWAP(out.delta, delta);
 		out.active_instance_count = active.size();
 		out.scene_hash = p_hash;
 		out.tlas = r_state.tlas;
@@ -956,8 +939,6 @@ bool RayTracingScene::_update_changed(ScenarioState &r_state) {
 		++r_state.tlas_updates;
 	}
 
-	auto &delta = snapshot.delta;
-	delta.clear_events();
 	for (const Scratch::Change &change : changes) {
 		auto &item = snapshot.instances[change.slot];
 		auto &entry = r_state.fast_check[change.check_index];
@@ -968,18 +949,11 @@ bool RayTracingScene::_update_changed(ScenarioState &r_state) {
 			item.transform = entry.transform;
 			const auto &record = records[change.slot];
 			item.transform_hash = rt_hash_bytes(5381, record.model, sizeof(record.model));
-			delta.transform_changed_slots.push_back(change.slot);
 		}
-		if (item.is_dynamic_skinned) {
-			const AABB &bounds = item.geometry->data->aabb;
-			item.local_aabb = bounds.has_surface() ? bounds : meshes[item.mesh_rid]->local_aabb;
-			if (item.pose_revision != change.pose_revision) {
-				item.pose_revision = change.pose_revision;
-				delta.mesh_changed_slots.push_back(change.slot);
-			}
+		if (item.is_dynamic_skinned && item.pose_revision != change.pose_revision) {
+			item.pose_revision = change.pose_revision;
 		}
 	}
-	delta.revision += uint64_t(delta.has_changes() || hash != snapshot.scene_hash);
 	snapshot.scene_hash = hash;
 	snapshot.tlas = r_state.tlas;
 	r_state.tables_valid = true;
@@ -1060,7 +1034,6 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 	}
 	if (_collect_changes(state, scenario, layer_mask, material_revision)) {
 		if (scratch->changes.is_empty()) {
-			state.snapshot.delta.clear_events();
 			state.last_update_frame = current_frame;
 			return true;
 		}
@@ -1085,9 +1058,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 	records.clear();
 	surface_records.clear();
 	surface_slices.clear();
-	frame.active.clear();
-	frame.delta.clear_events();
-	frame.delta.full_reset = !state.initialized;
+	frame.reset(!state.initialized);
 	used.clear();
 	frame_materials.reset(p_bridge.get_white_texture());
 	uint32_t dynamic_count = 0;
@@ -1203,7 +1174,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 		}
 		bool dynamic_surfaces_ok = true;
 		for (uint32_t si = 0; si < surface_count; ++si) {
-			const MeshGeometryView::Surface &s = mesh.surfaces[si];
+			const MeshEntry::Surface &s = mesh.surfaces[si];
 			const int id = frame_materials.resolve(p_bridge, MaterialSystem::get_surface_material(instance, rid, s.mesh_surface));
 			material_hash = hash_djb2_one_64(id < 0 ? 0 : frame_materials.material_hashes[id], material_hash);
 			uint32_t surface_flags = is_dynamic ? RTSurface::DYNAMIC : 0u;
@@ -1303,12 +1274,6 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 			item.mesh_rid = rid;
 			item.mesh_version = m_ver;
 			item.transform = world_xform;
-			item.local_aabb = is_dynamic && data.aabb.has_surface() ? data.aabb : mesh.local_aabb;
-			if (is_multimesh) {
-				item.instance_color = mm_view.get_color(sub);
-				item.instance_custom = mm_view.get_custom_data(sub);
-			}
-			item.first_surface = first_surface;
 			item.surface_count = surface_count;
 			item.ray_mask = mask;
 			item.transform_hash = rt_hash_bytes(5381, record.model, sizeof(record.model));
@@ -1381,7 +1346,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 				geometries.clear();
 				geometries.reserve(mesh.surfaces.size());
 				for (uint32_t si = 0; si < mesh.surfaces.size(); ++si) {
-					const MeshGeometryView::Surface &s = mesh.surfaces[si];
+					const MeshEntry::Surface &s = mesh.surfaces[si];
 					RD::AccelerationStructureGeometry g;
 					g.vertex_buffer = cur_rt_pool;
 					g.vertex_offset = work.surface_rt_offsets[si] * sizeof(RTVertex);
@@ -1456,8 +1421,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 		builds[i].id = frame.active[i].slot_id;
 		hash ^= instance_hash(i, records[i], frame.active[i].pose_revision);
 	}
-	if (state.tables_valid && hash == state.snapshot.scene_hash && !frame.delta.has_changes() && rd->tlas_is_built(state.tlas)) {
-		state.snapshot.delta.clear_events();
+	if (state.tables_valid && hash == state.snapshot.scene_hash && !frame.any_change && rd->tlas_is_built(state.tlas)) {
 		state.last_layer_mask = layer_mask;
 		state.last_update_frame = current_frame;
 		state.scene_invalidated = false;

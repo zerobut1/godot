@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 namespace yutrel {
@@ -56,7 +57,7 @@ bool CSMShadowPass::prepare() {
 		depth_blend = RD::PipelineColorBlendState::create_disabled(0);
 		templates_ready = true;
 	}
-	if (refresh_shader(shadow_shader, "shadow_caster.slang", false, {}, 0)) {
+	if (refresh_shader(shadow_shader, "shadows/shadow_caster.slang", false, {}, 0)) {
 		setup_dynamic_cull_pipeline(shadow_opaque_pipeline, shadow_shader.get_shader(), depth_state, depth_blend);
 	}
 	programs.evict_stale();

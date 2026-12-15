@@ -35,6 +35,7 @@
 #include "core/os/mutex.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
+#include "servers/rendering/renderer_rd/yutrel/shader_paths.h"
 #include "servers/rendering/rendering_device.h"
 
 #include "modules/modules_enabled.gen.h"
@@ -146,8 +147,11 @@ bool ShaderProgram::_compile(bool p_from_disk) {
 #ifdef YUTREL_SHADER_SOURCE_DIR
 			const String root = String::utf8(YUTREL_SHADER_SOURCE_DIR);
 			request.search_paths.push_back(root);
+			for (const char *subdir : YUTREL_SHADER_SUBDIRS) {
+				request.search_paths.push_back(root.path_join(String::utf8(subdir)));
+			}
 			const String directory = disk_path.get_base_dir();
-			if (!directory.is_empty() && directory != root) {
+			if (!directory.is_empty() && !request.search_paths.has(directory)) {
 				request.search_paths.push_back(directory);
 			}
 #endif
@@ -157,8 +161,11 @@ bool ShaderProgram::_compile(bool p_from_disk) {
 			}
 			request.module_path = module_path;
 			request.search_paths.push_back(".");
+			for (const char *subdir : YUTREL_SHADER_SUBDIRS) {
+				request.search_paths.push_back(String::utf8(subdir));
+			}
 			const String directory = module_path.get_base_dir();
-			if (!directory.is_empty() && directory != ".") {
+			if (!directory.is_empty() && !request.search_paths.has(directory)) {
 				request.search_paths.push_back(directory);
 			}
 			request.virtual_files = &embedded_files;

@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "material_system.h"
+#include "material_types.h"
 
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
@@ -41,7 +41,7 @@ namespace yutrel {
 
 struct MaterialSettings : CustomMaterialData {
 	MaterialData data;
-	RID textures[MaterialSystem::TEXTURE_COUNT]; // RenderingServer texture RIDs.
+	RID textures[MATERIAL_TEXTURE_COUNT]; // RenderingServer texture RIDs.
 	int32_t render_priority = 0;
 	bool albedo_srgb = true;
 

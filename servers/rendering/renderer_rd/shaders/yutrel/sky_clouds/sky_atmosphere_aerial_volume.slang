@@ -36,7 +36,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 		world_dir = normalize_or(world_pt - frame.camera_position.xyz, world_dir);
 	}
 
-	// UE 5.8.4 squared slice distribution.
+	// UE 5.9 squared slice distribution.
 	float slice_norm = (float(tid.z) + 0.5) * atmo.ap_depth_params.y;
 	float slice_idx = slice_norm * slice_norm * atmo.ap_depth_params.x;
 	float t_max = slice_idx * atmo.ap_depth_params.z;
@@ -47,7 +47,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	float bottom_r = atmo.ozone_tent_and_planet.y;
 	float top_r = atmo.ozone_tent_and_planet.z;
 
-	// Clamp voxels that fall below ground to planet surface (matching UE 5.8.4 AP volume handling).
+	// Clamp voxels that fall below ground to planet surface (matching UE 5.9 AP volume handling).
 	float3 voxel_pos = ray_start + world_dir * t_max;
 	if (length(voxel_pos) < bottom_r)
 	{

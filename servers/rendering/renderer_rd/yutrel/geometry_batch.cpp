@@ -31,6 +31,7 @@
 #include "geometry_batch.h"
 
 #include "gpu_scene.h"
+#include "material_system.h"
 #include "passes/skinning_pass.h"
 
 #include "servers/rendering/renderer_geometry_instance.h"

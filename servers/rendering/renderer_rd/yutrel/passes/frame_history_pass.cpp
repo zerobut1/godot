@@ -61,7 +61,7 @@ bool FrameHistoryPass::History::ensure_size(Size2i p_size) {
 
 void FrameHistoryPass::capture(History &r_history, const SceneTextures &p_targets) {
 	r_history.invalidate();
-	ERR_FAIL_COND(!p_targets.region.has_area() || !shader.prepare("frame_history_capture.slang", nullptr, 0));
+	ERR_FAIL_COND(!p_targets.region.has_area() || !shader.prepare("common/frame_history_capture.slang", nullptr, 0));
 	ERR_FAIL_COND(!r_history.ensure_size(p_targets.region.size));
 
 	using Uniform = RD::Uniform;

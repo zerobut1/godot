@@ -32,7 +32,7 @@ import common;
 import brdf;
 __exported import rt_reflection_common;
 
-// UE 5.8.4 Epic settings. Keep in sync with lumen_constants.h.
+// UE 5.9 Epic settings. Keep in sync with lumen_constants.h.
 // World units
 public static const float UE_TO_METERS = 0.01f;
 public static const float METERS_TO_UE = 100.0f;
@@ -44,38 +44,22 @@ public static const float INV_RADIANCE_CACHE_EXPOSURE = 16.0f;
 // World-space radiance cache
 public static const uint RC_NUM_CLIPMAPS = 4;
 public static const uint RC_CLIPMAP_GRID_RES = 48;
-public static const float RC_CLIPMAP0_HALF_EXTENT_M = 25.0f;
 public static const uint RC_PROBE_RESOLUTION = 32;
 public static const uint RC_FINAL_PROBE_BORDER = 1;
 public static const uint RC_FINAL_PROBE_RESOLUTION = 34;
 public static const uint RC_ATLAS_PROBES_X = 128;
 public static const uint RC_ATLAS_PROBES_Y = 128;
-public static const uint RC_TRACE_BUDGET_EPIC = 150;
-public static const uint RC_UNUSED_PROBE_FRAMES = 8;
 
 // Translucency GI volume
-public static const uint TV_GRID_PIXEL_SIZE = 32;
-public static const uint TV_GRID_PIXEL_SIZE_SHIFT = 5;
-public static const float TV_GRID_LOG_Z_SCALE_M = 1.0f;
-public static const float TV_GRID_LOG_Z_OFFSET = 1.0f;
-public static const float TV_GRID_Z_SCALE = 4.0f;
-public static const float TV_END_DISTANCE_M = 80.0f;
 public static const uint TV_OCT_RESOLUTION = 3;
 public static const uint TV_SPATIAL_FILTER_SAMPLE_COUNT = 3;
 public static const float TV_SPATIAL_FILTER_STD_DEV = 5.0f;
-public static const float TV_TEMPORAL_HISTORY_WEIGHT = 0.9f;
-public static const uint TV_TEMPORAL_MAX_RAY_DIRECTIONS = 8;
 public static const float TV_DEPTH_BUFFER_OFFSET = 0.5f;
 public static const float TV_DEPTH_BUFFER_OFFSET_THRESHOLD = 1.0f;
 public static const float TV_MAX_RAY_INTENSITY = 20.0f;
-public static const uint TV_RC_CLIPMAP_BIAS = 3;
 
 // Screen probe gather
 public static const uint SPG_DOWNSAMPLE_FACTOR = 16;
-public static const uint SPG_OCT_RESOLUTION = 8;
-public static const float SPG_ADAPTIVE_ALLOCATION_FRACTION = 0.5f;
-public static const uint SPG_SPATIAL_FILTER_PASSES = 3;
-public static const uint SPG_TEMPORAL_MAX_FRAMES = 10;
 public static const uint SPG_SCREEN_TRACE_ITERATIONS = 50;
 public static const float SPG_SCREEN_TRACE_DEPTH_THICKNESS = 0.02f;
 public static const float REFLECTION_SCREEN_TRACE_DEPTH_THICKNESS = 0.005f;
@@ -84,24 +68,14 @@ public static const float SPG_HISTORY_DEPTH_THICKNESS = 0.005f;
 public static const float SPG_ROUGH_DIFFUSE_LERP_THRESHOLD = 0.8f;
 public static const float SPG_PROBE_MAX_HIT_DISTANCE_M = 655.04f;
 public static const float SPG_MAX_RAY_INTENSITY = 10.0f;
-public static const float SPG_SPATIAL_FILTER_MAX_ANGLE_DEG = 10.0f;
 public static const float SPG_SPATIAL_FILTER_POSITION_WEIGHT_SCALE = 1000.0f;
-public static const float SPG_FULL_RES_JITTER_WIDTH = 1.0f;
 public static const float SPG_FULL_RES_JITTER_FADE_DIST_M = 5.0f;
 public static const float SPG_MAX_AO_MULTIBOUNCE_ALBEDO = 0.5f;
 public static const float SPG_TEMPORAL_DISTANCE_THRESHOLD = 0.01f;
-public static const float SPG_TEMPORAL_NORMAL_THRESHOLD_DEG = 45.0f;
 public static const float SPG_TEMPORAL_NORMAL_COS_THRESHOLD = 0.70710678f;
-public static const float SPG_TEMPORAL_FRACTION_MOVING = 0.1f;
-public static const float SPG_TEMPORAL_MAX_FAST_UPDATE = 0.9f;
 public static const float SPG_ROUGH_SPECULAR_MIN_ROUGHNESS = 0.2f;
 
 // Short-range ambient occlusion
-public static const uint SRAO_NUM_SLICES = 2;
-public static const uint SRAO_STEPS_PER_SLICE = 3;
-public static const float SRAO_NEIGHBORHOOD_CLAMP_SCALE = 1.0f;
-public static const float SRAO_FOREGROUND_REJECT_DIST_FRACTION = 0.3f;
-public static const float SRAO_FOREGROUND_REJECT_POWER = 1.0f;
 public static const float SRAO_MIN_VISIBILITY = 0.03f;
 
 // Reflections
@@ -117,7 +91,6 @@ public static const float REFLECTION_GGX_SAMPLING_BIAS = 0.1f;
 public static const float REFLECTION_MAX_RAY_INTENSITY = 40.0f;
 public static const float REFLECTION_SKYLIGHT_LEAKING_AVERAGE_ALBEDO = 0.25f;
 public static const float REFLECTION_RESOLVE_KERNEL_RADIUS = 8.0f;
-public static const float REFLECTION_DENOISER_TONEMAP_RANGE = 10.0f;
 public static const float REFLECTION_TEMPORAL_CLAMP_SCALE = 1.0f;
 public static const float REFLECTION_HISTORY_DISTANCE_THRESHOLD = 0.03f;
 public static const float REFLECTION_SPATIAL_KERNEL_RADIUS = 8.0f;
@@ -242,7 +215,7 @@ public static const uint BLUE_NOISE_DIM_Z = 64u;
 public static const uint BLUE_NOISE_MASK_XY = BLUE_NOISE_DIM_XY - 1u;
 public static const uint BLUE_NOISE_MASK_Z = BLUE_NOISE_DIM_Z - 1u;
 
-// Matches UE 5.8.4 BlueNoiseCommon.ush (128x128x64 stacked 2D STBN texture: .rg = Vec2, .b = Scalar).
+// Matches UE 5.9 BlueNoiseCommon.ush (128x128x64 stacked 2D STBN texture: .rg = Vec2, .b = Scalar).
 public float3 sample_blue_noise(Texture2D<float4> stbn, uint2 coord, uint frame_index)
 {
 	uint3 p = uint3(coord & BLUE_NOISE_MASK_XY, frame_index & BLUE_NOISE_MASK_Z);

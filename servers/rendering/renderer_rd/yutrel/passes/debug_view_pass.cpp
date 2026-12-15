@@ -54,7 +54,7 @@ static_assert(sizeof(DebugViewPushConstant) == 44);
 } // namespace
 
 bool DebugViewPass::prepare() {
-	if (refresh_shader(debug_shader, "debug_view.slang", false, {}, 0)) {
+	if (refresh_shader(debug_shader, "debug/debug_view.slang", false, {}, 0)) {
 		debug_pipeline.setup(debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	return debug_shader.get_shader().is_valid();
@@ -89,7 +89,7 @@ void DebugViewPass::render(const SceneTextures &p_targets, DebugViewMode p_mode,
 }
 
 bool DebugViewPass::render_rt_surface(const SceneTextures &p_targets, RID p_frame_buffer, RayTracingScene &p_scene, DebugViewMode p_mode) {
-	if (refresh_shader(rt_debug_shader, "rt_debug_view.slang", false, {}, 0)) {
+	if (refresh_shader(rt_debug_shader, "debug/rt_debug_view.slang", false, {}, 0)) {
 		rt_debug_pipeline.setup(rt_debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	const RID shader = rt_debug_shader.get_shader();

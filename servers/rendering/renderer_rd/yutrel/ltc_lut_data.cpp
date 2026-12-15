@@ -32,7 +32,7 @@
 
 namespace yutrel::ltc {
 
-// UE 5.8.4 Renderer/Private/LTC.h, packed as the binary16 textures in SystemTextures.cpp.
+// UE 5.9 Renderer/Private/LTC.h, packed as the binary16 textures in SystemTextures.cpp.
 // GGX amplitude uses RG. Sheen_LTC_Volume is indexed [roughness][cos_theta] in the source.
 // clang-format off
 const uint16_t ggx_matrix[64 * 64 * 4] = {

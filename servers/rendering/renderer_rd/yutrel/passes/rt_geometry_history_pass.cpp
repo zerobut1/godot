@@ -121,7 +121,7 @@ RTGeometryHistoryPass::View RTGeometryHistoryPass::prepare(History &r_history, b
 	const Size2i full_size = p_targets.region.size;
 	const uint32_t pixel_scale = p_half_res ? 2 : 1;
 	if (!tier.prepared || tier.full_size != full_size) {
-		ERR_FAIL_COND_V(!shader.prepare("rt_geometry_prepare.slang", nullptr, 0), View());
+		ERR_FAIL_COND_V(!shader.prepare("common/rt_geometry_prepare.slang", nullptr, 0), View());
 		const Color color(0.45, 0.6, 0.7);
 		const char *name = p_shadow ? (p_half_res ? "Yutrel Half-Res Shadow Geometry" : "Yutrel Full-Res Shadow Geometry")
 									: (p_half_res ? "Yutrel Half-Res Depth/Normal" : "Yutrel Full-Res Depth/Normal");

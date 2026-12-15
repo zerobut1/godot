@@ -6,9 +6,9 @@ from pathlib import Path
 FIXTURE = Path(__file__).resolve().parent
 
 RELOAD_DEPENDENCIES = {
-    "shadow_caster.slang": ["shadow_caster.slang"],
-    "shadow_mask.slang": ["shadow_mask.slang"],
-    "directional_light.slang": ["directional_light.slang"],
+    "shadows/shadow_caster.slang": ["shadows/shadow_caster.slang"],
+    "shadows/shadow_mask.slang": ["shadows/shadow_mask.slang"],
+    "lighting/directional_light.slang": ["lighting/directional_light.slang"],
 }
 
 

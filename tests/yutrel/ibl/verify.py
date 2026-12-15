@@ -19,16 +19,20 @@ import time
 FIXTURE = Path(__file__).resolve().parent
 ROOT = FIXTURE.parents[2]
 SHADERS = ROOT / "servers/rendering/renderer_rd/shaders/yutrel"
+SHADER_SUBDIRS = (
+    "common", "materials", "lumen", "ddgi", "sky_clouds", "fog",
+    "shadows", "lighting", "reflections_ao", "vfx", "post", "debug",
+)
 WORK = ROOT / "bin/yutrel-validation/ibl"
 RELOAD_ORDER = [
-    ("ibl_common.slang", ["ibl.slang", "skybox.slang", "ibl_equirect_to_cube.slang",
-                          "ibl_prefilter_specular.slang", "ibl_convolve_sh.slang"], 1),
-    ("ibl_equirect_to_cube.slang", ["ibl_equirect_to_cube.slang"], 1),
-    ("ibl_downsample_cube.slang", ["ibl_downsample_cube.slang"], 1),
-    ("ibl_prefilter_specular.slang", ["ibl_prefilter_specular.slang"], 1),
-    ("ibl_convolve_sh.slang", ["ibl_convolve_sh.slang"], 1),
-    ("ibl.slang", ["ibl.slang"], 0),
-    ("skybox.slang", ["skybox.slang"], 0),
+    ("sky_clouds/ibl_common.slang", ["sky_clouds/ibl.slang", "sky_clouds/skybox.slang", "sky_clouds/ibl_equirect_to_cube.slang",
+                                     "sky_clouds/ibl_prefilter_specular.slang", "sky_clouds/ibl_convolve_sh.slang"], 1),
+    ("sky_clouds/ibl_equirect_to_cube.slang", ["sky_clouds/ibl_equirect_to_cube.slang"], 1),
+    ("sky_clouds/ibl_downsample_cube.slang", ["sky_clouds/ibl_downsample_cube.slang"], 1),
+    ("sky_clouds/ibl_prefilter_specular.slang", ["sky_clouds/ibl_prefilter_specular.slang"], 1),
+    ("sky_clouds/ibl_convolve_sh.slang", ["sky_clouds/ibl_convolve_sh.slang"], 1),
+    ("sky_clouds/ibl.slang", ["sky_clouds/ibl.slang"], 0),
+    ("sky_clouds/skybox.slang", ["sky_clouds/skybox.slang"], 0),
 ]
 BAKE = "Yutrel: baked IBL."
 
@@ -38,7 +42,8 @@ def _validate_one_shader(source, source_dir, output_dir):
     if not stages:
         return 0
     binary = output_dir / f"{source.stem}.spv"
-    subprocess.run(["slangc", source, "-I", source_dir,
+    inc_args = [arg for inc in (source_dir, *(source_dir / sub for sub in SHADER_SUBDIRS)) for arg in ("-I", str(inc))]
+    subprocess.run(["slangc", source, *inc_args,
                     "-target", "spirv", "-profile", "spirv_1_6", "-emit-spirv-directly",
                     "-o", binary], check=True)
     subprocess.run(["spirv-val", "--target-env", "vulkan1.4", binary], check=True)
@@ -47,7 +52,7 @@ def _validate_one_shader(source, source_dir, output_dir):
 
 def validate_spirv(source_dir, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
-    sources = sorted(source_dir.glob("*.slang"))
+    sources = sorted(source_dir.rglob("*.slang"))
     with ThreadPoolExecutor(max_workers=min(12, max(1, len(sources)))) as pool:
         counts = list(pool.map(lambda s: _validate_one_shader(s, source_dir, output_dir), sources))
     count = sum(counts)

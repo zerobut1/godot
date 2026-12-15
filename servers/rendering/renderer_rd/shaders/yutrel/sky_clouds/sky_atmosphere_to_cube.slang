@@ -28,7 +28,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	float2 face_uv = (float2(tid.xy) + 0.5) * (2.0 / float(params.size)) - 1.0;
 	float3 dir = normalize(cube_direction(params.face, face_uv));
 
-	// Bake distant sky radiance WITHOUT the sharp sun disc (matching UE 5.8.4 SkyLight
+	// Bake distant sky radiance WITHOUT the sharp sun disc (matching UE 5.9 SkyLight
 	// to avoid SH3 ringing and specular reflection fireflies).
 	float view_height = atmo.ap_control_params.z;
 	float3 world_pos = float3(0.0, view_height, 0.0);

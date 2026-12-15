@@ -8,7 +8,7 @@ public static const uint HAIR_COMPONENT_TRT = 4u;
 public static const uint HAIR_COMPONENT_MULTISCATTER = 8u;
 public static const uint HAIR_COMPONENT_ALL = HAIR_COMPONENT_R | HAIR_COMPONENT_TT | HAIR_COMPONENT_TRT | HAIR_COMPONENT_MULTISCATTER;
 
-// Clamped Gaussian longitudinal scattering matching UE 5.8.4 HairBsdf.ush:Hair_g.
+// Clamped Gaussian longitudinal scattering matching UE 5.9 HairBsdf.ush:Hair_g.
 float hair_g(float B, float theta)
 {
 	// Clamp the peak independently of the width. TT at minimum roughness
@@ -17,7 +17,7 @@ float hair_g(float B, float theta)
 	return exp(-0.5 * theta_over_b * theta_over_b) / (sqrt(2.0 * PI) * max(B, 0.01));
 }
 
-// Keratin cuticle Schlick Fresnel (IOR = 1.55) matching UE 5.8.4 HairBsdf.ush:Hair_F.
+// Keratin cuticle Schlick Fresnel (IOR = 1.55) matching UE 5.9 HairBsdf.ush:Hair_F.
 float hair_fresnel(float cos_theta)
 {
 	const float n = 1.55;
@@ -32,7 +32,7 @@ float3 hair_pow_safe(float3 base, float exponent)
 	return select(base > 0.0, pow(positive, exponent), float3(0.0));
 }
 
-// Multiple scattering approximation for hair cards matching UE 5.8.4 KajiyaKayDiffuseAttenuation.
+// Multiple scattering approximation for hair cards matching UE 5.9 KajiyaKayDiffuseAttenuation.
 public float3 hair_kajiya_kay_diffuse(float3 base_color, float scatter, float3 T, float3 N_fallback, float3 V, float3 L, float shadow)
 {
 	float kajiya_diffuse = 1.0 - abs(dot(T, L));
@@ -46,7 +46,7 @@ public float3 hair_kajiya_kay_diffuse(float3 base_color, float scatter, float3 T
 	return sqrt(c) * diffuse_scatter * scatter_tint;
 }
 
-// Marschner / Pekelis fiber scattering matching UE 5.8.4 HairBsdf.ush:HairShading.
+// Marschner / Pekelis fiber scattering matching UE 5.9 HairBsdf.ush:HairShading.
 // T is the unit fiber tangent pointing toward the hair root.
 public float3 evaluate_hair_bsdf(float3 base_color, float roughness, float specular, float scatter, float backlit,
 		float3 T, float3 N_fallback, float3 V, float3 L, float shadow, float area = 0.0, uint components = HAIR_COMPONENT_ALL)
@@ -119,7 +119,7 @@ public float3 evaluate_hair_bsdf(float3 base_color, float roughness, float specu
 	return max(sanitize_finite(S), float3(0.0));
 }
 
-// Environment hair reflectance weight and lookup direction matching UE 5.8.4 EvaluateEnvHair.
+// Environment hair reflectance weight and lookup direction matching UE 5.9 EvaluateEnvHair.
 public float3 evaluate_env_hair(float3 base_color, float roughness, float specular, float scatter,
 		float3 T, float3 N_fallback, float3 V, out float3 out_L)
 {

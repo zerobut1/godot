@@ -32,7 +32,7 @@
 
 #include "hzb_pass.h"
 
-#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_shader_program.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
 

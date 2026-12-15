@@ -30,8 +30,6 @@
 
 #pragma once
 
-#include "core/math/aabb.h"
-#include "core/math/color.h"
 #include "core/math/transform_3d.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
@@ -51,10 +49,6 @@ struct SceneInstanceSnapshot {
 	RID mesh_rid;
 	uint64_t mesh_version = 0;
 	Transform3D transform;
-	AABB local_aabb;
-	Color instance_color = Color(1, 1, 1, 1);
-	Color instance_custom = Color(0, 0, 0, 0);
-	uint32_t first_surface = 0;
 	uint32_t surface_count = 0;
 	uint32_t ray_mask = 0;
 	uint64_t transform_hash = 0;
@@ -65,34 +59,9 @@ struct SceneInstanceSnapshot {
 	bool active = false;
 };
 
-struct SceneDelta {
-	LocalVector<uint32_t> added_slots;
-	LocalVector<uint32_t> removed_slots;
-	LocalVector<uint32_t> transform_changed_slots;
-	LocalVector<uint32_t> mesh_changed_slots;
-	LocalVector<uint32_t> material_changed_slots;
-	uint64_t revision = 0;
-	bool full_reset = false;
-
-	bool has_changes() const {
-		return full_reset || !added_slots.is_empty() || !removed_slots.is_empty() || !transform_changed_slots.is_empty() ||
-				!mesh_changed_slots.is_empty() || !material_changed_slots.is_empty();
-	}
-
-	void clear_events() {
-		added_slots.clear();
-		removed_slots.clear();
-		transform_changed_slots.clear();
-		mesh_changed_slots.clear();
-		material_changed_slots.clear();
-		full_reset = false;
-	}
-};
-
 struct SceneSnapshot {
 	// Indexed by the TLAS custom index. Inactive slots retain their generation until reuse.
 	LocalVector<SceneInstanceSnapshot> instances;
-	SceneDelta delta;
 	RID tlas;
 	uint64_t scene_hash = 0;
 	uint32_t active_instance_count = 0;

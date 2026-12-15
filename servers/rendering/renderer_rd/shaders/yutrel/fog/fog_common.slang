@@ -20,10 +20,8 @@ public static const uint FOG_FLAG_HAS_HZB = 1u << 15;
 
 public static const uint FOG_VOLUME_SHAPE_BOX = 0u;
 public static const uint FOG_VOLUME_SHAPE_SPHERE = 1u;
-public static const uint FOG_VOLUME_SHAPE_CYLINDER = 2u;
 
 public static const uint FOG_VOLUME_BLEND_ADD = 0u;
-public static const uint FOG_VOLUME_BLEND_MIX = 1u;
 public static const uint FOG_VOLUME_BLEND_MULTIPLY = 2u;
 
 // Must match FogUniformsGPU in passes/fog_pass.h (512 bytes, 32 x 16B).
@@ -641,7 +639,7 @@ float fog_layer_optical_depth(float density, float falloff, float height_offset,
 	return density * exp(e_hi) * seg_len * factor;
 }
 
-// Dual-layer analytical Exponential Height Fog (UE 5.8.4 FExponentialHeightFogData[2]).
+// Dual-layer analytical Exponential Height Fog (UE 5.9 FExponentialHeightFogData[2]).
 // Integrates along ray from `exclude_distance` to `ray_length`.
 public float4 evaluate_height_fog(float3 cam_pos, float3 ray_dir, float ray_length, float exclude_distance, FogUniforms fog)
 {
@@ -799,7 +797,7 @@ public FogResult evaluate_fog_at_world_pos(
 		float sample_depth = is_sky ? vol_end_depth : min(max(linear_depth, 0.0), vol_end_depth);
 		total = sample_volumetric_fog(viewport_uv, sample_depth, fog, inscatter_3d, transmittance_3d, linear_clamp);
 
-		// Convert froxel plane Z to ray length along view direction (UE 5.8.4 HeightFogCommon.ush).
+		// Convert froxel plane Z to ray length along view direction (UE 5.9 HeightFogCommon.ush).
 		float cos_angle = dot(ray_dir, -frame.camera_forward.xyz);
 		exclude_distance = cos_angle > 1e-4 ? (vol_end_depth / cos_angle) : vol_end_depth;
 	}

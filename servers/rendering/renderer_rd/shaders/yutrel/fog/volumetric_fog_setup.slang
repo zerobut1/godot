@@ -3,7 +3,6 @@ import fog_common;
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> vf_frame;
 [[vk::binding(1, 0)]] ConstantBuffer<FogUniforms> vf_fog;
-[[vk::binding(2, 0)]] Texture2D<float4> vf_stbn;
 [[vk::binding(3, 0)]] Texture2D<float4> vf_heightmap;
 [[vk::binding(4, 0)]] StructuredBuffer<FogVolumeGPU> vf_volumes;
 [[vk::binding(5, 0)]] [[vk::image_format("rgba16f")]] RWTexture3D<float4> vf_vbuffer_a;
@@ -23,7 +22,7 @@ void compute_main(uint3 cell : SV_DispatchThreadID)
 	if (fog_froxel_is_occluded(cell, vf_frame, vf_fog, vf_furthest_hzb))
 		return;
 
-	// Match UE 5.8.4 VolumetricFog MaterialSetupCS: evaluate medium density/volumes at
+	// Match UE 5.9 VolumetricFog MaterialSetupCS: evaluate medium density/volumes at
 	// unjittered froxel cell centers so steep heightmaps and fog volume edges stay temporally
 	// rock-solid; STBN sub-froxel jitter is applied only in the lighting/shadow injection pass.
 	float linear_depth, d_front, d_back;

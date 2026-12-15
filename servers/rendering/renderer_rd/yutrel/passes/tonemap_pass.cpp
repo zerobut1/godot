@@ -83,7 +83,7 @@ TonemapPass::~TonemapPass() {
 }
 
 bool TonemapPass::prepare() {
-	if (refresh_shader(output_shader, "output.slang", false, {}, 0)) {
+	if (refresh_shader(output_shader, "post/output.slang", false, {}, 0)) {
 		output_pipeline.setup(output_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	if (uniform_buffer.get_size(0) == 0) {
@@ -144,7 +144,7 @@ void TonemapPass::render(const SceneTextures &p_targets, const EnvironmentSettin
 	const Uniform sampler(RD::UNIFORM_TYPE_SAMPLER, 2, RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED));
 	RID lut = textures->texture_rd_get_default(Textures::DEFAULT_RD_TEXTURE_3D_BLACK);
 	if (use_lut) {
-		ERR_FAIL_COND(!bake.prepare("color_grading_lut.slang", nullptr, 0));
+		ERR_FAIL_COND(!bake.prepare("post/color_grading_lut.slang", nullptr, 0));
 		uint64_t hash = hash_murmur3_buffer(&params.grade, sizeof(GradingData));
 		hash = hash_djb2_one_64(strip.get_id(), hash);
 		hash = hash_djb2_one_64(env.grading_lut_revision, hash);

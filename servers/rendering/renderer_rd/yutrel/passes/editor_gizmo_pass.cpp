@@ -123,7 +123,12 @@ void EditorGizmoPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RI
 		item.data.flags = style->flags;
 		item.data.instance.set_transform(p_transform, p_transform.basis);
 		if (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-			item.data.instance.set_compressed_aabb(meshes->mesh_surface_get_aabb(surface));
+			const AABB aabb = meshes->mesh_surface_get_aabb(surface);
+			item.data.flags |= GIZMO_COMPRESSED;
+			for (int axis = 0; axis < 3; axis++) {
+				item.data.aabb_position[axis] = aabb.position[axis];
+				item.data.aabb_size[axis] = aabb.size[axis];
+			}
 			const Vector4 uv_scale = meshes->mesh_surface_get_uv_scale(surface);
 			item.data.uv_scale[0] = uv_scale.x;
 			item.data.uv_scale[1] = uv_scale.y;
@@ -176,7 +181,7 @@ void EditorGizmoPass::_add_mesh(const RenderGeometryInstanceBase &p_instance, RI
 
 bool EditorGizmoPass::_prepare_shader() {
 	ERR_FAIL_COND_V(!RD::get_singleton()->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), false);
-	if (refresh_shader(shader, "editor_gizmo.slang")) {
+	if (refresh_shader(shader, "debug/editor_gizmo.slang")) {
 		const RD::RenderPrimitive primitives[] = { RD::RENDER_PRIMITIVE_TRIANGLES, RD::RENDER_PRIMITIVE_LINES, RD::RENDER_PRIMITIVE_LINESTRIPS, RD::RENDER_PRIMITIVE_POINTS };
 		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_blend();
 		blend.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;

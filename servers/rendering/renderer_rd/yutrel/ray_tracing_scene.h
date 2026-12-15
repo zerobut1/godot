@@ -30,14 +30,20 @@
 
 #pragma once
 
-#include "material_system.h"
+#include "material_types.h"
 #include "rd_helpers.h"
 #include "scene_snapshot.h"
 
+#include "core/templates/hash_map.h"
+#include "core/templates/pair.h"
+#include "core/templates/span.h"
+
 class RenderDataRD;
+class RenderGeometryInstanceBase;
 
 namespace yutrel {
 
+class MaterialSystem;
 class SkinningPass;
 class GeometryPool;
 
@@ -75,7 +81,7 @@ struct RTSurface {
 static_assert(sizeof(RTSurface) == 16);
 
 struct RTMaterialTextures {
-	uint32_t slots[MaterialSystem::TEXTURE_COUNT];
+	uint32_t slots[MATERIAL_TEXTURE_COUNT];
 	uint32_t padding[2];
 };
 static_assert(sizeof(RTMaterialTextures) == 32);
@@ -88,20 +94,6 @@ inline uint64_t rt_hash_bytes(uint64_t p_hash, const void *p_data, size_t p_size
 	}
 	return p_hash;
 }
-
-// Hash the same ordered geometry on the RT decoder and CPU fallback paths.
-struct RTGeometryHash {
-	uint64_t lo = UINT64_C(14695981039346656037);
-	uint64_t hi = UINT64_C(0x9e3779b97f4a7c15);
-
-	void append(const uint8_t *p_bytes, size_t p_size) {
-		lo = rt_hash_bytes(lo, p_bytes, p_size);
-		hi = hash64_murmur3_64(rt_hash_bytes(hi, p_bytes, p_size), p_size);
-	}
-	RTGeometryHash() = default;
-	explicit RTGeometryHash(uint32_t p_triangle_count);
-	void add_position(const Vector3 &p_position);
-};
 
 class RayTracingScene {
 	struct MeshEntry;
@@ -212,23 +204,6 @@ private:
 	void _free_mesh(RID p_mesh);
 
 public:
-	struct MeshGeometryView {
-		struct Surface {
-			int mesh_surface = 0;
-			uint32_t first_index = 0;
-			uint32_t index_count = 0;
-			uint64_t geometry_hash_lo = 0;
-			uint64_t geometry_hash_hi = 0;
-			uint32_t first_vertex = 0;
-			uint32_t vertex_count = 0;
-		};
-		Span<const Surface> surfaces;
-		Span<const RTVertex> vertices;
-		Span<const uint32_t> indices;
-	};
-
-	// Borrowed until the next scene update. Empty surfaces are a valid cached result.
-	bool get_mesh_geometry(RID p_mesh, MeshGeometryView &r_view) const;
 	static constexpr uint32_t MAX_TEXTURES = 2048;
 
 	static bool is_supported(uint32_t p_pass_textures);
@@ -270,7 +245,6 @@ public:
 	bool get_export_view(ExportView &r_view) const;
 	const SceneSnapshot &get_snapshot() const;
 	uint64_t get_scene_hash() const { return active_scenario ? active_scenario->snapshot.scene_hash : 0; }
-	RID get_tlas() const { return active_scenario ? active_scenario->tlas : RID(); }
 	bool has_tlas() const { return active_scenario && active_scenario->snapshot.has_tlas(); }
 };
 

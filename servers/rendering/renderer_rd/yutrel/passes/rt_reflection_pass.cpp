@@ -172,12 +172,12 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 	const uint32_t pixel_scale = half_res ? 2 : 1;
 	const Color label_color(0.5, 0.6, 0.75);
 	const ScopedGpuLabel pass_label("Yutrel RT Reflection", label_color);
-	const bool classify_ready = classify.prepare("rt_reflection_classify.slang", nullptr, 0);
-	const bool trace_ready = trace.prepare("rt_reflection_trace.slang", nullptr, 0);
-	const bool temporal_ready = p_bypass_denoiser || temporal.prepare("rt_reflection_temporal.slang", nullptr, 0);
-	const bool reproject_ready = p_bypass_denoiser || reproject.prepare("rt_reflection_reproject.slang", nullptr, 0);
-	const bool prefilter_ready = p_bypass_denoiser || prefilter.prepare("rt_reflection_prefilter.slang", nullptr, 0);
-	const bool upsample_ready = !half_res || upsample.prepare("rt_reflection_upsample.slang", nullptr, 0);
+	const bool classify_ready = classify.prepare("reflections_ao/rt_reflection_classify.slang", nullptr, 0);
+	const bool trace_ready = trace.prepare("reflections_ao/rt_reflection_trace.slang", nullptr, 0);
+	const bool temporal_ready = p_bypass_denoiser || temporal.prepare("reflections_ao/rt_reflection_temporal.slang", nullptr, 0);
+	const bool reproject_ready = p_bypass_denoiser || reproject.prepare("reflections_ao/rt_reflection_reproject.slang", nullptr, 0);
+	const bool prefilter_ready = p_bypass_denoiser || prefilter.prepare("reflections_ao/rt_reflection_prefilter.slang", nullptr, 0);
+	const bool upsample_ready = !half_res || upsample.prepare("reflections_ao/rt_reflection_upsample.slang", nullptr, 0);
 	ERR_FAIL_COND_V(!classify_ready || !trace_ready || !temporal_ready || !reproject_ready || !prefilter_ready || !upsample_ready || !h.ensure_size(full_size, work_size, half_res), false);
 	const bool has_half_geo = half_res && p_half_geo;
 	if (!has_half_geo) {
@@ -191,7 +191,7 @@ bool RTReflectionPass::render(History &h, const RTGeometryHistoryPass::View *p_h
 	}
 	const uint64_t version = (has_half_geo ? p_half_geo->shader_version : 0) + classify.shader.get_version() + trace.shader.get_version() + (p_bypass_denoiser ? 0 : temporal.shader.get_version() + reproject.shader.get_version() + prefilter.shader.get_version()) + (half_res ? upsample.shader.get_version() : 0);
 	const uint64_t layout_hash = reflection_lighting_layout_hash(p_environment, p_lights, p_world_gi);
-	// Match Lumen's UE 5.8.4 global lighting cut threshold (>4x or <0.25x): keep temporal history
+	// Match Lumen's UE 5.9 global lighting cut threshold (>4x or <0.25x): keep temporal history
 	// across smooth Time-of-Day/cloud animation, but flush immediately on abrupt lighting cuts.
 	float sky_brightness = MAX(p_sky.intensity, 0.0f);
 	if (p_environment.sky_mode == SkyMode::CONSTANT_COLOR) {

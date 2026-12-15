@@ -254,7 +254,7 @@ bool LocalLightPass::build_clusters(const RenderDataRD &p_data, const Rect2i &p_
 	if (collected_lights.is_empty()) {
 		return true;
 	}
-	ERR_FAIL_COND_V(!cluster_build.prepare("cluster_build.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(!cluster_build.prepare("lighting/cluster_build.slang", nullptr, 0), false);
 	const RD::Uniform cluster_uniforms[] = {
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, params_buffer),
 		light_uniform(),
@@ -296,7 +296,7 @@ void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 		return;
 	}
 	bool complex_tiled = false;
-	if (draw_complex && p_targets.region.has_area() && complex_classify.prepare("local_light_complex_classify.slang", nullptr, 0)) {
+	if (draw_complex && p_targets.region.has_area() && complex_classify.prepare("lighting/local_light_complex_classify.slang", nullptr, 0)) {
 		const uint32_t tile_columns = Math::division_round_up(p_targets.region.size.x, 8);
 		const uint32_t tile_rows = Math::division_round_up(p_targets.region.size.y, 8);
 		const uint64_t tiles = uint64_t(tile_columns) * tile_rows;
@@ -364,13 +364,13 @@ void LocalLightPass::render(const SceneTextures &p_targets, RID p_frame_buffer, 
 		RayTracingScene *scene = p_scene;
 		RID active;
 		if (scene) {
-			active = rt_pipe.prepare("local_light_rt.slang", split, entry, write_sss, vertex_entry, 0);
+			active = rt_pipe.prepare("lighting/local_light_rt.slang", split, entry, write_sss, vertex_entry, 0);
 			if (active.is_null()) {
 				scene = nullptr;
 			}
 		}
 		if (!scene) {
-			active = base_pipe.prepare("local_light.slang", split, entry, write_sss, vertex_entry, 0);
+			active = base_pipe.prepare("lighting/local_light.slang", split, entry, write_sss, vertex_entry, 0);
 			ERR_FAIL_COND(active.is_null());
 		}
 		LocalVector<RD::Uniform> uniforms = {

@@ -36,7 +36,7 @@
 #include "indirect_lighting_provider.h"
 #include "local_light_pass.h"
 
-#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_shader_program.h"
 #include "servers/rendering/renderer_rd/yutrel/gpu_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 #include "servers/rendering/renderer_rd/yutrel/scene_textures.h"
@@ -67,7 +67,7 @@ class TransparentPass {
 public:
 	// Bindless material table, DFG, prefiltered sky, CSM and area atlases, inline fog 3D LUTs, and the active indirect textures.
 	static constexpr uint32_t get_rt_sampled_images(uint32_t p_indirect_textures = WorldGIBindings::TEXTURE_COUNT,
-			uint32_t p_material_textures = MaterialSystem::MAX_BINDLESS_TEXTURES) {
+			uint32_t p_material_textures = MAX_BINDLESS_TEXTURES) {
 		return p_material_textures + 4 + FogPass::INLINE_SAMPLED_IMAGES + p_indirect_textures;
 	}
 

@@ -1,5 +1,4 @@
 import brdf;
-import common;
 
 public static const uint DDGI_NUM_FIXED_RAYS = 32;
 

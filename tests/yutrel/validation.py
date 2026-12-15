@@ -10,6 +10,29 @@ import subprocess
 import time
 from pathlib import Path
 
+YUTREL_SHADER_SUBDIRS = (
+    "common",
+    "materials",
+    "lumen",
+    "ddgi",
+    "sky_clouds",
+    "fog",
+    "shadows",
+    "lighting",
+    "reflections_ao",
+    "vfx",
+    "post",
+    "debug",
+)
+
+
+def slang_include_args(shaders: Path) -> list[str]:
+    return [
+        arg
+        for inc in (shaders, *(shaders / sub for sub in YUTREL_SHADER_SUBDIRS))
+        for arg in ("-I", str(inc))
+    ]
+
 
 def wait_for(process, log, marker, offset=0, timeout=60):
     deadline = time.monotonic() + timeout

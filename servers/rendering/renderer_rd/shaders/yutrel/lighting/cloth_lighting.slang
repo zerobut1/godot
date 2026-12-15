@@ -1,10 +1,9 @@
 import brdf;
-import common;
 
 public static const float CLOTH_MIN_FUZZ_ROUGHNESS = 0.08;
 
 // Analytic LTC approximation for multiple-scattering microfiber sheen matching
-// UE 5.8.4 BRDF.ush:SheenLTC_Cofficients (Zeltner et al. 2022).
+// UE 5.9 BRDF.ush:SheenLTC_Cofficients (Zeltner et al. 2022).
 // Returns float3(a_inv, b_inv, directional_albedo).
 public float3 sheen_ltc_coefficients(float NoV, float roughness)
 {
@@ -38,7 +37,7 @@ public float sheen_ltc_directional_albedo(float NoV, float roughness)
 }
 
 // Microfiber sheen BRDF f_sheen(V, L) = (SheenLTC_Eval / NoL) * directional_albedo.
-// Callers multiply by NoL * visibility, matching UE 5.8.4 SubstrateEvaluation.ush:1087-1089.
+// Callers multiply by NoL * visibility, matching UE 5.9 SubstrateEvaluation.ush:1087-1089.
 public float sheen_ltc_brdf(float3 N, float3 V, float3 L, float NoV, float roughness)
 {
 	float NoL = dot(N, L);

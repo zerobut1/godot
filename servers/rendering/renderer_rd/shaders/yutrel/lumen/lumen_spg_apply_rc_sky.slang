@@ -26,7 +26,7 @@ void ScreenProbeApplyRadianceCacheAndSkyCS(uint3 group : SV_GroupID, uint lane :
 	}
 	else
 		lighting = sample_sky(ray.direction, lumen_sky_prefilter_mip(float(ray.trace_resolution)));
-	// Match UE 5.8.4 LumenScreenProbeTracing.usf:825-851: apply skylight leaking uniformly across
+	// Match UE 5.9 LumenScreenProbeTracing.usf:825-851: apply skylight leaking uniformly across
 	// RC hits, RC misses, and direct sky misses (using max_trace_distance when unhit).
 	lighting += skylight_leaking(ray.direction, rc_miss ? sp.max_trace_distance : distance);
 	out_radiance[ray.buffer_coord] = float4(quantize_for_float_render_target(lighting * frame.exposure,

@@ -129,8 +129,6 @@ public:
 
 	RID get_uniforms_buffer() const { return uniforms_buffer; }
 	RID get_linear_clamp_sampler() const { return linear_clamp_sampler; }
-	RID get_dummy_inscatter_3d() const { return dummy_inscatter_3d; }
-	RID get_dummy_transmittance_3d() const { return dummy_transmittance_3d; }
 };
 
 } // namespace yutrel

@@ -1,10 +1,8 @@
-import common;
-
 public static const float SKY_PI = 3.14159265358979323846;
 public static const float SKY_PLANET_RADIUS_OFFSET = 0.001; // 1 meter in km
 public static const float SKY_M_TO_KM = 0.001;
 
-// Must match SkyAtmosphereGPUParams in sky_atmosphere_pass.h (240 bytes, 15 x float4).
+// Must match SkyAtmosphereParamsGPU in sky_atmosphere_pass.h (240 bytes, 15 x float4).
 public struct SkyAtmosphereParams
 {
 	public float4 rayleigh_scattering_density; // xyz = rayleigh_scattering (1/km), w = -1/H_R
@@ -141,7 +139,7 @@ public float hg_phase(float g, float cos_theta)
 	return (1.0 - g2) / (4.0 * SKY_PI * denom * sqrt(denom));
 }
 
-// Bruneton 2017 / UE 5.8.4 Transmittance LUT parameterization.
+// Bruneton 2017 / UE 5.9 Transmittance LUT parameterization.
 public void uv_to_transmittance_params(float2 uv, float bottom_r, float top_r, out float view_height, out float view_zenith_cos)
 {
 	float H = sqrt(max(0.0, top_r * top_r - bottom_r * bottom_r));
@@ -438,7 +436,7 @@ public ScatteringIntegration integrate_single_scattering(
 		float3 transmittance_to_sun = sample_transmittance_lut(p_height, sun_zenith_cos, p, transmittance_lut, linear_clamp);
 		float ndotl = saturate(dot(up, sun_dir));
 		float3 ground_albedo = p.ground_albedo_altitude.xyz;
-		// Matches UE 5.8.4 SkyAtmosphere.usf:826 exact planet ground bounce.
+		// Matches UE 5.9 SkyAtmosphere.usf:826 exact planet ground bounce.
 		L += throughput * ground_albedo * (sun_illuminance * transmittance_to_sun * (ndotl / SKY_PI));
 	}
 

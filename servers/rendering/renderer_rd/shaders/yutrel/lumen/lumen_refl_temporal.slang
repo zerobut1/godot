@@ -103,7 +103,7 @@ void temporal(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint inde
 		return;
 	}
 	float3 spec = ycocg_to_rgb(center.xyz);
-	// Match UE 5.8.4 LumenReflectionDenoiserTemporal.usf:348: disoccluded pixels start at 0 frames
+	// Match UE 5.9 LumenReflectionDenoiserTemporal.usf:348: disoccluded pixels start at 0 frames
 	// so the spatial filter gets the full 2-frame disocclusion boost window.
 	float moment = luma(spec) * luma(spec), frames = 0;
 	if (rf.history_valid != 0)

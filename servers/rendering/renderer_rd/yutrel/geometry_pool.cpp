@@ -175,7 +175,7 @@ GeometryPool::~GeometryPool() {
 }
 
 bool GeometryPool::prepare() {
-	if (!pack_shader.prepare("geometry_pool_pack.slang", nullptr, 0)) {
+	if (!pack_shader.prepare("common/geometry_pool_pack.slang", nullptr, 0)) {
 		return false;
 	}
 	return _ensure_buffers(INITIAL_VERTEX_CAPACITY, INITIAL_INDEX_CAPACITY);

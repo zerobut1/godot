@@ -12,7 +12,7 @@ SH3 calc_probe_brdf_pdf_sh(ProbeMaterial m)
 {
 	if (m.is_hair || m.is_foliage)
 	{
-		// Match UE 5.8.4 LumenScreenProbeGatherScreenData.usf:135-146:
+		// Match UE 5.9 LumenScreenProbeGatherScreenData.usf:135-146:
 		// Hair and two-sided foliage integrate over the full sphere (+N and -N hemispheres),
 		// so keep isotropic full-sphere PDF (dot_sh3({1, 0, 0, 0}, sh_basis(dir)) = Y00 = 0.282095 >= 0.1).
 		SH3 sphere_sh = { float4(1.0, 0.0, 0.0, 0.0), float4(0.0), 0.0 };

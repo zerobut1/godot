@@ -30,7 +30,6 @@
 
 #include "lumen_indirect_provider.h"
 
-#include "lumen_blue_noise.h"
 #include "lumen_constants.h"
 #include "lumen_radiance_cache.h"
 #include "lumen_reflections.h"
@@ -85,8 +84,7 @@ struct LumenIndirectProvider::Pipelines {
 };
 
 LumenIndirectProvider::LumenIndirectProvider() :
-		pipelines(std::make_unique<Pipelines>()),
-		blue_noise(std::make_unique<LumenBlueNoise>()) {
+		pipelines(std::make_unique<Pipelines>()) {
 }
 
 bool LumenIndirectProvider::handles_debug_view(DebugViewMode p_mode) const {
@@ -171,12 +169,10 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 		history.resources.instantiate(*pipelines, rt_world_key);
 	}
 
-	IndirectLightingInputs lumen_inputs = p_inputs;
 	if (lighting) {
-		lumen_inputs.blue_noise = blue_noise->get_texture();
-		ERR_FAIL_COND_V(lumen_inputs.blue_noise.is_null(), outputs);
+		ERR_FAIL_COND_V(p_inputs.blue_noise.is_null(), outputs);
 	}
-	outputs.transparent_indirect = history.resources->prepare(lumen_inputs, lighting);
+	outputs.transparent_indirect = history.resources->prepare(p_inputs, lighting);
 	if (history.resources->reflections.is_ready()) {
 		outputs.specular_hit_distance = history.resources->reflections.get_specular_hit_distance();
 		outputs.specular_hit_in_alpha = false;

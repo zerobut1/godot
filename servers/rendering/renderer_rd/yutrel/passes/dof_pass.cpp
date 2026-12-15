@@ -75,9 +75,9 @@ bool DepthOfFieldPass::History::allocate(Size2i p_size) {
 }
 
 RID DepthOfFieldPass::render(History &h, RID p_hdr, Rect2i p_hdr_region, const SceneTextures &p_targets, RID p_frame_buffer, const DepthOfFieldSettings &p_settings) {
-	ERR_FAIL_COND_V(!coc.prepare("dof_coc.slang", nullptr, 0) || !setup.prepare("dof_setup.slang", nullptr, 0) ||
-					!dilate.prepare("dof_dilate.slang", nullptr, 0) || !gather.prepare("dof_gather.slang", nullptr, 0) ||
-					!combine.prepare("dof_combine.slang", nullptr, 0),
+	ERR_FAIL_COND_V(!coc.prepare("post/dof_coc.slang", nullptr, 0) || !setup.prepare("post/dof_setup.slang", nullptr, 0) ||
+					!dilate.prepare("post/dof_dilate.slang", nullptr, 0) || !gather.prepare("post/dof_gather.slang", nullptr, 0) ||
+					!combine.prepare("post/dof_combine.slang", nullptr, 0),
 			RID());
 	ERR_FAIL_COND_V(!h.allocate(p_hdr_region.size), RID());
 	RENDER_TIMESTAMP("Yutrel Depth of Field");

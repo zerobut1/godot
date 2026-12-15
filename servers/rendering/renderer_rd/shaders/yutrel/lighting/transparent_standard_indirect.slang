@@ -1,4 +1,3 @@
-import common;
 import ibl_common;
 import ibl_lighting;
 import rt_reflection_common;

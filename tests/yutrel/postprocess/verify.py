@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 FIXTURE = Path(__file__).resolve().parent
-RELOAD = ("auto_exposure_histogram.slang", "bloom_prefilter.slang", "color_grading_lut.slang", "output.slang")
+RELOAD = ("post/auto_exposure_histogram.slang", "post/bloom_prefilter.slang", "post/color_grading_lut.slang", "post/output.slang")
 
 if __name__ == "__main__":
     sys.path.insert(0, str(FIXTURE.parent))

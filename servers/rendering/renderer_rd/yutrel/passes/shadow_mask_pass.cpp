@@ -35,7 +35,7 @@
 namespace yutrel {
 
 bool ShadowMaskPass::prepare() {
-	if (refresh_shader(shader, "shadow_mask.slang", false, {}, 0)) {
+	if (refresh_shader(shader, "shadows/shadow_mask.slang", false, {}, 0)) {
 		pipeline.setup(shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
 	RD *rd = RD::get_singleton();

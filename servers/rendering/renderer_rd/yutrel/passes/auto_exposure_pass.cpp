@@ -68,7 +68,7 @@ void AutoExposurePass::History::clear() {
 }
 
 bool AutoExposurePass::render(History &h, RID p_color, Rect2i p_region, const EnvironmentSettings &p_environment, float p_time_step) {
-	ERR_FAIL_COND_V(!histogram.prepare("auto_exposure_histogram.slang", nullptr, 0) || !adapt.prepare("auto_exposure_adapt.slang", nullptr, 0), false);
+	ERR_FAIL_COND_V(!histogram.prepare("post/auto_exposure_histogram.slang", nullptr, 0) || !adapt.prepare("post/auto_exposure_adapt.slang", nullptr, 0), false);
 	RENDER_TIMESTAMP("Yutrel Auto Exposure");
 	RD *rd = RD::get_singleton();
 	constexpr uint32_t histogram_bytes = 256 * sizeof(uint32_t);
@@ -132,7 +132,7 @@ void AutoExposurePass::draw_debug_overlay(const History &h, const SceneTextures 
 	if (!h.initialized || h.histogram_buffer.is_null() || h.exposure_texture.is_null()) {
 		return;
 	}
-	if (refresh_shader(debug_shader, "auto_exposure_debug.slang", false, {}, 0)) {
+	if (refresh_shader(debug_shader, "debug/auto_exposure_debug.slang", false, {}, 0)) {
 		RD::PipelineColorBlendState blend = RD::PipelineColorBlendState::create_blend();
 		blend.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
 		blend.attachments.write[0].dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;

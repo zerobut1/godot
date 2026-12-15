@@ -94,7 +94,6 @@ static_assert(offsetof(FrameData, prev_time) == 504);
 
 struct alignas(16) InstanceData {
 	enum Flags : uint32_t {
-		COMPRESSED = 1,
 		HAS_TANGENT = 2,
 		HAS_COLOR = 4,
 		HAS_UV2 = 8,
@@ -106,11 +105,10 @@ struct alignas(16) InstanceData {
 	float model[3][4] = {};
 	float normal[3][4] = {};
 	float prev_model[3][4] = {};
-	float aabb_position[3] = {};
 	uint32_t flags = 0;
-	float aabb_size[3] = {};
 	uint32_t material_id = 0;
-	float uv_scale[4] = {};
+	uint32_t _pad0 = 0;
+	uint32_t _pad1 = 0;
 	float instance_color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	float instance_custom[4] = {};
 
@@ -133,28 +131,17 @@ struct alignas(16) InstanceData {
 		instance_custom[2] = p_custom.b;
 		instance_custom[3] = p_custom.a;
 	}
-
-	void set_compressed_aabb(const AABB &p_aabb) {
-		flags |= COMPRESSED;
-		for (int axis = 0; axis < 3; axis++) {
-			aabb_position[axis] = p_aabb.position[axis];
-			aabb_size[axis] = p_aabb.size[axis];
-		}
-	}
 };
 
-static_assert(sizeof(InstanceData) == 224);
+static_assert(sizeof(InstanceData) == 192);
 static_assert(alignof(InstanceData) == 16);
 static_assert(offsetof(InstanceData, model) == 0);
 static_assert(offsetof(InstanceData, normal) == 48);
 static_assert(offsetof(InstanceData, prev_model) == 96);
-static_assert(offsetof(InstanceData, aabb_position) == 144);
-static_assert(offsetof(InstanceData, flags) == 156);
-static_assert(offsetof(InstanceData, aabb_size) == 160);
-static_assert(offsetof(InstanceData, material_id) == 172);
-static_assert(offsetof(InstanceData, uv_scale) == 176);
-static_assert(offsetof(InstanceData, instance_color) == 192);
-static_assert(offsetof(InstanceData, instance_custom) == 208);
+static_assert(offsetof(InstanceData, flags) == 144);
+static_assert(offsetof(InstanceData, material_id) == 148);
+static_assert(offsetof(InstanceData, instance_color) == 160);
+static_assert(offsetof(InstanceData, instance_custom) == 176);
 
 struct DrawIndexedIndirectCommand {
 	uint32_t index_count = 0;

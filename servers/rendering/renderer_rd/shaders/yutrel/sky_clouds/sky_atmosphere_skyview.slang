@@ -31,7 +31,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 
 	ScatteringIntegration ss = integrate_single_scattering(
 		world_pos, world_dir, 9000000.0,
-		false, // Matches UE 5.8.4 RenderSkyViewLutCS (Ground = false): clean dark horizon silhouette + atmospheric haze
+		false, // Matches UE 5.9 RenderSkyViewLutCS (Ground = false): clean dark horizon silhouette + atmospheric haze
 		true,  // Mie + Rayleigh phase
 		true,  // multi-scattering LUT
 		true,  // variable quadratic step distribution

@@ -33,7 +33,7 @@
 #include <luisa/dsl/struct.h>
 
 #include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
-#include "servers/rendering/renderer_rd/yutrel/material_system.h"
+#include "servers/rendering/renderer_rd/yutrel/material_types.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/yutrel/subsurface_profile_registry.h"
 

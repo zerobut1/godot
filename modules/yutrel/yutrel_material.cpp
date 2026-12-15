@@ -32,7 +32,7 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
-#include "servers/rendering/renderer_rd/yutrel/custom_material.h"
+#include "servers/rendering/renderer_rd/yutrel/custom_material_compiler.h"
 #include "servers/rendering/renderer_rd/yutrel/material_settings.h"
 #include "servers/rendering/rendering_server_default.h"
 
@@ -527,7 +527,7 @@ void YutrelMaterial::_publish() {
 		bool srgb_albedo = false;
 		if (standard) {
 			data.flags |= yutrel::MaterialData::EMISSION_OP_MULTIPLY;
-			settings.possible_shading_models = yutrel::MaterialSystem::shading_model_bit(yutrel::MaterialSystem::SHADING_STANDARD);
+			settings.possible_shading_models = yutrel::shading_model_bit(yutrel::SHADING_STANDARD);
 			settings.render_config.has_emissive_output = false;
 			settings.render_config.uses_world_position = false;
 		}
@@ -542,10 +542,10 @@ void YutrelMaterial::_publish() {
 						const bool unlit = int(value) == 1;
 						if (unlit) {
 							data.flags |= yutrel::MaterialData::UNLIT;
-							settings.possible_shading_models = yutrel::MaterialSystem::shading_model_bit(yutrel::MaterialSystem::SHADING_UNLIT);
+							settings.possible_shading_models = yutrel::shading_model_bit(yutrel::SHADING_UNLIT);
 						} else {
 							data.flags &= ~yutrel::MaterialData::UNLIT;
-							settings.possible_shading_models = yutrel::MaterialSystem::shading_model_bit(yutrel::MaterialSystem::SHADING_STANDARD);
+							settings.possible_shading_models = yutrel::shading_model_bit(yutrel::SHADING_STANDARD);
 						}
 					} else if (param_name == "vertex_color_use_as_albedo") {
 						if (bool(value)) {
@@ -624,30 +624,30 @@ void YutrelMaterial::_publish() {
 			}
 			if (standard) {
 				if (param_name == "base_color_texture") {
-					settings.textures[yutrel::MaterialSystem::ALBEDO] = rid;
+					settings.textures[yutrel::MATERIAL_TEX_ALBEDO] = rid;
 					settings.albedo_srgb = field.srgb;
 				} else if (param_name == "normal_texture") {
-					settings.textures[yutrel::MaterialSystem::NORMAL] = rid;
+					settings.textures[yutrel::MATERIAL_TEX_NORMAL] = rid;
 					data.flags |= yutrel::MaterialData::HAS_NORMAL_MAP;
 				} else if (param_name == "roughness_texture") {
-					settings.textures[yutrel::MaterialSystem::ROUGHNESS] = rid;
+					settings.textures[yutrel::MATERIAL_TEX_ROUGHNESS] = rid;
 				} else if (param_name == "metallic_texture") {
-					settings.textures[yutrel::MaterialSystem::METALLIC] = rid;
+					settings.textures[yutrel::MATERIAL_TEX_METALLIC] = rid;
 				} else if (param_name == "occlusion_texture") {
-					settings.textures[yutrel::MaterialSystem::AO] = rid;
+					settings.textures[yutrel::MATERIAL_TEX_AO] = rid;
 				} else if (param_name == "emissive_texture") {
-					settings.textures[yutrel::MaterialSystem::EMISSION] = rid;
+					settings.textures[yutrel::MATERIAL_TEX_EMISSION] = rid;
 					data.flags |= yutrel::MaterialData::HAS_EMISSION_TEXTURE;
 				}
 			} else {
-				RID &albedo = settings.textures[yutrel::MaterialSystem::ALBEDO];
+				RID &albedo = settings.textures[yutrel::MATERIAL_TEX_ALBEDO];
 				if ((!srgb_albedo && field.srgb) || (albedo.is_null() && (param_name.containsn("albedo") || param_name.containsn("base_color")))) {
 					albedo = rid;
 					srgb_albedo = field.srgb;
 					settings.albedo_srgb = field.srgb;
 				}
-				if (normal && settings.textures[yutrel::MaterialSystem::NORMAL].is_null()) {
-					settings.textures[yutrel::MaterialSystem::NORMAL] = rid;
+				if (normal && settings.textures[yutrel::MATERIAL_TEX_NORMAL].is_null()) {
+					settings.textures[yutrel::MATERIAL_TEX_NORMAL] = rid;
 					data.flags |= yutrel::MaterialData::HAS_NORMAL_MAP;
 				}
 			}

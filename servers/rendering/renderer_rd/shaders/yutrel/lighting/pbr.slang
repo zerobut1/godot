@@ -272,7 +272,7 @@ public LightingContribution evaluate_hair_direct(ShadingData p, float3 L, float3
 	return { bsdf * radiance * visibility, float3(0.0) };
 }
 
-// Match UE 5.8.4 TwoSidedBxDF (ShadingModels.ush:942-955).
+// Match UE 5.9 TwoSidedBxDF (ShadingModels.ush:942-955).
 // Yutrel's D_GGX takes alpha (not a2), so alpha = 0.6 matches UE5's D_GGX(0.6 * 0.6, saturate(-VoL)).
 public LightingContribution evaluate_two_sided_foliage_direct(ShadingData p, float3 L, float3 radiance, float visibility)
 {

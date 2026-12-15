@@ -39,7 +39,7 @@
 namespace yutrel {
 
 void SkyboxPass::prepare() {
-	if (refresh_shader(shader, "skybox.slang", false, {}, 0)) {
+	if (refresh_shader(shader, "sky_clouds/skybox.slang", false, {}, 0)) {
 		RD::PipelineDepthStencilState depth;
 		depth.enable_depth_test = true;
 		depth.enable_depth_write = false;

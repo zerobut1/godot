@@ -113,12 +113,12 @@ struct SkyAtmosphereSettings {
 	float altitude_offset_km = 0.0f;
 	Color linear_ground_albedo = Color(0.4f, 0.4f, 0.4f);
 
-	// Rayleigh scattering (UE 5.8.4 Earth default: (0.005802, 0.013558, 0.033100) / km).
+	// Rayleigh scattering (UE 5.9 Earth default: (0.005802, 0.013558, 0.033100) / km).
 	Color linear_rayleigh_scattering = Color(0.175287f, 0.409607f, 1.0f);
 	float rayleigh_scattering_scale = 0.0331f;
 	float rayleigh_scale_height_km = 8.0f;
 
-	// Mie scattering and absorption (UE 5.8.4 Earth default: 0.003996 / km, 0.000444 / km, g = 0.8).
+	// Mie scattering and absorption (UE 5.9 Earth default: 0.003996 / km, 0.000444 / km, g = 0.8).
 	Color linear_mie_scattering = Color(1.0f, 1.0f, 1.0f);
 	float mie_scattering_scale = 0.003996f;
 	Color linear_mie_absorption = Color(1.0f, 1.0f, 1.0f);
@@ -126,7 +126,7 @@ struct SkyAtmosphereSettings {
 	float mie_anisotropy = 0.8f;
 	float mie_scale_height_km = 1.2f;
 
-	// Ozone absorption tent profile (UE 5.8.4 Earth default: (0.000650, 0.001881, 0.000085) / km).
+	// Ozone absorption tent profile (UE 5.9 Earth default: (0.000650, 0.001881, 0.000085) / km).
 	Color linear_ozone_absorption = Color(0.345561f, 1.0f, 0.045189f);
 	float ozone_absorption_scale = 0.001881f;
 	float ozone_tent_center_km = 25.0f;
@@ -191,7 +191,7 @@ struct FogLayerSettings {
 struct FogSettings {
 	bool enabled = false;
 
-	// Dual-layer Exponential Height Fog (UE 5.8.4 FExponentialHeightFogData[2]).
+	// Dual-layer Exponential Height Fog (UE 5.9 FExponentialHeightFogData[2]).
 	FogLayerSettings primary = { 0.02f, 0.2f, 0.0f };
 	FogLayerSettings secondary = { 0.0f, 0.2f, 0.0f };
 	Color linear_inscattering_color = Color(0.447f, 0.638f, 1.0f);

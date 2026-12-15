@@ -41,6 +41,7 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/yutrel/lumen/lumen_translucency_volume.h"
 #include "servers/rendering/renderer_rd/yutrel/material_settings.h"
+#include "servers/rendering/renderer_rd/yutrel/material_system.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/rendering_server_globals.h"
 
@@ -778,7 +779,6 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 		const LocalVector<Uniform> setup_uniforms = {
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
 			Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, r_fog_pass.get_uniforms_buffer()),
-			Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.blue_noise),
 			Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, heightmap_rd),
 			Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, volume_buffer.get_buffer()),
 			Uniform(RD::UNIFORM_TYPE_IMAGE, 5, r_history.vbuffer_a),
@@ -804,7 +804,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 				rd->compute_list_dispatch(list, groups_x, groups_y, groups_z);
 				rd->compute_list_end();
 			}
-		} else if (builtin_setup_shader.prepare("volumetric_fog_setup.slang")) {
+		} else if (builtin_setup_shader.prepare("fog/volumetric_fog_setup.slang")) {
 			const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(builtin_setup_shader.shader.get_shader(), 0, setup_uniforms);
 			if (set0.is_valid()) {
 				const ScopedGpuLabel label("VolumetricFog Setup", Color(0.5, 0.8, 0.95));
@@ -823,7 +823,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 	const uint32_t prev_slot = curr_slot ^ 1u;
 	{
 		ComputePipeline &active_light_shader = use_rt_shadows ? light_rt_shader : light_shader;
-		const char *shader_name = use_rt_shadows ? "volumetric_fog_light_rt.slang" : "volumetric_fog_light.slang";
+		const char *shader_name = use_rt_shadows ? "fog/volumetric_fog_light_rt.slang" : "fog/volumetric_fog_light.slang";
 		if (active_light_shader.prepare(shader_name)) {
 			const RID shader = active_light_shader.shader.get_shader();
 			const RID hist_scatter = r_history.valid ? r_history.scatter_history[prev_slot] : dummy_sampled_black_3d;
@@ -896,7 +896,7 @@ bool VolumetricFogPass::prepare_and_render(const RenderInputs &p_inputs, History
 
 	// Stage 3: Front-to-back raymarch integration along Z (combines filtered lighting radiance with exact Setup medium).
 	RENDER_TIMESTAMP("Yutrel Volumetric Fog Integrate");
-	if (integrate_shader.prepare("volumetric_fog_integrate.slang")) {
+	if (integrate_shader.prepare("fog/volumetric_fog_integrate.slang")) {
 		const RID shader = integrate_shader.shader.get_shader();
 		const RID out_trans = (colored && r_history.integrated_transmittance.is_valid()) ? r_history.integrated_transmittance : dummy_storage_rgba8_3d;
 
