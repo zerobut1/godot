@@ -23,10 +23,11 @@ size = Vector3(0.32, 0.86, 4)
 [node name="Shadows" type="Node3D"]
 
 [node name="Environment" type="YutrelEnvironment" parent="."]
+gi_mode = 0
 shadow_mode = 1
 shadow_resolution = 1024
 sky_intensity = 0.0
-tone_mapping = 3
+grading_tone_mapping = 3
 rtao_enabled = false
 
 [node name="Rig" type="Node3D" parent="."]

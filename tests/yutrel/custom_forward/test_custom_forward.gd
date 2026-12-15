@@ -683,7 +683,7 @@ func test_prepass_gbuffer_and_indirect() -> void:
 	sky.sky_color = Color(0.02, 0.02, 0.02)
 	sky.sky_intensity = 0.2
 	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
-	sky.lumen_reflections_enabled = true
+	sky.lumen_reflection_enabled = true
 	sky.lumen_reflection_max_roughness = 0.5
 	sky.lumen_short_range_ao_enabled = true
 	# Make emissive wall bright warm red-orange so Lumen bounce diffuse & reflection are unmistakable.
@@ -735,8 +735,8 @@ func run_test() -> void:
 	camera.make_current()
 
 	sky = YutrelEnvironment.new()
-	sky.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	sky.debanding_enabled = false
+	sky.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	sky.output_debanding_enabled = false
 	sky.sky_intensity = 0.0
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM

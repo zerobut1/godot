@@ -11,8 +11,9 @@ material = SubResource("Material")
 [node name="IBLTest" type="Node3D"]
 
 [node name="Sky" type="YutrelEnvironment" parent="."]
+gi_mode = 0
 sky_color = Color(1, 1, 1, 1)
-tone_mapping = 3
+grading_tone_mapping = 3
 
 [node name="Sphere" type="MeshInstance3D" parent="."]
 mesh = SubResource("Sphere")

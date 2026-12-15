@@ -66,8 +66,8 @@ func run() -> void:
 	var sample_pos := Vector2i(view.size.x / 12, view.size.y / 12)
 	var before := (await snapshot(view)).get_pixelv(sample_pos)
 	env.grading_temperature = -1
-	env.vignette_intensity = 1
-	env.vignette_smoothness = 1
+	env.lens_vignette_intensity = 1
+	env.lens_vignette_smoothness = 1
 	var after := (await snapshot(view)).get_pixelv(sample_pos)
 	check(before.r - after.r > 0.03, "Live grading and vignette darken the editor sky")
 	box.material_override = StandardMaterial3D.new()
@@ -80,7 +80,7 @@ func run() -> void:
 		env.bloom_enabled = not env.bloom_enabled
 		env.auto_exposure_enabled = not env.auto_exposure_enabled
 		env.grading_temperature *= -1.0
-		env.vignette_intensity = 1.0 - env.vignette_intensity
+		env.lens_vignette_intensity = 1.0 - env.lens_vignette_intensity
 		var changed := (await snapshot(view)).get_pixelv(diagnostic_point)
 		check(ref.is_equal_approx(changed), "Independent diagnostic output in mode %d: %s vs %s" % [mode, ref, changed])
 	popup.id_pressed.emit(YutrelEnvironment.DEBUG_VIEW_AUTO_EXPOSURE)
@@ -104,11 +104,11 @@ func run() -> void:
 	# Exercise the imported PNG (CompressedTexture2D) through the same output
 	# path as the runtime ImageTexture. Intermediate channels expose double gamma.
 	env.grading_temperature = 0
-	env.vignette_intensity = 0
+	env.lens_vignette_intensity = 0
 	box.hide()
 	env.sky_color = Color(0.82, 0.44, 0.23)
 	env.sky_intensity = 1
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	var original := (await snapshot(view)).get_pixelv(sample_pos)
 	env.grading_lut = load("res://swap_rb.png")
 	check(env.grading_lut is CompressedTexture2D, "Editor imports strip PNG as a texture")

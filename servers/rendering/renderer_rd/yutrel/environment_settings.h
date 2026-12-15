@@ -111,10 +111,10 @@ struct SkyAtmosphereSettings {
 	float planet_radius_km = 6360.0f;
 	float atmosphere_height_km = 60.0f;
 	float altitude_offset_km = 0.0f;
-	Color linear_ground_albedo = Color(0.4f, 0.4f, 0.4f);
+	Color linear_ground_albedo = Color(0.66518f, 0.66518f, 0.66518f).srgb_to_linear();
 
 	// Rayleigh scattering (UE 5.9 Earth default: (0.005802, 0.013558, 0.033100) / km).
-	Color linear_rayleigh_scattering = Color(0.175287f, 0.409607f, 1.0f);
+	Color linear_rayleigh_scattering = Color(0.45568f, 0.67234f, 1.0f).srgb_to_linear();
 	float rayleigh_scattering_scale = 0.0331f;
 	float rayleigh_scale_height_km = 8.0f;
 
@@ -127,7 +127,7 @@ struct SkyAtmosphereSettings {
 	float mie_scale_height_km = 1.2f;
 
 	// Ozone absorption tent profile (UE 5.9 Earth default: (0.000650, 0.001881, 0.000085) / km).
-	Color linear_ozone_absorption = Color(0.345561f, 1.0f, 0.045189f);
+	Color linear_ozone_absorption = Color(0.62260f, 1.0f, 0.23530f).srgb_to_linear();
 	float ozone_absorption_scale = 0.001881f;
 	float ozone_tent_center_km = 25.0f;
 	float ozone_tent_width_km = 15.0f;
@@ -153,7 +153,7 @@ struct VolumetricCloudSettings {
 	float erosion_strength = 0.38f;
 	float shape_scale = 1.0f;
 	float detail_scale = 1.0f;
-	Color linear_albedo = Color(0.890005f, 0.890005f, 0.911408f);
+	Color linear_albedo = Color(0.95f, 0.95f, 0.96f).srgb_to_linear();
 
 	float multi_scattering_contribution = 0.55f;
 	float multi_scattering_occlusion = 0.5f;
@@ -194,8 +194,8 @@ struct FogSettings {
 	// Dual-layer Exponential Height Fog (UE 5.9 FExponentialHeightFogData[2]).
 	FogLayerSettings primary = { 0.02f, 0.2f, 0.0f };
 	FogLayerSettings secondary = { 0.0f, 0.2f, 0.0f };
-	Color linear_inscattering_color = Color(0.447f, 0.638f, 1.0f);
-	Color linear_directional_inscattering_color = Color(0.25f, 0.25f, 0.125f);
+	Color linear_inscattering_color = Color(0.700f, 0.819f, 1.0f).srgb_to_linear();
+	Color linear_directional_inscattering_color = Color(0.537f, 0.537f, 0.391f).srgb_to_linear();
 	float directional_inscattering_exponent = 4.0f;
 	float directional_inscattering_start_distance = 100.0f;
 	float start_distance = 0.0f;
@@ -228,6 +228,7 @@ struct FogSettings {
 
 	// Optional world-space 2D heightmap texture (terrain-following fog).
 	RID volumetric_heightmap_rid;
+	uint64_t volumetric_heightmap_revision = 0;
 	Vector2 volumetric_heightmap_world_min_xz = Vector2(-500.0f, -500.0f);
 	Vector2 volumetric_heightmap_world_max_xz = Vector2(500.0f, 500.0f);
 	float volumetric_heightmap_scale = 100.0f;
@@ -306,7 +307,7 @@ struct EnvironmentSettings {
 	ToneMappingMode tone_mapping = ToneMappingMode::AGX_PUNCHY;
 	float exposure = 1.0f;
 	SkyMode sky_mode = SkyMode::CONSTANT_COLOR;
-	Color linear_sky_color = Color(0.08f, 0.08f, 0.08f);
+	Color linear_sky_color = Color(0.22f, 0.25f, 0.30f).srgb_to_linear();
 	RID sky_texture_rid;
 	uint64_t sky_texture_revision = 0;
 	RID sky_material_rid;
@@ -321,7 +322,7 @@ struct EnvironmentSettings {
 	bool shadow_rt_half_resolution = true;
 	bool shadow_rt_half_resolution_when_upscaling = false;
 	int shadow_rt_samples = 1;
-	GIMode gi_mode = GIMode::DDGI;
+	GIMode gi_mode = GIMode::LUMEN;
 	LumenSettings lumen;
 	PathTracingSettings path_tracing;
 	bool rtao_enabled = true;

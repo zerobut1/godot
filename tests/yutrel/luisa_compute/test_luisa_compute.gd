@@ -181,7 +181,7 @@ func _test_first_pt_frame() -> void:
 	env.pt_accumulate = false
 	env.auto_exposure_enabled = false
 	env.bloom_enabled = false
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	views[0].add_child(env)
 	var mat := StandardMaterial3D.new()
 	mat.emission_enabled = true
@@ -241,8 +241,8 @@ func _test_path_tracer_scene() -> void:
 	env.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
 	env.sky_color = Color(0.05, 0.08, 0.14)
 	env.sky_intensity = 0.5
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env.exposure = 1.0
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.exposure_multiplier = 1.0
 	env.auto_exposure_enabled = false
 	env.bloom_enabled = false
 	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
@@ -666,11 +666,11 @@ public SurfaceData evaluate_material(SurfaceInput input, MaterialParams p)
 	env.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
 	env.sky_color = Color.BLACK
 	env.sky_intensity = 0.0
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env.exposure = 1.0
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.exposure_multiplier = 1.0
 	env.auto_exposure_enabled = false
 	env.bloom_enabled = false
-	env.debanding_enabled = false
+	env.output_debanding_enabled = false
 	env.rtao_enabled = false
 	env.rt_reflection_enabled = false
 	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
@@ -1116,10 +1116,10 @@ func _test_pt_migrated_coverage_and_debug_views() -> void:
 	env.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
 	env.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
 	env.sky_intensity = 0.0
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	env.auto_exposure_enabled = false
 	env.bloom_enabled = false
-	env.debanding_enabled = false
+	env.output_debanding_enabled = false
 	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
 	env.pt_max_bounces = 3
 	env.pt_samples_per_pixel = 4

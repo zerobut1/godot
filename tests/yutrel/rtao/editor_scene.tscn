@@ -14,8 +14,9 @@ size = Vector3(0.3, 5, 2)
 [node name="RTAOTest" type="Node3D"]
 
 [node name="Sky" type="YutrelEnvironment" parent="."]
+gi_mode = 0
 sky_color = Color(1, 1, 1, 1)
-tone_mapping = 3
+grading_tone_mapping = 3
 
 [node name="Corner" type="Node3D" parent="."]
 

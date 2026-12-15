@@ -13,6 +13,7 @@ material = SubResource("Emitter")
 [node name="PostprocessTest" type="Node3D"]
 
 [node name="Environment" type="YutrelEnvironment" parent="."]
+gi_mode = 0
 sky_color = Color(1, 1, 1, 1)
 sky_intensity = 0.5
 rtao_enabled = false
@@ -20,7 +21,7 @@ rt_reflection_enabled = false
 auto_exposure_enabled = true
 bloom_enabled = true
 grading_temperature = 0.25
-vignette_intensity = 0.5
+lens_vignette_intensity = 0.5
 
 [node name="Box" type="MeshInstance3D" parent="."]
 position = Vector3(0, 0, -4)

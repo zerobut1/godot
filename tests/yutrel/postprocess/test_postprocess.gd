@@ -17,10 +17,10 @@ const FLOAT_PROPERTIES := {
 	"grading_contrast": [1, 0, 2],
 	"grading_saturation": [1, 0, 2],
 	"grading_lut_intensity": [1, 0, 1],
-	"vignette_intensity": [0, 0, 1],
-	"vignette_smoothness": [0.5, 0.05, 1],
+	"lens_vignette_intensity": [0, 0, 1],
+	"lens_vignette_smoothness": [0.5, 0.05, 1],
 }
-const BOOL_PROPERTIES := {"auto_exposure_enabled": false, "bloom_enabled": false, "debanding_enabled": true}
+const BOOL_PROPERTIES := {"auto_exposure_enabled": false, "bloom_enabled": false, "output_debanding_enabled": true}
 const COLOR_PROPERTIES := ["grading_shadows", "grading_midtones", "grading_highlights"]
 
 var view: SubViewport
@@ -101,15 +101,29 @@ func properties() -> void:
 				return int(info["usage"])
 		return 0
 	var fresh := YutrelEnvironment.new()
-	check((usage_of.call(fresh, "exposure") & PROPERTY_USAGE_READ_ONLY) == 0, "Manual exposure editable when auto exposure off")
+	check(fresh.gi_mode == YutrelEnvironment.GI_MODE_LUMEN, "D-019 default GI mode is Lumen")
+	check(fresh.shadow_mode == YutrelEnvironment.SHADOW_MODE_RAY_TRACED, "D-019 default shadow mode is Ray Traced")
+	check((usage_of.call(fresh, "exposure_multiplier") & PROPERTY_USAGE_READ_ONLY) == 0, "Manual exposure editable when auto exposure off")
 	check((usage_of.call(fresh, "auto_exposure_low_percent") & PROPERTY_USAGE_EDITOR) == 0, "Auto exposure sub-properties hidden when off")
 	check((usage_of.call(fresh, "auto_exposure_low_percent") & PROPERTY_USAGE_STORAGE) != 0, "Hidden sub-properties keep storage")
 	fresh.auto_exposure_enabled = true
-	check((usage_of.call(fresh, "exposure") & PROPERTY_USAGE_READ_ONLY) != 0, "Manual exposure read-only when auto exposure on")
+	check((usage_of.call(fresh, "exposure_multiplier") & PROPERTY_USAGE_READ_ONLY) != 0, "Manual exposure read-only when auto exposure on")
 	check((usage_of.call(fresh, "auto_exposure_low_percent") & PROPERTY_USAGE_EDITOR) != 0, "Auto exposure sub-properties visible when on")
+	check((usage_of.call(fresh, "lens_vignette_smoothness") & PROPERTY_USAGE_EDITOR) == 0, "Vignette smoothness hidden when intensity is 0")
+	fresh.lens_vignette_intensity = 0.25
+	check((usage_of.call(fresh, "lens_vignette_smoothness") & PROPERTY_USAGE_EDITOR) != 0, "Vignette smoothness visible when intensity > 0")
+	check((usage_of.call(fresh, "lens_film_grain_size") & PROPERTY_USAGE_EDITOR) == 0, "Film grain size hidden when intensity is 0")
+	fresh.lens_film_grain_intensity = 0.25
+	check((usage_of.call(fresh, "lens_film_grain_size") & PROPERTY_USAGE_EDITOR) != 0, "Film grain size visible when intensity > 0")
 	fresh.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
 	check((usage_of.call(fresh, "lumen_indirect_intensity") & PROPERTY_USAGE_EDITOR) != 0, "Lumen properties visible in Lumen GI mode")
 	check((usage_of.call(fresh, "rtao_enabled") & PROPERTY_USAGE_EDITOR) == 0, "RTAO hidden in Lumen GI mode")
+	fresh.lumen_reflection_enabled = false
+	check((usage_of.call(fresh, "lumen_reflection_enabled") & PROPERTY_USAGE_EDITOR) != 0, "lumen_reflection_enabled toggle stays visible when off")
+	check((usage_of.call(fresh, "lumen_reflection_max_roughness") & PROPERTY_USAGE_EDITOR) == 0, "Lumen reflection sub-properties hidden when off")
+	fresh.gi_mode = YutrelEnvironment.GI_MODE_PATH_TRACING
+	check((usage_of.call(fresh, "shadow_mode") & PROPERTY_USAGE_EDITOR) == 0, "Shadow properties hidden in Path Tracing GI mode")
+	check((usage_of.call(fresh, "forward_rt_reflection_rate") & PROPERTY_USAGE_EDITOR) == 0, "forward_rt_reflection_rate hidden in Path Tracing GI mode")
 	fresh.gi_mode = YutrelEnvironment.GI_MODE_DDGI
 	check((usage_of.call(fresh, "lumen_indirect_intensity") & PROPERTY_USAGE_EDITOR) == 0, "Lumen properties hidden in DDGI mode")
 	check((usage_of.call(fresh, "rtao_enabled") & PROPERTY_USAGE_EDITOR) != 0, "RTAO visible in DDGI mode")
@@ -405,7 +419,7 @@ func tonemap_gray(c: float, mode: int) -> float:
 
 func grading() -> void:
 	for mode in [0, 1, 2]:
-		env.tone_mapping = mode
+		env.grading_tone_mapping = mode
 		for gray in [0.0, 0.01, 0.04, 0.18, 0.5, 1.0, 4.0, 16.0]:
 			env.sky_intensity = gray
 			var expected := tonemap_gray(gray, mode)
@@ -416,10 +430,10 @@ func grading() -> void:
 			env.sky_intensity = gray
 			var expected := tonemap_gray(gray, mode)
 			close_rgb(await center(), Color(expected, expected, expected), 0.002, "Tone curve at LUT grid point")
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	env.sky_intensity = 0.3
 	for mode in [3, 2]:
-		env.tone_mapping = mode
+		env.grading_tone_mapping = mode
 		for direction in [1.0, -1.0]:
 			env.grading_temperature = 0.8 * direction
 			var temp := await center()
@@ -429,7 +443,7 @@ func grading() -> void:
 			var tint := await center()
 			check(((tint.r + tint.b) * 0.5 - tint.g) * direction > 0.04, "Bradford tint %s" % tint)
 			env.grading_tint = 0
-	env.tone_mapping = 3
+	env.grading_tone_mapping = 3
 	env.grading_saturation = 0
 	for primary in [Color.RED, Color.GREEN]:
 		env.sky_color = primary
@@ -461,7 +475,7 @@ func grading() -> void:
 	env.grading_lut = strip
 	var original: Color
 	for mode in [3, 2]:
-		env.tone_mapping = mode
+		env.grading_tone_mapping = mode
 		env.grading_lut_intensity = 0
 		original = await center()
 		if mode == 3:
@@ -479,28 +493,28 @@ func grading() -> void:
 
 
 func transfer() -> void:
-	env.tone_mapping = 2
+	env.grading_tone_mapping = 2
 	env.sky_intensity = 0.4
-	env.debanding_enabled = false
+	env.output_debanding_enabled = false
 	var clean := await snapshot()
-	env.vignette_intensity = 0.7
+	env.lens_vignette_intensity = 0.7
 	var vignette := await snapshot()
 	check(vignette.get_pixel(1, 1).r < clean.get_pixel(1, 1).r * 0.36, "Vignette darkens corners")
 	close_rgb(vignette.get_pixelv(view.size / 2), clean.get_pixelv(view.size / 2), 0.0001, "Vignette preserves center")
-	env.vignette_intensity = 0
-	env.debanding_enabled = true
+	env.lens_vignette_intensity = 0
+	env.output_debanding_enabled = true
 	check((await snapshot()).get_data() == clean.get_data(), "HDR bypasses dither bit-for-bit")
 	view.use_hdr_2d = false
-	env.tone_mapping = 3
+	env.grading_tone_mapping = 3
 	env.sky_intensity = 4.0
-	env.vignette_intensity = 0.7
+	env.lens_vignette_intensity = 0.7
 	var clipped := (await snapshot()).get_pixel(0, 0)
 	check(absf(clipped.r - Color(0.3, 0.3, 0.3).linear_to_srgb().r) < 0.012, "None clips display output before vignette")
-	env.vignette_intensity = 0
+	env.lens_vignette_intensity = 0
 	env.sky_intensity = 0.4
-	env.debanding_enabled = false
+	env.output_debanding_enabled = false
 	var none := await snapshot()
-	env.debanding_enabled = true
+	env.output_debanding_enabled = true
 	check((await snapshot()).get_data() == none.get_data(), "Tone Mapping None bypasses dither on 8-bit target")
 
 	# Render a smooth horizontal ramp. Adjacent rows have identical undithered radiance.
@@ -519,10 +533,10 @@ func transfer() -> void:
 	screen.material_override = mat
 	screen.position.z = -4
 	view.add_child(screen)
-	env.tone_mapping = 2
-	env.debanding_enabled = false
+	env.grading_tone_mapping = 2
+	env.output_debanding_enabled = false
 	var plain := await snapshot(3)
-	env.debanding_enabled = true
+	env.output_debanding_enabled = true
 	var dither := await snapshot()
 	var count := 0
 	var total := 0.0
@@ -554,6 +568,7 @@ func run() -> void:
 	view.add_child(camera)
 	camera.make_current()
 	env = YutrelEnvironment.new()
+	env.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	env.sky_color = Color.WHITE
 	env.rtao_enabled = false
 	env.rt_reflection_enabled = false
@@ -569,7 +584,7 @@ func run() -> void:
 	env.auto_exposure_max_ev = -0.25
 	env.grading_lut = ImageTexture.create_from_image(make_strip(true))
 	env.grading_temperature = 0.4
-	env.vignette_intensity = 0.65
+	env.lens_vignette_intensity = 0.65
 	var combined := await snapshot(4)
 	if OS.has_environment("YUTREL_POSTPROCESS_RELOAD_MARKER"):
 		print("POSTPROCESS READY FOR RELOAD")
@@ -580,22 +595,22 @@ func run() -> void:
 	var same_strip := env.grading_lut
 	env.grading_lut = same_strip
 	env.bloom_intensity = 0.22
-	env.vignette_smoothness = 0.32
+	env.lens_vignette_smoothness = 0.32
 	await snapshot(3)
 	env.grading_tint = 0.1
 	await snapshot(4)
 	print("POSTPROCESS CACHE END")
 	env.grading_tint = 0
-	env.vignette_smoothness = 0.5
+	env.lens_vignette_smoothness = 0.5
 	emitter.free()
 	env.auto_exposure_min_ev = -6
 	env.auto_exposure_max_ev = 6
 	env.grading_lut = null
 	env.grading_temperature = 0
-	env.vignette_intensity = 0
+	env.lens_vignette_intensity = 0
 	env.auto_exposure_enabled = false
 	env.bloom_enabled = false
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	await snapshot()
 	digest.start(HashingContext.HASH_SHA256)
 	digest.update(combined.get_data())

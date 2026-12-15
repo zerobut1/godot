@@ -287,11 +287,11 @@ func reflections() -> void:
 	sky.lumen_reflection_hit_lighting = true
 	var no_cache := await snapshot(4)
 	check(Samples.red_reflection(panel(no_cache, "Mirror")), "Mirror HWRT remains valid without the radiance cache")
-	sky.lumen_reflections_enabled = false
+	sky.lumen_reflection_enabled = false
 	var gather := await snapshot(8)
 	check(finite_hdr(gather) and panel(gather, "Rough").r > 0.06, "Screen probes supply rough specular with reflections disabled")
 	sky.lumen_radiance_cache_enabled = true
-	sky.lumen_reflections_enabled = true
+	sky.lumen_reflection_enabled = true
 	sky.lumen_screen_traces_enabled = true
 	check(Samples.red_reflection(panel(await snapshot(12), "Mirror")), "Traced reflections recover")
 	sky.lumen_screen_traces_enabled = false
@@ -403,7 +403,7 @@ func layered_indirect() -> void:
 	var old_distance := sky.lumen_max_trace_distance
 	var old_rc := sky.lumen_radiance_cache_enabled
 	var old_tv := sky.lumen_translucency_volume_enabled
-	var old_refl := sky.lumen_reflections_enabled
+	var old_refl := sky.lumen_reflection_enabled
 	var sun: DirectionalLight3D = room.get_node("Cavity/Sun")
 	var was_visible := sun.visible
 	sun.hide()
@@ -411,7 +411,7 @@ func layered_indirect() -> void:
 	var fixture := Node3D.new()
 	camera.add_child(fixture)
 	sky.lumen_radiance_cache_enabled = false
-	sky.lumen_reflections_enabled = false
+	sky.lumen_reflection_enabled = false
 	sky.lumen_translucency_volume_enabled = true
 	sky.lumen_max_trace_distance = 21.0
 	var emitter := StandardMaterial3D.new()
@@ -485,7 +485,7 @@ func layered_indirect() -> void:
 	sky.lumen_max_trace_distance = old_distance
 	sky.lumen_radiance_cache_enabled = old_rc
 	sky.lumen_translucency_volume_enabled = old_tv
-	sky.lumen_reflections_enabled = old_refl
+	sky.lumen_reflection_enabled = old_refl
 
 
 func switch_modes() -> void:
@@ -650,7 +650,7 @@ func run() -> void:
 	camera = room.get_node("Camera")
 	camera.make_current()
 	sky = room.get_node("Sky")
-	sky.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	sky.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
 	await image_hash()
 	await hot_reload()

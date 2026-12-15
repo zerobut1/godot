@@ -18,8 +18,9 @@ size = Vector3(0.2, 4, 4)
 [node name="DDGITest" type="Node3D"]
 
 [node name="Sky" type="YutrelEnvironment" parent="."]
+gi_mode = 1
 sky_intensity = 0.0
-tone_mapping = 3
+grading_tone_mapping = 3
 
 [node name="Volume" type="YutrelDDGIVolume" parent="."]
 size = Vector3(8, 8, 8)

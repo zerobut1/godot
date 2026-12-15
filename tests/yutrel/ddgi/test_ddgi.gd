@@ -330,8 +330,9 @@ func run() -> void:
 	view.add_child(camera)
 	camera.make_current()
 	sky = YutrelEnvironment.new()
+	sky.gi_mode = YutrelEnvironment.GI_MODE_DDGI
 	sky.sky_intensity = 0
-	sky.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	sky.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	view.add_child(sky)
 	geometry = Node3D.new()
 	view.add_child(geometry)

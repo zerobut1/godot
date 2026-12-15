@@ -74,7 +74,7 @@ size = Vector2(20, 10)
 
 [node name="Sky" type="YutrelEnvironment" parent="."]
 gi_mode = 2
-tone_mapping = 3
+grading_tone_mapping = 3
 sky_color = Color(1, 1, 1, 1)
 sky_intensity = 0.0
 lumen_world_cache_max_entries_log2 = 16
@@ -84,7 +84,7 @@ lumen_world_cache_max_frames_accumulated = 4
 lumen_radiance_cache_enabled = true
 lumen_screen_traces_enabled = true
 lumen_short_range_ao_enabled = true
-lumen_reflections_enabled = true
+lumen_reflection_enabled = true
 lumen_reflection_max_roughness = 0.4
 lumen_reflection_fade_length = 0.1
 

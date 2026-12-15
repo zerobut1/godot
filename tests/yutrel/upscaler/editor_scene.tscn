@@ -27,9 +27,10 @@ material = SubResource("Metal")
 [node name="UpscalerTest" type="Node3D"]
 
 [node name="Environment" type="YutrelEnvironment" parent="."]
+gi_mode = 1
 upscaler_mode = 1
 upscaler_quality = 1
-tone_mapping = 3
+grading_tone_mapping = 3
 sky_color = Color(0.22, 0.32, 0.48, 1)
 shadow_mode = 1
 

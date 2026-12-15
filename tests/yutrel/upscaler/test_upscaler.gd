@@ -138,7 +138,7 @@ func run() -> void:
 		sky.upscaler_quality = quality
 		sky.upscaler_sharpness = -1 if quality == 0 else 2
 		check(sky.upscaler_sharpness == (0.0 if quality == 0 else 1.0), "Sharpness clamps at both endpoints")
-		sky.exposure = 1.0 + quality * 0.1
+		sky.exposure_multiplier = 1.0 + quality * 0.1
 		mesh.position.x = 0.12 * quality
 		var image := await snapshot(8)
 		check_image(image, quality)
@@ -172,7 +172,7 @@ func run() -> void:
 		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS
 		for quality in dlss_qualities:
 			sky.upscaler_quality = quality
-			sky.exposure = 1.0 + quality * 0.1
+			sky.exposure_multiplier = 1.0 + quality * 0.1
 			mesh.position.x = 0.12 * quality
 			var image := await snapshot(8)
 			check_image(image, quality)

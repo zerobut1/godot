@@ -183,13 +183,13 @@ func test_multi_subviewport_persistent_ubos() -> void:
 	env_a.sky_mode = YutrelEnvironment.SKY_MODE_ATMOSPHERE
 	env_a.sky_intensity = 0.05
 	env_a.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
-	env_a.lumen_reflections_enabled = true
+	env_a.lumen_reflection_enabled = true
 	env_a.lumen_short_range_ao_enabled = true
 	env_a.lumen_translucency_volume_enabled = true
 	env_a.auto_exposure_enabled = false
 	env_a.bloom_enabled = false
-	env_a.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env_a.exposure = 1.0
+	env_a.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env_a.exposure_multiplier = 1.0
 	vp_a.add_child(env_a)
 	var sun_a1 := DirectionalLight3D.new()
 	sun_a1.light_color = Color(1.0, 0.05, 0.05)
@@ -225,8 +225,8 @@ func test_multi_subviewport_persistent_ubos() -> void:
 	env_b.rt_reflection_half_resolution = true
 	env_b.auto_exposure_enabled = false
 	env_b.bloom_enabled = false
-	env_b.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env_b.exposure = 2.0
+	env_b.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env_b.exposure_multiplier = 2.0
 	vp_b.add_child(env_b)
 	var sun_b := DirectionalLight3D.new()
 	sun_b.light_color = Color(0.05, 0.1, 1.0)
@@ -251,12 +251,12 @@ func test_multi_subviewport_persistent_ubos() -> void:
 	env_c.sky_color = Color.BLACK
 	env_c.sky_intensity = 0.0
 	env_c.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
-	env_c.lumen_reflections_enabled = true
+	env_c.lumen_reflection_enabled = true
 	env_c.lumen_short_range_ao_enabled = true
 	env_c.auto_exposure_enabled = false
 	env_c.bloom_enabled = false
-	env_c.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env_c.exposure = 0.6
+	env_c.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env_c.exposure_multiplier = 0.6
 	vp_c.add_child(env_c)
 	var sun_c := DirectionalLight3D.new()
 	sun_c.light_color = Color(0.05, 1.0, 0.05)
@@ -311,14 +311,14 @@ func test_texture_replace_compatible() -> void:
 	var env := YutrelEnvironment.new()
 	env.shadow_mode = YutrelEnvironment.SHADOW_MODE_RAY_TRACED
 	env.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
-	env.lumen_reflections_enabled = true
+	env.lumen_reflection_enabled = true
 	env.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
 	env.sky_color = Color.BLACK
 	env.sky_intensity = 0.0
 	env.auto_exposure_enabled = false
 	env.bloom_enabled = false
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env.exposure = 1.0
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.exposure_multiplier = 1.0
 	vp.add_child(env)
 
 	var sun := DirectionalLight3D.new()

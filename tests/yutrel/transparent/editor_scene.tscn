@@ -3,3 +3,4 @@
 [node name="TransparentTest" type="Node3D"]
 
 [node name="Environment" type="YutrelEnvironment" parent="."]
+gi_mode = 0

@@ -67,10 +67,11 @@ func run() -> void:
 	view.add_child(camera)
 	camera.make_current()
 	var environment := YutrelEnvironment.new()
+	environment.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	environment.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
 	environment.shadow_resolution = 1024
 	environment.sky_intensity = 0
-	environment.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	environment.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	view.add_child(environment)
 
 	quad(Vector3(0, 0, -10), Vector2(30, 20))

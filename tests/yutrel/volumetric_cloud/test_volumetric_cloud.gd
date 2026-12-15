@@ -317,8 +317,8 @@ func run() -> void:
 	env_node.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	env_node.rtao_enabled = false
 	env_node.rt_reflection_enabled = false
-	env_node.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env_node.debanding_enabled = false
+	env_node.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env_node.output_debanding_enabled = false
 	env_node.cloud_wind_velocity = Vector2.ZERO
 	env_node.cloud_temporal_reprojection = false
 	env_node.cloud_tracing_resolution = YutrelEnvironment.CLOUD_TRACE_FULL

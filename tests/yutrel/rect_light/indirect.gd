@@ -21,7 +21,7 @@ func run(test) -> void:
 		"lumen_world_cache_max_bounces": 1,
 		"lumen_screen_traces_enabled": false,
 		"lumen_radiance_cache_enabled": false,
-		"lumen_reflections_enabled": false,
+		"lumen_reflection_enabled": false,
 		"lumen_reflection_hit_lighting": true,
 	}
 	var previous := {}
@@ -67,7 +67,7 @@ func run(test) -> void:
 	mirror.metallic = 1.0
 	mirror.roughness = 0.02
 	test.wall.material_override = mirror
-	sky.lumen_reflections_enabled = true
+	sky.lumen_reflection_enabled = true
 	# The reflected point lies beyond the center range but within reach of the near edge.
 	light.position.x = 1.5
 	test.check(light.position.distance_to(panel.position) > light.area_range, "Reflected hit is outside the punctual sphere")

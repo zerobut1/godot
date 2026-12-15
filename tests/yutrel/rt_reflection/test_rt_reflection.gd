@@ -346,7 +346,7 @@ public SurfaceData evaluate_material(SurfaceInput input, MaterialParams params)
 	wall.material_override = mat
 	var old_gi := sky.gi_mode
 	sky.sky_intensity = 0
-	sky.lumen_reflections_enabled = true
+	sky.lumen_reflection_enabled = true
 	sky.lumen_screen_traces_enabled = false
 	sky.lumen_reflection_hit_lighting = true
 	sky.lumen_reflection_max_bounces = 1

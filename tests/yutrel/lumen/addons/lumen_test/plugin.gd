@@ -82,7 +82,7 @@ func debug_views() -> void:
 func disabled_views() -> void:
 	sky.lumen_radiance_cache_enabled = false
 	sky.lumen_short_range_ao_enabled = false
-	sky.lumen_reflections_enabled = false
+	sky.lumen_reflection_enabled = false
 	for id in [
 		YutrelEnvironment.DEBUG_VIEW_LUMEN_RADIANCE_CACHE,
 		YutrelEnvironment.DEBUG_VIEW_LUMEN_SHORT_RANGE_AO,
@@ -97,7 +97,7 @@ func disabled_views() -> void:
 			check(color.r == 0 and color.g == 0 and color.b == 0, "Disabled view %d clears the mirror" % id)
 	sky.lumen_radiance_cache_enabled = true
 	sky.lumen_short_range_ao_enabled = true
-	sky.lumen_reflections_enabled = true
+	sky.lumen_reflection_enabled = true
 
 
 func switch_modes() -> void:

@@ -349,8 +349,8 @@ func run() -> void:
 	env.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
 	env.sky_color = Color.WHITE
 	env.sky_intensity = 0.0
-	env.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env.debanding_enabled = false
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.output_debanding_enabled = false
 	env.bloom_enabled = false
 	env.auto_exposure_enabled = false
 	view.add_child(env)

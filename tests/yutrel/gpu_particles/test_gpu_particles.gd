@@ -1372,7 +1372,7 @@ func run_test() -> void:
 	sky.sky_intensity = 0.0
 	sky.auto_exposure_enabled = false
 	sky.bloom_enabled = false
-	sky.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	sky.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	view.add_child(sky)
 
 	camera = Camera3D.new()

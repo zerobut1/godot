@@ -341,8 +341,8 @@ func run_test() -> void:
 	camera.make_current()
 
 	sky = YutrelEnvironment.new()
-	sky.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	sky.debanding_enabled = false
+	sky.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	sky.output_debanding_enabled = false
 	sky.sky_intensity = 0.0
 	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	sky.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM

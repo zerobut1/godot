@@ -10,7 +10,8 @@ size = Vector2(12, 8)
 [node name="LocalLights" type="Node3D"]
 
 [node name="Environment" type="YutrelEnvironment" parent="."]
-tone_mapping = 3
+gi_mode = 1
+grading_tone_mapping = 3
 sky_intensity = 0.0
 rtao_enabled = false
 rt_reflection_enabled = false

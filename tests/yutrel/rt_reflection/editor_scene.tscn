@@ -22,7 +22,8 @@ material = SubResource("Emitter")
 [node name="Reflections" type="Node3D"]
 
 [node name="Environment" type="YutrelEnvironment" parent="."]
-tone_mapping = 3
+gi_mode = 1
+grading_tone_mapping = 3
 sky_color = Color(0.4, 0.4, 0.4, 1)
 rtao_enabled = false
 

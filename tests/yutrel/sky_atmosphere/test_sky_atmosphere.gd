@@ -350,8 +350,8 @@ func run() -> void:
 	env_node.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	env_node.rtao_enabled = false
 	env_node.rt_reflection_enabled = false
-	env_node.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env_node.exposure = 1.0
+	env_node.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env_node.exposure_multiplier = 1.0
 	view.add_child(env_node)
 
 	await test_time_of_day_and_disc()

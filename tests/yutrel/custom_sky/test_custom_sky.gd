@@ -325,13 +325,13 @@ func run() -> void:
 	root.add_child(view)
 
 	env_node = YutrelEnvironment.new()
-	env_node.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	env_node.exposure = 1.0
+	env_node.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env_node.exposure_multiplier = 1.0
 	env_node.shadow_mode = YutrelEnvironment.SHADOW_MODE_CSM
 	env_node.rtao_enabled = false
 	env_node.rt_reflection_enabled = false
 	env_node.bloom_enabled = false
-	env_node.debanding_enabled = false
+	env_node.output_debanding_enabled = false
 	env_node.auto_exposure_enabled = false
 	view.add_child(env_node)
 

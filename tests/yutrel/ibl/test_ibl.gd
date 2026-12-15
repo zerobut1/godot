@@ -166,8 +166,8 @@ func save_and_reload_environment() -> void:
 	saved.sky_texture = sky.sky_texture
 	saved.sky_rotation = 47.5
 	saved.sky_intensity = 1.5
-	saved.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
-	saved.exposure = 1.25
+	saved.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	saved.exposure_multiplier = 1.25
 	container.add_child(saved)
 	saved.owner = container
 	var scene := PackedScene.new()
@@ -181,7 +181,7 @@ func save_and_reload_environment() -> void:
 		var loaded: YutrelEnvironment = instance.get_node("Sky")
 		check(loaded.sky_mode == saved.sky_mode and loaded.sky_color == saved.sky_color
 				and loaded.sky_rotation == 47.5 and loaded.sky_intensity == 1.5
-				and loaded.tone_mapping == saved.tone_mapping and loaded.exposure == 1.25,
+				and loaded.grading_tone_mapping == saved.grading_tone_mapping and loaded.exposure_multiplier == 1.25,
 				"Serialized sky and tone mapping properties")
 		check(loaded.sky_texture != null and loaded.sky_texture.get_image().get_data() == saved.sky_texture.get_image().get_data(),
 				"Serialized HDR panorama")
@@ -284,10 +284,11 @@ func run() -> void:
 	camera.make_current()
 
 	sky = YutrelEnvironment.new()
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
 	sky.sky_color = Color.WHITE
 	# Measure the prefiltered sky for both the furnace and roughness/rotation checks.
 	sky.rt_reflection_enabled = false
-	sky.tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	sky.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
 	view.add_child(sky)
 	await white_furnace()
 	await ggx_endpoints()
