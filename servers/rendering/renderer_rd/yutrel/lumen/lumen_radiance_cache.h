@@ -44,11 +44,18 @@ class LumenRadianceCache {
 		ALLOCATE_PROBES, SELECT_BUCKET, ALLOCATE_TRACES, SETUP_ARGS, GENERATE_TILES,
 		TRACE_ARGS, HWRT, FILTER, FIXUP_BORDERS, VISUALIZE_BUILD, PASS_COUNT
 	};
+
+public:
+	struct Pipelines {
+		ComputePipeline shaders[PASS_COUNT];
+		ShaderProgram visualize_shader;
+		PipelineCacheRD visualize_pipeline;
+	};
+
+private:
+	Pipelines &pipelines;
 	struct Pool;
 	Pool *pool = nullptr;
-	ComputePipeline shaders[PASS_COUNT];
-	ShaderProgram visualize_shader;
-	PipelineCacheRD visualize_pipeline;
 	mutable RID inactive_uniforms, inactive_indirection, inactive_offsets, inactive_depth;
 	bool history_valid = false;
 	bool mark_open = false;
@@ -61,7 +68,8 @@ class LumenRadianceCache {
 	bool trace_and_filter(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache);
 
 public:
-	LumenRadianceCache() = default;
+	explicit LumenRadianceCache(Pipelines &p_pipelines) :
+			pipelines(p_pipelines) {}
 	LumenRadianceCache(const LumenRadianceCache &) = delete;
 	LumenRadianceCache &operator=(const LumenRadianceCache &) = delete;
 	// Other producers can mark current_indirection after begin_mark and before update_after_mark.

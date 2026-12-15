@@ -133,7 +133,6 @@ struct LumenTranslucencyVolume::Pool {
 	RID active_uniform_buffer, sample_uniform_buffer, trace_radiance[2], sh_history0[2], sh_history1[2];
 	RID visible_count, visible_froxels, trace_indirect_args;
 	RID hzb_sampler;
-	ComputePipeline mark, build_visible, indirect_args, hwrt, filter, integrate;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	bool temporal_history_valid = false;
 	float prev_camera_forward[3] = {};
@@ -218,9 +217,9 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 			return false;
 		}
 	}
-	if (!pool->mark.prepare("lumen/lumen_tv_mark_rc.slang", nullptr, 0) || !pool->build_visible.prepare("lumen/lumen_tv_build_visible.slang", nullptr, 0) ||
-			!pool->indirect_args.prepare("lumen/lumen_tv_indirect_args.slang", nullptr, 0) || !pool->hwrt.prepare("lumen/lumen_tv_hwrt.slang", nullptr, 0) ||
-			!pool->filter.prepare("lumen/lumen_tv_spatial_filter.slang", nullptr, 0) || !pool->integrate.prepare("lumen/lumen_tv_integrate.slang", nullptr, 0)) {
+	if (!pipelines.mark.prepare("lumen/lumen_tv_mark_rc.slang", nullptr, 0) || !pipelines.build_visible.prepare("lumen/lumen_tv_build_visible.slang", nullptr, 0) ||
+			!pipelines.indirect_args.prepare("lumen/lumen_tv_indirect_args.slang", nullptr, 0) || !pipelines.hwrt.prepare("lumen/lumen_tv_hwrt.slang", nullptr, 0) ||
+			!pipelines.filter.prepare("lumen/lumen_tv_spatial_filter.slang", nullptr, 0) || !pipelines.integrate.prepare("lumen/lumen_tv_integrate.slang", nullptr, 0)) {
 		return false;
 	}
 
@@ -270,7 +269,7 @@ bool LumenTranslucencyVolume::prepare_frame(const IndirectLightingInputs &p_inpu
 }
 
 bool LumenTranslucencyVolume::mark_radiance_probes(const IndirectLightingInputs &p_inputs, LumenRadianceCache &r_radiance_cache) {
-	return dispatch(pool->mark, { ubo(0, pool->active_uniform_buffer), texture(2, furthest_hzb(p_inputs)), sampler(3, pool->hzb_sampler), ubo(30, r_radiance_cache.get_uniform_buffer()), image(31, r_radiance_cache.get_current_indirection()) }, pool->froxel_groups);
+	return dispatch(pipelines.mark, { ubo(0, pool->active_uniform_buffer), texture(2, furthest_hzb(p_inputs)), sampler(3, pool->hzb_sampler), ubo(30, r_radiance_cache.get_uniform_buffer()), image(31, r_radiance_cache.get_current_indirection()) }, pool->froxel_groups);
 }
 
 TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) const {
@@ -296,7 +295,7 @@ TransparentIndirectExtension LumenTranslucencyVolume::get_transparent_indirect(c
 bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache,
 		const LumenRadianceCache &p_radiance_cache, bool p_radiance_cache_enabled) {
 	const ScopedGpuLabel label("Lumen Translucency GI Volume");
-	const RID hwrt_shader = pool->hwrt.shader.get_shader();
+	const RID hwrt_shader = pipelines.hwrt.shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
 	const RID cache_set = p_cache.get_read_uniform_set(hwrt_shader);
 	const RID rc_set = p_radiance_cache.get_read_uniform_set(hwrt_shader, p_radiance_cache_enabled);
@@ -311,13 +310,13 @@ bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, con
 	ERR_FAIL_COND_V(RD::get_singleton()->buffer_clear(pool->visible_count, 0, sizeof(uint32_t)) != OK, false);
 	const RID rc_ubo = p_radiance_cache_enabled ? p_radiance_cache.get_uniform_buffer() : p_radiance_cache.get_inactive_uniform_buffer();
 	const RID indirection = p_radiance_cache_enabled ? p_radiance_cache.get_current_indirection() : p_radiance_cache.get_inactive_indirection();
-	if (!dispatch(pool->build_visible, { tv, frame, hzb, point, buffer(4, pool->visible_count), buffer(5, pool->visible_froxels), texture(6, p_inputs.targets.scene_depth), ubo(30, rc_ubo), texture(31, indirection) }, pool->froxel_groups, &rc_enabled, sizeof(rc_enabled))) {
+	if (!dispatch(pipelines.build_visible, { tv, frame, hzb, point, buffer(4, pool->visible_count), buffer(5, pool->visible_froxels), texture(6, p_inputs.targets.scene_depth), ubo(30, rc_ubo), texture(31, indirection) }, pool->froxel_groups, &rc_enabled, sizeof(rc_enabled))) {
 		return false;
 	}
-	if (!dispatch(pool->indirect_args, { buffer(0, pool->visible_count), buffer(1, pool->trace_indirect_args) }, Vector3i(1, 1, 1))) {
+	if (!dispatch(pipelines.indirect_args, { buffer(0, pool->visible_count), buffer(1, pool->trace_indirect_args) }, Vector3i(1, 1, 1))) {
 		return false;
 	}
-	if (!dispatch_indirect(pool->hwrt, { tv, frame, image(5, pool->trace_radiance[0]), buffer(6, pool->visible_count), buffer(7, pool->visible_froxels), texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear), texture(48, p_inputs.blue_noise) }, pool->trace_indirect_args, nullptr, 0, rt_set, cache_set, rc_set)) {
+	if (!dispatch_indirect(pipelines.hwrt, { tv, frame, image(5, pool->trace_radiance[0]), buffer(6, pool->visible_count), buffer(7, pool->visible_froxels), texture(26, sky), sampler(27, p_inputs.ibl_ready ? p_inputs.ibl_pass.get_cube_sampler() : linear), texture(48, p_inputs.blue_noise) }, pool->trace_indirect_args, nullptr, 0, rt_set, cache_set, rc_set)) {
 		return false;
 	}
 	for (uint32_t pass = 0; pass < 3; ++pass) {
@@ -328,13 +327,13 @@ bool LumenTranslucencyVolume::render(const IndirectLightingInputs &p_inputs, con
 		static_assert(sizeof(FilterParams) == 16);
 		params.direction[pass] = 1;
 		params.pass_index = pass;
-		if (!dispatch(pool->filter, { tv, hzb, point, texture(4, pool->trace_radiance[pass & 1]), image(5, pool->trace_radiance[(pass + 1) & 1]) },
+		if (!dispatch(pipelines.filter, { tv, hzb, point, texture(4, pool->trace_radiance[pass & 1]), image(5, pool->trace_radiance[(pass + 1) & 1]) },
 					pool->trace_groups, &params, sizeof(params))) {
 			return false;
 		}
 	}
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
-	if (!dispatch(pool->integrate, { tv, frame, hzb, point, texture(4, pool->trace_radiance[1]), texture(5, pool->sh_history0[src]), texture(6, pool->sh_history1[src]), sampler(7, linear), image(8, pool->sh_history0[dst]), image(9, pool->sh_history1[dst]) }, pool->froxel_groups)) {
+	if (!dispatch(pipelines.integrate, { tv, frame, hzb, point, texture(4, pool->trace_radiance[1]), texture(5, pool->sh_history0[src]), texture(6, pool->sh_history1[src]), sampler(7, linear), image(8, pool->sh_history0[dst]), image(9, pool->sh_history1[dst]) }, pool->froxel_groups)) {
 		return false;
 	}
 	LumenTranslucencySampleUniformsGPU sample = {};

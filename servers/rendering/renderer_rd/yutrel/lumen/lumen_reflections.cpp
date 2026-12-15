@@ -76,27 +76,9 @@ RD::Uniform sampler(int p_slot, RID p_rid) {
 	return RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, p_slot, p_rid);
 }
 
-enum ReflectionPass { CLASSIFY,
-	SETUP_ARGS,
-	CLEAR_TILES,
-	GENERATE_RAYS,
-	TRACE_SCREEN,
-	COMPACT,
-	HWRT,
-	HWRT_HIT_LIGHTING,
-	RESOLVE,
-	TEMPORAL,
-	SPATIAL,
-	PASS_COUNT };
-enum DispatchSlot { DIRECT = -1,
-	ACTIVE_TILES,
-	CLEAR_LIST,
-	COMPACTED_RAYS };
-
 } // namespace
 
 struct LumenReflections::Pool {
-	ComputePipeline shaders[PASS_COUNT];
 	LocalVector<RID> owned;
 	Size2i size, tile_grid_size;
 	bool packed = false, r8_frames = false, allocation_failed = false;
@@ -162,48 +144,6 @@ struct LumenReflections::Pool {
 		return !allocation_failed;
 	}
 
-	bool prepare(bool p_hit_lighting) {
-		return shaders[CLASSIFY].prepare("lumen/lumen_refl_classify_tiles.slang", nullptr, 0) &&
-				shaders[SETUP_ARGS].prepare("lumen/lumen_refl_hwrt_args.slang", nullptr, 0) &&
-				shaders[COMPACT].prepare("lumen/lumen_refl_compact.slang", nullptr, 0) &&
-				shaders[CLEAR_TILES].prepare("lumen/lumen_refl_clear_tiles.slang", nullptr, 0) &&
-				shaders[GENERATE_RAYS].prepare("lumen/lumen_refl_generate_rays.slang", nullptr, 0) &&
-				shaders[TRACE_SCREEN].prepare("lumen/lumen_refl_trace_screen.slang", nullptr, 0) &&
-				(p_hit_lighting ? shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", nullptr, 0) : shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang", nullptr, 0)) &&
-				shaders[RESOLVE].prepare("lumen/lumen_refl_resolve.slang", nullptr, 0) &&
-				shaders[TEMPORAL].prepare("lumen/lumen_refl_temporal.slang", nullptr, 0) &&
-				shaders[SPATIAL].prepare("lumen/lumen_refl_spatial.slang", nullptr, 0);
-	}
-
-	bool dispatch(ReflectionPass p_pass, const LocalVector<RD::Uniform> &p_uniforms, DispatchSlot p_slot,
-			const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID()) {
-		RD *rd = RD::get_singleton();
-		const ScopedGpuLabel dispatch_label(shaders[p_pass].dispatch_label.span());
-		const auto list = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(list, shaders[p_pass].pipeline);
-		rd->compute_list_push_descriptors(list, p_uniforms, 0);
-		if (p_rt_set.is_valid()) {
-			rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
-		}
-		if (p_cache_set.is_valid()) {
-			rd->compute_list_bind_uniform_set(list, p_cache_set, 2);
-		}
-		if (p_rc_set.is_valid()) {
-			rd->compute_list_bind_uniform_set(list, p_rc_set, 3);
-		}
-		if (p_push_size) {
-			rd->compute_list_set_push_constant(list, p_push, p_push_size);
-		}
-		if (p_slot == DIRECT) {
-			const Size2i groups = p_pass == CLASSIFY ? tile_grid_size : Size2i(1, 1);
-			rd->compute_list_dispatch(list, groups.x, groups.y, 1);
-		} else {
-			rd->compute_list_dispatch_indirect(list, tile_indirect_args, uint32_t(p_slot) * sizeof(LumenDispatchIndirectArgs));
-		}
-		rd->compute_list_end();
-		return true;
-	}
-
 	~Pool() {
 		uniform_buffer.uninit();
 		for (RID rid : owned) {
@@ -211,6 +151,48 @@ struct LumenReflections::Pool {
 		}
 	}
 };
+
+bool LumenReflections::Pipelines::prepare(bool p_hit_lighting) {
+	return shaders[CLASSIFY].prepare("lumen/lumen_refl_classify_tiles.slang", nullptr, 0) &&
+			shaders[SETUP_ARGS].prepare("lumen/lumen_refl_hwrt_args.slang", nullptr, 0) &&
+			shaders[COMPACT].prepare("lumen/lumen_refl_compact.slang", nullptr, 0) &&
+			shaders[CLEAR_TILES].prepare("lumen/lumen_refl_clear_tiles.slang", nullptr, 0) &&
+			shaders[GENERATE_RAYS].prepare("lumen/lumen_refl_generate_rays.slang", nullptr, 0) &&
+			shaders[TRACE_SCREEN].prepare("lumen/lumen_refl_trace_screen.slang", nullptr, 0) &&
+			(p_hit_lighting ? shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", nullptr, 0) : shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang", nullptr, 0)) &&
+			shaders[RESOLVE].prepare("lumen/lumen_refl_resolve.slang", nullptr, 0) &&
+			shaders[TEMPORAL].prepare("lumen/lumen_refl_temporal.slang", nullptr, 0) &&
+			shaders[SPATIAL].prepare("lumen/lumen_refl_spatial.slang", nullptr, 0);
+}
+
+bool LumenReflections::dispatch(ReflectionPass p_pass, const LocalVector<RD::Uniform> &p_uniforms, DispatchSlot p_slot,
+		const void *p_push, uint32_t p_push_size, RID p_rt_set, RID p_cache_set, RID p_rc_set) {
+	RD *rd = RD::get_singleton();
+	const ScopedGpuLabel dispatch_label(pipelines.shaders[p_pass].dispatch_label.span());
+	const auto list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, pipelines.shaders[p_pass].pipeline);
+	rd->compute_list_push_descriptors(list, p_uniforms, 0);
+	if (p_rt_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_rt_set, 1);
+	}
+	if (p_cache_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_cache_set, 2);
+	}
+	if (p_rc_set.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, p_rc_set, 3);
+	}
+	if (p_push_size) {
+		rd->compute_list_set_push_constant(list, p_push, p_push_size);
+	}
+	if (p_slot == DIRECT) {
+		const Size2i groups = p_pass == CLASSIFY ? pool->tile_grid_size : Size2i(1, 1);
+		rd->compute_list_dispatch(list, groups.x, groups.y, 1);
+	} else {
+		rd->compute_list_dispatch_indirect(list, pool->tile_indirect_args, uint32_t(p_slot) * sizeof(LumenDispatchIndirectArgs));
+	}
+	rd->compute_list_end();
+	return true;
+}
 
 void LumenReflections::disable() {
 	ready = false;
@@ -251,7 +233,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 	}
 	// Hit lighting adds DFG and the area light atlas.
 	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(pass_textures + 2);
-	if (!pool->prepare(hit_lighting)) {
+	if (!pipelines.prepare(hit_lighting)) {
 		return false;
 	}
 
@@ -318,29 +300,29 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
 	const uint32_t setup_tiles = 1, setup_rays = 0;
 	RENDER_TIMESTAMP("Yutrel Lumen Refl Setup");
-	if (!pool->dispatch(CLASSIFY, { rf, z, d, c, args, buffer(9, pool->active_tiles), buffer(10, pool->clear_tiles) }, DIRECT) ||
-			!pool->dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_tiles, sizeof(setup_tiles)) ||
-			!pool->dispatch(CLEAR_TILES, { rf, buffer(5, pool->clear_tiles), counts, image(8, pool->ray_depth), image(9, pool->specular_and_second_moment[dst]), image(10, pool->num_frames_history[dst]), image(11, pool->final_specular), image(12, pool->resolved_radiance), image(13, pool->resolved_hit_distance) }, CLEAR_LIST) ||
-			!pool->dispatch(GENERATE_RAYS, { rf, frame, z, d, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc, rc_ind, stbn }, ACTIVE_TILES)) {
+	if (!dispatch(CLASSIFY, { rf, z, d, c, args, buffer(9, pool->active_tiles), buffer(10, pool->clear_tiles) }, DIRECT) ||
+			!dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_tiles, sizeof(setup_tiles)) ||
+			!dispatch(CLEAR_TILES, { rf, buffer(5, pool->clear_tiles), counts, image(8, pool->ray_depth), image(9, pool->specular_and_second_moment[dst]), image(10, pool->num_frames_history[dst]), image(11, pool->final_specular), image(12, pool->resolved_radiance), image(13, pool->resolved_hit_distance) }, CLEAR_LIST) ||
+			!dispatch(GENERATE_RAYS, { rf, frame, z, d, b, tiles, counts, c, image(8, pool->ray_depth), image(9, pool->ray_buffer), image(10, pool->ray_trace_distance), out_radiance, out_hit, rc, rc_ind, stbn }, ACTIVE_TILES)) {
 		return false;
 	}
 	const RID trilinear = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	const RD::Uniform depth = texture(8, pool->ray_depth), rays = texture(9, pool->ray_buffer);
 	if (params.screen_traces_enabled) {
 		RENDER_TIMESTAMP("Yutrel Lumen Refl Screen Trace");
-		if (!pool->dispatch(TRACE_SCREEN, { rf, frame, z, d, b, tiles, counts, c, depth, rays, texture(10, pool->ray_trace_distance), out_radiance, out_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, history.prev_scene_color), texture(17, history.prev_scene_depth), texture(18, targets.velocity), sampler(19, pool->hzb_sampler) }, ACTIVE_TILES)) {
+		if (!dispatch(TRACE_SCREEN, { rf, frame, z, d, b, tiles, counts, c, depth, rays, texture(10, pool->ray_trace_distance), out_radiance, out_hit, texture(15, p_inputs.hzb.closest_hzb), texture(16, history.prev_scene_color), texture(17, history.prev_scene_depth), texture(18, targets.velocity), sampler(19, pool->hzb_sampler) }, ACTIVE_TILES)) {
 			return false;
 		}
 	}
 
 	RENDER_TIMESTAMP("Yutrel Lumen Refl Compact");
-	if (!pool->dispatch(COMPACT, { rf, tiles, counts, depth, texture(9, pool->trace_hit), buffer(10, pool->compact_data) }, ACTIVE_TILES) ||
-			!pool->dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_rays, sizeof(setup_rays))) {
+	if (!dispatch(COMPACT, { rf, tiles, counts, depth, texture(9, pool->trace_hit), buffer(10, pool->compact_data) }, ACTIVE_TILES) ||
+			!dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_rays, sizeof(setup_rays))) {
 		return false;
 	}
 
 	const ReflectionPass hwrt_pass = hit_lighting ? HWRT_HIT_LIGHTING : HWRT;
-	const RID hwrt_shader = pool->shaders[hwrt_pass].shader.get_shader();
+	const RID hwrt_shader = pipelines.shaders[hwrt_pass].shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
 	using TextureStorage = RendererRD::TextureStorage;
 	auto *textures = TextureStorage::get_singleton();
@@ -363,22 +345,22 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 		hwrt_uniforms.push_back(texture(18, p_inputs.light_snapshot.area_light_atlas));
 	}
 	RENDER_TIMESTAMP(hit_lighting ? "Yutrel Lumen Refl HWRT HitLight" : "Yutrel Lumen Refl HWRT");
-	if (!pool->dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, nullptr, 0, rt_set, cache_set, rc_set)) {
+	if (!dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, nullptr, 0, rt_set, cache_set, rc_set)) {
 		return false;
 	}
 
 	RENDER_TIMESTAMP("Yutrel Lumen Refl Resolve");
 	const RID resolve_out = p_bypass_denoiser ? pool->final_specular : pool->resolved_radiance;
-	if (!pool->dispatch(RESOLVE, { rf, frame, z, d, b, tiles, counts, c, depth, rays, texture(10, pool->trace_hit), texture(11, pool->trace_radiance), image(12, resolve_out), image(13, pool->resolved_hit_distance) }, ACTIVE_TILES)) {
+	if (!dispatch(RESOLVE, { rf, frame, z, d, b, tiles, counts, c, depth, rays, texture(10, pool->trace_hit), texture(11, pool->trace_radiance), image(12, resolve_out), image(13, pool->resolved_hit_distance) }, ACTIVE_TILES)) {
 		return false;
 	}
 	if (!p_bypass_denoiser) {
 		RENDER_TIMESTAMP("Yutrel Lumen Refl Temporal");
-		if (!pool->dispatch(TEMPORAL, { rf, frame, z, d, b, tiles, counts, c, texture(8, pool->resolved_radiance), texture(9, pool->resolved_hit_distance), texture(10, targets.velocity), texture(11, history.valid ? history.prev_scene_depth : targets.scene_depth), texture(12, pool->specular_and_second_moment[src]), texture(13, pool->num_frames_history[src]), image(14, pool->specular_and_second_moment[dst]), image(15, pool->num_frames_history[dst]) }, ACTIVE_TILES)) {
+		if (!dispatch(TEMPORAL, { rf, frame, z, d, b, tiles, counts, c, texture(8, pool->resolved_radiance), texture(9, pool->resolved_hit_distance), texture(10, targets.velocity), texture(11, history.valid ? history.prev_scene_depth : targets.scene_depth), texture(12, pool->specular_and_second_moment[src]), texture(13, pool->num_frames_history[src]), image(14, pool->specular_and_second_moment[dst]), image(15, pool->num_frames_history[dst]) }, ACTIVE_TILES)) {
 			return false;
 		}
 		RENDER_TIMESTAMP("Yutrel Lumen Refl Spatial");
-		if (!pool->dispatch(SPATIAL, { rf, frame, z, d, b, tiles, counts, c, texture(8, pool->specular_and_second_moment[dst]), texture(9, pool->num_frames_history[dst]), image(10, pool->final_specular) }, ACTIVE_TILES)) {
+		if (!dispatch(SPATIAL, { rf, frame, z, d, b, tiles, counts, c, texture(8, pool->specular_and_second_moment[dst]), texture(9, pool->num_frames_history[dst]), image(10, pool->final_specular) }, ACTIVE_TILES)) {
 			return false;
 		}
 		pool->temporal_slot ^= 1u;
@@ -392,10 +374,10 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 }
 
 bool LumenReflections::render_debug_view(const IndirectLightingInputs &p_inputs) {
-	if (refresh_shader(debug_shader, "lumen/lumen_refl_visualize.slang", false, {}, 0)) {
-		debug_pipeline.setup(debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
+	if (refresh_shader(pipelines.debug_shader, "lumen/lumen_refl_visualize.slang", false, {}, 0)) {
+		pipelines.debug_pipeline.setup(pipelines.debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
-	ERR_FAIL_COND_V(debug_shader.get_shader().is_null(), false);
+	ERR_FAIL_COND_V(pipelines.debug_shader.get_shader().is_null(), false);
 	const auto &targets = p_inputs.targets;
 	const auto &settings = p_inputs.environment.lumen;
 	const RID specular = ready ? pool->final_specular : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
@@ -407,7 +389,7 @@ bool LumenReflections::render_debug_view(const IndirectLightingInputs &p_inputs)
 		texture(4, specular),
 	};
 	const DebugParams params = { targets.region, targets.output_region, targets.output_linear, ready, settings.reflection_max_roughness, settings.reflection_fade_length };
-	draw_fullscreen_push("Lumen Reflections", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, debug_pipeline, debug_uniforms, &params, sizeof(params));
+	draw_fullscreen_push("Lumen Reflections", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, pipelines.debug_pipeline, debug_uniforms, &params, sizeof(params));
 	return true;
 }
 

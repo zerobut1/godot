@@ -11,6 +11,7 @@ var room: Node3D
 var camera: Camera3D
 var sky: YutrelEnvironment
 var failures := 0
+var deep := OS.get_environment("YUTREL_TEST_DEEP") == "1"
 
 
 func _initialize() -> void:
@@ -445,8 +446,8 @@ func layered_indirect() -> void:
 	receiver.position.z = -(pow(2.0, 12.75 / 4.0) - 1.0)
 	mat.set_shader_parameter("mode", 1)
 	mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
-	# The sky cut below clears history. Keep an opaque GBuffer surface beyond
-	# the volume to seed fresh paths to the emitter without adding any red light.
+	# Keep an opaque GBuffer surface beyond the volume to seed fresh paths
+	# to the emitter without adding any red light.
 	var backing := StandardMaterial3D.new()
 	backing.albedo_color = Color.BLACK
 	backing.metallic_specular = 0.0
@@ -460,22 +461,24 @@ func layered_indirect() -> void:
 	check(finite_hdr(transparent) and tv.x > 0.01 and absf(tv.y - tv.x) < 0.06 * tv.x,
 			"Translucency fallback fades irradiance once: %s" % tv)
 	check(tv.z > 0.0001 and absf(tv.w - tv.z) < 0.06 * tv.z, "Coat fallback uses its own normal: %s" % tv)
-	var old_color := sky.sky_color
-	var old_mode := sky.sky_mode
-	var old_intensity := sky.sky_intensity
-	sky.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
-	sky.sky_color = Color.BLUE
-	sky.sky_intensity = 1.0
-	var with_sky := await snapshot(48)
-	var red := Vector2.ZERO
-	for x in range(96, 160):
-		if (x & 2) == 0:
-			for y in range(56, 88):
-				red[x % 2] += with_sky.get_pixel(x, y).r
-	check(red.x > 0.01 and absf(red.y - red.x) < 0.06 * red.x, "Sky and volume blend once at the boundary: %s" % red)
-	sky.sky_color = old_color
-	sky.sky_mode = old_mode
-	sky.sky_intensity = old_intensity
+	if deep:
+		# Repeat the boundary measurement after a sky cut clears volume history.
+		var old_color := sky.sky_color
+		var old_mode := sky.sky_mode
+		var old_intensity := sky.sky_intensity
+		sky.sky_mode = YutrelEnvironment.SKY_MODE_CONSTANT_COLOR
+		sky.sky_color = Color.BLUE
+		sky.sky_intensity = 1.0
+		var with_sky := await snapshot(48)
+		var red := Vector2.ZERO
+		for x in range(96, 160):
+			if (x & 2) == 0:
+				for y in range(56, 88):
+					red[x % 2] += with_sky.get_pixel(x, y).r
+		check(red.x > 0.01 and absf(red.y - red.x) < 0.06 * red.x, "Sky and volume blend once at the boundary: %s" % red)
+		sky.sky_color = old_color
+		sky.sky_mode = old_mode
+		sky.sky_intensity = old_intensity
 
 	fixture.free()
 	camera.transform = old_camera
@@ -556,19 +559,20 @@ func world_cache_reflections() -> void:
 	var direct := Samples.probe(single, camera, point)
 	check(finite_hdr(single) and Samples.red_reflection(direct) and direct.b < 0.08,
 			"One cache bounce reflects only the red rectangle: %s" % direct)
-	# Fill several light groups with small lights outside the panel's reach.
-	# Only the final rectangle can contribute, even with a one-candidate budget.
-	var budget := sky.lumen_world_cache_max_local_light_candidate_samples
-	sky.lumen_world_cache_max_local_light_candidate_samples = 1
-	for i in 108:
-		var omni := OmniLight3D.new()
-		omni.position = Vector3(-12 if i % 2 == 0 else 12, 0, 1)
-		omni.omni_range = 0.5
-		fixture.add_child(omni)
-	var dense := Samples.probe(await snapshot(16), camera, point)
-	check(Samples.red_reflection(dense) and absf(dense.r - direct.r) < 0.25 * direct.r,
-			"World Cache preserves the rectangle among 108 out-of-range lights: %s vs %s" % [dense, direct])
-	sky.lumen_world_cache_max_local_light_candidate_samples = budget
+	if deep:
+		# Fill several light groups with small lights outside the panel's reach.
+		# Only the final rectangle can contribute, even with a one-candidate budget.
+		var budget := sky.lumen_world_cache_max_local_light_candidate_samples
+		sky.lumen_world_cache_max_local_light_candidate_samples = 1
+		for i in 108:
+			var omni := OmniLight3D.new()
+			omni.position = Vector3(-12 if i % 2 == 0 else 12, 0, 1)
+			omni.omni_range = 0.5
+			fixture.add_child(omni)
+		var dense := Samples.probe(await snapshot(16), camera, point)
+		check(Samples.red_reflection(dense) and absf(dense.r - direct.r) < 0.25 * direct.r,
+				"World Cache preserves the rectangle among 108 out-of-range lights: %s vs %s" % [dense, direct])
+		sky.lumen_world_cache_max_local_light_candidate_samples = budget
 	# At one bounce all paths start on the mirror and end on the panel.
 	# The mirror itself has no entry. A 16-slot table forces collisions.
 	YutrelEnvironment.set_viewport_debug_view(view.get_viewport_rid(), LUMEN_OVERVIEW)

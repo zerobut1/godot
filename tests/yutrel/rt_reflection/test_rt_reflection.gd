@@ -350,7 +350,10 @@ public SurfaceData evaluate_material(SurfaceInput input, MaterialParams params)
 	sky.lumen_screen_traces_enabled = false
 	sky.lumen_reflection_hit_lighting = true
 	sky.lumen_reflection_max_bounces = 1
-	for mode in ["native", "half", "lumen"]:
+	# Both resolutions already run in resolution(). Repeat the full material matrix at half resolution in deep.
+	var deep := OS.get_environment("YUTREL_TEST_DEEP") == "1"
+	var modes := ["native", "half", "lumen"] if deep else ["native", "lumen"]
+	for mode in modes:
 		sky.rt_reflection_half_resolution = mode == "half"
 		sky.gi_mode = YutrelEnvironment.GI_MODE_LUMEN if mode == "lumen" else old_gi
 		mat.set_shader_parameter("layer", 0)

@@ -68,13 +68,16 @@ func box(at: Vector3, size: Vector3, mat: StandardMaterial3D) -> MeshInstance3D:
 
 
 func furnace() -> void:
+	var deep := OS.get_environment("YUTREL_TEST_DEEP") == "1"
 	sky.sky_color = Color.WHITE
 	sky.sky_intensity = 1
 	volume.position = Vector3(0, 0, -4)
 	volume.size = Vector3(6, 4, 6)
 	volume.probe_counts = Vector3i(4, 4, 4)
 	volume.rays_per_probe = 257 # Exercises a partial shared-memory chunk.
-	volume.hysteresis = 0.97
+	# Core uses the same convergence window as the restored furnace below.
+	# Deep also exercises slow updates to FP16 history at high hysteresis.
+	volume.hysteresis = 0.97 if deep else 0.5
 	var white := material(Color.WHITE)
 	white.metallic_specular = 0.5
 	white.roughness = 0.35
@@ -82,7 +85,7 @@ func furnace() -> void:
 	sphere.radius = 0.35
 	sphere.height = 0.7
 	var item := add_mesh(sphere, volume.position, white)
-	var converged := await snapshot(480)
+	var converged := await snapshot(480 if deep else 40)
 	var color := probe(converged, item.position)
 	print("DDGI FURNACE ", color)
 	check(absf(color.r - 1.0) < 0.015 and absf(color.g - 1.0) < 0.015 and absf(color.b - 1.0) < 0.015, "White dielectric conserves unit sky radiance")

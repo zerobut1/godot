@@ -39,7 +39,9 @@ namespace yutrel {
 class LumenBlueNoise;
 
 class LumenIndirectProvider : public IndirectLightingProvider {
+	struct Pipelines;
 	struct Resources;
+	std::unique_ptr<Pipelines> pipelines;
 	std::unique_ptr<LumenBlueNoise> blue_noise;
 
 public:

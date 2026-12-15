@@ -166,10 +166,10 @@ RID LumenWorldCache::get_read_uniform_set(RID p_shader, uint32_t p_set) const {
 }
 
 bool LumenWorldCache::render_debug_view(const IndirectLightingInputs &p_inputs) {
-	if (refresh_shader(visualize_shader, "lumen/lumen_world_cache_visualize.slang", false, {}, 0)) {
-		visualize_pipeline.setup(visualize_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
+	if (refresh_shader(pipelines.visualize_shader, "lumen/lumen_world_cache_visualize.slang", false, {}, 0)) {
+		pipelines.visualize_pipeline.setup(pipelines.visualize_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
-	const RID shader = visualize_shader.get_shader();
+	const RID shader = pipelines.visualize_shader.get_shader();
 	ERR_FAIL_COND_V(shader.is_null(), false);
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(shader);
 	const RID cache_set = get_read_uniform_set(shader);
@@ -184,7 +184,7 @@ bool LumenWorldCache::render_debug_view(const IndirectLightingInputs &p_inputs) 
 	static_assert(sizeof(ViewParams) == 36);
 	const ViewParams params = { targets.region, targets.output_region, targets.output_linear };
 	draw_fullscreen_push("Lumen World Cache Visualize", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer,
-			visualize_pipeline, bindings, &params, sizeof(params), false, rt_set, cache_set);
+			pipelines.visualize_pipeline, bindings, &params, sizeof(params), false, rt_set, cache_set);
 	return true;
 }
 
@@ -213,7 +213,7 @@ bool LumenWorldCache::trace(const IndirectLightingInputs &p_inputs) {
 	} else if (!light_functions) {
 		light_functions = std::make_unique<LightFunctionResources>();
 	}
-	ComputePipeline &pipeline = light_functions ? light_functions->trace : trace_paths;
+	ComputePipeline &pipeline = light_functions ? pipelines.trace_light_functions : pipelines.trace_paths;
 	const char *entry = light_functions ? "LumenWorldCacheTraceLightFunctionsCS" : "LumenWorldCacheTracePathsCS";
 	if (!pipeline.prepare("lumen/lumen_world_cache_trace_paths.slang", entry, 0)) {
 		return false;
@@ -317,9 +317,9 @@ void LumenWorldCache::update_entries(uint32_t p_groups_x, uint32_t p_groups_y) {
 		buffer(5, history[current ^ 1u]),
 	};
 	RD *rd = RD::get_singleton();
-	const ScopedGpuLabel label(resolve.dispatch_label.span());
+	const ScopedGpuLabel label(pipelines.resolve.dispatch_label.span());
 	const auto list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, resolve.pipeline);
+	rd->compute_list_bind_compute_pipeline(list, pipelines.resolve.pipeline);
 	rd->compute_list_push_descriptors(list, bindings, 0);
 	rd->compute_list_dispatch(list, p_groups_x, p_groups_y, 1);
 	rd->compute_list_end();
@@ -338,7 +338,7 @@ bool LumenWorldCache::update(IndirectLightingInputs &r_inputs) {
 	r_inputs.reset |= !valid || last_frame + 1u != frame.frame_index || last_density != settings.world_cache_cell_density ||
 			last_bounces != settings.world_cache_max_bounces || last_boost != settings.diffuse_color_boost;
 	valid = false;
-	if (!resolve.prepare("lumen/lumen_world_cache_update.slang", nullptr, 0)) {
+	if (!pipelines.resolve.prepare("lumen/lumen_world_cache_update.slang", nullptr, 0)) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();

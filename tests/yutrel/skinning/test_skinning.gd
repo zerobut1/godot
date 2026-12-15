@@ -593,7 +593,9 @@ func test_lifecycle_churn_skeleton_switch_and_resize() -> void:
 	set_sun_dir(Vector3(0.2, 0.3, 0.9))
 
 	# 5A: Rapid create/destroy churn of skinned instances (exercising deferred slot reclamation & dynamic BLAS cleanup).
-	for wave in 4:
+	var deep := OS.get_environment("YUTREL_TEST_DEEP") == "1"
+	var waves := 4 if deep else 1
+	for wave in waves:
 		var nodes: Array[Node3D] = []
 		for k in 8:
 			var sk := make_skeleton(16)

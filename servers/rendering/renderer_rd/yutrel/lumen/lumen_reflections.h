@@ -9,14 +9,44 @@ struct IndirectLightingInputs;
 class LumenRadianceCache;
 
 class LumenReflections {
+	enum ReflectionPass { CLASSIFY,
+		SETUP_ARGS,
+		CLEAR_TILES,
+		GENERATE_RAYS,
+		TRACE_SCREEN,
+		COMPACT,
+		HWRT,
+		HWRT_HIT_LIGHTING,
+		RESOLVE,
+		TEMPORAL,
+		SPATIAL,
+		PASS_COUNT };
+	enum DispatchSlot { DIRECT = -1,
+		ACTIVE_TILES,
+		CLEAR_LIST,
+		COMPACTED_RAYS };
+
+public:
+	struct Pipelines {
+		ComputePipeline shaders[PASS_COUNT];
+		ShaderProgram debug_shader;
+		PipelineCacheRD debug_pipeline;
+
+		bool prepare(bool p_hit_lighting);
+	};
+
+private:
+	Pipelines &pipelines;
 	struct Pool;
 	Pool *pool = nullptr;
 	bool ready = false;
-	ShaderProgram debug_shader;
-	PipelineCacheRD debug_pipeline;
+
+	bool dispatch(ReflectionPass p_pass, const LocalVector<RD::Uniform> &p_uniforms, DispatchSlot p_slot,
+			const void *p_push = nullptr, uint32_t p_push_size = 0, RID p_rt_set = RID(), RID p_cache_set = RID(), RID p_rc_set = RID());
 
 public:
-	LumenReflections() = default;
+	explicit LumenReflections(Pipelines &p_pipelines) :
+			pipelines(p_pipelines) {}
 	LumenReflections(const LumenReflections &) = delete;
 	LumenReflections &operator=(const LumenReflections &) = delete;
 	~LumenReflections() { disable(); }

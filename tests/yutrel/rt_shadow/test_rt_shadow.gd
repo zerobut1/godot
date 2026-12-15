@@ -34,9 +34,9 @@ func read_profile() -> void:
 	profile_ready.emit.call_deferred(stages)
 
 
-func snapshot_profile() -> PackedStringArray:
+func snapshot_profile(frames := 6) -> PackedStringArray:
 	# Readback may flush an extra transfer-only frame. Wait for a rendered profile.
-	for i in 6:
+	for i in frames:
 		await RenderingServer.frame_post_draw
 	RenderingServer.call_on_render_thread(read_profile)
 	return await profile_ready
@@ -236,17 +236,17 @@ func test_wide_penumbra() -> void:
 	view.size = original_size
 
 
-func test_upscaled_edge(flat_lit: float) -> void:
-	# Flip the tangent-space Y component every frame. N dot L stays constant
-	# while consecutive shading normals disagree enough to reject history.
+func test_upscaler_resolution_policy(deep: bool, flat_lit: float) -> void:
 	var receiver := rig.get_node("Receiver") as MeshInstance3D
-	var normals := Image.create_empty(2, 2, false, Image.FORMAT_RGBA8)
-	normals.fill(Color(0.5, 0.82, 1))
-	var material := StandardMaterial3D.new()
-	material.metallic_specular = 0
-	material.normal_enabled = true
-	material.normal_texture = ImageTexture.create_from_image(normals)
-	receiver.material_override = material
+	var material: StandardMaterial3D
+	if deep:
+		var normals := Image.create_empty(2, 2, false, Image.FORMAT_RGBA8)
+		normals.fill(Color(0.5, 0.82, 1))
+		material = StandardMaterial3D.new()
+		material.metallic_specular = 0
+		material.normal_enabled = true
+		material.normal_texture = ImageTexture.create_from_image(normals)
+		receiver.material_override = material
 	var original_fov := camera.fov
 	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	camera.fov = 22.5
@@ -254,11 +254,28 @@ func test_upscaled_edge(flat_lit: float) -> void:
 	environment.shadow_rt_half_resolution = true
 	environment.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
 	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_NATIVE_AA
-	check((await snapshot_profile()).has("Yutrel RT Shadow Upsample"), "Native AA retains the requested half-resolution shadows")
+	# Allow the timestamp queue to retire after each policy change (normally three frames).
+	var frames := 6 if deep else RenderingServer.get_rendering_device().get_frame_delay() + 1
+	check((await snapshot_profile(frames)).has("Yutrel RT Shadow Upsample"), "Native AA retains the requested half-resolution shadows")
 	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_PERFORMANCE
-	var stages := await snapshot_profile()
+	var stages := await snapshot_profile(frames)
 	check(stages.has("Yutrel Temporal Upscale") and stages.has("Yutrel RT Shadow Denoise") and not stages.has("Yutrel RT Shadow Upsample"),
 			"Performance upscaling traces soft shadows at full internal resolution")
+	if deep:
+		await test_upscaled_edge(material, flat_lit)
+	environment.shadow_rt_half_resolution_when_upscaling = true
+	check((await snapshot_profile(frames)).has("Yutrel RT Shadow Upsample"), "Explicit half-resolution opt-in also applies when upscaling")
+	environment.shadow_rt_half_resolution_when_upscaling = false
+	environment.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_NATIVE_AA
+	receiver.material_override = null
+	camera.fov = original_fov
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+
+
+func test_upscaled_edge(material: StandardMaterial3D, flat_lit: float) -> void:
+	# Flip the tangent-space Y component every frame. N dot L stays constant
+	# while consecutive shading normals disagree enough to reject history.
 	var previous := await snapshot(20)
 	var lit := value(previous, 0, 1.5)
 	var edge := pixel(1.15, 0.43)
@@ -279,14 +296,6 @@ func test_upscaled_edge(flat_lit: float) -> void:
 		previous = image
 	print("RT_SHADOW UPSCALED EDGE flat=%.4f tilted=%.4f center=%.4f severe_jumps=%d" % [flat_lit, lit, center, jumps])
 	check(jumps < 0.01 * FRAMES * region.get_area(), "Less than 1% of edge samples jump by a quarter of the lit range")
-	environment.shadow_rt_half_resolution_when_upscaling = true
-	check((await snapshot_profile()).has("Yutrel RT Shadow Upsample"), "Explicit half-resolution opt-in also applies when upscaling")
-	environment.shadow_rt_half_resolution_when_upscaling = false
-	environment.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
-	environment.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_NATIVE_AA
-	receiver.material_override = null
-	camera.fov = original_fov
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 
 
 func test_two_lights() -> void:
@@ -461,19 +470,22 @@ func run() -> void:
 	var full := await test_resolution(false, digest)
 	check(full.get_data() != half.get_data() and penumbra_width(full, 1.32, value(full, 0, 1.5)) == 0,
 			"Full resolution preserves the binary edge and half resolution interpolates it")
-	await test_wide_penumbra()
-	await test_upscaled_edge(value(full, 0, 1.5))
+	var deep := OS.get_environment("YUTREL_TEST_DEEP") == "1"
+	if deep:
+		await test_wide_penumbra()
+	await test_upscaler_resolution_policy(deep, value(full, 0, 1.5))
 	sun.shadow_enabled = false
 	check(value(await snapshot(), 0, 0) > 0.12, "A disabled directional shadow leaves the receiver lit")
 	sun.shadow_enabled = true
-	view.size = Vector2i(2213, 1314)
-	for half_res in [false, true]:
-		environment.shadow_rt_half_resolution = half_res
-		sun.light_angular_distance = 2.0
-		var large := await snapshot(3)
-		check(large.get_size() == view.size and value(large, 0, 0) < 0.001 and value(large, 0, 1) > 0.12,
-				"The soft mask survives a resize to a large odd-width viewport")
-	view.size = Vector2i(193, 129)
+	if deep:
+		view.size = Vector2i(2213, 1314)
+		for half_res in [false, true]:
+			environment.shadow_rt_half_resolution = half_res
+			sun.light_angular_distance = 2.0
+			var large := await snapshot(3)
+			check(large.get_size() == view.size and value(large, 0, 0) < 0.001 and value(large, 0, 1) > 0.12,
+					"The soft mask survives a resize to a large odd-width viewport")
+		view.size = Vector2i(193, 129)
 	await test_two_lights()
 	await test_transparent_shadows(digest)
 	await test_curved_terminator()

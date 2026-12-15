@@ -11,16 +11,21 @@ struct IndirectLightingInputs;
 // Cache grids follow one camera. Sharing them across viewports would change
 // the clipmap and eviction decisions underneath the other view.
 class LumenWorldCache {
+public:
+	struct Pipelines {
+		ComputePipeline trace_paths, trace_light_functions, resolve;
+		ShaderProgram visualize_shader;
+		PipelineCacheRD visualize_pipeline;
+	};
+
+private:
 	struct LightFunctionResources {
-		ComputePipeline trace;
 		DynamicStorageBuffer queue;
 		DynamicStorageBuffer samples;
 	};
 
+	Pipelines &pipelines;
 	std::unique_ptr<LightFunctionResources> light_functions;
-	ComputePipeline trace_paths, resolve;
-	ShaderProgram visualize_shader;
-	PipelineCacheRD visualize_pipeline;
 	DynamicStorageBuffer light_grids;
 	RID uniforms, keys, history[2], sums, indirect_sums;
 	uint32_t entry_count = 0;
@@ -39,7 +44,8 @@ class LumenWorldCache {
 	void update_entries(uint32_t p_groups_x, uint32_t p_groups_y);
 
 public:
-	LumenWorldCache() = default;
+	explicit LumenWorldCache(Pipelines &p_pipelines) :
+			pipelines(p_pipelines) {}
 	LumenWorldCache(const LumenWorldCache &) = delete;
 	LumenWorldCache &operator=(const LumenWorldCache &) = delete;
 	~LumenWorldCache();

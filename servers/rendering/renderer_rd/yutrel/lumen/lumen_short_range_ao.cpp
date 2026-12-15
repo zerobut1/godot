@@ -49,7 +49,7 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 	ERR_FAIL_COND_V(size.x <= 0 || size.y <= 0 || !p_inputs.render_data.scene_data, false);
 	const uint32_t ds = (p_downsample_factor >= 2 && size.x >= 2 && size.y >= 2) ? 2u : 1u;
 	const Size2i target_raw_size((size.x + int(ds) - 1) / int(ds), (size.y + int(ds) - 1) / int(ds));
-	if (!horizon_search.prepare("lumen/lumen_srao_horizon_search.slang", nullptr, 0)) {
+	if (!pipelines.horizon_search.prepare("lumen/lumen_srao_horizon_search.slang", nullptr, 0)) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -160,7 +160,7 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 	};
 	const ScopedGpuLabel label("Lumen Short Range AO Horizon Search");
 	const RD::ComputeListID list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, horizon_search.pipeline);
+	rd->compute_list_bind_compute_pipeline(list, pipelines.horizon_search.pipeline);
 	rd->compute_list_push_descriptors(list, uniforms, 0);
 	rd->compute_list_dispatch(list, (target_raw_size.x + 7) / 8, (target_raw_size.y + 7) / 8, 1);
 	rd->compute_list_end();
@@ -169,17 +169,17 @@ bool LumenShortRangeAO::compute(const IndirectLightingInputs &p_inputs, uint32_t
 }
 
 bool LumenShortRangeAO::render_debug_view(const IndirectLightingInputs &p_inputs, RID p_filtered_bent_normal, bool p_enabled) {
-	if (refresh_shader(debug_shader, "lumen/lumen_srao_visualize.slang", false, {}, 0)) {
-		debug_pipeline.setup(debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
+	if (refresh_shader(pipelines.debug_shader, "lumen/lumen_srao_visualize.slang", false, {}, 0)) {
+		pipelines.debug_pipeline.setup(pipelines.debug_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, {}, RD::PipelineColorBlendState::create_disabled());
 	}
-	ERR_FAIL_COND_V(debug_shader.get_shader().is_null() || p_filtered_bent_normal.is_null(), false);
+	ERR_FAIL_COND_V(pipelines.debug_shader.get_shader().is_null() || p_filtered_bent_normal.is_null(), false);
 	const auto &targets = p_inputs.targets;
 	const RD::Uniform debug_uniforms[] = {
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, targets.scene_depth),
 		RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_filtered_bent_normal),
 	};
 	const DebugParams params = { targets.region, targets.output_region, targets.output_linear, p_enabled };
-	draw_fullscreen_push("Lumen Short Range AO", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, debug_pipeline, debug_uniforms, &params, sizeof(params));
+	draw_fullscreen_push("Lumen Short Range AO", Color(0.55, 0.7, 0.9), targets.output_region, targets.output_framebuffer, pipelines.debug_pipeline, debug_uniforms, &params, sizeof(params));
 	return true;
 }
 

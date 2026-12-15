@@ -1,6 +1,7 @@
 #pragma once
 
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
+#include "servers/rendering/renderer_rd/yutrel/rd_helpers.h"
 
 namespace yutrel {
 
@@ -21,6 +22,13 @@ static_assert(offsetof(LumenTranslucencySampleUniformsGPU, rc_clipmap_bias) == 2
 static_assert(offsetof(LumenTranslucencySampleUniformsGPU, indirect_intensity) == 32);
 
 class LumenTranslucencyVolume {
+public:
+	struct Pipelines {
+		ComputePipeline mark, build_visible, indirect_args, hwrt, filter, integrate;
+	};
+
+private:
+	Pipelines &pipelines;
 	struct Pool;
 	Pool *pool = nullptr;
 	bool ready = false;
@@ -28,7 +36,8 @@ class LumenTranslucencyVolume {
 public:
 	static constexpr uint32_t RT_SAMPLED_IMAGES = 4;
 
-	LumenTranslucencyVolume() = default;
+	explicit LumenTranslucencyVolume(Pipelines &p_pipelines) :
+			pipelines(p_pipelines) {}
 	LumenTranslucencyVolume(const LumenTranslucencyVolume &) = delete;
 	LumenTranslucencyVolume &operator=(const LumenTranslucencyVolume &) = delete;
 	~LumenTranslucencyVolume() { disable(); }

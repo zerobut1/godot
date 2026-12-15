@@ -7,6 +7,7 @@ const FRAMES := 12
 enum Model { STANDARD = 1, SKIN, EYE, HAIR, CLOTH, CLEAR_COAT, FOLIAGE }
 
 var failures := 0
+var deep := OS.get_environment("YUTREL_TEST_DEEP") == "1"
 var vertices := RID()
 var blas := RID()
 var tlas := RID()
@@ -200,7 +201,7 @@ func _test_first_pt_frame() -> void:
 	check(lc.is_initialized() and first.r > 0.05 and first.r > first.g,
 			"First PT frame must initialize Luisa and preserve the emissive surface")
 
-	if dlss:
+	if dlss and deep:
 		# Five evaluations in one frame used to age a retired NGX context by
 		# four frames before even submitting that frame. Avoid readbacks while
 		# resizing all five views, then check each independent output.
@@ -435,6 +436,14 @@ func _test_path_tracer_scene() -> void:
 	cutout_mat.albedo_texture = cutout_tex
 	cutout_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
+	if deep:
+		await _test_pt_churn(view, env, walls_mi, back_mat, sample_patch)
+	view.queue_free()
+	await process_frame
+	await RenderingServer.frame_post_draw
+
+
+func _test_pt_churn(view: SubViewport, env: YutrelEnvironment, walls_mi: MeshInstance3D, back_mat: StandardMaterial3D, sample_patch: Callable) -> void:
 	# Regression test for sparse TLAS instanceCustomIndex (slot_id != InstanceId),
 	# recycled VkImage NativeImageState eviction, and BindlessArray churn across
 	# GI_MODE_LUMEN <-> GI_MODE_PATH_TRACING transitions + viewport resize.
@@ -473,7 +482,7 @@ func _test_path_tracer_scene() -> void:
 	# and sparse slot_id != InstanceId) and switch back to GI_MODE_PATH_TRACING.
 	var green_walls := MeshInstance3D.new()
 	var green_mesh := ArrayMesh.new()
-	st.clear()
+	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_normal(Vector3(0, 0, 1))
 	st.add_vertex(Vector3(-3.0, 0.0, -2.5))
@@ -528,10 +537,6 @@ func _test_path_tracer_scene() -> void:
 		print("PT_CHURN back_near_green=%s" % back_near_green)
 		check(back_near_green.g > back_near_green.r + 0.03 and back_near_green.g > back_near_green.b + 0.03,
 				"Post-churn PT sparse-slot indirect green bounce missing: back_near_green=%s" % back_near_green)
-
-	view.queue_free()
-	await process_frame
-	await RenderingServer.frame_post_draw
 
 
 func _pt_probe(view: SubViewport, label: String, frames := 3, max_sigma := INF) -> Color:
@@ -850,7 +855,8 @@ public SurfaceData evaluate_material(SurfaceInput input, MaterialParams p)
 	receiver.mesh = quad
 	mat.set_shader_parameter("model", Model.STANDARD)
 	mat.set_shader_parameter("specular", 0.0)
-	await _test_pt_viewports(view, env, camera, sun, receiver)
+	if deep:
+		await _test_pt_viewports(view, env, camera, sun, receiver)
 	await _test_pt_lighting(view, env, sun)
 
 	# Exercise accumulation replacement and viewport teardown under GPU

@@ -88,10 +88,6 @@ public:
 	RID get_inactive_short_range_ao();
 	bool render_debug_view(const IndirectLightingInputs &p_inputs);
 	void disable();
-	LumenScreenProbeGather() = default;
-	LumenScreenProbeGather(const LumenScreenProbeGather &) = delete;
-	LumenScreenProbeGather &operator=(const LumenScreenProbeGather &) = delete;
-	~LumenScreenProbeGather();
 
 private:
 	enum Pass { DOWNSAMPLE,
@@ -116,6 +112,26 @@ private:
 		INTEGRATE,
 		TEMPORAL,
 		PASS_COUNT };
+
+public:
+	struct Pipelines {
+		ComputePipeline shaders[PASS_COUNT];
+		// The standard array holds the 8x8 entry points. Different gather
+		// qualities can be active simultaneously in separate viewports.
+		ComputePipeline lighting_pdf_4, lighting_pdf_16;
+		ComputePipeline generate_rays_4, generate_rays_16;
+		ShaderProgram debug_shader;
+		PipelineCacheRD debug_pipeline;
+	};
+
+	explicit LumenScreenProbeGather(Pipelines &p_pipelines) :
+			pipelines(p_pipelines) {}
+	LumenScreenProbeGather(const LumenScreenProbeGather &) = delete;
+	LumenScreenProbeGather &operator=(const LumenScreenProbeGather &) = delete;
+	~LumenScreenProbeGather();
+
+private:
+	Pipelines &pipelines;
 	struct Pool;
 	Pool *pool = nullptr;
 	Outputs outputs;
@@ -125,10 +141,8 @@ private:
 	// Composite and SPG need an R32_UINT descriptor even when Short-Range AO is disabled.
 	RID inactive_short_range_ao;
 	bool ready = false, filter_ready = false, updated_radiance_cache = false;
-	ComputePipeline shaders[PASS_COUNT];
-	ShaderProgram debug_shader;
-	PipelineCacheRD debug_pipeline;
 
+	ComputePipeline &get_pipeline(Pass p_pass);
 	bool prepare(const IndirectLightingInputs &p_inputs, const LumenWorldCache &p_cache);
 	bool dispatch(Pass p_pass, const LocalVector<RD::Uniform> &p_uniforms, Size2i p_groups = Size2i(1, 1),
 			RID p_args = RID(), uint32_t p_index = 0, RID p_rt_set = RID(), const void *p_push = nullptr, uint32_t p_push_size = 0,

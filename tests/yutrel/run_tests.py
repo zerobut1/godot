@@ -1,21 +1,21 @@
-"""Consolidated single-process test runner for all Yutrel Vulkan rendering suites.
+"""Consolidated test runner for all Yutrel Vulkan rendering suites.
 
 Default mode (daily development unit tests):
   python tests/yutrel/run_tests.py
-  Runs all rendering suites sequentially inside ONE single Godot runtime process
-  with full Vulkan Validation Layer (VK_LAYER_KHRONOS_validation), sharing a single
-  Vulkan device, validation setup, and in-process SPIR-V cache. Target: < 60s.
+  Runs core tests with Vulkan validation in up to four isolated Godot runtimes.
+  Use --jobs 1 to share one device and SPIR-V cache across all suites.
+  Targeted runs (--suites) and full regression default to deep tests.
 
 Full regression mode:
   python tests/yutrel/run_tests.py --full
-  Runs 100% of runtime disk + hot-reload, runtime embedded + HDR SHA-256 comparison,
-  editor disk (all 12 suites in 1 editor window), editor embedded (9 suites in 1 editor
-  window + editor image comparison), and parallel slangc/spirv-val checks using at most
-  4 parallel consolidated Godot processes (zero .slang file moving!).
+  Runs runtime disk + hot-reload, runtime embedded + HDR SHA-256 comparison,
+  editor disk, editor embedded + image comparison, and cached slangc/spirv-val
+  checks with at most four parallel Godot processes.
 """
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,7 +23,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -31,7 +30,11 @@ TESTS_DIR = Path(__file__).resolve().parent
 ROOT = TESTS_DIR.parents[1]
 SHADERS_DIR = ROOT / "servers/rendering/renderer_rd/shaders/yutrel"
 WORK_ROOT = ROOT / "bin/yutrel-validation/_unified"
-DEFAULT_EXE = ROOT / "bin/godot.windows.editor.dev.x86_64.yutrel.console.exe"
+# Prefer the main .exe over .console.exe: run_tests.py redirects stdout/stderr
+# directly to a log file, whereas console_wrapper_windows.cpp waits on
+# JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO and stalls 13-62s on exit waiting for
+# transient GPU/NGX driver helper subprocesses.
+DEFAULT_EXE = ROOT / "bin/godot.windows.editor.dev.x86_64.yutrel.exe"
 
 IBL_BAKE_MARKER = "Yutrel: baked IBL."
 IBL_RELOAD_ORDER = [
@@ -63,6 +66,19 @@ VOLUMETRIC_CLOUD_STAGES = (
     "volumetric_cloud_reproject.slang", "volumetric_cloud_composite.slang",
     "volumetric_cloud_to_cube.slang", "volumetric_cloud_cube_composite.slang",
 )
+
+# Milliseconds from validation runs. Keep a single static table across core and
+# deep so shard cache ownership stays stable across runs.
+SUITE_WEIGHTS_MS = {
+    "csm": 430, "ibl": 1580, "sky_atmosphere": 790, "volumetric_cloud": 880,
+    "custom_sky": 700, "fog": 1360, "transparent": 1290, "local_lights": 1020,
+    "rect_light": 2920, "rt_shadow": 3200, "rtao": 2200, "rt_reflection": 2880,
+    "ddgi": 2440, "lumen": 5300, "postprocess": 1280, "cinematic_post": 780,
+    "upscaler": 3620, "pathtracer": 2400, "subsurface": 1180, "eye": 1380,
+    "hair": 630, "cloth": 420, "custom_forward": 1540, "decal": 810,
+    "skinning": 1510, "deferred_wpo": 470, "gpu_particles": 4310,
+    "luisa_compute": 1780, "core_48_interop": 900,
+}
 
 # Ordered to maximize SPIR-V cache reuse and keep pathtracer toggle clean.
 SUITES = {
@@ -541,17 +557,54 @@ def adapt_editor_plugin(text: str, suite_name: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def _write_text_if_changed(path: Path, text: str) -> None:
+    if path.exists():
+        try:
+            if path.read_text(encoding="utf-8") == text:
+                return
+        except OSError:
+            pass
+    path.write_text(text, encoding="utf-8")
+
+
+def _copy_if_changed(src: Path, dst: Path) -> None:
+    if dst.exists():
+        try:
+            if dst.read_bytes() == src.read_bytes():
+                return
+        except OSError:
+            pass
+    shutil.copyfile(src, dst)
+
+
 def stage_unified_project(project_dir: Path, suites: list[str], *, enable_editor_plugin: bool) -> None:
-    if project_dir.exists():
-        shutil.rmtree(project_dir)
+    # Update project_dir in-place rather than rmtree(project_dir): on Windows a
+    # transient GPU/NGX helper process can briefly keep project_dir as its CWD
+    # after Godot exits, causing rmtree(project_dir) to fail with WinError 32
+    # on immediate back-to-back runs.
     project_dir.mkdir(parents=True, exist_ok=True)
+    if enable_editor_plugin:
+        shutil.rmtree(project_dir / ".godot", ignore_errors=True)
+    else:
+        shutil.rmtree(project_dir / "addons", ignore_errors=True)
+    suites_root = project_dir / "suites"
+    wanted_suites = set(suites)
+    if suites_root.is_dir():
+        for existing in list(suites_root.iterdir()):
+            if existing.name not in wanted_suites:
+                if existing.is_dir():
+                    shutil.rmtree(existing, ignore_errors=True)
+                else:
+                    existing.unlink(missing_ok=True)
+
     cert = project_dir / "ca-bundle.crt"
-    shutil.copyfile(ROOT / "thirdparty/certs/ca-bundle.crt", cert)
+    _copy_if_changed(ROOT / "thirdparty/certs/ca-bundle.crt", cert)
 
     for suite in suites:
         src_dir = TESTS_DIR / suite
-        dst_dir = project_dir / "suites" / suite
+        dst_dir = suites_root / suite
         dst_dir.mkdir(parents=True, exist_ok=True)
+        expected_files: set[str] = set()
         for item in src_dir.iterdir():
             if item.name in (".godot", "__pycache__", "verify.py", "project.godot", "addons"):
                 continue
@@ -560,30 +613,37 @@ def stage_unified_project(project_dir: Path, suites: list[str], *, enable_editor
                 if item.suffix in (".gd", ".tscn", ".tres"):
                     content = item.read_text(encoding="utf-8")
                     if item.name == f"test_{suite}.gd":
-                        (dst_dir / f"test_{suite}_adapted.gd").write_text(
-                            adapt_runtime_script(content, suite), encoding="utf-8"
-                        )
+                        adapted = dst_dir / f"test_{suite}_adapted.gd"
+                        expected_files.add(adapted.name)
+                        _write_text_if_changed(adapted, adapt_runtime_script(content, suite))
                     else:
-                        dst_item.write_text(rewrite_res_paths(content, suite), encoding="utf-8")
+                        expected_files.add(dst_item.name)
+                        _write_text_if_changed(dst_item, rewrite_res_paths(content, suite))
                 else:
-                    shutil.copyfile(item, dst_item)
+                    expected_files.add(dst_item.name)
+                    _copy_if_changed(item, dst_item)
         if SUITES[suite]["has_editor"]:
             plugin_src = src_dir / "addons" / f"{suite}_test" / "plugin.gd"
             if plugin_src.exists():
-                (dst_dir / "editor_test_adapted.gd").write_text(
-                    adapt_editor_plugin(plugin_src.read_text(encoding="utf-8"), suite),
-                    encoding="utf-8",
-                )
+                adapted_ed = dst_dir / "editor_test_adapted.gd"
+                expected_files.add(adapted_ed.name)
+                _write_text_if_changed(adapted_ed, adapt_editor_plugin(plugin_src.read_text(encoding="utf-8"), suite))
+        for existing in list(dst_dir.iterdir()):
+            if existing.name not in expected_files:
+                if existing.is_dir():
+                    shutil.rmtree(existing, ignore_errors=True)
+                else:
+                    existing.unlink(missing_ok=True)
 
-    (project_dir / "unified_runtime_runner.gd").write_text(UNIFIED_RUNTIME_RUNNER_GD, encoding="utf-8")
+    _write_text_if_changed(project_dir / "unified_runtime_runner.gd", UNIFIED_RUNTIME_RUNNER_GD)
 
     plugin_section = ""
     main_scene = ""
     if enable_editor_plugin:
         addon_dir = project_dir / "addons" / "yutrel_unified_editor"
         addon_dir.mkdir(parents=True, exist_ok=True)
-        (addon_dir / "plugin.cfg").write_text(UNIFIED_EDITOR_PLUGIN_CFG, encoding="utf-8")
-        (addon_dir / "plugin.gd").write_text(UNIFIED_EDITOR_RUNNER_GD, encoding="utf-8")
+        _write_text_if_changed(addon_dir / "plugin.cfg", UNIFIED_EDITOR_PLUGIN_CFG)
+        _write_text_if_changed(addon_dir / "plugin.gd", UNIFIED_EDITOR_RUNNER_GD)
         plugin_section = (
             '\n[editor_plugins]\n'
             'enabled=PackedStringArray("res://addons/yutrel_unified_editor/plugin.cfg")\n'
@@ -591,7 +651,8 @@ def stage_unified_project(project_dir: Path, suites: list[str], *, enable_editor
         first_editor = next((s for s in suites if SUITES[s]["has_editor"]), "csm")
         main_scene = f'run/main_scene="res://suites/{first_editor}/editor_scene.tscn"\n'
 
-    (project_dir / "project.godot").write_text(
+    _write_text_if_changed(
+        project_dir / "project.godot",
         'config_version=5\n\n'
         '[application]\n'
         'config/name="Yutrel Unified Verification"\n'
@@ -607,7 +668,6 @@ def stage_unified_project(project_dir: Path, suites: list[str], *, enable_editor
         'renderer/rendering_method="yutrel"\n\n'
         '[network]\n'
         'tls/certificate_bundle_override="res://ca-bundle.crt"\n',
-        encoding="utf-8",
     )
 
 
@@ -632,9 +692,12 @@ def prepare_helper_spirvs(spirv_dir: Path, suites: list[str]) -> dict[str, str]:
         vel_dir.mkdir(parents=True, exist_ok=True)
         std_wrap_dir = vel_dir / "_std_wrap"
         std_wrap_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(SHADERS_DIR / "materials" / "standard_pbr.slang", std_wrap_dir / "yutrel_user_material.slang")
+        source = SHADERS_DIR / "materials" / "standard_pbr.slang"
+        material = std_wrap_dir / "yutrel_user_material.slang"
+        if not material.exists() or material.read_bytes() != source.read_bytes():
+            shutil.copyfile(source, material)
         std_wrapper = std_wrap_dir / "base_pass_wrapper.slang"
-        std_wrapper.write_text(
+        wrapper_text = (
             "import common;\n"
             "import yutrel_user_material;\n"
             "import custom_material_pass;\n"
@@ -665,9 +728,11 @@ def prepare_helper_spirvs(spirv_dir: Path, suites: list[str]) -> dict[str, str]:
             "    SurfaceData s = camera_surface(v, front);\n"
             "    if (scissor && s.alpha < materials[v.material_id].alpha_scissor_threshold) discard;\n"
             "    return encode_gbuffer(s, motion_vector_3d(v.curr_clip, v.prev_clip));\n"
-            "}\n",
-            encoding="utf-8",
+            "}\n"
         )
+        if not std_wrapper.exists() or std_wrapper.read_text(encoding="utf-8") != wrapper_text:
+            std_wrapper.write_text(wrapper_text, encoding="utf-8")
+        newest_shader_ns = max(newest_shader_ns, std_wrapper.stat().st_mtime_ns, material.stat().st_mtime_ns)
         for stage in ("vertex", "fragment"):
             out = vel_dir / f"base_pass-{stage}.spv"
             if not out.exists() or out.stat().st_mtime_ns < newest_shader_ns:
@@ -691,34 +756,65 @@ def validate_all_spirv_and_embedded_header(work_dir: Path) -> float:
     header = SHADERS_DIR / "yutrel_embedded_shaders.gen.h"
     text = header.read_text(encoding="utf-8")
     sources = dict(re.findall(r"source_(\d+)\[\] = \{([^}]*)\}", text))
-    checked = 0
-    for filename, index in re.findall(r'\{ "([^"]+)", source_(\d+),', text):
-        data = bytes.fromhex(" ".join(re.findall(r"0x([\da-f]{2})", sources[index])))
-        if data[-1:] != b"\0" or data[:-1] != (SHADERS_DIR / filename).read_bytes():
+    entries = re.findall(r'\{ "([^"]+)", source_(\d+),', text)
+    embedded = dict(entries)
+    disk = {p.relative_to(SHADERS_DIR).as_posix(): p for p in SHADERS_DIR.rglob("*.slang")}
+    if not disk or len(entries) != len(embedded) or embedded.keys() != disk.keys():
+        raise RuntimeError(f"Embedded shader file list differs from disk: {sorted(embedded.keys() ^ disk.keys())}")
+
+    # Always compare every embedded byte, including nested modules. Shader
+    # mtimes are deliberately excluded because the hot-reload driver touches them.
+    digest = hashlib.sha256()
+    for filename in sorted(disk):
+        data = disk[filename].read_bytes()
+        hex_bytes = sources[embedded[filename]].replace("0x", "").replace(",", "")
+        if bytes.fromhex(hex_bytes) != data + b"\0":
             raise RuntimeError(f"Embedded shader {filename} differs from disk source")
-        checked += 1
+        digest.update(filename.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
+
+    tools = {}
+    for tool in ("slangc", "spirv-val"):
+        executable = shutil.which(tool)
+        if not executable:
+            raise FileNotFoundError(f"Required shader tool not found: {tool}")
+        path = Path(executable).resolve()
+        stat = path.stat()
+        digest.update(json.dumps([str(path), stat.st_size, stat.st_mtime_ns]).encode("utf-8"))
+        tools[tool] = str(path)
 
     out_dir = work_dir / "spirv-val"
     out_dir.mkdir(parents=True, exist_ok=True)
-    slang_files = sorted(SHADERS_DIR.glob("*.slang"))
+    cache_file = out_dir / "cache.json"
+    fingerprint = digest.hexdigest()
+    try:
+        cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    stage_count = cache.get("stage_count") if isinstance(cache, dict) else None
+    cached = isinstance(stage_count, int) and stage_count >= 17 and cache.get("fingerprint") == fingerprint
 
     def _check(src: Path) -> int:
         stages = re.findall(r'^\[shader\("(\w+)"\)\]', src.read_text(encoding="utf-8"), re.M)
         if not stages:
             return 0
         spv = out_dir / f"{src.stem}.spv"
-        subprocess.run(["slangc", str(src), "-I", str(SHADERS_DIR),
+        subprocess.run([tools["slangc"], str(src), "-I", str(SHADERS_DIR),
                         "-target", "spirv", "-profile", "spirv_1_6",
                         "-emit-spirv-directly", "-o", str(spv)], check=True)
-        subprocess.run(["spirv-val", "--target-env", "vulkan1.4", str(spv)], check=True)
+        subprocess.run([tools["spirv-val"], "--target-env", "vulkan1.4", str(spv)], check=True)
         return len(stages)
 
-    with ThreadPoolExecutor(max_workers=min(12, max(1, len(slang_files)))) as pool:
-        stage_count = sum(pool.map(_check, slang_files))
-    if stage_count < 17:
-        raise RuntimeError(f"Expected >= 17 shader stages, got {stage_count}")
+    if not cached:
+        slang_files = sorted(SHADERS_DIR.glob("*.slang"))
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            stage_count = sum(pool.map(_check, slang_files))
+        if stage_count < 17:
+            raise RuntimeError(f"Expected >= 17 shader stages, got {stage_count}")
+        cache_file.write_text(json.dumps({"fingerprint": fingerprint, "stage_count": stage_count}), encoding="utf-8")
+
     dt = time.monotonic() - t0
-    print(f"[spirv-val] verified {checked} embedded files + {stage_count} SPIR-V stages in {dt:.2f}s", flush=True)
+    note = " (cached)" if cached else ""
+    print(f"[spirv-val] verified {len(disk)} embedded files + {stage_count} SPIR-V stages{note} in {dt:.2f}s", flush=True)
     return dt
 
 
@@ -879,7 +975,13 @@ def run_consolidated_godot(
     originals: dict[Path, tuple[int, int]] = {}
     reload_error: list[BaseException] = []
 
-    with log.open("wb") as stream:
+    try:
+        stream = log.open("wb")
+    except PermissionError:
+        log = run_dir / f"{label}-{time.time_ns()}.log"
+        stream = log.open("wb")
+
+    with stream:
         process = subprocess.Popen(
             args, stdout=stream, stderr=subprocess.STDOUT, env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -909,34 +1011,51 @@ def run_consolidated_godot(
                 os.utime(path, ns=stamps)
 
     text = log.read_text(encoding="utf-8", errors="replace")
-    errors = re.findall(r"^.*(?:ERROR:|Validation Error|VUID-|leaked|still in use at exit).*$", text, re.M | re.I)
+    # Record all finished suites even when another suite in this process fails.
+    errors = []
+    failed = set()
+    error_pattern = re.compile(
+        r"^.*(?:ERROR:|Validation (?:Error|Warning)|SYNC-HAZARD-|VUID-|leaked|still in use at exit).*$", re.M | re.I
+    )
+    log_errors = error_pattern.findall(text)
     if validation and 'Insert instance layer "VK_LAYER_KHRONOS_validation"' not in text:
-        raise RuntimeError(f"[{label}] Vulkan validation layer did not attach! See {log}")
-    if status != 0 or errors:
-        raise RuntimeError(f"[{label}] failed (exit={status}): {errors[:12]}. See {log}")
+        errors.append(f"[{label}] Vulkan validation layer did not attach! See {log}")
+        failed.update(suites)
+    if status != 0 or log_errors:
+        errors.append(f"[{label}] failed (exit={status}): {log_errors[:12]}. See {log}")
 
     sections = split_suite_logs(text)
     images: dict[str, list[str]] = {}
     timings_ms: dict[str, int] = {}
 
-    for s in suites:
+    def _verify_suite(s: str) -> None:
         m_end = re.search(rf"^YUTREL_SUITE_END {s} code=(\d+) ms=(\d+)\s*$", text, re.M)
+        if m_end:
+            timings_ms[s] = int(m_end.group(2))
         if not m_end or int(m_end.group(1)) != 0:
             raise RuntimeError(f"[{label}] suite '{s}' failed or did not finish. See {log}")
-        timings_ms[s] = int(m_end.group(2))
         sec = sections.get(s, "")
+        if log_errors and error_pattern.search(sec):
+            raise RuntimeError(f"[{label}] suite '{s}' logged errors. See {log}")
         prefix = s.upper()
         pass_token = f"{prefix} EDITOR PASS" if editor else SUITES[s].get("pass_marker", f"{prefix} RUNTIME PASS")
         if pass_token not in sec:
             raise RuntimeError(f"[{label}] suite '{s}' missing '{pass_token}'. See {log}")
 
+        def between(start: str, end: str) -> str:
+            _, begin, tail = sec.partition(start)
+            section, finish, _ = tail.partition(end)
+            if not begin or not finish:
+                raise RuntimeError(f"[{label}] {s}: missing '{start}' or '{end}'. See {log}")
+            return section
+
         # Per-suite extra behavioral invariants
         if not editor and s == "ibl":
-            active = sec.split("LIVE SKY CHANGES BEGIN", 1)[1].split("LIVE SKY CHANGES END", 1)[0]
+            active = between("LIVE SKY CHANGES BEGIN", "LIVE SKY CHANGES END")
             if IBL_BAKE_MARKER in active:
                 raise RuntimeError(f"[{label}] ibl: changing sky rotation/intensity triggered a bake. See {log}")
         if not editor and s == "volumetric_cloud":
-            stationary = sec.split("CLOUD STATIC IBL BEGIN", 1)[1].split("CLOUD STATIC IBL END", 1)[0]
+            stationary = between("CLOUD STATIC IBL BEGIN", "CLOUD STATIC IBL END")
             if IBL_BAKE_MARKER in stationary:
                 raise RuntimeError(f"[{label}] volumetric_cloud: stationary clouds triggered an IBL rebake. See {log}")
         if s == "postprocess":
@@ -944,16 +1063,27 @@ def run_consolidated_godot(
             if warnings:
                 raise RuntimeError(f"[{label}] postprocess: unexpected warnings {warnings[:5]}. See {log}")
         if not editor and s == "postprocess":
-            batch = sec.split("POSTPROCESS CACHE BEGIN", 1)[1].split("POSTPROCESS CACHE END", 1)[0]
+            batch = between("POSTPROCESS CACHE BEGIN", "POSTPROCESS CACHE END")
             if batch.count("Yutrel: baked color grading LUT.") != 1:
                 raise RuntimeError(f"[{label}] postprocess: expected 1 LUT bake across display/grading edits. See {log}")
             if hot_reload:
-                reloads = sec.split("POSTPROCESS READY FOR RELOAD", 1)[1].split("POSTPROCESS CACHE BEGIN", 1)[0]
+                reloads = between("POSTPROCESS READY FOR RELOAD", "POSTPROCESS CACHE BEGIN")
                 if reloads.count("Yutrel: baked color grading LUT.") != 2:
                     raise RuntimeError(f"[{label}] postprocess: expected 2 LUT bakes across LUT+output reloads. See {log}")
 
         img_pat = SUITES[s].get("image_pattern", rf"^{prefix} IMAGE ([0-9a-f]{{64}})$")
         images[s] = re.findall(img_pat, sec, re.M)
+        if not editor:
+            expected = SUITES[s].get("expected_images", 1 if SUITES[s]["has_embedded"] else 0)
+            if len(images[s]) != expected:
+                raise RuntimeError(f"[{label}] {s}: expected {expected} images, got {len(images[s])}. See {log}")
+
+    for suite in suites:
+        try:
+            _verify_suite(suite)
+        except RuntimeError as exc:
+            failed.add(suite)
+            errors.append(str(exc))
 
     if embedded:
         all_expected_modules = set()
@@ -963,11 +1093,44 @@ def run_consolidated_godot(
         if not editor:
             for mod in sorted(all_expected_modules):
                 if f"loaded {mod} from embedded sources." not in text:
-                    raise RuntimeError(f"[{label}] shader {mod} did not load from embedded sources. See {log}")
+                    errors.append(f"[{label}] shader {mod} did not load from embedded sources. See {log}")
 
+    # Unattributed process errors (e.g. RID leaks at shutdown) invalidate the shard.
+    if errors and not failed:
+        failed.update(suites)
     elapsed = time.monotonic() - t0
-    print(f"[{label}] PASSED {len(suites)} suites in {elapsed:.2f}s ({log})", flush=True)
-    return {"elapsed": elapsed, "images": images, "timings_ms": timings_ms, "log": log}
+    print(f"[{label}] {len(suites) - len(failed)}/{len(suites)} suites PASSED in {elapsed:.2f}s ({log})", flush=True)
+    return {"elapsed": elapsed, "images": images, "timings_ms": timings_ms, "log": log,
+            "errors": errors, "failed": failed}
+
+
+def partition_suites(selected: list[str], jobs: int) -> list[list[str]]:
+    """Assign longest suites first, then preserve selected order within each shard."""
+    loads = [0] * min(jobs, len(selected))
+    assignment = {}
+    for suite in sorted(selected, key=lambda s: SUITE_WEIGHTS_MS.get(s, 1000), reverse=True):
+        shard = min(range(len(loads)), key=loads.__getitem__)
+        assignment[suite] = shard
+        loads[shard] += SUITE_WEIGHTS_MS.get(suite, 1000)
+    shards = [[] for _ in loads]
+    for suite in selected:
+        shards[assignment[suite]].append(suite)
+    return shards
+
+
+def collect_results(futures: dict) -> tuple[dict, list[str]]:
+    results = {}
+    errors = []
+    for label, future in futures.items():
+        try:
+            result = future.result()
+        except Exception as exc:
+            errors.append(f"[{label}] {exc}")
+            continue
+        if label != "spirv-val":
+            results[label] = result
+            errors.extend(result["errors"])
+    return results, errors
 
 
 def main() -> None:
@@ -975,18 +1138,34 @@ def main() -> None:
     parser.add_argument("exe", nargs="?", type=Path, default=DEFAULT_EXE)
     parser.add_argument("--full", action="store_true",
                         help="Run full regression (runtime disk+hotreload, runtime embedded, editor disk, editor embedded, spirv-val)")
-    parser.add_argument("--suites", type=str, default="",
-                        help="Comma-separated subset of suites (default: all)")
+    parser.add_argument("--suites", help="Comma-separated subset of suites (default: all)")
+    parser.add_argument("--jobs", type=int, default=4,
+                        help="Parallel Godot runtimes outside --full (default: 4, limited to suite count)")
+    tier = parser.add_mutually_exclusive_group()
+    tier.add_argument("--deep", dest="mode", action="store_const", const="deep",
+                      help="Include stress and convergence tests (default with --suites or --full)")
+    tier.add_argument("--core", dest="mode", action="store_const", const="core",
+                      help="Run core coverage only (default for untargeted runtime runs)")
+    parser.add_argument("--skip-editor-embedded", action="store_true",
+                        help="Omit the embedded editor process and editor image comparison in --full")
     parser.add_argument("--no-validation", action="store_true",
                         help="Skip --gpu-validation for ultra-fast local smoke runs")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be a positive integer")
 
     exe = args.exe.resolve()
+    if os.name == "nt" and exe.name.lower().endswith(".console.exe"):
+        direct_exe = exe.with_name(exe.name[:-len(".console.exe")] + ".exe")
+        if direct_exe.exists():
+            exe = direct_exe
     if not exe.exists():
         raise FileNotFoundError(f"Godot executable not found: {exe}")
 
-    if args.suites:
+    if args.suites is not None:
         selected = [s.strip() for s in args.suites.split(",") if s.strip()]
+        if not selected or len(set(selected)) != len(selected):
+            parser.error("--suites requires a nonempty list of distinct suites")
         unknown = [s for s in selected if s not in SUITES]
         if unknown:
             raise SystemExit(f"Unknown suites: {unknown}. Available: {', '.join(SUITES)}")
@@ -996,19 +1175,42 @@ def main() -> None:
     t_total = time.monotonic()
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
     env_extra = prepare_helper_spirvs(WORK_ROOT / "helper_spirv", selected)
+    mode = args.mode or ("deep" if args.suites is not None or args.full else "core")
+    env_extra["YUTREL_TEST_DEEP"] = "1" if mode == "deep" else "0"
     validation = not args.no_validation
+    config = f"mode={mode}, validation={'ON' if validation else 'OFF'}"
 
     if not args.full:
-        res = run_consolidated_godot(
-            exe, WORK_ROOT, "unit-runtime", selected,
-            editor=False, embedded=False, hot_reload=False,
-            validation=validation, env_extra=env_extra,
-        )
+        shards = partition_suites(selected, args.jobs)
+        with ThreadPoolExecutor(max_workers=len(shards)) as pool:
+            futures = {}
+            for i, shard in enumerate(shards):
+                # Each label owns a fresh project and a persistent, private APPDATA.
+                label = f"unit-runtime-{i}"
+                futures[label] = pool.submit(
+                    run_consolidated_godot, exe, WORK_ROOT, label, shard,
+                    validation=validation, env_extra=env_extra,
+                )
+            results, errors = collect_results(futures)
+
+        timings = {}
+        failed = set()
+        for result in results.values():
+            timings.update(result["timings_ms"])
+            failed.update(result["failed"])
         total = time.monotonic() - t_total
-        print("\n=== YUTREL UNIT TEST TIMINGS (SINGLE GODOT PROCESS) ===")
+        print("\n=== YUTREL UNIT TEST TIMINGS ===")
         for s in selected:
-            print(f"  {s:16s} {res['timings_ms'][s]:5d} ms")
-        print(f"TOTAL: {len(selected)}/{len(selected)} suites PASSED in {total:.2f}s (1 Godot process, validation={'ON' if validation else 'OFF'})")
+            timing = f"{timings[s]:5d} ms" if s in timings else "     n/a"
+            suffix = " FAILED" if s in failed or s not in timings else ""
+            print(f"  {s:16s} {timing}{suffix}")
+        for error in errors:
+            print(error, file=sys.stderr)
+        passed = len(timings.keys() - failed)
+        processes = "process" if len(shards) == 1 else "processes"
+        print(f"TOTAL: {passed}/{len(selected)} suites PASSED in {total:.2f}s ({len(shards)} Godot {processes}, {config})")
+        if errors:
+            raise SystemExit(1)
         return
 
     # Full consolidated regression: max 4 parallel Godot processes + parallel spirv-val!
@@ -1018,8 +1220,7 @@ def main() -> None:
 
     futures = {}
     with ThreadPoolExecutor(max_workers=5) as pool:
-        if "ibl" in selected:
-            futures["spirv-val"] = pool.submit(validate_all_spirv_and_embedded_header, WORK_ROOT)
+        futures["spirv-val"] = pool.submit(validate_all_spirv_and_embedded_header, WORK_ROOT)
         futures["runtime-disk"] = pool.submit(
             run_consolidated_godot, exe, WORK_ROOT, "runtime-disk", selected,
             editor=False, embedded=False, hot_reload=True, validation=validation, env_extra=env_extra,
@@ -1034,20 +1235,21 @@ def main() -> None:
                 run_consolidated_godot, exe, WORK_ROOT, "editor-disk", editor_disk_suites,
                 editor=True, embedded=False, hot_reload=False, validation=validation, env_extra=env_extra,
             )
-        if editor_embedded_suites:
+        if editor_embedded_suites and not args.skip_editor_embedded:
             futures["editor-embedded"] = pool.submit(
                 run_consolidated_godot, exe, WORK_ROOT, "editor-embedded", editor_embedded_suites,
                 editor=True, embedded=True, hot_reload=False, validation=validation, env_extra=env_extra,
             )
-        results = {k: fut.result() for k, fut in futures.items()}
+        results, errors = collect_results(futures)
+    if errors:
+        raise SystemExit("\n".join(errors))
 
     # Verify exact SHA-256 HDR & editor image parity between disk and embedded runs.
     if "runtime-embedded" in results:
         disk_imgs = results["runtime-disk"]["images"]
         emb_imgs = results["runtime-embedded"]["images"]
         for s in embedded_runtime_suites:
-            expected_n = SUITES[s].get("expected_images", 1)
-            if len(disk_imgs[s]) != expected_n or disk_imgs[s] != emb_imgs[s]:
+            if disk_imgs[s] != emb_imgs[s]:
                 raise RuntimeError(f"Runtime disk vs embedded HDR image mismatch for '{s}': disk={disk_imgs[s]} emb={emb_imgs[s]}")
 
     if "editor-embedded" in results:
@@ -1064,7 +1266,14 @@ def main() -> None:
         if k in results:
             r = results[k]
             print(f"  {k:18s}: {len(r['timings_ms']):2d} suites in {r['elapsed']:.2f}s")
-    print(f"TOTAL WALL TIME: {total:.2f}s (4 consolidated parallel processes, 0 shader moves, all disk==embedded hashes match!)")
+    if "runtime-embedded" in results:
+        print("  Runtime disk and embedded image hashes match.")
+    if "editor-embedded" in results:
+        print("  Editor disk and embedded comparisons passed.")
+    elif args.skip_editor_embedded:
+        print("  Embedded editor skipped by request.")
+    processes = "process" if len(results) == 1 else "processes"
+    print(f"TOTAL: {len(selected)}/{len(selected)} suites PASSED in {total:.2f}s ({len(results)} Godot {processes}, {config})")
 
 
 if __name__ == "__main__":

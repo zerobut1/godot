@@ -80,8 +80,21 @@ static_assert(offsetof(LumenCompositeParams, use_lumen_reflections) == 36);
 
 } // namespace
 
-LumenIndirectProvider::LumenIndirectProvider() {
-	blue_noise = std::make_unique<LumenBlueNoise>();
+// The render thread prepares each variant lazily. Viewport histories borrow
+// these pipelines and can be cleared without discarding compiled shaders.
+struct LumenIndirectProvider::Pipelines {
+	LumenWorldCache::Pipelines world_cache;
+	LumenRadianceCache::Pipelines radiance_cache;
+	LumenScreenProbeGather::Pipelines screen_probe_gather;
+	LumenShortRangeAO::Pipelines short_range_ao;
+	LumenReflections::Pipelines reflections;
+	LumenTranslucencyVolume::Pipelines translucency_volume;
+	LightingPipeline composite[2];
+};
+
+LumenIndirectProvider::LumenIndirectProvider() :
+		pipelines(std::make_unique<Pipelines>()),
+		blue_noise(std::make_unique<LumenBlueNoise>()) {
 	ViewportSettings::register_debug_view_section(TTRC("Lumen"), LUMEN_DEBUG_VIEWS);
 }
 
@@ -97,9 +110,8 @@ bool LumenIndirectProvider::handles_debug_view(DebugViewMode p_mode) const {
 LumenIndirectProvider::~LumenIndirectProvider() = default;
 
 struct LumenIndirectProvider::Resources : public RefCounted {
-	RayTracingScene::WorldKey bound_world;
+	const RayTracingScene::WorldKey bound_world;
 	LumenWorldCache world_cache;
-	LightingPipeline composite[2];
 	WorldGIBindings inactive;
 	bool cache_ready = false;
 	LumenRadianceCache radiance_cache;
@@ -112,6 +124,15 @@ struct LumenIndirectProvider::Resources : public RefCounted {
 	float prev_dir_brightness = 0.0f;
 	SkyMode prev_sky_mode = SkyMode::CONSTANT_COLOR;
 	uint64_t prev_panorama_hash = 0;
+
+	Resources(Pipelines &p_pipelines, const RayTracingScene::WorldKey &p_world) :
+			bound_world(p_world),
+			world_cache(p_pipelines.world_cache),
+			radiance_cache(p_pipelines.radiance_cache),
+			screen_probe_gather(p_pipelines.screen_probe_gather),
+			short_range_ao(p_pipelines.short_range_ao),
+			reflections(p_pipelines.reflections),
+			translucency_volume(p_pipelines.translucency_volume) {}
 
 	TransparentIndirectExtension prepare(const IndirectLightingInputs &p_inputs, bool p_lighting);
 
@@ -203,8 +224,7 @@ IndirectLightingOutputs LumenIndirectProvider::prepare_indirect(IndirectLighting
 		if (!lighting) {
 			return outputs;
 		}
-		history.resources.instantiate();
-		history.resources->bound_world = rt_world_key;
+		history.resources.instantiate(*pipelines, rt_world_key);
 	}
 
 	IndirectLightingInputs lumen_inputs = p_inputs;
@@ -369,7 +389,6 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 			(!p_inputs.is_lighting_view() && !handles_debug_view(p_inputs.debug_view))) {
 		return;
 	}
-	Resources &resources = *history.resources.ptr();
 	LumenScreenProbeGather &gather = history.resources->screen_probe_gather;
 	const bool use_spg = gather.has_indirect_lighting();
 	const LumenReflections &reflections = history.resources->reflections;
@@ -380,7 +399,8 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 	}
 	const SceneTextures &targets = p_inputs.targets;
 	const bool split = targets.sss_lighting_framebuffer.is_valid();
-	const RID shader = resources.composite[split].prepare("lumen/lumen_composite.slang", split, nullptr, true, "vertex_main", 0);
+	LightingPipeline &composite = pipelines->composite[split];
+	const RID shader = composite.prepare("lumen/lumen_composite.slang", split, nullptr, true, "vertex_main", 0);
 	ERR_FAIL_COND(shader.is_null());
 	TextureStorage *textures = TextureStorage::get_singleton();
 	const RID black = textures->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
@@ -420,7 +440,7 @@ void LumenIndirectProvider::composite_opaque(const IndirectLightingProvider::His
 		use_refl,
 	};
 	RENDER_TIMESTAMP("Yutrel Lumen Composite");
-	draw_fullscreen_push("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.get_lighting_framebuffer(), resources.composite[split].pipeline, composite_uniforms, &params, sizeof(params));
+	draw_fullscreen_push("Yutrel Lumen Composite", Color(0.25, 0.7, 0.85), targets.region, targets.get_lighting_framebuffer(), composite.pipeline, composite_uniforms, &params, sizeof(params));
 }
 
 bool LumenIndirectProvider::render_debug_view(const IndirectLightingProvider::History &p_history, const IndirectLightingInputs &p_inputs) {

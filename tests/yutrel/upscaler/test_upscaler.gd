@@ -164,10 +164,13 @@ func run() -> void:
 	check(fsr_bg.a < 0.05 and fsr_fg.a > 0.95, "FSR 2 preserves transparent_bg alpha: bg=%s fg=%s" % [fsr_bg, fsr_fg])
 	view.transparent_bg = false
 	if YutrelEnvironment.is_dlss_available():
+		# Keep native AA and performance in core for both DLSS paths. FSR drives the full image digest above.
+		var deep := OS.get_environment("YUTREL_TEST_DEEP") == "1"
+		var dlss_qualities := [0, 1, 2, 3] if deep else [0, 3]
 		glass.show()
 		view.size = Vector2i(257, 159)
 		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS
-		for quality in [0, 1, 2, 3]:
+		for quality in dlss_qualities:
 			sky.upscaler_quality = quality
 			sky.exposure = 1.0 + quality * 0.1
 			mesh.position.x = 0.12 * quality
@@ -193,7 +196,8 @@ func run() -> void:
 			view.size = Vector2i(257, 159)
 			sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS
 			sky.upscaler_dlss_ray_reconstruction = true
-			for quality in [0, 1, 3]:
+			var rr_qualities := [0, 1, 3] if deep else [0, 3]
+			for quality in rr_qualities:
 				sky.upscaler_quality = quality
 				var rr_image := await snapshot(8)
 				check_image(rr_image, quality)
