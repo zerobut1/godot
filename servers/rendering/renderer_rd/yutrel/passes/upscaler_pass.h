@@ -101,6 +101,7 @@ public:
 	static bool is_dlss_ray_reconstruction_available();
 	static float get_render_scale(UpscalerQuality p_quality);
 	static Size2i get_render_size(Size2i p_display_size, UpscalerMode p_mode, UpscalerQuality p_quality, bool p_ray_reconstruction = false);
+	static bool is_size_supported(Size2i p_render_size, Size2i p_display_size, UpscalerMode p_mode);
 	static uint32_t get_phase_count(Size2i p_render_size, Size2i p_display_size);
 	static Vector2 get_jitter(uint32_t p_index, uint32_t p_phases);
 	bool render(History &r_history, const SceneTextures &p_targets, const Camera &p_camera,

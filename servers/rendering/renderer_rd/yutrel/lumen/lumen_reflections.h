@@ -17,6 +17,8 @@ class LumenReflections {
 		COMPACT,
 		HWRT,
 		HWRT_HIT_LIGHTING,
+		HWRT_HIT_LIGHTING_LF,
+		HWRT_HIT_LIGHTING_LF_RESOLVE,
 		RESOLVE,
 		TEMPORAL,
 		SPATIAL,
@@ -24,7 +26,8 @@ class LumenReflections {
 	enum DispatchSlot { DIRECT = -1,
 		ACTIVE_TILES,
 		CLEAR_LIST,
-		COMPACTED_RAYS };
+		COMPACTED_RAYS,
+		LF_SAMPLES };
 
 public:
 	struct Pipelines {
@@ -32,7 +35,7 @@ public:
 		ShaderProgram debug_shader;
 		PipelineCacheRD debug_pipeline;
 
-		bool prepare(bool p_hit_lighting);
+		bool prepare(bool p_hit_lighting, bool p_hit_lighting_lf = false);
 	};
 
 private:

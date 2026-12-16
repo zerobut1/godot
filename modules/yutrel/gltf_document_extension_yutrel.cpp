@@ -34,8 +34,20 @@
 #include "yutrel_material.h"
 
 static Ref<Texture2D> get_gltf_texture(const Ref<GLTFState> &p_state, const Dictionary &p_info) {
+	if (!p_info.has("index")) {
+		return Ref<Texture2D>();
+	}
+	const Variant raw_index = p_info["index"];
+	int index = -1;
+	if (raw_index.get_type() == Variant::INT) {
+		index = int(raw_index);
+	} else if (raw_index.get_type() == Variant::FLOAT) {
+		const double f = double(raw_index);
+		if (Math::is_finite(f) && Math::floor(f) == f) {
+			index = int(f);
+		}
+	}
 	const Vector<Ref<GLTFTexture>> &textures = p_state->get_textures();
-	const int index = p_info.get("index", -1);
 	if (index < 0 || index >= textures.size() || textures[index].is_null()) {
 		return Ref<Texture2D>();
 	}
@@ -55,7 +67,8 @@ static Ref<YutrelMaterial> import_material(const Ref<GLTFState> &p_state, const 
 	material->set_name(name.is_empty() ? vformat("material_%s", itos(p_index)) : name);
 
 	const Dictionary extensions = p_material.get("extensions", Dictionary());
-	if (extensions.has("KHR_materials_unlit")) {
+	const bool is_unlit = extensions.has("KHR_materials_unlit");
+	if (is_unlit) {
 		material->set_shader_type(YutrelMaterial::SHADER_STANDARD_PBR);
 		material->set_shader_parameter("shading_model", 1);
 	} else {
@@ -91,9 +104,11 @@ static Ref<YutrelMaterial> import_material(const Ref<GLTFState> &p_state, const 
 			}
 		}
 	}
-	const Dictionary strength = extensions.get("KHR_materials_emissive_strength", Dictionary());
-	if (strength.has("emissiveStrength")) {
-		material->set_shader_parameter("emissive_strength", float(strength["emissiveStrength"]));
+	if (!is_unlit) {
+		const Dictionary strength = extensions.get("KHR_materials_emissive_strength", Dictionary());
+		if (strength.has("emissiveStrength")) {
+			material->set_shader_parameter("emissive_strength", float(strength["emissiveStrength"]));
+		}
 	}
 
 	const Ref<BaseMaterial3D> converted = p_old_material;
@@ -141,11 +156,13 @@ static Ref<YutrelMaterial> import_material(const Ref<GLTFState> &p_state, const 
 	material->set_shader_parameter("occlusion_strength", float(occlusion.get("strength", 1.0)));
 	material->set_shader_parameter("occlusion_channel", 0);
 
-	const Array emission = p_material.get("emissiveFactor", Array());
-	if (emission.size() == 3) {
-		material->set_shader_parameter("emissive_color", Color(emission[0], emission[1], emission[2]).linear_to_srgb());
+	if (!is_unlit) {
+		const Array emission = p_material.get("emissiveFactor", Array());
+		if (emission.size() == 3) {
+			material->set_shader_parameter("emissive_color", Color(emission[0], emission[1], emission[2]).linear_to_srgb());
+		}
+		material->set_shader_parameter("emissive_texture", get_gltf_texture(p_state, p_material.get("emissiveTexture", Dictionary())));
 	}
-	material->set_shader_parameter("emissive_texture", get_gltf_texture(p_state, p_material.get("emissiveTexture", Dictionary())));
 
 	const String alpha_mode = p_material.get("alphaMode", "OPAQUE");
 	if (alpha_mode == "MASK") {

@@ -50,7 +50,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	float2 seed = pixel + 5.588238 * float(frame.frame_index & 63);
 	float jitter = frac(52.9829189 * frac(dot(seed, float2(0.06711056, 0.00583715)))) - 0.5;
 	float center_weight = max(1.0, count / (1.0 + center_data.x));
-	float4 sum = float4(sanitize_finite(center.rgb), 1.0) * center_weight;
+	float center_cov = saturate(isfinite(center.a) ? center.a : 0.0);
+	float4 sum = float4(sanitize_finite(center.rgb), center_cov) * center_weight;
+	float weight_sum = center_weight;
 	for (int i = 1; i <= params.sample_count; ++i)
 	{
 		float2 offset = dominant * ((float(i) - 0.5 + jitter * 0.8) / count);
@@ -64,9 +66,12 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 			float weight = soft_depth_compare(tap.y, center_data.y) * cone(dist, tap.x)
 					+ soft_depth_compare(center_data.y, tap.y) * cone(dist, center_data.x)
 					+ 2.0 * cylinder(dist, tap.x) * cylinder(dist, center_data.x);
-			float3 color = hdr.Load(int3(params.hdr_origin + p, 0)).rgb;
-			sum += float4(sanitize_finite(color), 1.0) * weight;
+			float4 color = hdr.Load(int3(params.hdr_origin + p, 0));
+			float tap_cov = saturate(isfinite(color.a) ? color.a : 0.0);
+			sum += float4(sanitize_finite(color.rgb), tap_cov) * weight;
+			weight_sum += weight;
 		}
 	}
-	dest[pixel] = float4(clamp(sanitize_finite(sum.rgb / sum.a), 0.0, 65504.0), center.a);
+	float4 blurred = sum / max(weight_sum, 1e-8);
+	dest[pixel] = float4(clamp(sanitize_finite(blurred.rgb), 0.0, 65504.0), saturate(blurred.a));
 }

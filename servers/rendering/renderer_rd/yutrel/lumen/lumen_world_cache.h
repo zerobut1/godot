@@ -34,6 +34,8 @@ private:
 	float last_density = 0.0f;
 	int last_bounces = 0;
 	float last_boost = 0.0f;
+	uint32_t last_snapped_cell[3] = {};
+	double last_camera[3] = {};
 	bool valid = false;
 	bool packed_lighting = false;
 	bool r8_frames = false;

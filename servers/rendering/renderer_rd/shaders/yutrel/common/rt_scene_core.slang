@@ -174,7 +174,8 @@ public struct RTScene
 		MaterialData mat = materials[s.material_id];
 		if ((mat.flags & TRANSPARENT) != 0)
 			return false;
-		bool check_side = !include_backfaces && (mat.flags & DOUBLE_SIDED) == 0 && (!shadow || cull_backfaces || (mat.flags & CULL_FRONT) != 0);
+		bool double_sided = (mat.flags & DOUBLE_SIDED) != 0 || (shadow && (inst.flags & 4) != 0);
+		bool check_side = !include_backfaces && !double_sided && (!shadow || cull_backfaces || (mat.flags & CULL_FRONT) != 0);
 		if (!check_side && (mat.flags & ALPHA_SCISSOR) == 0)
 			return true;
 		if (!check_side && (mat.flags & HAS_ALBEDO_TEXTURE) == 0 && (mat.flags & VERTEX_COLOR) == 0)
@@ -199,6 +200,8 @@ public struct RTScene
 	bool is_shadow_backface_hit(uint instance, uint geometry, uint primitive, float3 dir)
 	{
 		RTInstance inst = instances[instance];
+		if ((inst.flags & 4) != 0)
+			return false;
 		RTSurface s = surfaces[inst.first_surface + geometry];
 		MaterialData mat = materials[s.material_id];
 		if ((mat.flags & DOUBLE_SIDED) != 0 || (mat.flags & CULL_FRONT) != 0)

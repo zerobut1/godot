@@ -315,28 +315,45 @@ std::shared_ptr<const LuisaSceneBridge::BoundTextureInfo> LuisaSceneBridge::_wra
 	if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
 		return nullptr;
 	}
+	const RD::TextureView view = rd->texture_get_view(p_rid);
+	const VkComponentMapping components = {
+		static_cast<VkComponentSwizzle>(view.swizzle_r),
+		static_cast<VkComponentSwizzle>(view.swizzle_g),
+		static_cast<VkComponentSwizzle>(view.swizzle_b),
+		static_cast<VkComponentSwizzle>(view.swizzle_a),
+	};
+	const uint32_t packed_swizzle = (uint32_t(components.r) & 0xFFu) |
+			((uint32_t(components.g) & 0xFFu) << 8u) |
+			((uint32_t(components.b) & 0xFFu) << 16u) |
+			((uint32_t(components.a) & 0xFFu) << 24u);
+
 	// LC's NativeImageState is keyed by VkImage, even across queued jobs.
 	// Reuse one wrapper for aliases, including those held by another viewport.
 	if (const auto *entry = live_textures.getptr(p_vk_image)) {
 		if (auto existing = entry->lock()) {
-			if (existing->vk_format != vk_format) {
-				WARN_PRINT_ONCE(vformat("LuisaSceneBridge: VkImage 0x%x aliased with conflicting view formats (%d vs %d); reusing first view.",
-						p_vk_image, int(existing->vk_format), int(vk_format)));
+			if (existing->vk_format != vk_format || existing->packed_swizzle != packed_swizzle) {
+				WARN_PRINT_ONCE(vformat("LuisaSceneBridge: VkImage 0x%x aliased with conflicting view formats/swizzles (%d/0x%x vs %d/0x%x); reusing first view.",
+						p_vk_image, int(existing->vk_format), existing->packed_swizzle, int(vk_format), packed_swizzle));
 			}
 			return existing;
 		}
 	}
-	// Pass &vk_format so LC creates the sampled VkImageView with the exact view
-	// VkFormat (including sRGB and BCn formats) while staying read-only in BindlessArray.
+	// Pass VkExternalImageInfo so LC creates the sampled VkImageView with the exact
+	// view VkFormat and component swizzle (including sRGB, BCn, and L8/LA8 grayscale)
+	// while staying read-only in BindlessArray.
+	lcompute::VkExternalImageInfo ext_info;
+	ext_info.format = vk_format;
+	ext_info.components = components;
 	auto wrapped = native->create_native_image<float>(
 			reinterpret_cast<void *>(p_vk_image), fmt.width, fmt.height,
-			lcompute::PixelStorage::BYTE4, MAX(1u, fmt.mipmaps), &vk_format);
+			lcompute::PixelStorage::BYTE4, MAX(1u, fmt.mipmaps), &ext_info);
 	if (!wrapped) {
 		return nullptr;
 	}
 	auto info = std::make_shared<BoundTextureInfo>();
 	info->wrapper_id = ++next_wrapper_id;
 	info->vk_format = vk_format;
+	info->packed_swizzle = packed_swizzle;
 	info->image = std::move(wrapped);
 	live_textures.insert(p_vk_image, info);
 	return info;
@@ -493,7 +510,7 @@ bool LuisaSceneBridge::sync(const yutrel::RayTracingScene &p_rt_scene, const yut
 	if (!r_snapshot.sky_equirect) {
 		r_snapshot.sky_equirect = dummy_sky;
 	}
-	r_snapshot.area_light_atlas = wrap_sampled_image(p_lights.area_light_atlas, cached_area_light_atlas, RD::DATA_FORMAT_R8G8B8A8_UNORM, lcompute::PixelStorage::BYTE4);
+	r_snapshot.area_light_atlas = wrap_sampled_image(p_lights.area_light_atlas, cached_area_light_atlas, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, lcompute::PixelStorage::HALF4);
 	if (!r_snapshot.area_light_atlas) {
 		return false;
 	}

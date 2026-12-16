@@ -624,8 +624,12 @@ bool SceneRenderer::_prepare_targets(FrameTemporaries &r_frame, bool p_enable_up
 	if (!r_targets.output_region.has_area()) {
 		return false;
 	}
-	const bool active = p_enable_upscaler && r_targets.output_region == full_region;
-	const Size2i render_size = active ? UpscalerPass::get_render_size(size, p_mode, p_quality, p_ray_reconstruction) : size;
+	bool active = p_enable_upscaler && r_targets.output_region == full_region;
+	Size2i render_size = active ? UpscalerPass::get_render_size(size, p_mode, p_quality, p_ray_reconstruction) : size;
+	if (active && !UpscalerPass::is_size_supported(render_size, size, p_mode)) {
+		active = false;
+		render_size = size;
+	}
 	r_targets.region = active ? Rect2i(Point2i(), render_size) : r_targets.output_region;
 	const StringName &scope = SNAME("Yutrel");
 	if (custom->prev_render_size != render_size) {
@@ -1249,64 +1253,11 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 	const LightSnapshot &light_snapshot = r_frame.light_snapshot;
 	const IndirectLightingOutputs &indirect_outputs = r_frame.indirect_outputs;
 	const DebugViewTraits &traits = *p_state.view_traits;
-	const bool aerial_before_clouds = p_state.clouds_active && r_frame.clouds_ready && p_state.want_aerial_perspective &&
+	const bool pt_drew_sky = p_state.indirect_requirements.replaces_transparent && r_inputs.is_lighting_view() && r_inputs.has_transparent_draws && r_inputs.rt_ready;
+	const bool aerial_before_clouds = !pt_drew_sky && p_state.clouds_active && r_frame.clouds_ready && p_state.want_aerial_perspective &&
 			(r_inputs.has_opaque_draws || p_state.draw_forward_opaque);
 
-	forward_pass.set_forward_rt_reflection_rate(environment.forward_rt_reflection_rate, targets.region.size.x);
-	if (p_state.draw_forward_opaque) {
-		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
-		ERR_FAIL_COND_V(!_copy_scene_depth(render_data.render_buffers, targets), false);
-		if (forward_pass.needs_scene_color_opaque()) {
-			RENDER_TIMESTAMP("Yutrel Scene Color Copy");
-			ERR_FAIL_COND_V(!_copy_scene_color(render_data.render_buffers, targets), false);
-		}
-		RENDER_TIMESTAMP("Yutrel Forward Opaque");
-		ERR_FAIL_COND_V(!forward_pass.render_opaque(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, r_inputs.ibl_ready, r_frame.sky_params, material_system, r_frame.forward_rt, &local_light_pass, &indirect_outputs.forward_indirect, &fog_pass, render_data.render_info), false);
-	}
-	if (!traits.bypasses_deferred_lighting) {
-		if (p_state.atmosphere_mode && r_frame.atmosphere_ready) {
-			RENDER_TIMESTAMP("Yutrel Sky Atmosphere");
-			sky_atmosphere_pass.render_sky(targets, frame_buffer, p_state.draw_sky);
-		} else if (r_frame.custom_sky_ready) {
-			RENDER_TIMESTAMP("Yutrel Custom Sky");
-			custom_sky_pass.render_sky(targets, frame_buffer, p_state.draw_sky, material_system);
-		} else {
-			RENDER_TIMESTAMP("Yutrel Skybox");
-			const bool pt_drew_sky = p_state.indirect_requirements.replaces_transparent && r_inputs.is_lighting_view() && r_inputs.has_transparent_draws && r_inputs.rt_ready;
-			skybox_pass.render(targets, frame_buffer, (!pt_drew_sky && p_state.draw_sky && r_inputs.ibl_ready) ? ibl_pass.get_skybox_cubemap() : RID(), ibl_pass.get_cube_sampler(), r_frame.sky_params);
-		}
-		if (p_state.clouds_active && r_frame.clouds_ready) {
-			// A cloud already includes air scattering up to its own depth.
-			// Apply surface aerial perspective to the background first so a
-			// hidden mountain cannot tint an opaque cloud in front of it.
-			if (aerial_before_clouds) {
-				RENDER_TIMESTAMP("Yutrel Aerial Perspective");
-				sky_atmosphere_pass.render_aerial_perspective(targets, frame_buffer);
-			}
-			volumetric_cloud_pass.render(targets, frame_buffer, frame, environment.clouds, shared_blue_noise.get_texture(), custom->volumetric_cloud_history, p_state.reset_history);
-		} else {
-			custom->volumetric_cloud_history.valid = false;
-		}
-		if (p_state.needs_frame_history) {
-			// Opaque indirect lighting has finished all previous-frame reads. Overwrite the
-			// single capture before transparency and upscaling, which only consume current targets.
-			RENDER_TIMESTAMP("Yutrel Frame History");
-			r_inputs.frame_history = {};
-			custom->indirect_frame_passes->frame_history_pass.capture(custom->frame_history, targets);
-		}
-	}
-
-	if (p_state.draw_forward_pre_transparent) {
-		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
-		ERR_FAIL_COND_V(!_copy_scene_depth(render_data.render_buffers, targets), false);
-		if (forward_pass.needs_scene_color_pre_transparent()) {
-			RENDER_TIMESTAMP("Yutrel Scene Color Copy");
-			ERR_FAIL_COND_V(!_copy_scene_color(render_data.render_buffers, targets), false);
-		}
-		RENDER_TIMESTAMP("Yutrel Forward Pre-Transparent");
-		ERR_FAIL_COND_V(!forward_pass.render_pre_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, r_inputs.ibl_ready, r_frame.sky_params, material_system, r_frame.forward_rt, &local_light_pass, true, &fog_pass, render_data.render_info), false);
-	}
-
+	// Prepare current-viewport fog UBO and froxel 3D volumes before any forward draws sample them.
 	if (p_state.fog_active) {
 		if (p_state.fog_volumetric_active) {
 			RENDER_TIMESTAMP("> Yutrel Volumetric Fog");
@@ -1338,11 +1289,75 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 		if (p_state.fog_volumetric_active) {
 			RENDER_TIMESTAMP("< Yutrel Volumetric Fog");
 		}
-		RENDER_TIMESTAMP("Yutrel Fog");
-		fog_pass.render(targets, frame_buffer, aerial_before_clouds);
 	} else {
 		custom->volumetric_fog_history.clear();
 		fog_pass.update_disabled();
+	}
+
+	forward_pass.set_forward_rt_reflection_rate(environment.forward_rt_reflection_rate, targets.region.size.x);
+	if (p_state.draw_forward_opaque) {
+		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
+		ERR_FAIL_COND_V(!_copy_scene_depth(render_data.render_buffers, targets), false);
+		if (forward_pass.needs_scene_color_opaque()) {
+			RENDER_TIMESTAMP("Yutrel Scene Color Copy");
+			ERR_FAIL_COND_V(!_copy_scene_color(render_data.render_buffers, targets), false);
+		}
+		RENDER_TIMESTAMP("Yutrel Forward Opaque");
+		ERR_FAIL_COND_V(!forward_pass.render_opaque(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, r_inputs.ibl_ready, r_frame.sky_params, material_system, r_frame.forward_rt, &local_light_pass, &indirect_outputs.forward_indirect, &fog_pass, render_data.render_info), false);
+	}
+	bool clouds_composited = false;
+	if (!traits.bypasses_deferred_lighting) {
+		const bool draw_sky_color = !pt_drew_sky && p_state.draw_sky;
+		if (p_state.atmosphere_mode && r_frame.atmosphere_ready) {
+			RENDER_TIMESTAMP("Yutrel Sky Atmosphere");
+			sky_atmosphere_pass.render_sky(targets, frame_buffer, draw_sky_color);
+		} else if (r_frame.custom_sky_ready) {
+			RENDER_TIMESTAMP("Yutrel Custom Sky");
+			custom_sky_pass.render_sky(targets, frame_buffer, draw_sky_color, material_system);
+		} else {
+			RENDER_TIMESTAMP("Yutrel Skybox");
+			skybox_pass.render(targets, frame_buffer, (draw_sky_color && r_inputs.ibl_ready) ? ibl_pass.get_skybox_cubemap() : RID(), ibl_pass.get_cube_sampler(), r_frame.sky_params);
+		}
+		if (!pt_drew_sky && p_state.clouds_active && r_frame.clouds_ready) {
+			// A cloud already includes air scattering up to its own depth.
+			// Apply surface aerial perspective to the background first so a
+			// hidden mountain cannot tint an opaque cloud in front of it.
+			if (aerial_before_clouds) {
+				RENDER_TIMESTAMP("Yutrel Aerial Perspective");
+				sky_atmosphere_pass.render_aerial_perspective(targets, frame_buffer);
+			}
+			volumetric_cloud_pass.render(targets, frame_buffer, frame, environment.clouds, shared_blue_noise.get_texture(), custom->volumetric_cloud_history, p_state.reset_history);
+			clouds_composited = custom->volumetric_cloud_history.color[custom->volumetric_cloud_history.ping].is_valid();
+		} else {
+			custom->volumetric_cloud_history.valid = false;
+		}
+		if (p_state.needs_frame_history) {
+			// Opaque indirect lighting has finished all previous-frame reads. Overwrite the
+			// single capture before transparency and upscaling, which only consume current targets.
+			RENDER_TIMESTAMP("Yutrel Frame History");
+			r_inputs.frame_history = {};
+			custom->indirect_frame_passes->frame_history_pass.capture(custom->frame_history, targets);
+		}
+	}
+
+	if (p_state.draw_forward_pre_transparent) {
+		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
+		ERR_FAIL_COND_V(!_copy_scene_depth(render_data.render_buffers, targets), false);
+		if (forward_pass.needs_scene_color_pre_transparent()) {
+			RENDER_TIMESTAMP("Yutrel Scene Color Copy");
+			ERR_FAIL_COND_V(!_copy_scene_color(render_data.render_buffers, targets), false);
+		}
+		RENDER_TIMESTAMP("Yutrel Forward Pre-Transparent");
+		ERR_FAIL_COND_V(!forward_pass.render_pre_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, r_inputs.ibl_ready, r_frame.sky_params, material_system, r_frame.forward_rt, &local_light_pass, true, &fog_pass, render_data.render_info), false);
+	}
+
+	if (p_state.fog_active) {
+		RENDER_TIMESTAMP("Yutrel Fog");
+		const uint32_t cloud_slot = custom->volumetric_cloud_history.ping;
+		fog_pass.render(targets, frame_buffer, aerial_before_clouds,
+				clouds_composited ? custom->volumetric_cloud_history.color[cloud_slot] : RID(),
+				clouds_composited ? custom->volumetric_cloud_history.depth[cloud_slot] : RID());
+	} else {
 		if (!aerial_before_clouds && r_frame.atmosphere_ready && p_state.want_aerial_perspective && (r_inputs.has_opaque_draws || p_state.draw_forward_pre_transparent)) {
 			RENDER_TIMESTAMP("Yutrel Aerial Perspective");
 			sky_atmosphere_pass.render_aerial_perspective(targets, frame_buffer);
@@ -1376,8 +1391,12 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 			ERR_FAIL_COND_V(!_copy_scene_color(render_data.render_buffers, targets), false);
 		}
 		RENDER_TIMESTAMP("Yutrel Forward Transparent");
-		ERR_FAIL_COND_V(!forward_pass.render_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, r_inputs.ibl_ready, r_frame.sky_params, material_system, r_frame.forward_rt, &local_light_pass, !p_state.draw_transparent && !p_state.draw_forward_pre_transparent, &fog_pass, render_data.render_info), false);
+		if (!forward_pass.render_transparent(targets, frame_buffer, gpu_scene, lights, directional_light_pass.get_dfg_lut(), ibl_pass, r_inputs.ibl_ready, r_frame.sky_params, material_system, r_frame.forward_rt, &local_light_pass, !p_state.draw_transparent && !p_state.draw_forward_pre_transparent, &fog_pass, render_data.render_info)) {
+			fog_pass.clear_transient_volumes();
+			return false;
+		}
 	}
+	fog_pass.clear_transient_volumes();
 	return true;
 }
 

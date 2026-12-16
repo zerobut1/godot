@@ -570,19 +570,20 @@ TextureStorage::TextureStorage() {
 
 	{ // default area light atlas texture
 		RD::TextureFormat tformat;
-		tformat.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+		tformat.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 		tformat.width = 4;
 		tformat.height = 4;
 		tformat.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
 		tformat.texture_type = RD::TEXTURE_TYPE_2D;
 
 		Vector<uint8_t> pv;
-		pv.resize(16 * 4);
+		pv.resize(16 * 8);
+		uint16_t *pvw = reinterpret_cast<uint16_t *>(pv.ptrw());
 		for (int i = 0; i < 16; i++) {
-			pv.set(i * 4 + 0, 0);
-			pv.set(i * 4 + 1, 0);
-			pv.set(i * 4 + 2, 0);
-			pv.set(i * 4 + 3, 255);
+			pvw[i * 4 + 0] = 0;
+			pvw[i * 4 + 1] = 0;
+			pvw[i * 4 + 2] = 0;
+			pvw[i * 4 + 3] = 0x3C00; // 1.0 in IEEE 754 half-float.
 		}
 
 		{
@@ -1649,6 +1650,9 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 	Ref<Image> validated = _validate_texture_format(p_image, f);
 
 	RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data());
+
+	decal_atlas_mark_dirty_on_texture(p_texture);
+	area_light_atlas_mark_dirty_on_texture(p_texture);
 }
 
 void TextureStorage::texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer) {
@@ -1888,6 +1892,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 	i = 0;
 	while (i < p_textures.size()) {
 		decal_atlas_mark_draw_on_texture(p_textures[i]);
+		area_light_atlas_mark_dirty_on_texture(p_textures[i]);
 		i += 1;
 	}
 }
@@ -2161,6 +2166,7 @@ void TextureStorage::texture_replace_compatible(RID p_texture, RID p_by_texture)
 	texture_owner.free(p_by_texture);
 
 	decal_atlas_mark_dirty_on_texture(p_texture);
+	area_light_atlas_mark_dirty_on_texture(p_texture);
 }
 
 void TextureStorage::texture_set_size_override(RID p_texture, int p_width, int p_height) {
@@ -3655,13 +3661,13 @@ void TextureStorage::update_area_light_atlas() {
 	//blit textures
 
 	RD::TextureFormat tformat;
-	tformat.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+	tformat.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 	tformat.width = area_light_atlas.size.width;
 	tformat.height = area_light_atlas.size.height;
 	tformat.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 	tformat.texture_type = RD::TEXTURE_TYPE_2D;
 	tformat.mipmaps = area_light_atlas.mipmaps;
-	tformat.shareable_formats.push_back(RD::DATA_FORMAT_R8G8B8A8_UNORM);
+	tformat.shareable_formats.push_back(RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 
 	area_light_atlas.texture = RD::get_singleton()->texture_create(tformat, RD::TextureView());
 	RD::get_singleton()->texture_clear(area_light_atlas.texture, Color(0, 0, 0, 0), 0, area_light_atlas.mipmaps, 0, 1);
@@ -3701,14 +3707,29 @@ void TextureStorage::update_area_light_atlas() {
 		for (const KeyValue<RID, AreaLightAtlas::Texture> &E : area_light_atlas.textures) {
 			AreaLightAtlas::Texture *t = area_light_atlas.textures.getptr(E.key);
 			Texture *src_tex = get_texture(E.key);
+			if (!src_tex) {
+				continue;
+			}
+			const RID src_rd = src_tex->rd_texture_srgb.is_valid() ? src_tex->rd_texture_srgb : src_tex->rd_texture;
+			if (src_rd.is_null()) {
+				continue;
+			}
 			Rect2 uv_rect = t->uv_rect;
 
-			copy_effects->copy_to_atlas_fb(src_tex->rd_texture_srgb, mm0.fb, uv_rect, draw_list);
+			copy_effects->copy_to_atlas_fb(src_rd, mm0.fb, uv_rect, draw_list);
 		}
 		RD::get_singleton()->draw_list_end();
 
 		// Copy blurred mipmaps
 		for (const KeyValue<RID, AreaLightAtlas::Texture> &E : area_light_atlas.textures) {
+			Texture *src_tex = get_texture(E.key);
+			if (!src_tex) {
+				continue;
+			}
+			const RID src_rd = src_tex->rd_texture_srgb.is_valid() ? src_tex->rd_texture_srgb : src_tex->rd_texture;
+			if (src_rd.is_null()) {
+				continue;
+			}
 			Vector<RID> blur_textures;
 			RID prev_blur_texture;
 			AreaLightAtlas::Texture *t = area_light_atlas.textures.getptr(E.key);
@@ -3721,13 +3742,12 @@ void TextureStorage::update_area_light_atlas() {
 					break; // already too small
 				}
 				Rect2i uv_recti = Rect2i(uv_rect.position * mip_size, uv_rect.size * mip_size);
-				Texture *src_tex = get_texture(E.key);
 
 				if (i == 0 && mip_tex_size.width == src_tex->width && mip_tex_size.height == src_tex->height) {
-					prev_blur_texture = src_tex->rd_texture;
+					prev_blur_texture = src_rd;
 				} else {
 					RD::TextureFormat tf_blur;
-					tf_blur.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+					tf_blur.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 					tf_blur.width = mip_tex_size.width;
 					tf_blur.height = mip_tex_size.height;
 					tf_blur.texture_type = RD::TEXTURE_TYPE_2D;
@@ -3741,7 +3761,7 @@ void TextureStorage::update_area_light_atlas() {
 						fb_vec.push_back(shared_tex);
 						RID fb = RD::get_singleton()->framebuffer_create(fb_vec);
 						RD::DrawListID rescale_draw_list = RD::get_singleton()->draw_list_begin(fb, RD::DRAW_CLEAR_ALL, cc);
-						copy_effects->copy_to_atlas_fb(src_tex->rd_texture, fb, Rect2(Vector2(0.0, 0.0), Vector2(1.0, 1.0)), rescale_draw_list);
+						copy_effects->copy_to_atlas_fb(src_rd, fb, Rect2(Vector2(0.0, 0.0), Vector2(1.0, 1.0)), rescale_draw_list);
 						RD::get_singleton()->draw_list_end();
 						prev_blur_texture = blur_tex;
 
@@ -3750,12 +3770,12 @@ void TextureStorage::update_area_light_atlas() {
 						Rect2i copy_rect = Rect2i(Vector2i(0, 0), mip_tex_size);
 
 						if (RendererSceneRenderRD::get_singleton()->_render_buffers_can_be_storage()) {
-							copy_effects->gaussian_blur(prev_blur_texture, blur_tex, copy_rect, mip_tex_size, true);
+							copy_effects->gaussian_blur(prev_blur_texture, blur_tex, copy_rect, mip_tex_size, false);
 						} else {
 							copy_effects->gaussian_blur_raster(prev_blur_texture, blur_tex, copy_rect, mip_tex_size);
 						}
 
-						copy_effects->copy_to_fb_rect(blur_tex, mm.fb, uv_recti, false, false, false, false, RID(), false, false, true);
+						copy_effects->copy_to_fb_rect(blur_tex, mm.fb, uv_recti, false, false, false, false, RID(), false, false, false);
 						prev_blur_texture = blur_tex;
 					}
 				}
@@ -3781,7 +3801,9 @@ void TextureStorage::texture_add_to_area_light_atlas(RID p_texture) {
 
 void TextureStorage::texture_remove_from_area_light_atlas(RID p_texture) {
 	AreaLightAtlas::Texture *t = area_light_atlas.textures.getptr(p_texture);
-	ERR_FAIL_NULL(t);
+	if (!t) {
+		return;
+	}
 	t->users--;
 	if (t->users == 0) {
 		area_light_atlas.textures.erase(p_texture);

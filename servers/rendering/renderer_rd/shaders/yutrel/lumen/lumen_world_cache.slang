@@ -44,6 +44,8 @@ public struct WorldCacheParams
 	public uint max_frames_unused;
 	public uint entry_count;
 	public uint groups_x;
+	public uint3 prev_snapped_cell;
+	public uint pad;
 };
 
 static const uint MIN_LEVEL = 8;
@@ -81,17 +83,67 @@ uint world_key(WorldCacheParams p, float3 world, float3 normal)
 	return make_key(p, relative, clipmap(relative), face_index(normal));
 }
 
-// Reproject the cell centre when the camera crosses a shell boundary. The
-// density cap keeps all three signed offsets within half the 256-cell period.
-public uint previous_world_key(WorldCacheParams p, uint key)
+// Reconstruct the full (32 - shift)-bit cell coordinate of an 8-bit wrapped key
+// around a reference snapped finest-level camera cell (within [-128, +127] cells).
+public uint3 unpack_world_cell(uint3 ref_snapped_cell, uint key)
+{
+	uint shift = ((key >> 24) & 31u) - MIN_LEVEL;
+	uint3 base = ref_snapped_cell >> shift;
+	uint3 coord = uint3(key, key >> 8, key >> 16) & 255u;
+	int3 rel = int3((coord - base + 128u) & 255u) - 128;
+	return (base + uint3(rel)) & (0xffffffffu >> shift);
+}
+
+public bool world_key_matches_history(WorldCacheParams p, uint key)
+{
+	return all(unpack_world_cell(p.prev_snapped_cell, key) == unpack_world_cell(p.snapped_cell, key));
+}
+
+public float3 world_key_center(WorldCacheParams p, uint key)
 {
 	uint level = (key >> 24) & 31u;
 	uint shift = level - MIN_LEVEL;
 	uint3 coord = uint3(key, key >> 8, key >> 16) & 255u;
 	uint3 delta = (coord - (p.snapped_cell >> shift) + 128u) & 255u;
 	int3 fine = ((int3(delta) - 128) * int(1u << shift)) - int3(p.snapped_cell & ((1u << shift) - 1u));
-	float3 centre = (float3(fine) + 0.5 * float(1u << shift)) * p.cell_size - p.camera_in_cell;
+	return (float3(fine) + 0.5 * float(1u << shift)) * p.cell_size - p.camera_in_cell;
+}
+
+// Reconstruct a previous-frame history key's cell center in current camera-relative space.
+public float3 history_key_center_in_current(WorldCacheParams p, uint key)
+{
+	uint level = (key >> 24) & 31u;
+	uint shift = level - MIN_LEVEL;
+	uint3 coord = uint3(key, key >> 8, key >> 16) & 255u;
+	uint3 delta = (coord - (p.prev_snapped_cell >> shift) + 128u) & 255u;
+	int3 fine = ((int3(delta) - 128) * int(1u << shift)) - int3(p.prev_snapped_cell & ((1u << shift) - 1u));
+	// (prev_snapped_cell * cell_size) - camera = previous_camera_offset - prev_camera_in_cell;
+	// combine via integer fine difference when within range, or direct offset from prev_snapped_cell.
+	int3 snap_step = int3(p.prev_snapped_cell - p.snapped_cell);
+	return (float3(fine + snap_step) + 0.5 * float(1u << shift)) * p.cell_size - p.camera_in_cell;
+}
+
+public bool history_key_within_shell(WorldCacheParams p, uint key)
+{
+	uint level = (key >> 24) & 31u;
+	if (level >= 31u)
+		return true;
+	float3 centre = history_key_center_in_current(p, key);
+	float level_cell_size = p.cell_size * float(1u << (level - MIN_LEVEL));
+	float max_radius = 0.01 * exp2(float(level + 1u)) + 1.75 * level_cell_size;
+	return dot(centre, centre) <= max_radius * max_radius;
+}
+
+// Reproject the cell centre when the camera crosses a shell boundary. The
+// density cap keeps all three signed offsets within half the 256-cell period.
+public uint previous_world_key(WorldCacheParams p, uint key, out uint3 expected_prev_cell)
+{
+	uint level = (key >> 24) & 31u;
+	float3 centre = world_key_center(p, key);
 	uint previous_level = clipmap(centre - p.previous_camera_offset);
+	int3 offset = int3(floor((centre + p.camera_in_cell) / p.cell_size));
+	uint prev_shift = previous_level - MIN_LEVEL;
+	expected_prev_cell = ((p.snapped_cell + uint3(offset)) >> prev_shift) & (0xffffffffu >> prev_shift);
 	return previous_level == level ? key : make_key(p, centre, previous_level, key >> 29);
 }
 
@@ -135,7 +187,7 @@ public struct LumenWorldCacheSample
 	public float3 indirect;
 };
 
-public uint find_world_slot(StructuredBuffer<uint4> history, WorldCacheParams p, uint key, out bool collision)
+public uint find_world_slot_expected(StructuredBuffer<uint4> history, WorldCacheParams p, uint key, uint3 expected_cell, out bool collision)
 {
 	uint start = first_slot(key, p.index_shift);
 	collision = true;
@@ -148,12 +200,18 @@ public uint find_world_slot(StructuredBuffer<uint4> history, WorldCacheParams p,
 		if (found == key)
 		{
 			collision = false;
-			return slot;
+			if (all(unpack_world_cell(p.prev_snapped_cell, found) == expected_cell))
+				return slot;
 		}
 		if (found == 0)
 			collision = false;
 	}
 	return 0xffffffffu;
+}
+
+public uint find_world_slot(StructuredBuffer<uint4> history, WorldCacheParams p, uint key, out bool collision)
+{
+	return find_world_slot_expected(history, p, key, unpack_world_cell(p.snapped_cell, key), collision);
 }
 
 // A ray hit has no screen-space neighbours. Use the same tangent-plane

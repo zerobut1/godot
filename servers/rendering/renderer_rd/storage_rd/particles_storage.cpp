@@ -1886,10 +1886,10 @@ RID ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_part
 		Size2i size;
 		if (particles_collision->extents.x > particles_collision->extents.z) {
 			size.x = resolutions[particles_collision->heightfield_resolution];
-			size.y = int32_t(particles_collision->extents.z / particles_collision->extents.x * size.x);
+			size.y = MAX(1, int32_t(particles_collision->extents.z / MAX(particles_collision->extents.x, CMP_EPSILON) * size.x));
 		} else {
 			size.y = resolutions[particles_collision->heightfield_resolution];
-			size.x = int32_t(particles_collision->extents.x / particles_collision->extents.z * size.y);
+			size.x = MAX(1, int32_t(particles_collision->extents.x / MAX(particles_collision->extents.z, CMP_EPSILON) * size.y));
 		}
 
 		RD::TextureFormat tf;
@@ -1962,6 +1962,12 @@ void ParticlesStorage::particles_collision_set_sphere_radius(RID p_particles_col
 void ParticlesStorage::particles_collision_set_box_extents(RID p_particles_collision, const Vector3 &p_extents) {
 	ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_particles_collision);
 	ERR_FAIL_NULL(particles_collision);
+
+	if (particles_collision->extents != p_extents && particles_collision->heightfield_texture.is_valid()) {
+		RD::get_singleton()->free_rid(particles_collision->heightfield_texture);
+		particles_collision->heightfield_texture = RID();
+		particles_collision->heightfield_fb = RID();
+	}
 
 	particles_collision->extents = p_extents;
 	particles_collision->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);

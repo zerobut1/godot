@@ -1,7 +1,7 @@
 import lumen_refl_common;
 
 [[vk::binding(8)]] RWStructuredBuffer<uint> args;
-struct SetupParams { uint for_tiles; };
+struct SetupParams { uint mode; uint max_lf_samples; };
 [[vk::push_constant]] ConstantBuffer<SetupParams> setup;
 
 void write_args(uint offset, uint groups)
@@ -16,13 +16,15 @@ void write_args(uint offset, uint groups)
 [numthreads(1, 1, 1)]
 void setup_args()
 {
-	if (setup.for_tiles != 0)
+	if (setup.mode == 1u)
 	{
 		uint active = args[0];
 		compact_count[1] = active;
 		write_args(0, active);
 		write_args(3, args[3]);
 	}
+	else if (setup.mode == 2u)
+		write_args(9, (min(compact_count[2], setup.max_lf_samples) + 63u) / 64u);
 	else
 		write_args(6, (compact_count[0] + 63u) / 64u);
 }

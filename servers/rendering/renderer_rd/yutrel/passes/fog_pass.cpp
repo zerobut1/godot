@@ -51,7 +51,7 @@ Vector<uint8_t> make_rgba16f_pixel(uint16_t p_r, uint16_t p_g, uint16_t p_b, uin
 
 FogPass::~FogPass() {
 	if (RD *rd = RD::get_singleton()) {
-		for (const RID rid : { uniforms_buffer, dummy_inscatter_3d, dummy_transmittance_3d, dummy_ap_3d, linear_clamp_sampler }) {
+		for (const RID rid : { uniforms_buffer, dummy_inscatter_3d, dummy_transmittance_3d, dummy_ap_3d, dummy_cloud_color_2d, dummy_cloud_depth_2d, linear_clamp_sampler }) {
 			if (rid.is_valid()) {
 				rd->free_rid(rid);
 			}
@@ -60,7 +60,8 @@ FogPass::~FogPass() {
 }
 
 bool FogPass::_initialize_resources() {
-	if (uniforms_buffer.is_valid() && dummy_inscatter_3d.is_valid() && dummy_transmittance_3d.is_valid() && dummy_ap_3d.is_valid() && linear_clamp_sampler.is_valid()) {
+	if (uniforms_buffer.is_valid() && dummy_inscatter_3d.is_valid() && dummy_transmittance_3d.is_valid() && dummy_ap_3d.is_valid() &&
+			dummy_cloud_color_2d.is_valid() && dummy_cloud_depth_2d.is_valid() && linear_clamp_sampler.is_valid()) {
 		return true;
 	}
 	const ScopedGpuLabel init_label("Yutrel Fog Init");
@@ -112,6 +113,33 @@ bool FogPass::_initialize_resources() {
 		dummy_ap_3d = rd->texture_create(fmt, {}, { make_rgba16f_pixel(0x0000, 0x0000, 0x0000, 0x3C00) });
 		ERR_FAIL_COND_V(dummy_ap_3d.is_null(), false);
 		rd->set_resource_name(dummy_ap_3d, "Yutrel Fog Dummy AP 3D");
+	}
+
+	if (dummy_cloud_color_2d.is_null()) {
+		RD::TextureFormat fmt;
+		fmt.texture_type = RD::TEXTURE_TYPE_2D;
+		fmt.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+		fmt.width = 1;
+		fmt.height = 1;
+		fmt.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+		dummy_cloud_color_2d = rd->texture_create(fmt, {}, { make_rgba16f_pixel(0x0000, 0x0000, 0x0000, 0x3C00) });
+		ERR_FAIL_COND_V(dummy_cloud_color_2d.is_null(), false);
+		rd->set_resource_name(dummy_cloud_color_2d, "Yutrel Fog Dummy Cloud Color 2D");
+	}
+
+	if (dummy_cloud_depth_2d.is_null()) {
+		RD::TextureFormat fmt;
+		fmt.texture_type = RD::TEXTURE_TYPE_2D;
+		fmt.format = RD::DATA_FORMAT_R32_SFLOAT;
+		fmt.width = 1;
+		fmt.height = 1;
+		fmt.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT;
+		Vector<uint8_t> zero_f32;
+		zero_f32.resize(4);
+		zero_f32.fill(0);
+		dummy_cloud_depth_2d = rd->texture_create(fmt, {}, { zero_f32 });
+		ERR_FAIL_COND_V(dummy_cloud_depth_2d.is_null(), false);
+		rd->set_resource_name(dummy_cloud_depth_2d, "Yutrel Fog Dummy Cloud Depth 2D");
 	}
 
 	if (linear_clamp_sampler.is_null()) {
@@ -211,38 +239,64 @@ void FogPass::update_uniforms(const FogUniformsGPU &p_uniforms, RID p_inscatter_
 	is_disabled_state = false;
 }
 
-void FogPass::render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_aerial_perspective_applied) {
+void FogPass::clear_transient_volumes() {
+	if (dummy_inscatter_3d.is_valid()) {
+		active_inscatter_3d = dummy_inscatter_3d;
+	}
+	if (dummy_transmittance_3d.is_valid()) {
+		active_transmittance_3d = dummy_transmittance_3d;
+	}
+	if (dummy_ap_3d.is_valid()) {
+		active_ap_3d = dummy_ap_3d;
+	}
+}
+
+void FogPass::render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_aerial_perspective_applied, RID p_cloud_color, RID p_cloud_depth) {
 	if (!_initialize_resources() || !_prepare_shaders()) {
 		return;
 	}
+	RD *rd = RD::get_singleton();
 	const bool use_dual_src = active_colored_transmittance && dual_src_shader.get_shader().is_valid();
 	const RID shader = use_dual_src ? dual_src_shader.get_shader() : composite_shader.get_shader();
 	PipelineCacheRD &pipeline_cache = use_dual_src ? dual_src_pipeline : composite_pipeline;
 
 	const RID fb = FramebufferCacheRD::get_singleton()->get_cache(p_targets.scene_color);
 	ERR_FAIL_COND(fb.is_null());
-	const RID pipeline = pipeline_cache.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(fb));
+	const RID pipeline = pipeline_cache.get_render_pipeline(RD::INVALID_ID, rd->framebuffer_get_format(fb));
 	ERR_FAIL_COND(pipeline.is_null());
+
+	const RID inscatter = (active_inscatter_3d.is_valid() && rd->texture_is_valid(active_inscatter_3d)) ? active_inscatter_3d : dummy_inscatter_3d;
+	const RID transmittance = (active_transmittance_3d.is_valid() && rd->texture_is_valid(active_transmittance_3d)) ? active_transmittance_3d : dummy_transmittance_3d;
+	const RID ap = (!p_aerial_perspective_applied && active_ap_3d.is_valid() && rd->texture_is_valid(active_ap_3d)) ? active_ap_3d : dummy_ap_3d;
+	const bool has_clouds = p_cloud_color.is_valid() && p_cloud_depth.is_valid() && rd->texture_is_valid(p_cloud_color) && rd->texture_is_valid(p_cloud_depth);
 
 	const LocalVector<Uniform> uniforms = {
 		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_frame_buffer),
 		Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, uniforms_buffer),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.scene_depth),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, active_inscatter_3d),
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, active_transmittance_3d),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, inscatter),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, transmittance),
 		// Use the identity volume only for the fullscreen pass. Transparent
 		// materials still sample aerial perspective at their own depth.
-		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_aerial_perspective_applied ? dummy_ap_3d : active_ap_3d),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, ap),
 		Uniform(RD::UNIFORM_TYPE_SAMPLER, 6, linear_clamp_sampler),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, has_clouds ? p_cloud_color : dummy_cloud_color_2d),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, has_clouds ? p_cloud_depth : dummy_cloud_depth_2d),
 	};
 	const RID set = UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms);
 	ERR_FAIL_COND(set.is_null());
 
+	struct FogCompositePush {
+		uint32_t has_clouds;
+		uint32_t pad[3];
+	};
+	const FogCompositePush push = { has_clouds ? 1u : 0u, { 0u, 0u, 0u } };
+
 	const ScopedGpuLabel pass_label(use_dual_src ? Span<char>("Yutrel FogPass (DualSrc RGB)") : Span<char>("Yutrel FogPass"), Color(0.55, 0.78, 0.92));
-	RD *rd = RD::get_singleton();
 	const RD::DrawListID list = rd->draw_list_begin(fb, RD::DRAW_DEFAULT_ALL, {}, 0.0f, 0, p_targets.region);
 	rd->draw_list_bind_render_pipeline(list, pipeline);
 	rd->draw_list_bind_uniform_set(list, set, 0);
+	rd->draw_list_set_push_constant(list, &push, sizeof(push));
 	rd->draw_list_draw(list, false, 1, 3);
 	rd->draw_list_end();
 }
@@ -251,10 +305,14 @@ void FogPass::append_inline_uniforms(LocalVector<RD::Uniform> &r_uniforms) const
 	if (uniforms_buffer.is_null()) {
 		return;
 	}
+	RD *rd = RD::get_singleton();
+	const RID inscatter = (active_inscatter_3d.is_valid() && rd && rd->texture_is_valid(active_inscatter_3d)) ? active_inscatter_3d : dummy_inscatter_3d;
+	const RID transmittance = (active_transmittance_3d.is_valid() && rd && rd->texture_is_valid(active_transmittance_3d)) ? active_transmittance_3d : dummy_transmittance_3d;
+	const RID ap = (active_ap_3d.is_valid() && rd && rd->texture_is_valid(active_ap_3d)) ? active_ap_3d : dummy_ap_3d;
 	r_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 27, uniforms_buffer));
-	r_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 28, active_inscatter_3d.is_valid() ? active_inscatter_3d : dummy_inscatter_3d));
-	r_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 29, active_transmittance_3d.is_valid() ? active_transmittance_3d : dummy_transmittance_3d));
-	r_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 30, active_ap_3d.is_valid() ? active_ap_3d : dummy_ap_3d));
+	r_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 28, inscatter));
+	r_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 29, transmittance));
+	r_uniforms.push_back(Uniform(RD::UNIFORM_TYPE_TEXTURE, 30, ap));
 }
 
 } // namespace yutrel

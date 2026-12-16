@@ -93,6 +93,9 @@ Bool RTScene::accept_candidate(Expr<uint> inst_id, Expr<uint> geom_idx, Expr<uin
 		auto is_trans = (m_flags & kMatTransparent) != 0u;
 		$if(include_transparent | !is_trans) {
 			auto double_sided = (m_flags & kMatDoubleSided) != 0u;
+			if (is_shadow) {
+				double_sided = double_sided | ((inst.meta.z & 4u) != 0u);
+			}
 			auto cull_front = (m_flags & kMatCullFront) != 0u;
 			auto alpha_scissor = (!is_trans) & ((m_flags & kMatAlphaScissor) != 0u);
 			// Interior queries must also see the far side of single-sided geometry.

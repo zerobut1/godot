@@ -69,6 +69,16 @@ public:
 		uint32_t groups = 0;
 	};
 
+	struct ReflectionInputs {
+		RID frame_buffer;
+		RID counts;
+		RID samples;
+		RID indirect_args;
+		uint32_t indirect_offset = 0;
+		uint32_t max_samples = 0;
+		uint32_t max_groups_x = 0;
+	};
+
 	struct VolumetricInputs {
 		RID frame_buffer;
 		RID fog_uniforms;
@@ -87,6 +97,9 @@ public:
 			bool p_has_existing_shadow, MaterialSystem &p_bridge);
 	bool prepare_world_cache(const DirectionalLightItem &p_light, MaterialSystem &p_bridge, WorldCacheMaterial &r_material);
 	bool render_world_cache(const WorldCacheInputs &p_inputs, const WorldCacheMaterial &p_material,
+			const DirectionalLightItem &p_light, MaterialSystem &p_bridge);
+	bool prepare_reflection(const DirectionalLightItem &p_light, MaterialSystem &p_bridge, WorldCacheMaterial &r_material);
+	bool render_reflection(const ReflectionInputs &p_inputs, const WorldCacheMaterial &p_material,
 			const DirectionalLightItem &p_light, MaterialSystem &p_bridge);
 	bool render_volumetric(const VolumetricInputs &p_volumetric, RID p_material_rid, MaterialSystem &p_bridge);
 

@@ -102,6 +102,8 @@ class FogPass {
 	RID dummy_inscatter_3d;
 	RID dummy_transmittance_3d;
 	RID dummy_ap_3d;
+	RID dummy_cloud_color_2d;
+	RID dummy_cloud_depth_2d;
 	RID linear_clamp_sampler;
 
 	RID active_inscatter_3d;
@@ -121,8 +123,9 @@ public:
 	bool ensure_resources();
 	void update_disabled();
 	void update_uniforms(const FogUniformsGPU &p_uniforms, RID p_inscatter_3d, RID p_transmittance_3d, RID p_ap_3d, bool p_colored_transmittance);
+	void clear_transient_volumes();
 
-	void render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_aerial_perspective_applied);
+	void render(const SceneTextures &p_targets, RID p_frame_buffer, bool p_aerial_perspective_applied, RID p_cloud_color = RID(), RID p_cloud_depth = RID());
 
 	// Appends fog bindings at set 0 bindings 27..30 for TransparentPass & ForwardPass.
 	void append_inline_uniforms(LocalVector<RD::Uniform> &r_uniforms) const;

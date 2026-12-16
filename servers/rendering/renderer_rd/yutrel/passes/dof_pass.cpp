@@ -41,7 +41,7 @@ void DepthOfFieldPass::History::clear() {
 	if (size == Size2i()) {
 		return;
 	}
-	for (RID *image : { &coc_full, &near_source, &far_source, &near_coc, &dilate_temp, &near_bokeh, &far_bokeh, &output }) {
+	for (RID *image : { &coc_full, &near_source, &far_source, &source_alpha, &near_coc, &dilate_temp, &near_bokeh, &far_bokeh, &bokeh_alpha, &output }) {
 		if (image->is_valid()) {
 			RD::get_singleton()->free_rid(*image);
 			*image = RID();
@@ -61,13 +61,15 @@ bool DepthOfFieldPass::History::allocate(Size2i p_size) {
 	coc_full = create_image(size, RD::DATA_FORMAT_R16_SFLOAT, "Yutrel DOF CoC");
 	near_source = create_image(half_size, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel DOF Near Source");
 	far_source = create_image(half_size, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel DOF Far Source");
+	source_alpha = create_image(half_size, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel DOF Source Alpha");
 	near_coc = create_image(half_size, RD::DATA_FORMAT_R16_SFLOAT, "Yutrel DOF Near CoC");
 	dilate_temp = create_image(half_size, RD::DATA_FORMAT_R16_SFLOAT, "Yutrel DOF Dilation");
 	near_bokeh = create_image(half_size, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel DOF Near Bokeh");
 	far_bokeh = create_image(half_size, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel DOF Far Bokeh");
+	bokeh_alpha = create_image(half_size, RD::DATA_FORMAT_R16G16_SFLOAT, "Yutrel DOF Bokeh Alpha");
 	output = create_image(size, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Yutrel DOF Output");
-	if (coc_full.is_null() || near_source.is_null() || far_source.is_null() || near_coc.is_null() ||
-			dilate_temp.is_null() || near_bokeh.is_null() || far_bokeh.is_null() || output.is_null()) {
+	if (coc_full.is_null() || near_source.is_null() || far_source.is_null() || source_alpha.is_null() || near_coc.is_null() ||
+			dilate_temp.is_null() || near_bokeh.is_null() || far_bokeh.is_null() || bokeh_alpha.is_null() || output.is_null()) {
 		clear();
 		return false;
 	}
@@ -107,6 +109,7 @@ RID DepthOfFieldPass::render(History &h, RID p_hdr, Rect2i p_hdr_region, const S
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 2, h.near_source),
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.far_source),
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 4, h.near_coc),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 5, h.source_alpha),
 	};
 	static_assert(sizeof(Rect2i) == 16);
 	dispatch_push("DOF Near and Far Setup", setup.pipeline, setup_uniforms, p_hdr_region, half_size);
@@ -143,6 +146,8 @@ RID DepthOfFieldPass::render(History &h, RID p_hdr, Rect2i p_hdr_region, const S
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 3, h.near_bokeh),
 		sampler,
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 5, h.far_bokeh),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, h.source_alpha),
+		Uniform(RD::UNIFORM_TYPE_IMAGE, 7, h.bokeh_alpha),
 	};
 	dispatch_push("DOF Diaphragm Gather", gather.pipeline, gather_uniforms, gather_params, half_size);
 
@@ -153,6 +158,7 @@ RID DepthOfFieldPass::render(History &h, RID p_hdr, Rect2i p_hdr_region, const S
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, h.far_bokeh),
 		sampler,
 		Uniform(RD::UNIFORM_TYPE_IMAGE, 5, h.output),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, h.bokeh_alpha),
 	};
 	dispatch_push("DOF Recombine", combine.pipeline, combine_uniforms, p_hdr_region, h.size);
 	return h.output;

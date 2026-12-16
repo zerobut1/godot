@@ -336,10 +336,10 @@ TransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	RasterMaterialData mat = materials[v.material_id];
 	bool inst_mirrored = (v.instance_flags & INSTANCE_MIRRORED) != 0;
 	bool geom_mirrored = inst_mirrored != (draw.camera_mirrored != 0);
-	bool eff_mirrored = geom_mirrored != ((mat.flags & CULL_FRONT) != 0);
-	bool eff_front = eff_mirrored ? !front : front;
-	if ((mat.flags & DOUBLE_SIDED) == 0 && !eff_front) discard;
-	SurfaceData s = camera_surface(v, eff_front);
+	bool geom_front = geom_mirrored ? !front : front;
+	bool cull_front = (mat.flags & CULL_FRONT) != 0;
+	if ((mat.flags & DOUBLE_SIDED) == 0 && (cull_front ? geom_front : !geom_front)) discard;
+	SurfaceData s = camera_surface(v, geom_front);
 	if (s.alpha <= 0.0 || ((mat.flags & ALPHA_SCISSOR) != 0 && s.alpha < mat.alpha_scissor_threshold)) discard;
 	return shade_transparent_surface(v, s, v.world_pos, shadows, %s);
 }
@@ -357,7 +357,8 @@ String custom_pass_source(CustomPass p_pass, const ShaderRenderConfig &p_cfg) {
 [shader("fragment")]
 void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
-	if (scissor && camera_surface(v, front).alpha < materials[v.material_id].alpha_scissor_threshold) discard;
+	bool geom_front = (materials[v.material_id].flags & CULL_FRONT) != 0 ? !front : front;
+	if (scissor && camera_surface(v, geom_front).alpha < materials[v.material_id].alpha_scissor_threshold) discard;
 }
 )";
 	switch (p_pass) {
@@ -382,7 +383,8 @@ VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint instance_id : 
 [shader("fragment")]
 GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 {
-	SurfaceData s = camera_surface(v, front);
+	bool geom_front = (materials[v.material_id].flags & CULL_FRONT) != 0 ? !front : front;
+	SurfaceData s = camera_surface(v, geom_front);
 	if (scissor && s.alpha < materials[v.material_id].alpha_scissor_threshold) discard;
 	return encode_gbuffer(s, motion_vector_3d(v.curr_clip, v.prev_clip));
 }
@@ -417,7 +419,8 @@ void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	if (scissor)
 	{
 		RasterMaterialData material = materials[v.material_id];
-		SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(draw.vp[2].xyz, float3(0, 0, 1)),
+		bool geom_front = (material.flags & CULL_FRONT) != 0 ? !front : front;
+		SurfaceData s = evaluate_custom_surface(v, geom_front, material, normalize_or(draw.vp[2].xyz, float3(0, 0, 1)),
 				draw.frame_index, yutrel_material_sampler, g_material_params[material.param_index]);
 		if (s.alpha < material.alpha_scissor_threshold) discard;
 	}
@@ -456,7 +459,8 @@ void fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	if (scissor)
 	{
 		RasterMaterialData material = materials[v.material_id];
-		SurfaceData s = evaluate_custom_surface(v, front, material, normalize_or(draw.vp[2].xyz, float3(0, 0, 1)),
+		bool geom_front = (material.flags & CULL_FRONT) != 0 ? !front : front;
+		SurfaceData s = evaluate_custom_surface(v, geom_front, material, normalize_or(draw.vp[2].xyz, float3(0, 0, 1)),
 				draw.frame_index, yutrel_material_sampler, g_material_params[material.param_index]);
 		if (s.alpha < material.alpha_scissor_threshold) discard;
 	}
@@ -481,7 +485,8 @@ bool is_forward_pass(CustomPass p_pass) {
 }
 
 bool is_light_function_pass(CustomPass p_pass) {
-	return p_pass == CustomPass::LIGHT_FUNCTION_SCREEN || p_pass == CustomPass::LIGHT_FUNCTION_WORLD_CACHE || p_pass == CustomPass::LIGHT_FUNCTION_VOLUMETRIC;
+	return p_pass == CustomPass::LIGHT_FUNCTION_SCREEN || p_pass == CustomPass::LIGHT_FUNCTION_WORLD_CACHE ||
+			p_pass == CustomPass::LIGHT_FUNCTION_REFLECTION || p_pass == CustomPass::LIGHT_FUNCTION_VOLUMETRIC;
 }
 
 bool is_sky_pass(CustomPass p_pass) {
@@ -747,6 +752,66 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	lf_in.linear_clamp = lf_linear_clamp;
 	float factor = light_function_to_scalar(evaluate_light_function(lf_in, g_material_params[0]));
 	accumulate_world_lighting(lf_cache, lf_sums, work.slot, work.emissive + work.sunlight * factor);
+}
+)";
+		case CustomPass::LIGHT_FUNCTION_REFLECTION:
+			return R"(
+struct ReflectionLightSample
+{
+	float3 world;
+	uint light_and_cone;
+	float3 sunlight;
+	uint next;
+};
+
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> lf_frame;
+[[vk::binding(1, 0)]] StructuredBuffer<uint> lf_counts;
+[[vk::binding(2, 0)]] RWStructuredBuffer<ReflectionLightSample> lf_samples;
+[[vk::binding(3, 0)]] SamplerState lf_linear_repeat;
+[[vk::binding(4, 0)]] SamplerState lf_linear_clamp;
+
+struct LightFunctionReflectionParams
+{
+	float3 light_dir;
+	uint light_index;
+	uint max_samples;
+	uint max_groups_x;
+	uint _pad0;
+	uint _pad1;
+};
+[[vk::push_constant]] ConstantBuffer<LightFunctionReflectionParams> lf_params;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void compute_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+	uint idx = (group.y * lf_params.max_groups_x + group.x) * 64u + lane;
+	if (idx >= min(lf_counts[2], lf_params.max_samples))
+		return;
+	ReflectionLightSample work = lf_samples[idx];
+	if ((work.light_and_cone & 0xffffu) != lf_params.light_index)
+		return;
+
+	float cone_width = max(f16tof32(work.light_and_cone >> 16u), 0.001);
+	float3 axis = abs(lf_params.light_dir.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+	float3 dx = normalize(cross(axis, lf_params.light_dir)) * cone_width;
+	float3 dy = cross(lf_params.light_dir, dx);
+
+	LightFunctionInput lf_in;
+	lf_in.world_pos = work.world;
+	lf_in.world_ddx = dx;
+	lf_in.world_ddy = dy;
+	lf_in.light_dir = lf_params.light_dir;
+	lf_in.camera_pos = lf_frame.camera_position.xyz;
+	lf_in.camera_distance = length(work.world - lf_in.camera_pos);
+	lf_in.screen_uv = float2(0.5);
+	lf_in.frame_index = lf_frame.frame_index;
+	lf_in.time = lf_frame.time;
+	lf_in.is_world_pass = true;
+	lf_in.sampler = lf_linear_repeat;
+	lf_in.linear_clamp = lf_linear_clamp;
+	float factor = light_function_to_scalar(evaluate_light_function(lf_in, g_material_params[0]));
+	lf_samples[idx].sunlight = work.sunlight * factor;
 }
 )";
 		case CustomPass::LIGHT_FUNCTION_VOLUMETRIC:

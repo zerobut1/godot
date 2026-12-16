@@ -100,7 +100,7 @@ public float4 evaluate_forward(ForwardInput input, MaterialParams p)
 	}
 	if (input.blend_mode == 4u)
 	{
-		float3 rgb = base.rgb * fade + emissive * alpha;
+		float3 rgb = base.rgb * alpha + emissive * fade;
 		if (fog_active)
 		{
 			FogResult fog = yutrel_evaluate_fog(input.world_pos, input.frag_coord.xy);

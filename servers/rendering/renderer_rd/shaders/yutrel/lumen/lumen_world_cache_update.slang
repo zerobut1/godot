@@ -27,7 +27,7 @@ void LumenWorldCacheUpdateCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex
 	if (sum.w == 0)
 	{
 		uint age = (entry.y & 255u) + 1u;
-		if (age >= params.max_frames_unused)
+		if (age >= params.max_frames_unused || !history_key_within_shell(params, key))
 		{
 			keys[index] = 0;
 			entry = 0;
@@ -38,13 +38,16 @@ void LumenWorldCacheUpdateCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex
 		return;
 	}
 
+	if (!world_key_matches_history(params, key))
+		entry = 0;
 	if (any(params.previous_camera_offset != 0.0))
 	{
-		uint old_key = previous_world_key(params, key);
+		uint3 expected_prev_cell;
+		uint old_key = previous_world_key(params, key, expected_prev_cell);
 		if (old_key != key)
 		{
 			bool collision;
-			uint slot = find_world_slot(history, params, old_key, collision);
+			uint slot = find_world_slot_expected(history, params, old_key, expected_prev_cell, collision);
 			if (slot != 0xffffffffu)
 				entry = history[slot];
 		}

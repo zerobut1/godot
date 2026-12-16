@@ -94,6 +94,14 @@ Size2i UpscalerPass::get_render_size(Size2i p_display_size, UpscalerMode p_mode,
 	return Size2i(MAX(1, int(Math::round(p_display_size.x * scale))), MAX(1, int(Math::round(p_display_size.y * scale))));
 }
 
+bool UpscalerPass::is_size_supported(Size2i p_render_size, Size2i p_display_size, UpscalerMode p_mode) {
+	if (p_mode == UpscalerMode::DLSS) {
+		// NVIDIA NGX DLSS / DLSS-RR requires at least 32x32 input and target extents.
+		return p_render_size.x >= 32 && p_render_size.y >= 32 && p_display_size.x >= 32 && p_display_size.y >= 32;
+	}
+	return p_render_size.x >= 1 && p_render_size.y >= 1 && p_display_size.x >= 1 && p_display_size.y >= 1;
+}
+
 uint32_t UpscalerPass::get_phase_count(Size2i p_render_size, Size2i p_display_size) {
 	return MAX(8, ffxFsr2GetJitterPhaseCount(p_render_size.x, p_display_size.x));
 }

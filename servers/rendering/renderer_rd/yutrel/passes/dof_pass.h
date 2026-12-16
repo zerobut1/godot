@@ -44,7 +44,7 @@ public:
 	private:
 		friend class DepthOfFieldPass;
 		Size2i size;
-		RID coc_full, near_source, far_source, near_coc, dilate_temp, near_bokeh, far_bokeh, output;
+		RID coc_full, near_source, far_source, source_alpha, near_coc, dilate_temp, near_bokeh, far_bokeh, bokeh_alpha, output;
 		bool allocate(Size2i p_size);
 
 	public:

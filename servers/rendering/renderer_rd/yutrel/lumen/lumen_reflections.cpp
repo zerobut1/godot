@@ -11,6 +11,7 @@
 #include "servers/rendering/renderer_rd/yutrel/light_snapshot.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/ibl_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/passes/indirect_lighting_provider.h"
+#include "servers/rendering/renderer_rd/yutrel/passes/light_function_pass.h"
 #include "servers/rendering/renderer_rd/yutrel/ray_tracing_scene.h"
 #include "servers/rendering/rendering_server_globals.h"
 
@@ -31,7 +32,7 @@ struct alignas(16) ReflectionUniformsGPU {
 	float quantization_error[3], one_over_tonemap_range;
 	float prev_camera_forward[3];
 	uint32_t max_hwrt_groups_x;
-	uint32_t padding, screen_traces_enabled, directional_light_count, local_light_count;
+	uint32_t light_function_mask, screen_traces_enabled, directional_light_count, local_light_count;
 	uint32_t max_reflection_bounces;
 	float sky_light_leaking;
 	uint32_t has_sky_sh, bypass_denoiser;
@@ -88,6 +89,7 @@ struct LumenReflections::Pool {
 	RID resolved_radiance, resolved_hit_distance, final_specular;
 	RID specular_and_second_moment[2], num_frames_history[2];
 	RID hzb_sampler;
+	DynamicStorageBuffer lf_ray_radiance, lf_samples;
 	uint32_t temporal_slot = 0, last_temporal_frame = 0;
 	uint32_t last_hit_lighting_bounces = 0;
 	bool temporal_history_valid = false;
@@ -123,10 +125,10 @@ struct LumenReflections::Pool {
 		const RD::DataFormat scalar = r8_frames ? RD::DATA_FORMAT_R8_UNORM : RD::DATA_FORMAT_R16_SFLOAT;
 		RD *rd = RD::get_singleton();
 		uniform_buffer.set_uniform_size(0, sizeof(ReflectionUniformsGPU));
-		tile_indirect_args = own(rd->storage_buffer_create(3 * sizeof(LumenDispatchIndirectArgs), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT), "Lumen Reflection Dispatch Args");
+		tile_indirect_args = own(rd->storage_buffer_create(4 * sizeof(LumenDispatchIndirectArgs), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT), "Lumen Reflection Dispatch Args");
 		active_tiles = own(rd->storage_buffer_create(tile_grid_size.x * tile_grid_size.y * 4), "Lumen Active Reflection Tiles");
 		clear_tiles = own(rd->storage_buffer_create(tile_grid_size.x * tile_grid_size.y * 4), "Lumen Unused Reflection Tiles");
-		compact_count = own(rd->storage_buffer_create(8), "Lumen Reflection Dispatch Counts");
+		compact_count = own(rd->storage_buffer_create(12), "Lumen Reflection Dispatch Counts");
 		compact_data = own(rd->storage_buffer_create(uint32_t(pixels * 4)), "Lumen Compacted Reflection Rays");
 		ray_depth = make_image(RD::DATA_FORMAT_R32_SFLOAT, "Lumen Reflection Ray Depth");
 		ray_buffer = make_image(RD::DATA_FORMAT_R16G16B16A16_SFLOAT, "Lumen Reflection Ray Direction and Cone");
@@ -152,14 +154,20 @@ struct LumenReflections::Pool {
 	}
 };
 
-bool LumenReflections::Pipelines::prepare(bool p_hit_lighting) {
+bool LumenReflections::Pipelines::prepare(bool p_hit_lighting, bool p_hit_lighting_lf) {
+	const bool hwrt_ok = p_hit_lighting
+			? (p_hit_lighting_lf
+					? (shaders[HWRT_HIT_LIGHTING_LF].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", "trace_hit_lighting_lf", 0) &&
+							shaders[HWRT_HIT_LIGHTING_LF_RESOLVE].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", "resolve_hit_lighting_lf", 0))
+					: shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", "trace_hit_lighting", 0))
+			: shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang", nullptr, 0);
 	return shaders[CLASSIFY].prepare("lumen/lumen_refl_classify_tiles.slang", nullptr, 0) &&
 			shaders[SETUP_ARGS].prepare("lumen/lumen_refl_hwrt_args.slang", nullptr, 0) &&
 			shaders[COMPACT].prepare("lumen/lumen_refl_compact.slang", nullptr, 0) &&
 			shaders[CLEAR_TILES].prepare("lumen/lumen_refl_clear_tiles.slang", nullptr, 0) &&
 			shaders[GENERATE_RAYS].prepare("lumen/lumen_refl_generate_rays.slang", nullptr, 0) &&
 			shaders[TRACE_SCREEN].prepare("lumen/lumen_refl_trace_screen.slang", nullptr, 0) &&
-			(p_hit_lighting ? shaders[HWRT_HIT_LIGHTING].prepare("lumen/lumen_refl_hwrt_hit_lighting.slang", nullptr, 0) : shaders[HWRT].prepare("lumen/lumen_refl_hwrt.slang", nullptr, 0)) &&
+			hwrt_ok &&
 			shaders[RESOLVE].prepare("lumen/lumen_refl_resolve.slang", nullptr, 0) &&
 			shaders[TEMPORAL].prepare("lumen/lumen_refl_temporal.slang", nullptr, 0) &&
 			shaders[SPATIAL].prepare("lumen/lumen_refl_spatial.slang", nullptr, 0);
@@ -233,7 +241,29 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 	}
 	// Hit lighting adds DFG and the area light atlas.
 	const bool hit_lighting = settings.reflection_hit_lighting && p_inputs.dfg_lut.is_valid() && RayTracingScene::is_supported(pass_textures + 2);
-	if (!pipelines.prepare(hit_lighting)) {
+	LocalVector<LightFunctionPass::WorldCacheMaterial> lf_materials;
+	uint32_t lf_mask = 0;
+	if (hit_lighting && p_inputs.light_function_pass && p_inputs.material_system) {
+		const uint32_t dir_count = MIN(p_inputs.light_snapshot.get_directional_count(), 32u);
+		for (uint32_t i = 0; i < dir_count; ++i) {
+			const DirectionalLightItem &light = p_inputs.light_snapshot.directional_lights[i];
+			if (light.light_function_material.is_null()) {
+				continue;
+			}
+			LightFunctionPass::WorldCacheMaterial material;
+			if (p_inputs.light_function_pass->prepare_reflection(light, *p_inputs.material_system, material)) {
+				material.light_index = i;
+				lf_materials.push_back(material);
+				lf_mask |= 1u << i;
+			}
+		}
+	}
+	const bool hit_lighting_lf = hit_lighting && !lf_materials.is_empty();
+	if (!hit_lighting_lf) {
+		pool->lf_ray_radiance.clear();
+		pool->lf_samples.clear();
+	}
+	if (!pipelines.prepare(hit_lighting, hit_lighting_lf)) {
 		return false;
 	}
 
@@ -275,6 +305,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 	params.one_over_tonemap_range = 1.0f / REFLECTION_DENOISER_TONEMAP_RANGE;
 	memcpy(params.prev_camera_forward, pool->prev_camera_forward, sizeof(params.prev_camera_forward));
 	params.max_hwrt_groups_x = uint32_t(rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_X));
+	params.light_function_mask = lf_mask;
 	params.screen_traces_enabled = continuous && settings.screen_traces_enabled && p_inputs.hzb.is_valid();
 	params.sky_light_leaking = MAX(settings.sky_light_leaking, 0.0f);
 	params.has_sky_sh = p_inputs.ibl_ready ? 1u : 0u;
@@ -283,8 +314,8 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 	pool->uniform_buffer.upload(0, &params, sizeof(params));
 	const RID active_ubo = pool->uniform_buffer._get(0);
 	ERR_FAIL_COND_V(active_ubo.is_null(), false);
-	ERR_FAIL_COND_V(rd->buffer_clear(pool->tile_indirect_args, 0, 3 * sizeof(LumenDispatchIndirectArgs)) != OK ||
-					rd->buffer_clear(pool->compact_count, 0, 8) != OK,
+	ERR_FAIL_COND_V(rd->buffer_clear(pool->tile_indirect_args, 0, 4 * sizeof(LumenDispatchIndirectArgs)) != OK ||
+					rd->buffer_clear(pool->compact_count, 0, 12) != OK,
 			false);
 
 	const RD::Uniform rf = ubo(0, active_ubo), frame = ubo(1, p_inputs.frame_buffer);
@@ -298,7 +329,11 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 	const RD::Uniform stbn = texture(48, p_inputs.blue_noise);
 	const RD::Uniform out_radiance = image(11, pool->trace_radiance), out_hit = image(12, pool->trace_hit);
 	const uint32_t dst = pool->temporal_slot, src = dst ^ 1u;
-	const uint32_t setup_tiles = 1, setup_rays = 0;
+	struct SetupPush {
+		uint32_t mode;
+		uint32_t max_lf_samples;
+	};
+	const SetupPush setup_tiles = { 1u, 0u }, setup_rays = { 0u, 0u };
 	RENDER_TIMESTAMP("Yutrel Lumen Refl Setup");
 	if (!dispatch(CLASSIFY, { rf, z, d, c, args, buffer(9, pool->active_tiles), buffer(10, pool->clear_tiles) }, DIRECT) ||
 			!dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_tiles, sizeof(setup_tiles)) ||
@@ -321,7 +356,7 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 		return false;
 	}
 
-	const ReflectionPass hwrt_pass = hit_lighting ? HWRT_HIT_LIGHTING : HWRT;
+	const ReflectionPass hwrt_pass = hit_lighting ? (hit_lighting_lf ? HWRT_HIT_LIGHTING_LF : HWRT_HIT_LIGHTING) : HWRT;
 	const RID hwrt_shader = pipelines.shaders[hwrt_pass].shader.get_shader();
 	const RID rt_set = p_inputs.rt_scene.get_uniform_set(hwrt_shader);
 	using TextureStorage = RendererRD::TextureStorage;
@@ -344,9 +379,44 @@ bool LumenReflections::render(const IndirectLightingInputs &p_inputs, const Lume
 		hwrt_uniforms.push_back(buffer(17, params.local_light_count ? p_cache.get_light_grid_buffer() : p_inputs.light_snapshot.local_buffer));
 		hwrt_uniforms.push_back(texture(18, p_inputs.light_snapshot.area_light_atlas));
 	}
+	uint32_t max_lf_samples = 0;
+	if (hit_lighting_lf) {
+		const uint64_t pixels = uint64_t(size.x) * uint64_t(size.y);
+		const uint64_t raw_cap = pixels * uint64_t(lf_materials.size()) * uint64_t(params.max_reflection_bounces);
+		max_lf_samples = uint32_t(CLAMP(raw_cap, uint64_t(64), uint64_t(1u << 22)));
+		if (!pool->lf_ray_radiance.ensure_capacity(uint32_t(pixels * 16), "Lumen Reflection LF Ray Radiance") ||
+				!pool->lf_samples.ensure_capacity(max_lf_samples * 32u, "Lumen Reflection LF Samples")) {
+			return false;
+		}
+		hwrt_uniforms.push_back(buffer(19, pool->lf_ray_radiance.get_buffer()));
+		hwrt_uniforms.push_back(buffer(20, pool->lf_samples.get_buffer()));
+	}
 	RENDER_TIMESTAMP(hit_lighting ? "Yutrel Lumen Refl HWRT HitLight" : "Yutrel Lumen Refl HWRT");
-	if (!dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, nullptr, 0, rt_set, cache_set, rc_set)) {
+	if (!dispatch(hwrt_pass, hwrt_uniforms, COMPACTED_RAYS, hit_lighting_lf ? &max_lf_samples : nullptr, hit_lighting_lf ? sizeof(max_lf_samples) : 0, rt_set, cache_set, rc_set)) {
 		return false;
+	}
+	if (hit_lighting_lf) {
+		const SetupPush setup_lf = { 2u, max_lf_samples };
+		if (!dispatch(SETUP_ARGS, { rf, counts, args }, DIRECT, &setup_lf, sizeof(setup_lf))) {
+			return false;
+		}
+		const LightFunctionPass::ReflectionInputs lf_inputs = {
+			p_inputs.frame_buffer,
+			pool->compact_count,
+			pool->lf_samples.get_buffer(),
+			pool->tile_indirect_args,
+			uint32_t(LF_SAMPLES) * sizeof(LumenDispatchIndirectArgs),
+			max_lf_samples,
+			params.max_hwrt_groups_x,
+		};
+		for (const auto &material : lf_materials) {
+			if (!p_inputs.light_function_pass->render_reflection(lf_inputs, material, p_inputs.light_snapshot.directional_lights[material.light_index], *p_inputs.material_system)) {
+				return false;
+			}
+		}
+		if (!dispatch(HWRT_HIT_LIGHTING_LF_RESOLVE, { rf, frame, counts, buffer(8, pool->compact_data), out_radiance, buffer(19, pool->lf_ray_radiance.get_buffer()), buffer(20, pool->lf_samples.get_buffer()) }, COMPACTED_RAYS)) {
+			return false;
+		}
 	}
 
 	RENDER_TIMESTAMP("Yutrel Lumen Refl Resolve");

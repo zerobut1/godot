@@ -354,6 +354,11 @@ public:
 
 		TextureType type = TEXTURE_TYPE_MAX;
 		DataFormat format = DATA_FORMAT_MAX;
+		DataFormat view_format_override = DATA_FORMAT_MAX;
+		TextureSwizzle swizzle_r = TEXTURE_SWIZZLE_R;
+		TextureSwizzle swizzle_g = TEXTURE_SWIZZLE_G;
+		TextureSwizzle swizzle_b = TEXTURE_SWIZZLE_B;
+		TextureSwizzle swizzle_a = TEXTURE_SWIZZLE_A;
 		TextureSamples samples = TEXTURE_SAMPLES_MAX;
 		TextureSliceType slice_type = TEXTURE_SLICE_MAX;
 		Rect2i slice_rect;
@@ -479,6 +484,7 @@ public:
 	bool texture_is_shared(RID p_texture);
 	bool texture_is_valid(RID p_texture);
 	TextureFormat texture_get_format(RID p_texture);
+	TextureView texture_get_view(RID p_texture);
 	TextureSamples texture_get_nearest_supported_samples(const TextureFormat &p_format);
 	Size2i texture_size(RID p_texture);
 #ifndef DISABLE_DEPRECATED

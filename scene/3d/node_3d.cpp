@@ -91,7 +91,7 @@ void Node3D::_notify_dirty() {
 
 void Node3D::_update_local_transform() const {
 	// This function is called when the local transform (data.local_transform) is dirty and the right value is contained in the Euler rotation and scale.
-	data.local_transform.basis.set_euler_scale(data.euler_rotation, data.scale, data.euler_rotation_order);
+	data.local_transform.basis.set_euler_scale(data.euler_rotation, data.disable_scale ? Vector3(1, 1, 1) : data.scale, data.euler_rotation_order);
 	_clear_dirty_bits(DIRTY_LOCAL_TRANSFORM);
 }
 
@@ -317,7 +317,7 @@ void Node3D::set_quaternion(const Quaternion &p_quaternion) {
 		data.scale = data.local_transform.basis.get_scale();
 		_clear_dirty_bits(DIRTY_EULER_ROTATION_AND_SCALE);
 	}
-	data.local_transform.basis = Basis(p_quaternion, data.scale);
+	data.local_transform.basis = Basis(p_quaternion, data.disable_scale ? Vector3(1, 1, 1) : data.scale);
 	// Rotscale should not be marked dirty because that would cause precision loss issues with the scale. Instead reconstruct rotation now.
 	data.euler_rotation = data.local_transform.basis.get_euler_normalized(data.euler_rotation_order);
 
@@ -1032,7 +1032,14 @@ void Node3D::reparent(RequiredParam<Node> p_parent, bool p_keep_global_transform
 
 void Node3D::set_disable_scale(bool p_enabled) {
 	ERR_THREAD_GUARD;
+	if (data.disable_scale == p_enabled) {
+		return;
+	}
 	data.disable_scale = p_enabled;
+	if (!_test_dirty_bits(DIRTY_EULER_ROTATION_AND_SCALE)) {
+		_set_dirty_bits(DIRTY_LOCAL_TRANSFORM);
+	}
+	_set_dirty_bits(DIRTY_GLOBAL_TRANSFORM | DIRTY_GLOBAL_INTERPOLATED_TRANSFORM);
 }
 
 bool Node3D::is_scale_disabled() const {

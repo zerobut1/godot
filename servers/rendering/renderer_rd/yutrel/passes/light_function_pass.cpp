@@ -52,6 +52,15 @@ struct LightFunctionWorldCacheParams {
 };
 static_assert(sizeof(LightFunctionWorldCacheParams) == 16);
 
+struct LightFunctionReflectionParams {
+	float light_dir[3];
+	uint32_t light_index;
+	uint32_t max_samples;
+	uint32_t max_groups_x;
+	uint32_t pad[2] = {};
+};
+static_assert(sizeof(LightFunctionReflectionParams) == 32);
+
 struct LightFunctionVolumetricParams {
 	float light_dir[4] = {};
 };
@@ -224,6 +233,44 @@ bool LightFunctionPass::render_world_cache(const WorldCacheInputs &p_inputs, con
 	}
 	rd->compute_list_set_push_constant(list, &params, sizeof(params));
 	rd->compute_list_dispatch(list, p_inputs.groups, 1, 1);
+	rd->compute_list_end();
+	return true;
+}
+
+bool LightFunctionPass::prepare_reflection(const DirectionalLightItem &p_light, MaterialSystem &p_bridge, WorldCacheMaterial &r_material) {
+	return _prepare_material(p_light.light_function_material, CustomPass::LIGHT_FUNCTION_REFLECTION, p_bridge, r_material.program, r_material.param_buffer);
+}
+
+bool LightFunctionPass::render_reflection(const ReflectionInputs &p_inputs, const WorldCacheMaterial &p_material,
+		const DirectionalLightItem &p_light, MaterialSystem &p_bridge) {
+	CustomShaderProgram *program = p_material.program;
+	const LocalVector<RD::Uniform> set0_uniforms = {
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_inputs.frame_buffer),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.counts),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.samples),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 3, p_bridge.get_material_sampler()),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, p_bridge.get_linear_clamp_sampler()),
+	};
+	const RID set0 = program->uniform_set(0, set0_uniforms);
+	const RID set1 = program->material_set(p_material.param_buffer, p_bridge);
+	ERR_FAIL_COND_V(set0.is_null() || (program->reflection.active_bindings.has(1) && set1.is_null()), false);
+
+	LightFunctionReflectionParams params;
+	memcpy(params.light_dir, p_light.params.direction, sizeof(params.light_dir));
+	params.light_index = p_material.light_index;
+	params.max_samples = p_inputs.max_samples;
+	params.max_groups_x = p_inputs.max_groups_x;
+
+	const ScopedGpuLabel pass_label("Yutrel LightFunctionPass (Reflections)", Color(0.95, 0.75, 0.25));
+	RD *rd = RD::get_singleton();
+	const RD::ComputeListID list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, program->get_compute_pipeline());
+	rd->compute_list_bind_uniform_set(list, set0, 0);
+	if (set1.is_valid()) {
+		rd->compute_list_bind_uniform_set(list, set1, 1);
+	}
+	rd->compute_list_set_push_constant(list, &params, sizeof(params));
+	rd->compute_list_dispatch_indirect(list, p_inputs.indirect_args, p_inputs.indirect_offset);
 	rd->compute_list_end();
 	return true;
 }

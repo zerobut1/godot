@@ -62,9 +62,15 @@ class DynamicStorageBuffer {
 
 public:
 	~DynamicStorageBuffer() {
+		clear();
+	}
+
+	void clear() {
 		if (buffer.is_valid()) {
 			RD::get_singleton()->free_rid(buffer);
+			buffer = RID();
 		}
+		capacity = 0;
 	}
 
 	RID get_buffer() const { return buffer; }

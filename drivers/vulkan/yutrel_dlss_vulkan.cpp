@@ -732,7 +732,9 @@ bool evaluate(Context *&r_context, const EvalParams &p_params) {
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_NULL_V(rd, false);
 	ERR_FAIL_COND_V(p_params.color.is_null() || p_params.depth.is_null() || p_params.velocity.is_null() || p_params.output.is_null(), false);
-	ERR_FAIL_COND_V(p_params.render_size.x <= 0 || p_params.render_size.y <= 0 || p_params.display_size.x <= 0 || p_params.display_size.y <= 0, false);
+	if (p_params.render_size.x < 32 || p_params.render_size.y < 32 || p_params.display_size.x < 32 || p_params.display_size.y < 32) {
+		return false;
+	}
 
 	DlssState &state = get_state();
 	Context *ctx = nullptr;

@@ -1849,6 +1849,11 @@ RID RenderingDevice::texture_create(const TextureFormat &p_format, const Texture
 	ERR_FAIL_COND_V(!texture.driver_id, RID());
 	texture.type = format.texture_type;
 	texture.format = format.format;
+	texture.view_format_override = p_view.format_override;
+	texture.swizzle_r = p_view.swizzle_r;
+	texture.swizzle_g = p_view.swizzle_g;
+	texture.swizzle_b = p_view.swizzle_b;
+	texture.swizzle_a = p_view.swizzle_a;
 	texture.width = format.width;
 	texture.height = format.height;
 	texture.depth = format.depth;
@@ -1949,6 +1954,11 @@ RID RenderingDevice::texture_create_shared(const TextureView &p_view, RID p_with
 	tv.swizzle_g = p_view.swizzle_g;
 	tv.swizzle_b = p_view.swizzle_b;
 	tv.swizzle_a = p_view.swizzle_a;
+	texture.view_format_override = p_view.format_override;
+	texture.swizzle_r = p_view.swizzle_r;
+	texture.swizzle_g = p_view.swizzle_g;
+	texture.swizzle_b = p_view.swizzle_b;
+	texture.swizzle_a = p_view.swizzle_a;
 
 	if (create_shared) {
 		texture.driver_id = driver->texture_create_shared(texture.driver_id, tv);
@@ -2115,6 +2125,11 @@ RID RenderingDevice::texture_create_shared_from_slice(const TextureView &p_view,
 	tv.swizzle_g = p_view.swizzle_g;
 	tv.swizzle_b = p_view.swizzle_b;
 	tv.swizzle_a = p_view.swizzle_a;
+	texture.view_format_override = p_view.format_override;
+	texture.swizzle_r = p_view.swizzle_r;
+	texture.swizzle_g = p_view.swizzle_g;
+	texture.swizzle_b = p_view.swizzle_b;
+	texture.swizzle_a = p_view.swizzle_a;
 
 	if (p_slice_type == TEXTURE_SLICE_CUBEMAP) {
 		ERR_FAIL_COND_V_MSG(p_layer >= src_texture->layers, RID(),
@@ -3112,6 +3127,21 @@ RD::TextureFormat RenderingDevice::texture_get_format(RID p_texture) {
 	tf.is_discardable = tex->is_discardable;
 
 	return tf;
+}
+
+RD::TextureView RenderingDevice::texture_get_view(RID p_texture) {
+	ERR_RENDER_THREAD_GUARD_V(TextureView());
+
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL_V(tex, TextureView());
+
+	TextureView tv;
+	tv.format_override = tex->view_format_override;
+	tv.swizzle_r = tex->swizzle_r;
+	tv.swizzle_g = tex->swizzle_g;
+	tv.swizzle_b = tex->swizzle_b;
+	tv.swizzle_a = tex->swizzle_a;
+	return tv;
 }
 
 Size2i RenderingDevice::texture_size(RID p_texture) {

@@ -60,6 +60,7 @@ public:
 	struct BoundTextureInfo {
 		uint64_t wrapper_id = 0;
 		VkFormat vk_format = VK_FORMAT_UNDEFINED;
+		uint32_t packed_swizzle = 0;
 		luisa::compute::Image<float> image;
 	};
 

@@ -41,8 +41,9 @@ YutrelDDGIVolume::YutrelDDGIVolume() {
 
 AABB YutrelDDGIVolume::get_world_bounds() const {
 	const Transform3D transform = get_global_transform();
+	const Vector3 world_center = transform.xform(center);
 	const Vector3 world_size = settings.size * transform.basis.get_scale_abs();
-	return AABB(transform.origin + center - world_size * 0.5f, world_size);
+	return AABB(world_center - world_size * 0.5f, world_size);
 }
 
 void YutrelDDGIVolume::_update_warnings() {
@@ -59,7 +60,7 @@ void YutrelDDGIVolume::_publish() {
 	if (is_visible_in_tree()) {
 		yutrel::DDGISettings snapshot = settings;
 		const AABB bounds = get_world_bounds();
-		snapshot.origin = get_global_position() + center;
+		snapshot.origin = bounds.get_center();
 		snapshot.size = bounds.size;
 		snapshot.owner = get_instance_id();
 		membership_changed = yutrel::DDGISettings::publish(scenario, snapshot);

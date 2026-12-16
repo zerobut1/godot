@@ -157,7 +157,7 @@ struct RTMaterials {
 		}
 		MaterialSystem::Material mat;
 		int id = -1;
-		if (p_bridge.get_material(p_material, mat) && !mat.is_decal() && (!mat.is_forward() || mat.render_config.cast_shadow)) {
+		if (p_bridge.get_material(p_material, mat) && mat.custom_shader_rid.is_valid() && !mat.is_decal() && (!mat.is_forward() || mat.render_config.cast_shadow)) {
 			id = material_records.size();
 			material_records.push_back(mat.data);
 			possible_shading_models.push_back(mat.possible_shading_models);
@@ -302,7 +302,7 @@ struct RayTracingScene::MeshEntry {
 		for (const Surface &s : surfaces) {
 			bool default_opaque = false;
 			if (p_bridge.get_material(MaterialSystem::get_surface_material(p_seed_instance, p_mesh, s.mesh_surface), surface_mat) &&
-					!surface_mat.is_decal() && (!surface_mat.is_forward() || surface_mat.render_config.cast_shadow)) {
+					surface_mat.custom_shader_rid.is_valid() && !surface_mat.is_decal() && (!surface_mat.is_forward() || surface_mat.render_config.cast_shadow)) {
 				const uint32_t mat_flags = surface_mat.data.flags;
 				default_opaque = (mat_flags & (MaterialData::TRANSPARENT | MaterialData::ALPHA_SCISSOR | MaterialData::CULL_FRONT)) == 0;
 			}
@@ -1127,7 +1127,7 @@ bool RayTracingScene::update(const RenderDataRD &p_data, MaterialSystem &p_bridg
 			bool has_material = false;
 			MaterialSystem::Material material;
 			for (int j = 0; j < storage->mesh_get_surface_count(rid); j++) {
-				if (p_bridge.get_material(MaterialSystem::get_surface_material(instance, rid, j), material) && !material.is_decal() && (!material.is_forward() || material.render_config.cast_shadow)) {
+				if (p_bridge.get_material(MaterialSystem::get_surface_material(instance, rid, j), material) && material.custom_shader_rid.is_valid() && !material.is_decal() && (!material.is_forward() || material.render_config.cast_shadow)) {
 					has_material = true;
 					break;
 				}

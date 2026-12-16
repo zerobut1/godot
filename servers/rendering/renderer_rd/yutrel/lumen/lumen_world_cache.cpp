@@ -28,8 +28,9 @@ struct alignas(16) WorldCacheParams {
 	float exposure, max_ray_intensity, diffuse_color_boost;
 	uint32_t sample_limit;
 	uint32_t max_frames_accumulated, max_frames_unused, entry_count, groups_x;
+	uint32_t prev_snapped_cell[3], pad;
 };
-static_assert(sizeof(WorldCacheParams) == 96);
+static_assert(sizeof(WorldCacheParams) == 112);
 static_assert(offsetof(WorldCacheParams, camera_in_cell) == 32);
 static_assert(offsetof(WorldCacheParams, exposure) == 64);
 
@@ -335,7 +336,18 @@ bool LumenWorldCache::update(IndirectLightingInputs &r_inputs) {
 	if (entry_count != (1u << bits) && !allocate(1u << bits)) {
 		return false;
 	}
-	r_inputs.reset |= !valid || last_frame + 1u != frame.frame_index || last_density != settings.world_cache_cell_density ||
+	const double finest = 2.56 / CLAMP(settings.world_cache_cell_density, 1.0f, 63.0f);
+	bool wrap_jump = false;
+	if (valid) {
+		const double half_period = 128.0 * finest;
+		for (int i = 0; i < 3; ++i) {
+			if (Math::abs(double(frame.camera_position[i]) - last_camera[i]) >= half_period) {
+				wrap_jump = true;
+				break;
+			}
+		}
+	}
+	r_inputs.reset |= !valid || wrap_jump || last_frame + 1u != frame.frame_index || last_density != settings.world_cache_cell_density ||
 			last_bounces != settings.world_cache_max_bounces || last_boost != settings.diffuse_color_boost;
 	valid = false;
 	if (!pipelines.resolve.prepare("lumen/lumen_world_cache_update.slang", nullptr, 0)) {
@@ -356,14 +368,16 @@ bool LumenWorldCache::update(IndirectLightingInputs &r_inputs) {
 	}
 
 	WorldCacheParams params = {};
-	const double finest = 2.56 / CLAMP(settings.world_cache_cell_density, 1.0f, 63.0f);
 	for (int i = 0; i < 3; ++i) {
 		const double camera = frame.camera_position[i];
 		const double cell = Math::floor(camera / finest);
 		params.camera[i] = frame.camera_position[i];
 		params.snapped_cell[i] = uint32_t(int64_t(cell));
+		params.prev_snapped_cell[i] = r_inputs.reset ? params.snapped_cell[i] : last_snapped_cell[i];
 		params.camera_in_cell[i] = float(camera - cell * finest);
 		params.previous_camera_offset[i] = r_inputs.reset ? 0.0f : frame.prev_camera_position[i] - frame.camera_position[i];
+		last_snapped_cell[i] = params.snapped_cell[i];
+		last_camera[i] = camera;
 	}
 	params.cell_size = float(finest);
 	params.index_shift = 32u - bits;
