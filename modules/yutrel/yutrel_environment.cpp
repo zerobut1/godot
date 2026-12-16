@@ -657,7 +657,8 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rt_reflection_samples"), &YutrelEnvironment::get_rt_reflection_samples);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "rt_reflection_samples", PROPERTY_HINT_RANGE, "1,4,1"), "set_rt_reflection_samples", "get_rt_reflection_samples");
 
-	ADD_SUBGROUP("Forward Water / Glass RT", "forward_rt_");
+	// EditorInspector splits section paths on '/', so subgroup names must not contain it.
+	ADD_SUBGROUP("Forward Water & Glass RT", "forward_rt_");
 	ClassDB::bind_method(D_METHOD("set_forward_rt_reflection_rate", "rate"), &YutrelEnvironment::set_forward_rt_reflection_rate);
 	ClassDB::bind_method(D_METHOD("get_forward_rt_reflection_rate"), &YutrelEnvironment::get_forward_rt_reflection_rate);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "forward_rt_reflection_rate", PROPERTY_HINT_ENUM, "Auto,Full,Half,Quarter"), "set_forward_rt_reflection_rate", "get_forward_rt_reflection_rate");
@@ -834,7 +835,7 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_grading_lut_intensity"), &YutrelEnvironment::get_grading_lut_intensity);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "grading_lut_intensity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_grading_lut_intensity", "get_grading_lut_intensity");
 
-	ADD_SUBGROUP("Upscaling & Output", "upscaler_");
+	ADD_SUBGROUP("Upscaling", "upscaler_");
 	ClassDB::bind_method(D_METHOD("set_upscaler_mode", "value"), &YutrelEnvironment::set_upscaler_mode);
 	ClassDB::bind_method(D_METHOD("get_upscaler_mode"), &YutrelEnvironment::get_upscaler_mode);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "upscaler_mode", PROPERTY_HINT_ENUM, "Off,FSR 2,DLSS"), "set_upscaler_mode", "get_upscaler_mode");
@@ -847,6 +848,8 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_upscaler_dlss_ray_reconstruction", "enabled"), &YutrelEnvironment::set_upscaler_dlss_ray_reconstruction);
 	ClassDB::bind_method(D_METHOD("get_upscaler_dlss_ray_reconstruction"), &YutrelEnvironment::get_upscaler_dlss_ray_reconstruction);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "upscaler_dlss_ray_reconstruction"), "set_upscaler_dlss_ray_reconstruction", "get_upscaler_dlss_ray_reconstruction");
+
+	ADD_SUBGROUP("Output", "output_");
 	ClassDB::bind_method(D_METHOD("set_output_debanding_enabled", "value"), &YutrelEnvironment::set_output_debanding_enabled);
 	ClassDB::bind_method(D_METHOD("get_output_debanding_enabled"), &YutrelEnvironment::get_output_debanding_enabled);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "output_debanding_enabled"), "set_output_debanding_enabled", "get_output_debanding_enabled");

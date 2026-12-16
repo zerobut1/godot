@@ -633,6 +633,41 @@ func test_builtin_decal_preset() -> void:
 	right_mi.queue_free()
 	await process_frame
 
+	# A Multiply blend_mode kept after switching the Decal preset to a Custom alpha-declared decal shader
+	# must stay a coherent stain: decal_pass_source() emits the stain color for blend_mode == MUL, so the
+	# pipeline has to multiply too instead of alpha-overwriting the dark base with lerp(1, color, a).
+	var dark_mi := make_quad(3.0, 2.0, Vector3.ZERO, make_std_mat(Color(0.2, 0.2, 0.2), 0.9, 0.0))
+	var custom_sh := YutrelShader.new()
+	custom_sh.code = """// @domain(decal)
+// @decal(write_color=true, write_normal=false, write_rma=false)
+import yutrel_decal;
+struct MaterialParams {};
+DecalOutput evaluate_decal(DecalInput input, MaterialParams p) {
+	DecalOutput o = default_decal(input);
+	o.base_color = float3(1.0, 0.25, 1.0);
+	o.alpha = 1.0;
+	return o;
+}
+"""
+	check(custom_sh.get_last_error().is_empty(), "Custom alpha decal shader compiled cleanly: %s" % custom_sh.get_last_error())
+	var kept_mul := YutrelMaterial.new()
+	kept_mul.shader_type = YutrelMaterial.SHADER_DECAL
+	kept_mul.blend_mode = YutrelMaterial.BLEND_MODE_MUL
+	kept_mul.shader = custom_sh
+	check(kept_mul.shader_type == YutrelMaterial.SHADER_CUSTOM and kept_mul.blend_mode == YutrelMaterial.BLEND_MODE_MUL,
+			"Custom decal keeps Multiply blend_mode after preset switch")
+	var kept_mi := make_quad(0.85, 0.85, Vector3.ZERO, kept_mul)
+	var img_kept := await snapshot(4)
+	check_image_finite(img_kept, "builtin_decal_kept_mul")
+	var c_kept_bg := img_kept.get_pixel(CENTER.x - 80, CENTER.y)
+	var c_kept_fg := img_kept.get_pixelv(CENTER)
+	print("DECAL kept_mul bg=%s fg=%s" % [str(c_kept_bg), str(c_kept_fg)])
+	check(absf(c_kept_fg.r / maxf(c_kept_bg.r, 1e-4) - 1.0) < 0.15 and c_kept_fg.g < c_kept_fg.r * 0.6,
+			"Custom alpha decal with kept Multiply blend_mode stains (multiplies) instead of overwriting")
+	dark_mi.queue_free()
+	kept_mi.queue_free()
+	await process_frame
+
 
 func run() -> void:
 	view = SubViewport.new()

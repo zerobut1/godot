@@ -442,6 +442,50 @@ func _prop_usage(mat: YutrelMaterial, prop_name: String) -> int:
 	return -1
 
 
+# Mirrors EditorInspector::update_tree(): '/' in a group name nests sections, and a visible property that
+# does not match the active group/subgroup prefix leaves it.
+# "script" is skipped: Object appends it last and EditorInspector gives it its own section.
+func _inspector_group_issues(target: Object) -> PackedStringArray:
+	var issues := PackedStringArray()
+	var category := ""
+	var group := ""
+	var group_base := ""
+	var subgroup := ""
+	var subgroup_base := ""
+	for info: Dictionary in target.get_property_list():
+		var usage := int(info["usage"])
+		var pname := String(info["name"])
+		var own := category == target.get_class()
+		if usage & PROPERTY_USAGE_CATEGORY:
+			category = pname
+			group = ""
+			group_base = ""
+			subgroup = ""
+			subgroup_base = ""
+		elif usage & PROPERTY_USAGE_SUBGROUP:
+			subgroup = pname
+			subgroup_base = String(info["hint_string"]).get_slice(",", 0)
+			if own and pname.contains("/"):
+				issues.append("subgroup '%s' contains '/'" % pname)
+		elif usage & PROPERTY_USAGE_GROUP:
+			group = pname
+			group_base = String(info["hint_string"]).get_slice(",", 0)
+			subgroup = ""
+			subgroup_base = ""
+			if own and pname.contains("/"):
+				issues.append("group '%s' contains '/'" % pname)
+		elif usage & PROPERTY_USAGE_EDITOR and pname != "script":
+			if not subgroup.is_empty() and not subgroup_base.is_empty() and not pname.begins_with(subgroup_base) and not subgroup_base.begins_with(pname):
+				if own:
+					issues.append("'%s' falls out of subgroup '%s/%s'" % [pname, group, subgroup])
+				subgroup = ""
+			if not group.is_empty() and not group_base.is_empty() and subgroup.is_empty() and not pname.begins_with(group_base) and not group_base.begins_with(pname):
+				if own:
+					issues.append("'%s' falls out of group '%s'" % [pname, group])
+				group = ""
+	return issues
+
+
 func test_gltf_clearcoat_sheen_and_material_inspector() -> void:
 	var png_b64 := Marshalls.raw_to_base64(make_solid_image(4, Color(0.8, 0.6, 0.4, 0.9)).save_png_to_buffer())
 	var gltf_dict := {
@@ -542,6 +586,8 @@ func test_gltf_clearcoat_sheen_and_material_inspector() -> void:
 		check((_prop_usage(mat, "rt_base_color") & PROPERTY_USAGE_EDITOR) == 0, "rt_base_color hidden on preset %d" % st)
 		var sss_vis := (_prop_usage(mat, "subsurface_profile") & PROPERTY_USAGE_EDITOR) != 0
 		check(sss_vis == (st == YutrelMaterial.SHADER_SUBSURFACE), "subsurface_profile visibility exact on preset %d" % st)
+		var group_issues := _inspector_group_issues(mat)
+		check(group_issues.is_empty(), "Inspector groups well-formed on preset %d: %s" % [st, group_issues])
 
 	mat.shader_type = YutrelMaterial.SHADER_STANDARD_PBR
 	mat.alpha_mode = YutrelMaterial.ALPHA_MODE_OPAQUE

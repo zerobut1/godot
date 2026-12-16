@@ -127,9 +127,64 @@ func properties() -> void:
 	fresh.gi_mode = YutrelEnvironment.GI_MODE_DDGI
 	check((usage_of.call(fresh, "lumen_indirect_intensity") & PROPERTY_USAGE_EDITOR) == 0, "Lumen properties hidden in DDGI mode")
 	check((usage_of.call(fresh, "rtao_enabled") & PROPERTY_USAGE_EDITOR) != 0, "RTAO visible in DDGI mode")
+	# Inspector grouping: check both the default visibility set and an "everything enabled" set.
+	var group_issues := inspector_group_issues(fresh)
+	for toggle in ["fog_enabled", "fog_volumetric_enabled", "cloud_enabled", "bloom_enabled", "dof_enabled",
+			"motion_blur_enabled", "lens_flare_enabled", "rtao_enabled", "rt_reflection_enabled"]:
+		fresh.set(toggle, true)
+	fresh.sky_mode = YutrelEnvironment.SKY_MODE_ATMOSPHERE
+	fresh.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
+	group_issues.append_array(inspector_group_issues(fresh))
+	fresh.gi_mode = YutrelEnvironment.GI_MODE_LUMEN
+	group_issues.append_array(inspector_group_issues(fresh))
+	check(group_issues.is_empty(), "YutrelEnvironment Inspector groups/subgroups keep every property: %s" % [group_issues])
 	fresh.free()
 	copy.free()
 	node.free()
+
+
+# Mirrors EditorInspector::update_tree() group/subgroup prefix matching: a visible property that does not
+# match the active subgroup (or group) prefix silently leaves it, and '/' in a section name nests sections.
+# "script" is skipped: Object appends it last and EditorInspector gives it its own section.
+func inspector_group_issues(target: Object) -> PackedStringArray:
+	var issues := PackedStringArray()
+	var category := ""
+	var group := ""
+	var group_base := ""
+	var subgroup := ""
+	var subgroup_base := ""
+	for info: Dictionary in target.get_property_list():
+		var usage := int(info["usage"])
+		var pname := String(info["name"])
+		var own := category == target.get_class()
+		if usage & PROPERTY_USAGE_CATEGORY:
+			category = pname
+			group = ""
+			group_base = ""
+			subgroup = ""
+			subgroup_base = ""
+		elif usage & PROPERTY_USAGE_SUBGROUP:
+			subgroup = pname
+			subgroup_base = String(info["hint_string"]).get_slice(",", 0)
+			if own and pname.contains("/"):
+				issues.append("subgroup '%s' contains '/'" % pname)
+		elif usage & PROPERTY_USAGE_GROUP:
+			group = pname
+			group_base = String(info["hint_string"]).get_slice(",", 0)
+			subgroup = ""
+			subgroup_base = ""
+			if own and pname.contains("/"):
+				issues.append("group '%s' contains '/'" % pname)
+		elif usage & PROPERTY_USAGE_EDITOR and pname != "script":
+			if not subgroup.is_empty() and not subgroup_base.is_empty() and not pname.begins_with(subgroup_base) and not subgroup_base.begins_with(pname):
+				if own:
+					issues.append("'%s' falls out of subgroup '%s/%s'" % [pname, group, subgroup])
+				subgroup = ""
+			if not group.is_empty() and not group_base.is_empty() and subgroup.is_empty() and not pname.begins_with(group_base) and not group_base.begins_with(pname):
+				if own:
+					issues.append("'%s' falls out of group '%s'" % [pname, group])
+				group = ""
+	return issues
 
 
 func property_matches(a: Variant, b: Variant) -> bool:

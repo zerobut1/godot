@@ -43,7 +43,7 @@ public struct MaterialParams
 	// @enum("Red,Green,Blue,Alpha")
 	public int occlusion_channel = 0;
 
-	// @group("Sheen / Cloth")
+	// @group("Sheen & Cloth")
 	// @color
 	public float3 fuzz_color = float3(1.0, 1.0, 1.0);
 	// @range(0, 1, 0.01)

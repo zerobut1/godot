@@ -1530,7 +1530,12 @@ bool SceneRenderer::is_directional_shadow_culling_needed(RID p_environment, cons
 	}
 	const EnvironmentSettings environment = EnvironmentSettings::get(p_environment);
 	if (environment.gi_mode == GIMode::PATH_TRACING && ExternalIndirectProviderRegistry::get_path_tracer_provider() && RayTracingScene::is_supported(0)) {
-		return false;
+		// The path tracer replaces direct lighting and transparency, but CSM still feeds
+		// volumetric fog and the shadow-mask view (see the CSM gate in _render_geometry_and_decals).
+		const bool csm_feeds_fog = environment.fog.enabled && environment.fog.volumetric_enabled && traits.full_post_and_sky;
+		if (!csm_feeds_fog && !traits.evaluates_shadow_mask) {
+			return false;
+		}
 	}
 	if (environment.shadow_mode != ShadowMode::RAY_TRACED) {
 		return true;

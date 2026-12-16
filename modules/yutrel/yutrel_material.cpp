@@ -593,6 +593,10 @@ void YutrelMaterial::_publish() {
 
 		if (shader_type == SHADER_DECAL) {
 			settings.render_config.decal.color_blend = (blend_mode == BLEND_MODE_MUL) ? yutrel::DecalBlendMode::STAIN : yutrel::DecalBlendMode::ALPHA;
+		} else if (settings.render_config.domain == yutrel::ShaderDomain::DECAL && blend_mode == BLEND_MODE_MUL) {
+			// decal_pass_source() emits the stain color for blend_mode == MUL on any decal program, so the
+			// pipeline must multiply as well (e.g. blend_mode kept from a Decal preset after switching to Custom).
+			settings.render_config.decal.color_blend = yutrel::DecalBlendMode::STAIN;
 		} else if (shader_type == SHADER_PARTICLE) {
 			switch (blend_mode) {
 				case BLEND_MODE_ADD:
