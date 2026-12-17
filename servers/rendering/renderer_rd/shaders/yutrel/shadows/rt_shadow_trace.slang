@@ -30,8 +30,9 @@ float2 disk_sample(uint2 texel, uint index)
 	return (stbn.Load(int3(p, 0)).rg * 255.0 + 0.5) / 256.0;
 }
 
+// UE 5.9 FOcclusionCS: 1:1 mapping between threadgroup and Wave32 warp for inline RayQuery occupancy.
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(8, 4, 1)]
 void compute_main(uint3 tid : SV_DispatchThreadID)
 {
 	int2 size = params.grid.work_size();
@@ -102,51 +103,48 @@ void compute_main(uint3 tid : SV_DispatchThreadID)
 	}
 	float3 back_origin = is_two_sided ? offset_ray_origin(world, -Ng) : origin;
 	float avoid_dist = clamp(cam_dist * 0.01, 0.015, 0.04);
-	if (radius <= 0)
-	{
-		float3 ray_origin = (is_two_sided && dot(Ng, L) < 0.0) ? back_origin : origin;
-		float vis = trace_shadow_ray(ray_origin, L, t_min, 1e20, avoid_dist) ? 0.0 : 1.0;
-		raw_shadow[tid.xy] = float2(lerp(1.0, vis, fade), 0.0);
-		return;
-	}
-	float tan_radius = tan(radius);
+	bool is_hard = radius <= 0.0;
+	uint sample_count = is_hard ? 1u : params.samples;
+	float tan_radius = is_hard ? 0.0 : tan(radius);
+	float inv_footprint = is_hard ? 0.0 : (1.0 / params.grid.footprint(world, frame));
 	// Only explicit forward shadow wrap uses this disk. Profile diffusion
 	// operates on the diffuse buffer after shadowing, leaving specular sharp.
-	float sss_radius = (!is_two_sided && shadow_wrap > 0.0) ? (0.008 * shadow_wrap) : 0.0;
-	float3 sss_tangent = sss_radius > 0.0
-			? normalize(cross(abs(N.z) < 0.99 ? float3(0, 0, 1) : float3(0, 1, 0), N))
-			: float3(0);
-	float3 sss_bitangent = sss_radius > 0.0 ? cross(N, sss_tangent) : float3(0);
+	float sss_radius = (!is_hard && !is_two_sided && shadow_wrap > 0.0) ? (0.008 * shadow_wrap) : 0.0;
 	uint blocked = 0;
 	float closest = 1e20;
-	for (uint i = 0; i < params.samples; ++i)
+	for (uint i = 0; i < sample_count; ++i)
 	{
-		uint index = params.frame_index * params.samples + i;
-		float2 u = disk_sample(tid.xy, index);
-		float3 dir = sample_sun_disk(L, tan_radius, u);
-		if (!is_two_sided && max(dot(dir, Ng), max(dot(dir, N), dot(dir, coat_N))) <= -shadow_wrap)
-			++blocked;
-		else
+		uint index = params.frame_index * sample_count + i;
+		float3 dir = L;
+		if (!is_hard)
 		{
-			float3 sample_origin = (is_two_sided && dot(dir, Ng) < 0.0) ? back_origin : origin;
-			if (sss_radius > 0.0)
-			{
-				float2 us = disk_sample(tid.xy + uint2(37, 91), index);
-				float r = sss_radius * sqrt(us.x);
-				float phi = 6.2831853 * us.y;
-				sample_origin += (cos(phi) * sss_tangent + sin(phi) * sss_bitangent) * r;
-			}
-			float hit_t;
-			if (trace_shadow_ray_distance(sample_origin, dir, t_min, 1e20, hit_t, avoid_dist))
+			dir = sample_sun_disk(L, tan_radius, disk_sample(tid.xy, index));
+			if (!is_two_sided && max(dot(dir, Ng), max(dot(dir, N), dot(dir, coat_N))) <= -shadow_wrap)
 			{
 				++blocked;
-				closest = min(closest, hit_t);
+				continue;
 			}
 		}
+		float3 sample_origin = (is_two_sided && dot(dir, Ng) < 0.0) ? back_origin : origin;
+		if (sss_radius > 0.0)
+		{
+			float3 sss_tangent = normalize(cross(abs(N.z) < 0.99 ? float3(0, 0, 1) : float3(0, 1, 0), N));
+			float3 sss_bitangent = cross(N, sss_tangent);
+			float2 us = disk_sample(tid.xy + uint2(37, 91), index);
+			float r = sss_radius * sqrt(us.x);
+			float phi = 6.2831853 * us.y;
+			sample_origin += (cos(phi) * sss_tangent + sin(phi) * sss_bitangent) * r;
+		}
+		float hit_t;
+		if (trace_shadow_ray_distance(sample_origin, dir, t_min, 1e20, hit_t, avoid_dist))
+		{
+			++blocked;
+			closest = min(closest, hit_t);
+		}
 	}
-	float vis = 1.0 - float(blocked) / params.samples;
+	float vis = 1.0 - float(blocked) / float(sample_count);
 	// UE RayTracingOcclusionRGS keeps the closest *hit* independent of
 	// visibility. Neither horizon rejection nor a miss represents a blocker.
-	float support = closest < 1e20 ? min(24.0, max(sss_radius, closest * tan_radius) / params.grid.footprint(world, frame)) : SHADOW_MISS;
+	float support = is_hard ? 0.0 : (closest < 1e20 ? min(24.0, max(sss_radius, closest * tan_radius) * inv_footprint) : SHADOW_MISS);
 	raw_shadow[tid.xy] = float2(lerp(1.0, vis, fade), support);
 }

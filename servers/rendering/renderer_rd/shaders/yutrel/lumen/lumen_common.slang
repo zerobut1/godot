@@ -238,11 +238,18 @@ public float lumen_interleaved_gradient_noise(float2 pixel, uint temporal_index)
 	return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 }
 
+public float3 sanitize_r11g11b10(float3 color)
+{
+	// B10G11R11_UFLOAT_PACK32 is unsigned with 10-bit blue max finite = 64512.0 (11-bit R/G = 65024.0).
+	return clamp(sanitize_finite(color), 0.0, 64512.0);
+}
+
 public float3 quantize_for_float_render_target(float3 color, float noise, float3 quantization_error)
 {
 	// Vulkan desktop GPUs round-to-nearest-even when storing to B10G11R11_UFLOAT_PACK32;
 	// center dither noise around 0 so chained/temporal writes stay unbiased and energy-conserving.
-	return max(color + asfloat(asuint(color * quantization_error) & 0xff800000u) * (noise - 0.5), 0.0);
+	float3 safe = sanitize_r11g11b10(color);
+	return clamp(safe + asfloat(asuint(safe * quantization_error) & 0xff800000u) * (noise - 0.5), 0.0, 64512.0);
 }
 
 public float3 quantize_for_float_render_target(float3 color, uint3 seed, float3 quantization_error)

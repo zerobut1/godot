@@ -264,8 +264,8 @@ public struct WorldCacheLightQueue
 {
 	public uint count;
 	public uint light_mask;
-	public uint path_offset;
-	public uint paths_x;
+	public uint group_offset;
+	public uint groups_x;
 };
 
 public struct WorldCacheLightSample

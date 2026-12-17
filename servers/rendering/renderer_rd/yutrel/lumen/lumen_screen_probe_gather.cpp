@@ -113,6 +113,8 @@ struct LumenScreenProbeGather::Pool {
 		const RD::DataFormat scalar = r8_frames ? RD::DATA_FORMAT_R8_UNORM : RD::DATA_FORMAT_R16_SFLOAT;
 		const Size2i gather_size = r.atlas_size * r.gather_oct_res;
 		RD *rd = RD::get_singleton();
+		ERR_FAIL_COND_V(!rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT), false);
+		const RD::DataFormat spg_rgb = RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32;
 		const Size2i trace_size = r.atlas_size * r.tracing_oct_res;
 		const uint64_t texels = uint64_t(trace_size.x) * trace_size.y;
 		ERR_FAIL_COND_V(texels > UINT32_MAX / sizeof(uint32_t), false);
@@ -141,9 +143,9 @@ struct LumenScreenProbeGather::Pool {
 			probe_depth[i] = make_image(RD::DATA_FORMAT_R32_UINT, r.atlas_size, "Lumen Screen Probe Depth");
 			probe_position[i] = make_image(RD::DATA_FORMAT_R32G32B32A32_SFLOAT, r.atlas_size, "Lumen Screen Probe Position");
 			gather_radiance[i] = make_image(lighting, gather_size, "Lumen Screen Probe Gather Radiance");
-			diffuse_history[i] = make_image(lighting, r.viewport_size, "Lumen Diffuse Indirect History");
-			backface_diffuse_history[i] = make_image(lighting, r.viewport_size, "Lumen Backface Diffuse Indirect History");
-			rough_specular_history[i] = make_image(lighting, r.viewport_size, "Lumen Rough Specular History");
+			diffuse_history[i] = make_image(spg_rgb, r.viewport_size, "Lumen Diffuse Indirect History");
+			backface_diffuse_history[i] = make_image(spg_rgb, r.viewport_size, "Lumen Backface Diffuse Indirect History");
+			rough_specular_history[i] = make_image(spg_rgb, r.viewport_size, "Lumen Rough Specular History");
 			num_frames_history[i] = make_image(scalar, r.viewport_size, "Lumen Fast Update and Frame Count History");
 			normal_history[i] = make_image(RD::DATA_FORMAT_R8G8B8A8_UNORM, r.viewport_size, "Lumen Temporal Normal History");
 			short_range_ao_history[i] = make_image(RD::DATA_FORMAT_R32_UINT, r.viewport_size, "Lumen Short Range AO History");
@@ -156,9 +158,9 @@ struct LumenScreenProbeGather::Pool {
 		sh_ambient = make_image(lighting, r.atlas_size, "Lumen Screen Probe SH Ambient");
 		sh_directional = make_image(RD::DATA_FORMAT_R16G16B16A16_SFLOAT, Size2i(r.atlas_size.x * 6, r.atlas_size.y), "Lumen Screen Probe SH Directional");
 		radiance_with_border = make_image(lighting, r.atlas_size * (r.gather_oct_res + 2), "Lumen Screen Probe Radiance With Border");
-		raw_diffuse = make_image(lighting, r.viewport_size, "Lumen Diffuse Indirect");
-		raw_backface_diffuse = make_image(lighting, r.viewport_size, "Lumen Backface Diffuse Indirect");
-		raw_rough_specular = make_image(lighting, r.viewport_size, "Lumen Rough Specular Indirect");
+		raw_diffuse = make_image(spg_rgb, r.viewport_size, "Lumen Diffuse Indirect");
+		raw_backface_diffuse = make_image(spg_rgb, r.viewport_size, "Lumen Backface Diffuse Indirect");
+		raw_rough_specular = make_image(spg_rgb, r.viewport_size, "Lumen Rough Specular Indirect");
 		light_is_moving = make_image(scalar, r.viewport_size, "Lumen Light Is Moving");
 		hzb_sampler = own(rd->sampler_create(RD::SamplerState()), "Lumen Screen Probe HZB Sampler");
 		return !allocation_failed;
@@ -431,8 +433,8 @@ bool LumenScreenProbeGather::trace(const IndirectLightingInputs &p_inputs, const
 		params.depth_thickness_scale = Math::pow(10.0f, -float(exponent));
 	}
 	memcpy(params.sky_params, &p_inputs.sky_params, sizeof(params.sky_params));
-	params.quantization_error[0] = params.quantization_error[1] = pool->packed ? 1.0f / 64 : 1.0f / 1024;
-	params.quantization_error[2] = pool->packed ? 1.0f / 32 : 1.0f / 1024;
+	params.quantization_error[0] = params.quantization_error[1] = 1.0f / 64.0f;
+	params.quantization_error[2] = 1.0f / 32.0f;
 	pool->last_params = params;
 	pool->uniform_buffer.prepare_for_upload();
 	pool->uniform_buffer.upload(0, &params, sizeof(params));

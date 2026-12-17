@@ -285,7 +285,8 @@ public VolumetricFogSample evaluate_builtin_volumetric_global(
 	float start_dist = fog.layer0.w;
 	float cutoff_dist = fog.layer1.w;
 	float base_density = 0.0;
-	if (view_distance >= start_dist && (cutoff_dist <= 0.0 || view_distance <= cutoff_dist))
+	if ((fog.layer0.x > 0.0 || fog.layer1.x > 0.0) && fog.volumetric_albedo_ext.a > 0.0 &&
+			view_distance >= start_dist && (cutoff_dist <= 0.0 || view_distance <= cutoff_dist))
 	{
 		if ((fog.grid_size_flags.w & FOG_FLAG_HAS_HEIGHTMAP) != 0u)
 		{

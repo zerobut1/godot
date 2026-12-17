@@ -49,7 +49,7 @@ static_assert(offsetof(TraceParams, max_local_light_candidate_samples) == 48);
 
 // Matches WorldCacheLightQueue and WorldCacheLightSample in lumen_world_cache.slang.
 struct WorldCacheLightQueue {
-	uint32_t count, light_mask, path_offset, paths_x;
+	uint32_t count, light_mask, group_offset, groups_x;
 };
 static_assert(sizeof(WorldCacheLightQueue) == 16);
 static_assert(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS <= 32);
@@ -272,16 +272,18 @@ bool LumenWorldCache::trace(const IndirectLightingInputs &p_inputs) {
 	};
 	const uint32_t paths_x = Math::division_round_up(uint32_t(targets.region.size.x), params.path_downsample_factor);
 	const uint32_t paths_y = Math::division_round_up(uint32_t(targets.region.size.y), params.path_downsample_factor);
+	const uint32_t groups_x = Math::division_round_up(paths_x, 8u);
+	const uint32_t groups_y = Math::division_round_up(paths_y, 8u);
 	if (!light_functions) {
-		dispatch(Math::division_round_up(paths_x, 8u), Math::division_round_up(paths_y, 8u), 13);
+		dispatch(groups_x, groups_y, 13);
 		return true;
 	}
 
 	// The final continuation only reads history. Reserve one record for every
-	// other vertex, batching full-resolution or long paths instead of dropping hits.
+	// other vertex, batching 8x8 spatial tile groups instead of dropping hits.
 	const uint32_t vertices = MAX(1u, params.max_bounces - 1u);
-	const uint32_t groups = Math::division_round_up(paths_x * paths_y, 64u);
-	const uint32_t batch_groups = MIN(groups, (1u << 20) / (64u * vertices));
+	const uint32_t groups = groups_x * groups_y;
+	const uint32_t batch_groups = MIN(groups, MAX(1u, (1u << 20) / (64u * vertices)));
 	if (!light_functions->queue.ensure_capacity(sizeof(WorldCacheLightQueue), "Lumen Light Function Queue") ||
 			!light_functions->samples.ensure_capacity(batch_groups * 64u * vertices * LIGHT_SAMPLE_STRIDE, "Lumen Light Function Samples")) {
 		return false;
@@ -292,7 +294,7 @@ bool LumenWorldCache::trace(const IndirectLightingInputs &p_inputs) {
 	bindings[14] = buffer(14, samples);
 	for (uint32_t start = 0; start < groups; start += batch_groups) {
 		const uint32_t count = MIN(groups - start, batch_groups);
-		const WorldCacheLightQueue header = { 0, light_mask, start * 64u, paths_x };
+		const WorldCacheLightQueue header = { 0, light_mask, start, groups_x };
 		ERR_FAIL_COND_V(rd->buffer_update(queue, 0, sizeof(header), &header) != OK, false);
 		dispatch(count, 1, 15);
 

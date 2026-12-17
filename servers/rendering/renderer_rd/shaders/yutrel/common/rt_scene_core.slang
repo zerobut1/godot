@@ -211,7 +211,7 @@ public struct RTScene
 		return dot(tri.face_normal(inst, double_area), dir) >= 0.0;
 	}
 
-	public bool trace_shadow_ray(float3 origin, float3 dir, float t_min, float t_max, float avoid_self_dist = 0.0)
+	public bool trace_shadow_ray_distance(float3 origin, float3 dir, float t_min, float t_max, out float hit_t, float avoid_self_dist = 0.0)
 	{
 		RayDesc ray = { origin, t_min, dir, t_max };
 		RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
@@ -222,60 +222,61 @@ public struct RTScene
 			{
 				q.CommitNonOpaqueTriangleHit();
 				q.Abort();
-				return true;
+				break;
 			}
-		}
-		if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
-			return false;
-		if (avoid_self_dist > 0.0 && q.CommittedRayT() < avoid_self_dist &&
-				is_shadow_backface_hit(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex(), dir))
-		{
-			// UE 5.9 AvoidSelfIntersectionTrace: retry with near-field backface culling to skip
-			// exiting self-intersections at curved mesh terminators while keeping all real occluders.
-			RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_NON_OPAQUE> q2;
-			q2.TraceRayInline(tlas, RAY_FLAG_NONE, MASK_SHADOW, ray);
-			while (q2.Proceed())
-			{
-				bool near_cull_back = q2.CandidateTriangleRayT() < avoid_self_dist;
-				if (accept_candidate(q2.CandidateInstanceID(), q2.CandidateGeometryIndex(), q2.CandidatePrimitiveIndex(), q2.CandidateTriangleBarycentrics(), dir, true, false, near_cull_back))
-				{
-					q2.CommitNonOpaqueTriangleHit();
-					q2.Abort();
-					return true;
-				}
-			}
-			return q2.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-		}
-		return true;
-	}
-
-	public bool trace_shadow_ray_distance(float3 origin, float3 dir, float t_min, float t_max, out float hit_t, float avoid_self_dist = 0.0)
-	{
-		RayDesc ray = { origin, t_min, dir, t_max };
-		RayQuery<RAY_FLAG_NONE> q;
-		q.TraceRayInline(tlas, RAY_FLAG_NONE, MASK_SHADOW, ray);
-		while (q.Proceed())
-		{
-			if (accept_candidate(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), dir, true))
-				q.CommitNonOpaqueTriangleHit();
 		}
 		bool blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-		hit_t = blocked ? q.CommittedRayT() : 0;
+		hit_t = blocked ? q.CommittedRayT() : 0.0;
 		if (blocked && avoid_self_dist > 0.0 && hit_t < avoid_self_dist &&
 				is_shadow_backface_hit(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex(), dir))
 		{
-			RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> q2;
-			q2.TraceRayInline(tlas, RAY_FLAG_NONE, MASK_SHADOW, ray);
-			while (q2.Proceed())
+			// UE 5.9 AvoidSelfIntersectionTrace: reuse the single RayQuery state machine across
+			// [t_min, min(t_max, avoid_self_dist)] with near-field backface culling to skip exiting
+			// self-intersections at curved mesh terminators, then [avoid_self_dist, t_max] with full
+			// hardware RT Core opaque-triangle acceleration.
+			blocked = false;
+			hit_t = 0.0;
+			float near_t_max = min(t_max, avoid_self_dist);
+			if (near_t_max > t_min)
 			{
-				bool near_cull_back = q2.CandidateTriangleRayT() < avoid_self_dist;
-				if (accept_candidate(q2.CandidateInstanceID(), q2.CandidateGeometryIndex(), q2.CandidatePrimitiveIndex(), q2.CandidateTriangleBarycentrics(), dir, true, false, near_cull_back))
-					q2.CommitNonOpaqueTriangleHit();
+				RayDesc near_ray = { origin, t_min, dir, near_t_max };
+				q.TraceRayInline(tlas, RAY_FLAG_FORCE_NON_OPAQUE, MASK_SHADOW, near_ray);
+				while (q.Proceed())
+				{
+					if (accept_candidate(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), dir, true, false, true))
+					{
+						q.CommitNonOpaqueTriangleHit();
+						q.Abort();
+						break;
+					}
+				}
+				blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+				hit_t = blocked ? q.CommittedRayT() : 0.0;
 			}
-			blocked = q2.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-			hit_t = blocked ? q2.CommittedRayT() : 0;
+			if (!blocked && t_max > avoid_self_dist)
+			{
+				RayDesc far_ray = { origin, max(t_min, avoid_self_dist), dir, t_max };
+				q.TraceRayInline(tlas, RAY_FLAG_NONE, MASK_SHADOW, far_ray);
+				while (q.Proceed())
+				{
+					if (accept_candidate(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), dir, true))
+					{
+						q.CommitNonOpaqueTriangleHit();
+						q.Abort();
+						break;
+					}
+				}
+				blocked = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+				hit_t = blocked ? q.CommittedRayT() : 0.0;
+			}
 		}
 		return blocked;
+	}
+
+	public bool trace_shadow_ray(float3 origin, float3 dir, float t_min, float t_max, float avoid_self_dist = 0.0)
+	{
+		float hit_t;
+		return trace_shadow_ray_distance(origin, dir, t_min, t_max, hit_t, avoid_self_dist);
 	}
 
 	public SurfaceData evaluate_rt_surface(RTInstance inst, RTSurface s, Triangle tri, MaterialData mat, float3 face, float double_area,

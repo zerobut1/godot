@@ -9,12 +9,12 @@ import subsurface_common;
 [[vk::binding(18)]] [[vk::image_format("r16ui")]] Texture2D<uint> adaptive_indices;
 [[vk::binding(19)]] Texture2D<float4> radiance_with_border;
 [[vk::binding(20)]] SamplerState linear_clamp;
-[[vk::binding(21)]] RWTexture2D<float4> out_diffuse;
-[[vk::binding(22)]] RWTexture2D<float4> out_rough_specular;
+[[vk::binding(21)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float3> out_diffuse;
+[[vk::binding(22)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float3> out_rough_specular;
 [[vk::binding(23)]] RWTexture2D<float> out_light_is_moving;
 [[vk::binding(24)]] Texture2D<uint> raw_short_range_ao;
 [[vk::binding(25)]] Texture2D<float4> gbuffer_d;
-[[vk::binding(26)]] RWTexture2D<float4> out_backface_diffuse;
+[[vk::binding(26)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float3> out_backface_diffuse;
 [[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 float2 full_res_jitter(uint2 pixel, ProbeMaterial m, float2 e)
@@ -98,20 +98,33 @@ float3 integrate_rough_specular(uint2 pixel, ProbeMaterial m, float roughness, P
 	return inverse_tonemap_lighting(sum * 0.25);
 }
 
+groupshared uint has_two_sided_foliage;
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
+void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
+	if (lane == 0u)
+		has_two_sided_foliage = 0u;
+	GroupMemoryBarrierWithGroupSync();
+
 	uint2 pixel = tid.xy;
-	if (any(pixel >= sp.viewport_size))
-		return;
+	bool in_bounds = all(pixel < sp.viewport_size);
 	int3 p = int3(pixel + sp.viewport_origin, 0);
-	float device_z = scene_depth.Load(p);
-	float4 gc = gbuffer_c.Load(p);
+	float device_z = in_bounds ? scene_depth.Load(p) : 0.0;
+	float4 gc = (in_bounds && device_z > 0.0) ? gbuffer_c.Load(p) : float4(0.0);
 	uint shading_model_id = decode_shading_model_id(gc.a);
+	bool lit_pixel = device_z > 0.0 && is_lit_shading_model(shading_model_id);
+	bool layered = shading_model_id == SHADING_SUBSURFACE_PROFILE || shading_model_id == SHADING_CLEAR_COAT;
+	bool uses_backface = lit_pixel && (shading_model_id == SHADING_TWO_SIDED_FOLIAGE || shading_model_id == SHADING_EYE || layered);
+	if (uses_backface)
+		has_two_sided_foliage = 1u;
+	GroupMemoryBarrierWithGroupSync();
+	bool tile_has_backface = has_two_sided_foliage != 0u;
+
 	// Temporal reads these transient images only at this pixel, with the same
 	// lit and secondary-diffuse predicates. Its persistent history still needs explicit zeros.
-	if (device_z <= 0.0 || !is_lit_shading_model(shading_model_id))
+	if (!lit_pixel)
 		return;
 	SurfaceData surface = decode_gbuffer(float4(0), gbuffer_b.Load(p), gc);
 	ProbeMaterial m = make_probe_material((float2(pixel) + 0.5) / float2(sp.viewport_size), device_z, surface);
@@ -141,7 +154,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 			float3 sphere_avg = evaluate_probes_ambient(probes) * (1.0 / 0.282095);
 			diffuse = sphere_avg * ao;
 		}
-		else if (shading_model_id == SHADING_EYE)
+		else if (tile_has_backface && shading_model_id == SHADING_EYE)
 		{
 			// Keep both irradiances unmasked through temporal reprojection. The
 			// backface target is available here because eye and foliage are exclusive.
@@ -150,7 +163,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 			diffuse = 4.0 * evaluate_sh_irradiance(lighting_normal, ao, probe_sh);
 			backface_diffuse = 4.0 * evaluate_sh_irradiance(eye.iris_normal_ws, ao, probe_sh);
 		}
-		else if (shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
+		else if (tile_has_backface && shading_model_id == SHADING_TWO_SIDED_FOLIAGE)
 		{
 			// Match UE 5.9 LumenScreenProbeGather.usf:988, 1002-1003 so backface indirect
 			// uses the same jittered & adaptive-probe-interpolated SH and full temporal filter.
@@ -182,8 +195,7 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	}
 	// These models have no backface or iris irradiance. Reuse the second history
 	// for the other GGX convolution so either lobe can fall back independently.
-	bool layered = shading_model_id == SHADING_SUBSURFACE_PROFILE || shading_model_id == SHADING_CLEAR_COAT;
-	if (valid && layered)
+	if (tile_has_backface && valid && layered)
 	{
 		float4 data = gbuffer_d.Load(p);
 		float secondary;
@@ -225,9 +237,9 @@ void ScreenProbeIntegrateCS(uint3 tid : SV_DispatchThreadID)
 	if (shading_model_id == SHADING_EYE)
 		backface_diffuse *= material_ao;
 	float random_scalar = sample_blue_noise_scalar(blue_noise, pixel, sp.frame_index_mod8);
-	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
-	if (m.is_foliage || shading_model_id == SHADING_EYE || layered)
-		out_backface_diffuse[pixel] = float4(quantize_for_float_render_target(backface_diffuse, random_scalar, sp.quantization_error), 0);
-	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
+	out_diffuse[pixel] = quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error);
+	if (tile_has_backface && uses_backface)
+		out_backface_diffuse[pixel] = quantize_for_float_render_target(backface_diffuse, random_scalar, sp.quantization_error);
+	out_rough_specular[pixel] = quantize_for_float_render_target(specular, random_scalar, sp.quantization_error);
 	out_light_is_moving[pixel] = valid ? max(moving, 0.004) : 0.0;
 }

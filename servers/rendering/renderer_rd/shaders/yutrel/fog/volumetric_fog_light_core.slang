@@ -143,16 +143,22 @@ public void run_volumetric_fog_light<T : IVolFogShadowTracer>(uint3 cell, T trac
 
 	float4 vb_a = vbuffer_a.Load(int4(cell, 0));
 	float4 vb_b = vbuffer_b.Load(int4(cell, 0));
-	float4 vb_c = vbuffer_c.Load(int4(cell, 0));
 
 	float3 mie = max(vb_a.rgb, 0.0);
-	float phase_g = clamp(vb_a.a, -0.95, 0.95);
 	float3 rayleigh = max(vb_b.rgb, 0.0);
+	float3 total_scatter = mie + rayleigh;
+	if (all(total_scatter <= 1e-6))
+	{
+		// Mathematically lossless empty-scattering early-out: Stage 3 multiplies lit_rad by
+		// (mie + rayleigh), while deterministic extinction & emissive stay intact in vbuffer_a/b/c/emissive.
+		out_scatter[cell] = float4(0.0);
+		return;
+	}
+
+	float4 vb_c = vbuffer_c.Load(int4(cell, 0));
+	float phase_g = clamp(vb_a.a, -0.95, 0.95);
 	float lf_weight = saturate(vb_b.a);
 	float main_light_scale = max(vb_c.a, 0.0);
-
-	float3 total_scatter = mie + rayleigh;
-	float scatter_sum = total_scatter.r + total_scatter.g + total_scatter.b;
 
 	// Decouple stochastic lighting radiance from deterministic medium density/emissive:
 	// Temporal filtering operates solely on normalized phase-weighted radiance `lit_rad`,
@@ -170,9 +176,8 @@ public void run_volumetric_fog_light<T : IVolFogShadowTracer>(uint3 cell, T trac
 	float2 uv = (float2(cell.xy) + jitter.xy) * fog.inv_grid_size_dist_scale.xy;
 
 	float3 lit_rad = float3(0.0);
-	float lit_valid = scatter_sum > 1e-7 ? 1.0 : 0.0;
+	const float lit_valid = 1.0;
 
-	if (lit_valid > 0.0)
 	{
 		// 1. Primary directional light (sun) with HWRT RayQuery or CSM shadow + LightFunction.
 		if ((flags & FOG_FLAG_HAS_SUN) != 0u && fog.volumetric_intensities.x > 0.0 && main_light_scale > 0.0)
@@ -197,7 +202,7 @@ public void run_volumetric_fog_light<T : IVolFogShadowTracer>(uint3 cell, T trac
 							select_cascade(csm, linear_depth), world_pos, float3(0.0), float2(cell.xy));
 				}
 			}
-			if ((flags & FOG_FLAG_HAS_LIGHT_FUNCTION) != 0u && vis > 0.0)
+			if ((flags & FOG_FLAG_HAS_LIGHT_FUNCTION) != 0u && vis > 0.0 && lf_weight > 1e-6)
 			{
 				float lf = light_function_3d.Load(int4(cell, 0));
 				vis *= lerp(1.0, saturate(lf), lf_weight);

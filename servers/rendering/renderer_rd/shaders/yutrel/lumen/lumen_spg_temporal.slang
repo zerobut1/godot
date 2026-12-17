@@ -1,14 +1,14 @@
 import lumen_screen_probe_common;
 
-[[vk::binding(13)]] Texture2D<float4> in_diffuse;
-[[vk::binding(14)]] Texture2D<float4> in_rough_specular;
+[[vk::binding(13)]] Texture2D<float3> in_diffuse;
+[[vk::binding(14)]] Texture2D<float3> in_rough_specular;
 [[vk::binding(15)]] Texture2D<float> in_light_is_moving;
 [[vk::binding(16)]] Texture2D<float> prev_scene_depth;
-[[vk::binding(17)]] Texture2D<float4> history_diffuse;
-[[vk::binding(18)]] Texture2D<float4> history_rough_specular;
+[[vk::binding(17)]] Texture2D<float3> history_diffuse;
+[[vk::binding(18)]] Texture2D<float3> history_rough_specular;
 [[vk::binding(19)]] Texture2D<float> history_fast_update_num_frames;
-[[vk::binding(20)]] RWTexture2D<float4> out_diffuse;
-[[vk::binding(21)]] RWTexture2D<float4> out_rough_specular;
+[[vk::binding(20)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float3> out_diffuse;
+[[vk::binding(21)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float3> out_rough_specular;
 [[vk::binding(22)]] RWTexture2D<float> out_fast_update_num_frames;
 [[vk::binding(23)]] Texture2D<uint> in_short_range_ao;
 [[vk::binding(24)]] Texture2D<uint> history_short_range_ao;
@@ -17,9 +17,9 @@ import lumen_screen_probe_common;
 [[vk::binding(27)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> out_normal_history;
 [[vk::binding(28)]] SamplerState point_clamp;
 [[vk::binding(29)]] SamplerState linear_clamp;
-[[vk::binding(30)]] Texture2D<float4> in_backface_diffuse;
-[[vk::binding(31)]] Texture2D<float4> history_backface_diffuse;
-[[vk::binding(32)]] RWTexture2D<float4> out_backface_diffuse;
+[[vk::binding(30)]] Texture2D<float3> in_backface_diffuse;
+[[vk::binding(31)]] Texture2D<float3> history_backface_diffuse;
+[[vk::binding(32)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float3> out_backface_diffuse;
 [[vk::binding(48)]] Texture2D<float4> blue_noise;
 
 float4 clamp_srao_history(float4 history, int2 center)
@@ -209,36 +209,47 @@ bool validate_history_taps(uint2 pixel, ProbeMaterial m, float random_scalar, fl
 	return true;
 }
 
+groupshared uint has_two_sided_foliage;
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
 	uint2 pixel = tid.xy;
+	bool in_bounds = all(pixel < sp.viewport_size);
+	int3 p = int3(min(pixel, sp.viewport_size - 1u) + sp.viewport_origin, 0);
+	float device_z = scene_depth.Load(p);
+	float4 gb = gbuffer_b.Load(p);
+	float4 gc = gbuffer_c.Load(p);
 	bool srao_half = sp.srao_enabled != 0 && sp.srao_downsample_factor > 1u;
+	if (lane == 0u)
+		has_two_sided_foliage = 0u;
 	if (srao_half)
-	{
 		cache_srao_geometry(pixel >> 3u, lane);
-		GroupMemoryBarrierWithGroupSync();
-	}
-	if (any(pixel >= sp.viewport_size))
+	GroupMemoryBarrierWithGroupSync();
+
+	uint shading_model_id = decode_shading_model_id(gc.a);
+	bool lit_pixel = in_bounds && device_z > 0.0 && is_lit_shading_model(shading_model_id);
+	bool is_eye = shading_model_id == SHADING_EYE;
+	bool uses_backface = lit_pixel && (shading_model_id == SHADING_TWO_SIDED_FOLIAGE || is_eye || shading_model_id == SHADING_SUBSURFACE_PROFILE || shading_model_id == SHADING_CLEAR_COAT);
+	if (uses_backface)
+		has_two_sided_foliage = 1u;
+	GroupMemoryBarrierWithGroupSync();
+	bool tile_has_backface = has_two_sided_foliage != 0u;
+	if (!in_bounds)
 		return;
-	int3 p = int3(pixel + sp.viewport_origin, 0);
-	SurfaceData surface = decode_gbuffer(float4(0), gbuffer_b.Load(p), gbuffer_c.Load(p));
-	ProbeMaterial m = make_probe_material((float2(pixel) + 0.5) / float2(sp.viewport_size), scene_depth.Load(p), surface);
-	if (!m.valid)
+	if (!lit_pixel)
 	{
-		out_diffuse[pixel] = 0;
-		out_backface_diffuse[pixel] = 0;
-		out_rough_specular[pixel] = 0;
 		out_fast_update_num_frames[pixel] = 0;
 		out_normal_history[pixel] = 0;
-		if (sp.srao_enabled != 0)
+		if (device_z > 0.0 && sp.srao_enabled != 0)
 			out_short_range_ao[pixel] = pack_shared_short_range_ao(float4(0, 1, 0, 1));
 		return;
 	}
+	SurfaceData surface = decode_gbuffer(float4(0), gb, gc);
+	ProbeMaterial m = make_probe_material((float2(pixel) + 0.5) / float2(sp.viewport_size), device_z, surface);
 	// Reject history from different lobes. All lit model tags (IDs 1..8)
 	// survive RGBA8 quantization and stay above the probe's 0.5 threshold.
-	bool is_eye = surface.shading_model_id == SHADING_EYE;
 	float history_tag = 1.0 - float(surface.shading_model_id) / 32.0;
 	out_normal_history[pixel] = float4(saturate(m.normal * 0.5 + 0.5), history_tag);
 	uint raw_srao_packed = 0;
@@ -288,8 +299,8 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 	}
 
 	// Phase 3: Diffuse, rough specular and optional second irradiance or GGX lobe.
-	float3 diffuse = in_diffuse.Load(int3(pixel, 0)).rgb;
-	float3 specular = in_rough_specular.Load(int3(pixel, 0)).rgb;
+	float3 diffuse = in_diffuse.Load(int3(pixel, 0));
+	float3 specular = in_rough_specular.Load(int3(pixel, 0));
 	float exposure_corr = frame.exposure / max(frame.prev_exposure, 1e-6);
 	if (has_history)
 	{
@@ -297,8 +308,8 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 		if (all(valid))
 		{
 			// Fast path (~85-95% of pixels): single hardware bilinear fetch per RGB history buffer.
-			hist_diffuse = history_diffuse.SampleLevel(linear_clamp, reproj_uv, 0).rgb;
-			hist_specular = history_rough_specular.SampleLevel(linear_clamp, reproj_uv, 0).rgb;
+			hist_diffuse = history_diffuse.SampleLevel(linear_clamp, reproj_uv, 0);
+			hist_specular = history_rough_specular.SampleLevel(linear_clamp, reproj_uv, 0);
 		}
 		else
 		{
@@ -308,27 +319,25 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 				if (valid[i])
 				{
 					int2 tap = clamped_history_tap(base, i, max_coord);
-					hist_diffuse += history_diffuse.Load(int3(tap, 0)).rgb * nw4[i];
-					hist_specular += history_rough_specular.Load(int3(tap, 0)).rgb * nw4[i];
+					hist_diffuse += history_diffuse.Load(int3(tap, 0)) * nw4[i];
+					hist_specular += history_rough_specular.Load(int3(tap, 0)) * nw4[i];
 				}
 			}
 		}
 		diffuse = lerp(hist_diffuse * exposure_corr, diffuse, alpha);
 		specular = lerp(hist_specular * exposure_corr, specular, alpha);
 	}
-	diffuse = max(sanitize_finite(diffuse), 0.0);
-	specular = max(sanitize_finite(specular), 0.0);
-	out_diffuse[pixel] = float4(quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error), 0);
-	out_rough_specular[pixel] = float4(quantize_for_float_render_target(specular, random_scalar, sp.quantization_error), 0);
-	if (m.is_foliage || is_eye || surface.shading_model_id == SHADING_SUBSURFACE_PROFILE || surface.shading_model_id == SHADING_CLEAR_COAT)
+	out_diffuse[pixel] = quantize_for_float_render_target(diffuse, random_scalar, sp.quantization_error);
+	out_rough_specular[pixel] = quantize_for_float_render_target(specular, random_scalar, sp.quantization_error);
+	if (tile_has_backface && uses_backface)
 	{
-		float3 backface = in_backface_diffuse.Load(int3(pixel, 0)).rgb;
+		float3 backface = in_backface_diffuse.Load(int3(pixel, 0));
 		if (has_history)
 		{
 			float3 hist_backface = 0;
 			if (all(valid))
 			{
-				hist_backface = history_backface_diffuse.SampleLevel(linear_clamp, reproj_uv, 0).rgb;
+				hist_backface = history_backface_diffuse.SampleLevel(linear_clamp, reproj_uv, 0);
 			}
 			else
 			{
@@ -338,18 +347,13 @@ void ScreenProbeTemporalReprojectionCS(uint3 tid : SV_DispatchThreadID, uint lan
 					if (valid[i])
 					{
 						int2 tap = clamped_history_tap(base, i, max_coord);
-						hist_backface += history_backface_diffuse.Load(int3(tap, 0)).rgb * nw4[i];
+						hist_backface += history_backface_diffuse.Load(int3(tap, 0)) * nw4[i];
 					}
 				}
 			}
 			backface = lerp(hist_backface * exposure_corr, backface, alpha);
 		}
-		backface = max(sanitize_finite(backface), 0.0);
-		out_backface_diffuse[pixel] = float4(quantize_for_float_render_target(backface, random_scalar, sp.quantization_error), 0);
-	}
-	else
-	{
-		out_backface_diffuse[pixel] = 0;
+		out_backface_diffuse[pixel] = quantize_for_float_render_target(backface, random_scalar, sp.quantization_error);
 	}
 
 	// Phase 4: Short-range AO blend and write-out.

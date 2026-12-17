@@ -440,10 +440,11 @@ void LumenWorldCacheTracePathsCS(uint3 tid : SV_DispatchThreadID)
 }
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
-void LumenWorldCacheTraceLightFunctionsCS(uint3 tid : SV_DispatchThreadID)
+[numthreads(8, 8, 1)]
+void LumenWorldCacheTraceLightFunctionsCS(uint3 group_id : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
-	uint path = light_queue[0].path_offset + tid.x;
-	uint width = light_queue[0].paths_x;
-	trace_path<true>(uint2(path % width, path / width));
+	uint group_index = light_queue[0].group_offset + group_id.x;
+	uint groups_x = light_queue[0].groups_x;
+	uint2 tile = uint2(group_index % groups_x, group_index / groups_x) * 8u + gtid.xy;
+	trace_path<true>(tile);
 }
