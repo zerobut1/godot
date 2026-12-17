@@ -133,6 +133,11 @@ public:
 		TONE_MAPPING_ACES_NARKOWICZ,
 	};
 
+	enum SubjectGradingShaper {
+		SUBJECT_GRADING_SHAPER_TONEMAPPED_SRGB = 0,
+		SUBJECT_GRADING_SHAPER_LINEAR_HDR_LOG2 = 1,
+	};
+
 	static bool is_dlss_available();
 	static bool is_dlss_ray_reconstruction_available();
 	static void set_viewport_debug_view(RID p_viewport, DebugViewMode p_mode);
@@ -552,6 +557,17 @@ public:
 	void set_grading_lut_intensity(float p_value);
 	float get_grading_lut_intensity() const { return settings.grading_lut_intensity; }
 
+	void set_subject_grading_lut(const Ref<Texture> &p_value);
+	Ref<Texture> get_subject_grading_lut() const { return subject_grading_lut; }
+	void set_subject_grading_lut_intensity(float p_value);
+	float get_subject_grading_lut_intensity() const { return settings.subject_grading_lut_intensity; }
+	void set_subject_grading_shaper(SubjectGradingShaper p_shaper);
+	SubjectGradingShaper get_subject_grading_shaper() const { return SubjectGradingShaper(settings.subject_grading_shaper); }
+	void set_subject_grading_log_min_ev(float p_value);
+	float get_subject_grading_log_min_ev() const { return settings.subject_grading_log_min_ev; }
+	void set_subject_grading_log_max_ev(float p_value);
+	float get_subject_grading_log_max_ev() const { return settings.subject_grading_log_max_ev; }
+
 	void set_upscaler_mode(UpscalerMode p_value);
 	UpscalerMode get_upscaler_mode() const { return UpscalerMode(settings.upscaler_mode); }
 	void set_upscaler_quality(UpscalerQuality p_value);
@@ -601,6 +617,7 @@ private:
 	Ref<Texture2D> fog_volumetric_heightmap;
 	Ref<YutrelMaterial> fog_volumetric_material;
 	Ref<Texture2D> grading_lut;
+	Ref<Texture> subject_grading_lut;
 
 	Ref<Environment> internal_environment;
 	Ref<Environment> previous_environment;
@@ -612,6 +629,7 @@ private:
 	void _fog_volumetric_heightmap_changed();
 	void _fog_volumetric_material_changed();
 	void _grading_lut_changed();
+	void _subject_grading_lut_changed();
 	void _publish_settings();
 	void _world_changed();
 };
@@ -625,4 +643,5 @@ VARIANT_ENUM_CAST(YutrelEnvironment::SkyCustomIBLUpdate);
 VARIANT_ENUM_CAST(YutrelEnvironment::CloudTraceResolution);
 VARIANT_ENUM_CAST(YutrelEnvironment::GIMode);
 VARIANT_ENUM_CAST(YutrelEnvironment::ForwardRTReflectionRate);
+VARIANT_ENUM_CAST(YutrelEnvironment::SubjectGradingShaper);
 VARIANT_ENUM_CAST(YutrelEnvironment::DebugViewMode);

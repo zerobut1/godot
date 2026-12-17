@@ -35,6 +35,8 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
 
+#include <cmath>
+
 namespace yutrel {
 
 namespace {
@@ -55,15 +57,18 @@ struct OutputUniforms {
 	uint32_t output_linear, use_auto_exposure, use_lut_3d, debanding;
 	float exposure, bloom_intensity, vignette_intensity, vignette_smoothness;
 	float origin[2], inv_size[2];
-	uint32_t use_alpha_source, _alpha_pad;
+	uint32_t use_alpha_source, transparent_bg;
 	float alpha_uv_offset[2];
 	float hdr_origin[2], hdr_size[2];
 	float lens_flare_intensity, chromatic_aberration, film_grain_intensity, film_grain_size;
-	uint32_t frame_index, _post_pad[3];
+	uint32_t frame_index, subject_lut_mode, subject_lut_shaper;
+	float subject_lut_size;
+	float subject_lut_intensity, subject_log_bias, subject_log_scale, subject_log_offset;
 };
 static_assert(sizeof(GradingData) == 80 && offsetof(GradingData, tone_mapping) == 64);
-static_assert(sizeof(OutputUniforms) == 192 && offsetof(OutputUniforms, origin) == 112 && offsetof(OutputUniforms, use_alpha_source) == 128);
+static_assert(sizeof(OutputUniforms) == 208 && offsetof(OutputUniforms, origin) == 112 && offsetof(OutputUniforms, use_alpha_source) == 128);
 static_assert(offsetof(OutputUniforms, hdr_origin) == 144 && offsetof(OutputUniforms, lens_flare_intensity) == 160 && offsetof(OutputUniforms, frame_index) == 176);
+static_assert(offsetof(OutputUniforms, subject_lut_intensity) == 192);
 
 } // namespace
 
@@ -101,7 +106,7 @@ bool TonemapPass::prepare() {
 }
 
 void TonemapPass::render(const SceneTextures &p_targets, const EnvironmentSettings &env, RID p_hdr, Rect2i p_hdr_region, uint32_t p_frame_index,
-		LutCache *p_full_post, RID p_exposure, RID p_bloom, RID p_lens_flare, RID p_alpha_source, Vector2 p_alpha_uv_offset) {
+		LutCache *p_full_post, RID p_exposure, RID p_bloom, RID p_lens_flare, RID p_alpha_source, Vector2 p_alpha_uv_offset, bool p_transparent_bg) {
 	using Textures = RendererRD::TextureStorage;
 	using Uniform = RD::Uniform;
 	RD *rd = RD::get_singleton();
@@ -117,6 +122,36 @@ void TonemapPass::render(const SceneTextures &p_targets, const EnvironmentSettin
 			}
 		}
 	}
+	const RID default_3d_black = textures->texture_rd_get_default(Textures::DEFAULT_RD_TEXTURE_3D_BLACK);
+	RID subject_strip = black_fallback;
+	RID subject_lut_3d = default_3d_black;
+	uint32_t subject_lut_mode = 0u;
+	float subject_lut_size = 0.0f;
+	if (p_full_post && !p_transparent_bg && env.subject_grading_lut_rid.is_valid() && env.subject_grading_lut_intensity > 0.0f) {
+		const bool subject_srgb = env.subject_grading_shaper == SubjectGradingShaper::TONEMAPPED_SRGB;
+		const RID sub_tex = textures->texture_get_rd_texture(env.subject_grading_lut_rid, subject_srgb);
+		if (sub_tex.is_valid() && rd->texture_is_valid(sub_tex)) {
+			const RD::TextureFormat fmt = rd->texture_get_format(sub_tex);
+			if (fmt.usage_bits & RD::TEXTURE_USAGE_SAMPLING_BIT) {
+				if (fmt.texture_type == RD::TEXTURE_TYPE_3D && fmt.width >= 2 && fmt.width <= 128 && fmt.height == fmt.width && fmt.depth == fmt.width) {
+					subject_lut_mode = 2u;
+					subject_lut_size = float(fmt.width);
+					subject_lut_3d = sub_tex;
+				} else if (fmt.texture_type == RD::TEXTURE_TYPE_2D && fmt.height >= 2 && fmt.height <= 64 && fmt.width == fmt.height * fmt.height) {
+					subject_lut_mode = 1u;
+					subject_lut_size = float(fmt.height);
+					subject_strip = sub_tex;
+				}
+			}
+		}
+	}
+	const double sub_min_ev = double(env.subject_grading_log_min_ev);
+	const double sub_max_ev = MAX(double(env.subject_grading_log_max_ev), sub_min_ev + 1e-4);
+	const double sub_span_ev = sub_max_ev - sub_min_ev;
+	const float subject_log_bias = float(std::exp2(sub_min_ev));
+	const float subject_log_scale = float(1.0 / sub_span_ev);
+	const float subject_log_offset = float(-sub_min_ev / sub_span_ev);
+
 	const Color white(1, 1, 1);
 	const bool grade = p_full_post && (env.grading_temperature != 0 || env.grading_tint != 0 || env.grading_contrast != 1 || env.grading_saturation != 1 || env.grading_shadows != white || env.grading_midtones != white || env.grading_highlights != white);
 	const bool use_lut = p_full_post && env.tone_mapping != ToneMappingMode::NONE;
@@ -128,11 +163,12 @@ void TonemapPass::render(const SceneTextures &p_targets, const EnvironmentSettin
 		p_targets.output_linear, p_exposure.is_valid(), use_lut, env.debanding_enabled,
 		env.exposure, p_bloom.is_valid() ? env.bloom_intensity : 0.0f, p_full_post ? env.vignette_intensity : 0.0f, env.vignette_smoothness,
 		{ float(region.position.x), float(region.position.y) }, { 1.0f / region.size.x, 1.0f / region.size.y },
-		uint32_t(use_alpha_source), 0u, { float(p_alpha_uv_offset.x), float(p_alpha_uv_offset.y) },
+		uint32_t(use_alpha_source), uint32_t(p_transparent_bg), { float(p_alpha_uv_offset.x), float(p_alpha_uv_offset.y) },
 		{ float(p_hdr_region.position.x), float(p_hdr_region.position.y) }, { float(p_hdr_region.size.x), float(p_hdr_region.size.y) },
 		p_lens_flare.is_valid() ? env.lens_effects.flare_intensity : 0.0f, p_full_post ? env.lens_effects.chromatic_aberration : 0.0f,
 		p_full_post ? env.lens_effects.film_grain_intensity : 0.0f, env.lens_effects.film_grain_size,
-		p_frame_index, {}
+		p_frame_index, subject_lut_mode, uint32_t(env.subject_grading_shaper), subject_lut_size,
+		env.subject_grading_lut_intensity, subject_log_bias, subject_log_scale, subject_log_offset
 	};
 	const ScopedGpuLabel pass_label("Yutrel OutputPass", Color(0.7, 0.9, 0.2));
 	uniform_buffer.prepare_for_upload();
@@ -142,7 +178,7 @@ void TonemapPass::render(const SceneTextures &p_targets, const EnvironmentSettin
 	const Uniform ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, active_ubo);
 	const Uniform external(RD::UNIFORM_TYPE_TEXTURE, 1, strip_size ? strip : black_fallback);
 	const Uniform sampler(RD::UNIFORM_TYPE_SAMPLER, 2, RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED));
-	RID lut = textures->texture_rd_get_default(Textures::DEFAULT_RD_TEXTURE_3D_BLACK);
+	RID lut = default_3d_black;
 	if (use_lut) {
 		ERR_FAIL_COND(!bake.prepare("post/color_grading_lut.slang", nullptr, 0));
 		uint64_t hash = hash_murmur3_buffer(&params.grade, sizeof(GradingData));
@@ -183,6 +219,8 @@ void TonemapPass::render(const SceneTextures &p_targets, const EnvironmentSettin
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_exposure.is_valid() ? p_exposure : black_fallback),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, use_alpha_source ? p_alpha_source : black_fallback),
 		Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_lens_flare.is_valid() ? p_lens_flare : black_fallback),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, subject_strip),
+		Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, subject_lut_3d),
 	};
 	draw_fullscreen_push({}, Color(0.7, 0.9, 0.2), region, p_targets.output_framebuffer, output_pipeline, output_uniforms);
 }

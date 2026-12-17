@@ -42,6 +42,8 @@ constexpr uint32_t PACK_HAS_COLOR = 4u;
 constexpr uint32_t PACK_HAS_UV = 8u;
 constexpr uint32_t PACK_HAS_UV2 = 16u;
 constexpr uint32_t PACK_HAS_NORMAL = 32u;
+constexpr uint32_t PACK_HAS_CUSTOM0 = 64u;
+constexpr uint32_t PACK_CUSTOM0_FMT_SHIFT = 8u;
 
 struct PackParams {
 	uint32_t vertex_count = 0;
@@ -56,12 +58,14 @@ struct PackParams {
 	uint32_t color_word_offset = 0;
 	uint32_t uv_word_offset = 0;
 	uint32_t uv2_word_offset = 0;
+	uint32_t custom0_word_offset = 0;
+	uint32_t _pad[3] = {};
 	float aabb_pos[4] = {};
 	float aabb_size[4] = {};
 	float uv_scale[4] = {};
 };
 
-static_assert(sizeof(PackParams) == 96);
+static_assert(sizeof(PackParams) == 112);
 
 } // namespace
 
@@ -322,12 +326,15 @@ void GeometryPool::_rebuild_mesh(RID p_mesh, MeshEntry &p_entry) {
 		const bool has_color = (format & RSE::ARRAY_FORMAT_COLOR) != 0;
 		const bool has_uv = (format & RSE::ARRAY_FORMAT_TEX_UV) != 0;
 		const bool has_uv2 = (format & RSE::ARRAY_FORMAT_TEX_UV2) != 0;
+		const bool has_custom0 = (format & RSE::ARRAY_FORMAT_CUSTOM0) != 0;
 
 		const uint32_t pos_word_stride = compressed ? 2u : 3u;
 		uint32_t attrib_bytes = 0;
 		uint32_t color_word_offset = 0;
 		uint32_t uv_word_offset = 0;
 		uint32_t uv2_word_offset = 0;
+		uint32_t custom0_word_offset = 0;
+		uint32_t custom0_format = 0;
 		for (int i = RSE::ARRAY_COLOR; i < RSE::ARRAY_BONES; ++i) {
 			if (!(format & (1ULL << i))) {
 				continue;
@@ -356,6 +363,10 @@ void GeometryPool::_rebuild_mesh(RID p_mesh, MeshEntry &p_entry) {
 					};
 					constexpr uint32_t fmtsize[RSE::ARRAY_CUSTOM_MAX] = { 4, 4, 4, 8, 4, 8, 12, 16 };
 					const uint32_t fmt = (format >> fmt_shift[idx]) & RSE::ARRAY_FORMAT_CUSTOM_MASK;
+					if (i == RSE::ARRAY_CUSTOM0) {
+						custom0_word_offset = attrib_bytes / 4u;
+						custom0_format = fmt;
+					}
 					attrib_bytes += fmtsize[fmt];
 				} break;
 			}
@@ -387,12 +398,14 @@ void GeometryPool::_rebuild_mesh(RID p_mesh, MeshEntry &p_entry) {
 				(has_tangent ? PACK_HAS_TANGENT : 0u) |
 				(has_color && src_ab.is_valid() ? PACK_HAS_COLOR : 0u) |
 				(has_uv && src_ab.is_valid() ? PACK_HAS_UV : 0u) |
-				(has_uv2 && src_ab.is_valid() ? PACK_HAS_UV2 : 0u);
+				(has_uv2 && src_ab.is_valid() ? PACK_HAS_UV2 : 0u) |
+				(has_custom0 && src_ab.is_valid() ? (PACK_HAS_CUSTOM0 | (custom0_format << PACK_CUSTOM0_FMT_SHIFT)) : 0u);
 		pack.normal_word_offset = pos_word_stride * vertex_count;
 		pack.attrib_word_stride = attrib_bytes / 4u;
 		pack.color_word_offset = color_word_offset;
 		pack.uv_word_offset = uv_word_offset;
 		pack.uv2_word_offset = uv2_word_offset;
+		pack.custom0_word_offset = custom0_word_offset;
 		pack.aabb = sr.local_aabb;
 		pack.uv_scale = storage->mesh_surface_get_uv_scale(surface);
 		pending_packs.push_back(pack);
@@ -471,6 +484,7 @@ bool GeometryPool::flush_packs() {
 		pc.color_word_offset = p.color_word_offset;
 		pc.uv_word_offset = p.uv_word_offset;
 		pc.uv2_word_offset = p.uv2_word_offset;
+		pc.custom0_word_offset = p.custom0_word_offset;
 		pc.aabb_pos[0] = p.aabb.position.x;
 		pc.aabb_pos[1] = p.aabb.position.y;
 		pc.aabb_pos[2] = p.aabb.position.z;

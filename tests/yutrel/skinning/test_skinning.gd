@@ -683,6 +683,76 @@ func emit_deterministic_image_hash() -> void:
 	await process_frame
 
 
+func test_skinned_custom0_preservation() -> void:
+	sky.sky_intensity = 0.0
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	sun.hide()
+
+	var sk := make_skeleton(3)
+	view.add_child(sk)
+	var arr := make_quad_arrays(0.32, 0.32, 0.0)
+	arr[Mesh.ARRAY_BONES] = PackedInt32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+	arr[Mesh.ARRAY_WEIGHTS] = PackedFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+	var c0 := PackedByteArray()
+	c0.resize(32)
+	for v in 4:
+		c0.encode_half(v * 8 + 0, 0.25)
+		c0.encode_half(v * 8 + 2, 0.75)
+		c0.encode_half(v * 8 + 4, 0.50)
+		c0.encode_half(v * 8 + 6, 1.0)
+	arr[Mesh.ARRAY_CUSTOM0] = c0
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_HALF << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+
+	var surf_sh := YutrelShader.new()
+	surf_sh.code = """
+import yutrel_material;
+public struct MaterialParams { public float gain = 1.0; };
+public UnlitSurface evaluate_material(SurfaceInput input, MaterialParams p) {
+	UnlitSurface s = default_unlit(input);
+	s.color = input.custom0.rgb * p.gain;
+	return s;
+}
+"""
+	var fwd_sh := YutrelShader.new()
+	fwd_sh.code = """
+// @domain(forward)
+// @queue(opaque)
+// @prepass(enabled=true)
+// @forward(depth_test=equal, depth_write=false, blend=opaque)
+import yutrel_forward;
+public struct MaterialParams { public float gain = 1.0; };
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) {
+	return float4(input.custom0.rgb * p.gain, 1.0);
+}
+"""
+	check(surf_sh.get_last_error().is_empty() and fwd_sh.get_last_error().is_empty(), "Compile skinned custom0 test shaders")
+
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var surf_mat := YutrelMaterial.new()
+	surf_mat.shader = surf_sh
+	mi.material_override = surf_mat
+	sk.add_child(mi)
+	mi.skeleton = mi.get_path_to(sk)
+	var dst := Vector3(0.65, -0.2, 0.0)
+	sk.set_bone_pose_position(1, dst)
+
+	var cs := sample_world(await snapshot(4), dst)
+	check(absf(cs.r - 0.25) < 0.015 and absf(cs.g - 0.75) < 0.015 and absf(cs.b - 0.50) < 0.015,
+			"SkinningPass preserves ARRAY_CUSTOM0 on deformed @domain(surface) mesh: %s" % [cs])
+
+	var fwd_mat := YutrelMaterial.new()
+	fwd_mat.shader = fwd_sh
+	mi.material_override = fwd_mat
+	var cf := sample_world(await snapshot(4), dst)
+	check(absf(cf.r - 0.25) < 0.015 and absf(cf.g - 0.75) < 0.015 and absf(cf.b - 0.50) < 0.015,
+			"SkinningPass preserves ARRAY_CUSTOM0 on deformed @domain(forward) mesh: %s" % [cf])
+
+	sk.queue_free()
+	await process_frame
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	view = SubViewport.new()
@@ -722,6 +792,7 @@ func run_test() -> void:
 	await test_full_pipeline_shading_shadows_lumen_forward_transparent_pt()
 	await test_skinned_motion_vectors_and_upscaler()
 	await test_lifecycle_churn_skeleton_switch_and_resize()
+	await test_skinned_custom0_preservation()
 	await emit_deterministic_image_hash()
 
 	if failures == 0:

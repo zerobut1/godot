@@ -72,6 +72,11 @@ bool TransparentPass::prepare() {
 			reactive.src_alpha_blend_factor = reactive.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
 			blends[b] = blend;
 		}
+		// In non-transparent viewports, scene_color.a carries subject grading weight;
+		// attenuate destination alpha by (1 - src.a) instead of accumulating Porter-Duff coverage.
+		blend_bucket0_opaque_bg = blends[0];
+		blend_bucket0_opaque_bg.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		blend_bucket0_opaque_bg.attachments.write[0].dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 		templates_ready = true;
 	}
 	programs.evict_stale();
@@ -86,6 +91,7 @@ CustomShaderProgram *TransparentPass::_get_program(RID p_shader_rid, uint64_t p_
 		for (uint32_t b = 0; b < BLEND_BUCKET_COUNT; ++b) {
 			r_program.pipelines[b].setup(r_program.shader, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, depth_state, blends[b]);
 		}
+		r_program.pipelines[BLEND_BUCKET_COUNT].setup(r_program.shader, RD::RENDER_PRIMITIVE_TRIANGLES, raster, {}, depth_state, blend_bucket0_opaque_bg);
 	});
 }
 
@@ -140,7 +146,7 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 		const GPUScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 		RayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
 		const SkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
-		const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info, bool p_clear_reactive) {
+		const FogPass *p_fog, RenderingServerTypes::RenderInfo *p_render_info, bool p_clear_reactive, bool p_transparent_bg) {
 	ERR_FAIL_COND(!prepare());
 	const bool use_extension = p_indirect_extension.is_valid();
 	const ScopedGpuLabel pass_label("Yutrel TransparentPass", Color(0.5, 0.7, 0.9));
@@ -219,7 +225,8 @@ void TransparentPass::render(const SceneTextures &p_targets, RID p_frame_buffer,
 		if (!program) {
 			continue;
 		}
-		const RID pipe = program->pipelines[run.blend_bucket].get_render_pipeline(RD::INVALID_FORMAT_ID, fb_format, false, 0, run.blend_bucket == 2);
+		const uint32_t pipe_slot = (!p_transparent_bg && run.blend_bucket == 0) ? BLEND_BUCKET_COUNT : run.blend_bucket;
+		const RID pipe = program->pipelines[pipe_slot].get_render_pipeline(RD::INVALID_FORMAT_ID, fb_format, false, 0, run.blend_bucket == 2);
 		if (pipe.is_null()) {
 			continue;
 		}

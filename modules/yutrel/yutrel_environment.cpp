@@ -106,6 +106,8 @@ static_assert(int(YutrelEnvironment::DEBUG_VIEW_DDGI_PROBES) == int(yutrel::Debu
 static_assert(int(YutrelEnvironment::DEBUG_VIEW_RTAO) == int(yutrel::DebugViewMode::RTAO));
 static_assert(int(YutrelEnvironment::DEBUG_VIEW_RT_REFLECTION) == int(yutrel::DebugViewMode::RT_REFLECTION));
 static_assert(int(YutrelEnvironment::DEBUG_VIEW_MAX) == int(yutrel::DebugViewMode::MAX));
+static_assert(int(YutrelEnvironment::SUBJECT_GRADING_SHAPER_TONEMAPPED_SRGB) == int(yutrel::SubjectGradingShaper::TONEMAPPED_SRGB));
+static_assert(int(YutrelEnvironment::SUBJECT_GRADING_SHAPER_LINEAR_HDR_LOG2) == int(yutrel::SubjectGradingShaper::LINEAR_HDR_LOG2));
 
 void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(DEBUG_VIEW_FINAL);
@@ -171,6 +173,8 @@ void YutrelEnvironment::_bind_methods() {
 	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_FULL);
 	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_HALF);
 	BIND_ENUM_CONSTANT(FORWARD_RT_REFLECTION_RATE_QUARTER);
+	BIND_ENUM_CONSTANT(SUBJECT_GRADING_SHAPER_TONEMAPPED_SRGB);
+	BIND_ENUM_CONSTANT(SUBJECT_GRADING_SHAPER_LINEAR_HDR_LOG2);
 
 	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("is_dlss_available"), &YutrelEnvironment::is_dlss_available);
 	ClassDB::bind_static_method("YutrelEnvironment", D_METHOD("is_dlss_ray_reconstruction_available"), &YutrelEnvironment::is_dlss_ray_reconstruction_available);
@@ -835,6 +839,23 @@ void YutrelEnvironment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_grading_lut_intensity"), &YutrelEnvironment::get_grading_lut_intensity);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "grading_lut_intensity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_grading_lut_intensity", "get_grading_lut_intensity");
 
+	ADD_SUBGROUP("Subject Grading LUT", "subject_grading_");
+	ClassDB::bind_method(D_METHOD("set_subject_grading_lut", "value"), &YutrelEnvironment::set_subject_grading_lut);
+	ClassDB::bind_method(D_METHOD("get_subject_grading_lut"), &YutrelEnvironment::get_subject_grading_lut);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "subject_grading_lut", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D,Texture3D"), "set_subject_grading_lut", "get_subject_grading_lut");
+	ClassDB::bind_method(D_METHOD("set_subject_grading_lut_intensity", "value"), &YutrelEnvironment::set_subject_grading_lut_intensity);
+	ClassDB::bind_method(D_METHOD("get_subject_grading_lut_intensity"), &YutrelEnvironment::get_subject_grading_lut_intensity);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "subject_grading_lut_intensity", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_subject_grading_lut_intensity", "get_subject_grading_lut_intensity");
+	ClassDB::bind_method(D_METHOD("set_subject_grading_shaper", "shaper"), &YutrelEnvironment::set_subject_grading_shaper);
+	ClassDB::bind_method(D_METHOD("get_subject_grading_shaper"), &YutrelEnvironment::get_subject_grading_shaper);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "subject_grading_shaper", PROPERTY_HINT_ENUM, "Tonemapped sRGB:0,Linear HDR Log2:1"), "set_subject_grading_shaper", "get_subject_grading_shaper");
+	ClassDB::bind_method(D_METHOD("set_subject_grading_log_min_ev", "value"), &YutrelEnvironment::set_subject_grading_log_min_ev);
+	ClassDB::bind_method(D_METHOD("get_subject_grading_log_min_ev"), &YutrelEnvironment::get_subject_grading_log_min_ev);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "subject_grading_log_min_ev", PROPERTY_HINT_RANGE, "-24.0,0.0,0.001,or_less,or_greater,suffix:EV"), "set_subject_grading_log_min_ev", "get_subject_grading_log_min_ev");
+	ClassDB::bind_method(D_METHOD("set_subject_grading_log_max_ev", "value"), &YutrelEnvironment::set_subject_grading_log_max_ev);
+	ClassDB::bind_method(D_METHOD("get_subject_grading_log_max_ev"), &YutrelEnvironment::get_subject_grading_log_max_ev);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "subject_grading_log_max_ev", PROPERTY_HINT_RANGE, "0.0,24.0,0.001,or_less,or_greater,suffix:EV"), "set_subject_grading_log_max_ev", "get_subject_grading_log_max_ev");
+
 	ADD_SUBGROUP("Upscaling", "upscaler_");
 	ClassDB::bind_method(D_METHOD("set_upscaler_mode", "value"), &YutrelEnvironment::set_upscaler_mode);
 	ClassDB::bind_method(D_METHOD("get_upscaler_mode"), &YutrelEnvironment::get_upscaler_mode);
@@ -1039,6 +1060,12 @@ void YutrelEnvironment::_validate_property(PropertyInfo &p_property) const {
 	}
 
 	if (grading_lut.is_null() && name == SNAME("grading_lut_intensity")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
+	if (subject_grading_lut.is_null() && name.string().begins_with("subject_grading_") && name != SNAME("subject_grading_lut")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	} else if (settings.subject_grading_shaper != yutrel::SubjectGradingShaper::LINEAR_HDR_LOG2 &&
+			(name == SNAME("subject_grading_log_min_ev") || name == SNAME("subject_grading_log_max_ev"))) {
 		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
 	}
 }
@@ -2499,6 +2526,66 @@ void YutrelEnvironment::_grading_lut_changed() {
 	_publish_settings();
 }
 
+void YutrelEnvironment::set_subject_grading_lut(const Ref<Texture> &p_value) {
+	if (subject_grading_lut == p_value) {
+		return;
+	}
+	if (p_value.is_valid() && Object::cast_to<Texture2D>(p_value.ptr()) == nullptr && Object::cast_to<Texture3D>(p_value.ptr()) == nullptr) {
+		ERR_FAIL_MSG("YutrelEnvironment.subject_grading_lut must be a Texture2D (N*N x N strip) or Texture3D (N x N x N volume).");
+	}
+	const bool had_lut = subject_grading_lut.is_valid();
+	if (subject_grading_lut.is_valid()) {
+		subject_grading_lut->disconnect_changed(callable_mp(this, &YutrelEnvironment::_subject_grading_lut_changed));
+	}
+	subject_grading_lut = p_value;
+	if (subject_grading_lut.is_valid()) {
+		subject_grading_lut->connect_changed(callable_mp(this, &YutrelEnvironment::_subject_grading_lut_changed));
+	}
+	if (had_lut != subject_grading_lut.is_valid()) {
+		notify_property_list_changed();
+	}
+	_subject_grading_lut_changed();
+}
+
+void YutrelEnvironment::set_subject_grading_lut_intensity(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	settings.subject_grading_lut_intensity = CLAMP(p_value, 0.0f, 1.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_subject_grading_shaper(SubjectGradingShaper p_shaper) {
+	ERR_FAIL_COND(p_shaper < SUBJECT_GRADING_SHAPER_TONEMAPPED_SRGB || p_shaper > SUBJECT_GRADING_SHAPER_LINEAR_HDR_LOG2);
+	if (get_subject_grading_shaper() == p_shaper) {
+		return;
+	}
+	settings.subject_grading_shaper = yutrel::SubjectGradingShaper(p_shaper);
+	notify_property_list_changed();
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_subject_grading_log_min_ev(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	settings.subject_grading_log_min_ev = CLAMP(p_value, -64.0f, 64.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::set_subject_grading_log_max_ev(float p_value) {
+	if (!Math::is_finite(p_value)) {
+		return;
+	}
+	settings.subject_grading_log_max_ev = CLAMP(p_value, -64.0f, 64.0f);
+	_publish_settings();
+}
+
+void YutrelEnvironment::_subject_grading_lut_changed() {
+	++settings.subject_grading_lut_revision;
+	_publish_settings();
+}
+
 void YutrelEnvironment::_publish_settings() {
 	if (world.is_null() || internal_environment.is_null()) {
 		return;
@@ -2509,6 +2596,7 @@ void YutrelEnvironment::_publish_settings() {
 	settings.fog.volumetric_heightmap_rid = fog_volumetric_heightmap.is_valid() ? fog_volumetric_heightmap->get_rid() : RID();
 	settings.fog.volumetric_material_rid = fog_volumetric_material.is_valid() ? fog_volumetric_material->get_rid() : RID();
 	settings.grading_lut_rid = grading_lut.is_valid() ? grading_lut->get_rid() : RID();
+	settings.subject_grading_lut_rid = subject_grading_lut.is_valid() ? subject_grading_lut->get_rid() : RID();
 	yutrel::EnvironmentSettings::set(internal_environment->get_rid(), settings);
 	RenderingServerDefault::redraw_request();
 }
@@ -2588,5 +2676,8 @@ YutrelEnvironment::~YutrelEnvironment() {
 	}
 	if (grading_lut.is_valid()) {
 		grading_lut->disconnect_changed(callable_mp(this, &YutrelEnvironment::_grading_lut_changed));
+	}
+	if (subject_grading_lut.is_valid()) {
+		subject_grading_lut->disconnect_changed(callable_mp(this, &YutrelEnvironment::_subject_grading_lut_changed));
 	}
 }

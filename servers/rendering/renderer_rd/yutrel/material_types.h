@@ -296,11 +296,19 @@ struct StencilState {
 };
 
 struct PassRenderState {
+	static constexpr uint8_t COLOR_WRITE_R = 1u << 0;
+	static constexpr uint8_t COLOR_WRITE_G = 1u << 1;
+	static constexpr uint8_t COLOR_WRITE_B = 1u << 2;
+	static constexpr uint8_t COLOR_WRITE_A = 1u << 3;
+	static constexpr uint8_t COLOR_WRITE_RGB = COLOR_WRITE_R | COLOR_WRITE_G | COLOR_WRITE_B;
+	static constexpr uint8_t COLOR_WRITE_ALL = COLOR_WRITE_RGB | COLOR_WRITE_A;
+
 	bool enabled = false;
 	CullMode cull = CullMode::BACK;
 	DepthCompare depth_test = DepthCompare::LESS_EQUAL;
 	bool depth_write = true;
-	bool color_write = true;
+	bool depth_offset = false;
+	uint8_t color_write_mask = COLOR_WRITE_ALL;
 	ForwardBlendMode blend = ForwardBlendMode::OPAQUE;
 	StencilState stencil;
 
@@ -315,7 +323,8 @@ struct PassRenderState {
 		mix(uint64_t(p_mirrored));
 		mix(uint64_t(depth_test));
 		mix(uint64_t(depth_write));
-		mix(uint64_t(color_write));
+		mix(uint64_t(depth_offset));
+		mix(uint64_t(color_write_mask));
 		mix(uint64_t(blend));
 		mix(uint64_t(stencil.enabled));
 		if (stencil.enabled) {
@@ -333,8 +342,8 @@ struct PassRenderState {
 	bool operator==(const PassRenderState &p_other) const {
 		return enabled == p_other.enabled && cull == p_other.cull &&
 				depth_test == p_other.depth_test && depth_write == p_other.depth_write &&
-				color_write == p_other.color_write && blend == p_other.blend &&
-				stencil == p_other.stencil;
+				depth_offset == p_other.depth_offset && color_write_mask == p_other.color_write_mask &&
+				blend == p_other.blend && stencil == p_other.stencil;
 	}
 };
 

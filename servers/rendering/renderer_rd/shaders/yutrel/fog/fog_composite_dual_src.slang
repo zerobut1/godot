@@ -76,9 +76,10 @@ FogDualSrcTargets fragment_main(float4 position : SV_Position)
 			}
 		}
 	}
-	// Blend state is ONE + SRC1_COLOR * DST -> dst.rgb = inscatter.rgb + dst.rgb * transmittance.rgb.
+	// Blend state is ONE + SRC1_COLOR * DST (alpha: ZERO + SRC1_ALPHA * DST) -> dst.rgb = inscatter.rgb + dst.rgb * transmittance.rgb, dst.a *= scalar_t.
+	float scalar_t = saturate(dot(res.transmittance, float3(0.333333)));
 	FogDualSrcTargets out_t;
 	out_t.inscatter = float4(res.inscatter, 0.0);
-	out_t.transmittance = float4(res.transmittance, 1.0);
+	out_t.transmittance = float4(res.transmittance, scalar_t);
 	return out_t;
 }

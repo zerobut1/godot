@@ -386,7 +386,7 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	bool geom_front = (materials[v.material_id].flags & CULL_FRONT) != 0 ? !front : front;
 	SurfaceData s = camera_surface(v, geom_front);
 	if (scissor && s.alpha < materials[v.material_id].alpha_scissor_threshold) discard;
-	return encode_gbuffer(s, motion_vector_3d(v.curr_clip, v.prev_clip));
+	return encode_gbuffer(s, motion_vector_3d(v.curr_clip, v.prev_clip), frame.transparent_bg != 0u);
 }
 )");
 		}
@@ -564,7 +564,7 @@ SkyTargets fragment_main(float4 position : SV_Position)
 	sky_in.linear_clamp = sky_linear_clamp;
 
 	float3 color = sky_to_rgb(evaluate_sky(sky_in, g_material_params[0])) * sky_uniforms.sun_color_intensity.w;
-	result.color = float4(clamp(sanitize_finite(color), 0.0, 65504.0), 1.0);
+	result.color = float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
 	return result;
 }
 )";
@@ -964,6 +964,12 @@ VertexOutput forward_transform_vertex(uint vertex_id, uint draw_id, uint inst_id
 	switch (p_pass) {
 		case CustomPass::FORWARD_PREPASS: {
 			const String prepass_call = p_cfg.has_custom_prepass ? "evaluate_prepass(s_in, g_material_params[yutrel_materials[v.material_id].param_index])" : "default_forward_prepass(s_in)";
+			const char *frag_sig = p_cfg.prepass.depth_offset
+					? "GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace, out float out_depth : SV_DepthLessEqual)"
+					: "GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)";
+			const char *depth_assign = p_cfg.prepass.depth_offset
+					? "\n\tout_depth = (p.custom_depth >= 0.0 && isfinite(p.custom_depth)) ? min(p.custom_depth, v.position.z) : v.position.z;"
+					: "";
 			return String("import gbuffer;\n") + vertex_helper + vformat(R"(
 struct CustomDraw { uint draw_id; };
 [[vk::push_constant]] ConstantBuffer<CustomDraw> draw;
@@ -975,7 +981,7 @@ VertexOutput vertex_main(uint vertex_id : SV_VulkanVertexID, uint inst_idx : SV_
 }
 
 [shader("fragment")]
-GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
+%s
 {
 	float3 view_dir = yutrel_frame.camera_forward.w != 0.0 ? yutrel_frame.camera_forward.xyz : yutrel_frame.camera_position.xyz - v.world_pos;
 	float3 n = normalize_or(v.normal, float3(0, 1, 0));
@@ -990,6 +996,7 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	s_in.uv0 = v.raw_uv;
 	s_in.uv1 = v.uv2;
 	s_in.vertex_color = v.raw_color;
+	s_in.custom0 = v.custom0;
 	s_in.instance_color = v.instance_color;
 	s_in.instance_custom = v.instance_custom;
 	s_in.screen_pos = v.position.xy;
@@ -1003,9 +1010,10 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	if (p.discard_pixel)
 	{
 		discard;
-	}
+	}%s
 	GBufferTargets out_gb;
-	out_gb.scene_color = float4(0.0, 0.0, 0.0, 1.0);
+	float out_alpha = yutrel_frame.transparent_bg != 0u ? 1.0 : saturate(isfinite(p.subject_grading) ? p.subject_grading : 0.0);
+	out_gb.scene_color = float4(0.0, 0.0, 0.0, out_alpha);
 	out_gb.gbuffer_a = float4(saturate(p.base_color), saturate(p.material_ao));
 	out_gb.gbuffer_b = float4(normalize_or(p.normal_ws, float3(0, 1, 0)) * 0.5 + 0.5, saturate(p.shadow_wrap));
 	out_gb.gbuffer_c = float4(clamp(p.roughness, 0.0, 1.0), saturate(p.metallic), saturate(p.specular), p.receive_indirect ? float(SHADING_FORWARD_LIT) / 255.0 : 0.0);
@@ -1013,13 +1021,63 @@ GBufferTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	out_gb.velocity = float4(motion_vector_3d(v.curr_clip, v.prev_clip), 0.0);
 	return out_gb;
 }
-)", prepass_call);
+)", frag_sig, prepass_call, depth_assign);
 		}
 		case CustomPass::FORWARD:
 		case CustomPass::FORWARD_RT:
 		case CustomPass::FORWARD_TRANSPARENT:
 		case CustomPass::FORWARD_TRANSPARENT_RT: {
 			const bool is_transparent = p_pass == CustomPass::FORWARD_TRANSPARENT || p_pass == CustomPass::FORWARD_TRANSPARENT_RT;
+			const bool has_depth_offset = p_cfg.forward.depth_offset;
+			String reactive_expr = "saturate(color.a * 0.9)";
+			if (p_cfg.forward.blend == ForwardBlendMode::OPAQUE || p_cfg.forward.blend == ForwardBlendMode::NONE) {
+				reactive_expr = "0.0";
+			} else if (p_cfg.forward.blend == ForwardBlendMode::MULTIPLY) {
+				reactive_expr = "saturate((1.0 - min(color.r, min(color.g, color.b))) * 0.9)";
+			} else if (p_cfg.forward.blend == ForwardBlendMode::ADD || p_cfg.forward.blend == ForwardBlendMode::SUB) {
+				reactive_expr = "saturate(max(color.r, max(color.g, color.b)) * 0.9)";
+			}
+			const String frag_code = is_transparent
+					? vformat(R"(struct ForwardTransparentTargets
+{
+	float4 color : SV_Target0;
+	float reactive : SV_Target1;
+};
+
+[shader("fragment")]
+ForwardTransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace%s)
+{
+	ForwardOutput fout = resolve_forward(evaluate_forward(make_forward_input(v, front), g_material_params[yutrel_materials[v.material_id].param_index]));
+	if (fout.discard_pixel)
+	{
+		discard;
+	}%s
+	float4 color = fout.color;
+	color.rgb = clamp(sanitize_finite(color.rgb), 0.0, 65504.0);
+	color.a = saturate(isfinite(color.a) ? color.a : 0.0);
+	ForwardTransparentTargets out_t;
+	out_t.color = color;
+	out_t.reactive = %s;
+	return out_t;
+})",
+							  has_depth_offset ? ", out float out_depth : SV_DepthLessEqual" : "",
+							  has_depth_offset ? "\n\tout_depth = (fout.custom_depth >= 0.0 && isfinite(fout.custom_depth)) ? min(fout.custom_depth, v.position.z) : v.position.z;" : "",
+							  reactive_expr)
+					: vformat(R"([shader("fragment")]
+float4 fragment_main(VertexOutput v, bool front : SV_IsFrontFace%s) : SV_Target0
+{
+	ForwardOutput fout = resolve_forward(evaluate_forward(make_forward_input(v, front), g_material_params[yutrel_materials[v.material_id].param_index]));
+	if (fout.discard_pixel)
+	{
+		discard;
+	}%s
+	float4 color = fout.color;
+	color.rgb = clamp(sanitize_finite(color.rgb), 0.0, 65504.0);
+	color.a = saturate(isfinite(color.a) ? color.a : 0.0);
+	return color;
+})",
+							  has_depth_offset ? ", out float out_depth : SV_DepthLessEqual" : "",
+							  has_depth_offset ? "\n\tout_depth = (fout.custom_depth >= 0.0 && isfinite(fout.custom_depth)) ? min(fout.custom_depth, v.position.z) : v.position.z;" : "");
 			return vertex_helper + vformat(R"(
 [[vk::push_constant]] ConstantBuffer<ForwardDrawData> draw;
 
@@ -1043,6 +1101,7 @@ ForwardInput make_forward_input(VertexOutput v, bool front)
 	fin.uv0 = v.raw_uv;
 	fin.uv1 = v.uv2;
 	fin.vertex_color = v.raw_color;
+	fin.custom0 = v.custom0;
 	fin.frag_coord = v.position;
 	fin.curr_clip = v.curr_clip;
 	fin.prev_clip = v.prev_clip;
@@ -1071,30 +1130,7 @@ ForwardInput make_forward_input(VertexOutput v, bool front)
 }
 
 %s
-)", is_transparent ? R"(struct ForwardTransparentTargets
-{
-	float4 color : SV_Target0;
-	float reactive : SV_Target1;
-};
-
-[shader("fragment")]
-ForwardTransparentTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
-{
-	float4 color = evaluate_forward(make_forward_input(v, front), g_material_params[yutrel_materials[v.material_id].param_index]);
-	color.rgb = clamp(sanitize_finite(color.rgb), 0.0, 65504.0);
-	color.a = saturate(color.a);
-	ForwardTransparentTargets out_t;
-	out_t.color = color;
-	out_t.reactive = saturate(color.a * 0.9);
-	return out_t;
-})" : R"([shader("fragment")]
-float4 fragment_main(VertexOutput v, bool front : SV_IsFrontFace) : SV_Target0
-{
-	float4 color = evaluate_forward(make_forward_input(v, front), g_material_params[yutrel_materials[v.material_id].param_index]);
-	color.rgb = clamp(sanitize_finite(color.rgb), 0.0, 65504.0);
-	color.a = saturate(color.a);
-	return color;
-})");
+)", frag_code);
 		}
 		case CustomPass::FORWARD_SHADOW: {
 			const String prepass_check = p_cfg.has_custom_prepass ? R"(
@@ -1110,6 +1146,7 @@ float4 fragment_main(VertexOutput v, bool front : SV_IsFrontFace) : SV_Target0
 	s_in.uv0 = v.raw_uv;
 	s_in.uv1 = v.uv2;
 	s_in.vertex_color = v.raw_color;
+	s_in.custom0 = v.custom0;
 	s_in.instance_color = v.instance_color;
 	s_in.instance_custom = v.instance_custom;
 	s_in.screen_pos = v.position.xy;
@@ -1196,6 +1233,7 @@ DecalTargets fragment_main(VertexOutput v, bool front : SV_IsFrontFace)
 	din.uv0 = v.raw_uv;
 	din.uv1 = v.uv2;
 	din.vertex_color = v.raw_color;
+	din.custom0 = v.custom0;
 	din.instance_color = v.instance_color;
 	din.instance_custom = v.instance_custom;
 	din.screen_pos = v.position.xy;

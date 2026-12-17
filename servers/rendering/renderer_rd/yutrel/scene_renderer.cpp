@@ -804,6 +804,7 @@ bool SceneRenderer::_prepare_frame_and_inputs(PipelineState &r_state, FrameTempo
 		active_exposure = custom->auto_exposure_history.get_last_exposure(Math::pow(2.0f, fallback_ev));
 	}
 	frame = build_frame_data(scene, targets.region, r_frame.projection, r_frame.vp, inv_vp, unjittered, r_frame.jitter_uv, active_exposure, *custom.ptr(), r_state.reset_history, history_valid, r_state.upscaler_active);
+	frame.transparent_bg = render_data.transparent_bg ? 1u : 0u;
 	r_frame.camera = { scene.cam_projection, r_state.reset_history ? scene.cam_projection : custom->prev_cam_projection,
 		scene.cam_transform, r_state.reset_history ? scene.cam_transform : custom->prev_cam_transform, jitter_px, scene.z_near, scene.z_far, scene.time_step, r_state.reset_history, frame.pre_exposure, scene.flip_y };
 #ifdef TOOLS_ENABLED
@@ -1002,7 +1003,11 @@ bool SceneRenderer::_render_geometry_and_decals(PipelineState &r_state, FrameTem
 	hzb_ctx.prev_vp = r_frame.prev_vp_for_hzb;
 	hzb_ctx.curr_vp = r_frame.vp;
 	hzb_ctx.prev_hzb_valid = r_frame.prev_hzb_valid;
-	if (!base_pass.render(targets, frame_buffer, gpu_scene, material_system, p_default_color.srgb_to_linear(), render_data.render_info, !traits.bypasses_deferred_lighting ? &hzb_ctx : nullptr)) {
+	Color base_clear_color = p_default_color.srgb_to_linear();
+	if (!render_data.transparent_bg) {
+		base_clear_color.a = 0.0f;
+	}
+	if (!base_pass.render(targets, frame_buffer, gpu_scene, material_system, base_clear_color, render_data.render_info, !traits.bypasses_deferred_lighting ? &hzb_ctx : nullptr)) {
 		return false;
 	}
 	if (forward_pass.has_prepass_draws()) {
@@ -1381,7 +1386,7 @@ bool SceneRenderer::_render_atmosphere_and_translucency(const PipelineState &p_s
 		transparent_pass.render(targets, frame_buffer, gpu_scene, material_system, opaque_hzb, lights, local_light_pass,
 				(p_state.needs_rt_shadow || p_state.transparent_local_rt) && r_inputs.rt_ready ? &rt_scene : nullptr, csm_shadow_pass.get_depth_array(),
 				shadow_mask_pass.get_comparison_sampler(), directional_light_pass.get_dfg_lut(), ibl_pass, r_inputs.ibl_ready, r_frame.sky_params,
-				indirect_outputs.world_gi, indirect_outputs.transparent_indirect, &fog_pass, render_data.render_info, !p_state.draw_forward_pre_transparent);
+				indirect_outputs.world_gi, indirect_outputs.transparent_indirect, &fog_pass, render_data.render_info, !p_state.draw_forward_pre_transparent, render_data.transparent_bg);
 	}
 	if (p_state.draw_forward_transparent) {
 		RENDER_TIMESTAMP("Yutrel Scene Depth Copy");
@@ -1418,7 +1423,9 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 		rr_inputs.dfg_lut = directional_light_pass.get_dfg_lut();
 		rr_inputs.specular_hit_texture = indirect_outputs.specular_hit_distance;
 		rr_inputs.specular_hit_in_alpha = indirect_outputs.specular_hit_in_alpha;
-		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, r_frame.camera, environment, p_state.draw_transparent || p_state.draw_forward_pre_transparent || p_state.draw_forward_transparent, fsr_exposure, rr_inputs));
+		const bool upscale_alpha = render_data.transparent_bg ||
+				(traits.full_post_and_sky && environment.subject_grading_lut_rid.is_valid() && environment.subject_grading_lut_intensity > 0.0f);
+		ERR_FAIL_COND(!upscaler_pass.render(custom->upscaler_history, targets, r_frame.camera, environment, p_state.draw_transparent || p_state.draw_forward_pre_transparent || p_state.draw_forward_transparent, fsr_exposure, rr_inputs, upscale_alpha));
 	}
 #ifdef TOOLS_ENABLED
 	if ((p_state.upscaler_active || (traits.full_post_and_sky && environment.auto_exposure_enabled)) && Engine::get_singleton()->is_editor_hint()) {
@@ -1494,9 +1501,8 @@ void SceneRenderer::_render_post_and_output(const PipelineState &p_state, FrameT
 					ERR_FAIL_COND(lens_flare.is_null());
 				}
 			}
-			const RID alpha_source = (p_state.upscaler_active && render_data.transparent_bg) ? targets.scene_color : RID();
 			tonemap_pass.render(targets, environment, hdr, hdr_region, r_frame.frame_data.frame_index,
-					traits.full_post_and_sky ? &custom->grading_lut : nullptr, exposure, bloom, lens_flare, alpha_source, r_frame.jitter_uv);
+					traits.full_post_and_sky ? &custom->grading_lut : nullptr, exposure, bloom, lens_flare, RID(), r_frame.jitter_uv, render_data.transparent_bg);
 			if (traits.provider_post_overlay) {
 				p_state.active_provider->render_post_tonemap_overlay(*custom->indirect_history, p_inputs, indirect_outputs);
 			}

@@ -89,6 +89,7 @@ public struct VertexTransformInput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 	public InstanceData instance;
 	public FrameData frame;
 	public SamplerState sampler;
@@ -106,6 +107,7 @@ public struct VertexTransformOutput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 	public float4 clip_pos;
 	public float4 curr_clip;
 	public float4 prev_clip;
@@ -123,6 +125,7 @@ public VertexTransformOutput default_vertex_transform(VertexTransformInput input
 	o.uv0 = input.uv0;
 	o.uv1 = input.uv1;
 	o.vertex_color = input.vertex_color;
+	o.custom0 = input.custom0;
 	o.clip_pos = clip_position_from_local(input.position_os, input.instance, input.frame);
 	o.curr_clip = mul_4x4(input.frame.unjittered_view_projection, float4(o.world_pos, 1.0));
 	o.prev_clip = mul_4x4(input.frame.prev_unjittered_view_projection, float4(o.prev_world_pos, 1.0));
@@ -151,6 +154,7 @@ public VertexTransformInput make_pulled_vertex_transform_input(uint vertex_id, u
 	o.uv0 = ga.uv0;
 	o.uv1 = (ga.flags & INSTANCE_HAS_UV2) != 0u ? ga.uv1 : ga.uv0;
 	o.vertex_color = (ga.flags & INSTANCE_HAS_COLOR) != 0u ? unpack_rgba8_unorm(ga.color_rgba) : float4(1.0);
+	o.custom0 = ga.custom0;
 	o.instance = instance;
 	o.frame = frame;
 	o.sampler = yutrel_linear_repeat;
@@ -173,6 +177,7 @@ public VertexOutput pack_vertex_transform_output(VertexTransformOutput v, Instan
 	o.instance_flags = instance.flags;
 	o.instance_color = instance.instance_color;
 	o.instance_custom = instance.instance_custom;
+	o.custom0 = v.custom0;
 	if (v.use_custom_clip)
 	{
 		o.position = v.clip_pos;
@@ -201,6 +206,8 @@ public struct ForwardPrepassOutput
 	public float material_ao;
 	public bool receive_indirect;
 	public float shadow_wrap;
+	public float subject_grading;
+	public float custom_depth;
 };
 
 public ForwardPrepassOutput default_forward_prepass(SurfaceInput input)
@@ -217,7 +224,48 @@ public ForwardPrepassOutput default_forward_prepass(SurfaceInput input)
 	o.material_ao = 1.0;
 	o.receive_indirect = true;
 	o.shadow_wrap = 0.0;
+	o.subject_grading = 0.0;
+	o.custom_depth = -1.0;
 	return o;
+}
+
+public struct ForwardOutput
+{
+	public float4 color;
+	public float custom_depth = -1.0;
+	public bool discard_pixel = false;
+};
+
+public ForwardOutput make_forward_output(float4 color)
+{
+	ForwardOutput o;
+	o.color = color;
+	o.custom_depth = -1.0;
+	o.discard_pixel = false;
+	return o;
+}
+
+public interface IForwardOutput
+{
+	public ForwardOutput to_forward_output();
+}
+
+public extension float4 : IForwardOutput
+{
+	public ForwardOutput to_forward_output()
+	{
+		return make_forward_output(this);
+	}
+}
+
+public extension ForwardOutput : IForwardOutput
+{
+	public ForwardOutput to_forward_output() { return this; }
+}
+
+public ForwardOutput resolve_forward<T : IForwardOutput>(T output)
+{
+	return output.to_forward_output();
 }
 
 public struct ForwardInput
@@ -230,6 +278,7 @@ public struct ForwardInput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 	public float4 frag_coord;
 	public float4 curr_clip;
 	public float4 prev_clip;

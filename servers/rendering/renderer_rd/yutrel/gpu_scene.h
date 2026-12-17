@@ -242,6 +242,7 @@ private:
 		LocalVector<uint64_t> synced_particle_pool_versions;
 		LocalVector<uint64_t> synced_particle_mat_versions;
 		LocalVector<Pair<RID, RID>> synced_particle_passes;
+		LocalVector<Pair<RID, RID>> synced_mesh_passes;
 		LocalVector<ParticleSurfaceGroup> particle_groups;
 		AABB synced_dynamic_aabb;
 		bool is_dynamic_skinned = false;

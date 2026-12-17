@@ -13,6 +13,9 @@ static const uint PACK_HAS_COLOR = 4u;
 static const uint PACK_HAS_UV = 8u;
 static const uint PACK_HAS_UV2 = 16u;
 static const uint PACK_HAS_NORMAL = 32u;
+static const uint PACK_HAS_CUSTOM0 = 64u;
+static const uint PACK_CUSTOM0_FMT_SHIFT = 8u;
+static const uint PACK_CUSTOM0_FMT_MASK = 7u;
 
 struct PackParams
 {
@@ -28,6 +31,10 @@ struct PackParams
 	uint color_word_offset;
 	uint uv_word_offset;
 	uint uv2_word_offset;
+	uint custom0_word_offset;
+	uint _pad0;
+	uint _pad1;
+	uint _pad2;
 	float4 aabb_pos;
 	float4 aabb_size;
 	float4 uv_scale;
@@ -49,6 +56,7 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		bool has_color = (params.format_flags & PACK_HAS_COLOR) != 0u;
 		bool has_uv = (params.format_flags & PACK_HAS_UV) != 0u;
 		bool has_uv2 = (params.format_flags & PACK_HAS_UV2) != 0u;
+		bool has_custom0 = (params.format_flags & PACK_HAS_CUSTOM0) != 0u;
 
 		float3 local_pos;
 		float tbn_angle = 0.0;
@@ -144,6 +152,48 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 			}
 		}
 
+		float4 custom0 = float4(0.0);
+		if (has_custom0)
+		{
+			uint fmt = (params.format_flags >> PACK_CUSTOM0_FMT_SHIFT) & PACK_CUSTOM0_FMT_MASK;
+			uint cb = attrib_base + params.custom0_word_offset;
+			if (fmt == 0u) // ARRAY_CUSTOM_RGBA8_UNORM
+			{
+				custom0 = unpack_rgba8_unorm(src_attrib[cb]);
+			}
+			else if (fmt == 1u) // ARRAY_CUSTOM_RGBA8_SNORM
+			{
+				custom0 = unpack_rgba8_snorm(src_attrib[cb]);
+			}
+			else if (fmt == 2u) // ARRAY_CUSTOM_RG_HALF
+			{
+				uint w0 = src_attrib[cb];
+				custom0 = float4(f16tof32(w0 & 0xFFFFu), f16tof32(w0 >> 16u), 0.0, 0.0);
+			}
+			else if (fmt == 3u) // ARRAY_CUSTOM_RGBA_HALF
+			{
+				uint w0 = src_attrib[cb + 0u];
+				uint w1 = src_attrib[cb + 1u];
+				custom0 = float4(f16tof32(w0 & 0xFFFFu), f16tof32(w0 >> 16u), f16tof32(w1 & 0xFFFFu), f16tof32(w1 >> 16u));
+			}
+			else if (fmt == 4u) // ARRAY_CUSTOM_R_FLOAT
+			{
+				custom0 = float4(asfloat(src_attrib[cb]), 0.0, 0.0, 0.0);
+			}
+			else if (fmt == 5u) // ARRAY_CUSTOM_RG_FLOAT
+			{
+				custom0 = float4(asfloat(src_attrib[cb + 0u]), asfloat(src_attrib[cb + 1u]), 0.0, 0.0);
+			}
+			else if (fmt == 6u) // ARRAY_CUSTOM_RGB_FLOAT
+			{
+				custom0 = float4(asfloat(src_attrib[cb + 0u]), asfloat(src_attrib[cb + 1u]), asfloat(src_attrib[cb + 2u]), 0.0);
+			}
+			else // ARRAY_CUSTOM_RGBA_FLOAT
+			{
+				custom0 = float4(asfloat(src_attrib[cb + 0u]), asfloat(src_attrib[cb + 1u]), asfloat(src_attrib[cb + 2u]), asfloat(src_attrib[cb + 3u]));
+			}
+		}
+
 		uint out_v = params.dst_vertex_offset + tid;
 		GpuVertexPosition gp;
 		gp.position = local_pos;
@@ -154,9 +204,10 @@ void compute_main(uint3 tid_vec : SV_DispatchThreadID)
 		ga.normal = normal;
 		ga.color_rgba = color_rgba;
 		ga.tangent = tangent;
-		ga.flags = (has_tangent ? INSTANCE_HAS_TANGENT : 0u) | (has_color ? INSTANCE_HAS_COLOR : 0u) | (has_uv2 ? INSTANCE_HAS_UV2 : 0u);
+		ga.flags = (has_tangent ? INSTANCE_HAS_TANGENT : 0u) | (has_color ? INSTANCE_HAS_COLOR : 0u) | (has_uv2 ? INSTANCE_HAS_UV2 : 0u) | (has_custom0 ? INSTANCE_HAS_CUSTOM0 : 0u);
 		ga.uv0 = uv0;
 		ga.uv1 = uv1;
+		ga.custom0 = custom0;
 		dst_attributes[out_v] = ga;
 	}
 

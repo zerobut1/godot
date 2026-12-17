@@ -17,6 +17,7 @@ public struct VertexOutput
 	[[vk::location(11)]] public nointerpolation float4 instance_color : TEXCOORD7;
 	[[vk::location(12)]] public nointerpolation float4 instance_custom : TEXCOORD8;
 	[[vk::location(13)]] public nointerpolation uint draw_instance_id : TEXCOORD9;
+	[[vk::location(14)]] public float4 custom0 : TEXCOORD10;
 };
 
 public VertexOutput transform_pulled_geometry(GpuVertexPosition pos, GpuVertexAttributes attr, InstanceData instance)
@@ -36,5 +37,6 @@ public VertexOutput transform_pulled_geometry(GpuVertexPosition pos, GpuVertexAt
 	output.instance_flags = instance.flags;
 	output.instance_color = instance.instance_color;
 	output.instance_custom = instance.instance_custom;
+	output.custom0 = attr.custom0;
 	return output;
 }

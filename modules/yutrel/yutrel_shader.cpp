@@ -214,6 +214,38 @@ yutrel::StencilOp parse_stencil_op(const String &p_v, yutrel::StencilOp p_defaul
 	return p_default;
 }
 
+uint8_t parse_color_write_mask(const String &p_v, uint8_t p_default) {
+	const String v = p_v.strip_edges().to_lower();
+	if (v == "true" || v == "1" || v == "on" || v == "yes" || v == "all" || v == "rgba") {
+		return yutrel::PassRenderState::COLOR_WRITE_ALL;
+	}
+	if (v == "false" || v == "0" || v == "off" || v == "no" || v == "none") {
+		return 0u;
+	}
+	uint8_t mask = 0u;
+	bool valid = !v.is_empty();
+	for (int i = 0; i < v.length(); ++i) {
+		switch (v[i]) {
+			case 'r':
+				mask |= yutrel::PassRenderState::COLOR_WRITE_R;
+				break;
+			case 'g':
+				mask |= yutrel::PassRenderState::COLOR_WRITE_G;
+				break;
+			case 'b':
+				mask |= yutrel::PassRenderState::COLOR_WRITE_B;
+				break;
+			case 'a':
+				mask |= yutrel::PassRenderState::COLOR_WRITE_A;
+				break;
+			default:
+				valid = false;
+				break;
+		}
+	}
+	return valid ? mask : p_default;
+}
+
 void parse_pass_state_args(const String &p_args, yutrel::PassRenderState &r_state) {
 	r_state.enabled = true;
 	const Vector<String> parts = p_args.split(",", false);
@@ -232,8 +264,10 @@ void parse_pass_state_args(const String &p_args, yutrel::PassRenderState &r_stat
 			r_state.depth_test = parse_depth_compare(val, r_state.depth_test);
 		} else if (key == "depth_write" || key == "zwrite") {
 			r_state.depth_write = parse_bool_val(val, r_state.depth_write);
+		} else if (key == "depth_offset" || key == "conservative_depth") {
+			r_state.depth_offset = parse_bool_val(val, r_state.depth_offset);
 		} else if (key == "color_write" || key == "color_mask") {
-			r_state.color_write = parse_bool_val(val, r_state.color_write);
+			r_state.color_write_mask = parse_color_write_mask(val, r_state.color_write_mask);
 		} else if (key == "blend") {
 			r_state.blend = parse_blend(val, r_state.blend);
 		} else if (key == "stencil") {
@@ -380,6 +414,7 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 	cfg.forward.enabled = true;
 	bool cast_shadow_explicit = false;
 	bool decal_emissive_explicit = false;
+	bool prepass_explicit = false;
 
 	const Vector<String> lines = p_code.split("\n");
 	auto tag_re = RegEx::create_from_string(R"(^\s*//\s*@(\w+)\s*\(([^)]*)\))");
@@ -417,6 +452,7 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 			}
 		} else if (tag == "prepass") {
 			parse_pass_state_args(arg, cfg.prepass);
+			prepass_explicit = true;
 		} else if (tag == "forward") {
 			parse_pass_state_args(arg, cfg.forward);
 		} else if (tag == "cast_shadow") {
@@ -452,7 +488,7 @@ YutrelShader::RenderConfig YutrelShader::_parse_render_config(const String &p_co
 	}
 	if (RegEx::create_from_string(R"(\bevaluate_prepass\s*\()")->search(stripped).is_valid()) {
 		cfg.has_custom_prepass = true;
-		if (!cfg.prepass.enabled) {
+		if (!prepass_explicit && !cfg.prepass.enabled) {
 			cfg.prepass.enabled = true;
 		}
 	}

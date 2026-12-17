@@ -41,6 +41,6 @@ SkyTargets fragment_main(float4 position : SV_Position)
 	}
 	ray = inverse_sky_rotation(ray, params.sin_rot, params.cos_rot);
 	float3 color = source_cubemap.SampleLevel(cube_sampler, ray, 0.0).rgb * params.intensity;
-	result.color = float4(clamp(sanitize_finite(color), 0.0, 65504.0), 1.0);
+	result.color = float4(clamp(sanitize_finite(color), 0.0, 65504.0), 0.0);
 	return result;
 }

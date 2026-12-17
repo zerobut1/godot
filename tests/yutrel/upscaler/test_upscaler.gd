@@ -190,6 +190,37 @@ func run() -> void:
 		check((await profile()).has("Yutrel Temporal Upscale"), "DLSS resized perspective view resumes with no transparent draws")
 		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
 		check((await profile()).has("Yutrel Temporal Upscale"), "Live switch from DLSS back to FSR 2 succeeds")
+		# Verify DLSS temporal upscaling of subject_grading_lut mask (scene_color.a -> upscaled_color.a).
+		var swap_strip := Image.create_empty(256, 16, false, Image.FORMAT_RGBA8)
+		for b in 16:
+			for g in 16:
+				for r in 16:
+					swap_strip.set_pixel(b * 16 + r, g, Color(float(b) / 15.0, float(g) / 15.0, float(r) / 15.0, 1.0))
+		var sg_shader := YutrelShader.new()
+		sg_shader.code = """
+import yutrel_material;
+public struct MaterialParams { public float3 col = float3(0.85, 0.2, 0.05); };
+public UnlitSurface evaluate_material(SurfaceInput input, MaterialParams p) {
+	UnlitSurface s = default_unlit(input);
+	s.color = p.col;
+	s.subject_grading = 1.0;
+	return s;
+}
+"""
+		var sg_mat := YutrelMaterial.new()
+		sg_mat.shader = sg_shader
+		var old_override := mesh.material_override
+		mesh.material_override = sg_mat
+		sky.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_DLSS
+		sky.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_QUALITY
+		sky.subject_grading_lut = ImageTexture.create_from_image(swap_strip)
+		var dlss_sg_img := await snapshot(8)
+		var dlss_sg_fg := dlss_sg_img.get_pixelv(Vector2i(camera.unproject_position(mesh.global_position)))
+		var dlss_sg_bg := dlss_sg_img.get_pixel(4, 4)
+		check(dlss_sg_fg.b > dlss_sg_fg.r * 2.5 and is_equal_approx(dlss_sg_fg.a, 1.0) and is_equal_approx(dlss_sg_bg.a, 1.0),
+				"DLSS upscales subject_grading_lut mask cleanly: fg=%s bg=%s" % [dlss_sg_fg, dlss_sg_bg])
+		sky.subject_grading_lut = null
+		mesh.material_override = old_override
 		print("UPSCALER DLSS PASS")
 		if YutrelEnvironment.is_dlss_ray_reconstruction_available():
 			glass.show()

@@ -27,6 +27,7 @@ public struct DecalVertexInput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 	public InstanceData instance;
 	public FrameData frame;
 	public SamplerState sampler;
@@ -43,6 +44,7 @@ public struct DecalVertexOutput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 	public float4 clip_pos;
 	public bool use_custom_clip;
 };
@@ -57,6 +59,7 @@ public DecalVertexOutput default_decal_vertex(DecalVertexInput input)
 	o.uv0 = input.uv0;
 	o.uv1 = input.uv1;
 	o.vertex_color = input.vertex_color;
+	o.custom0 = input.custom0;
 	o.clip_pos = clip_position_from_local(input.position_os, input.instance, input.frame);
 	o.use_custom_clip = false;
 	return o;
@@ -76,6 +79,7 @@ public DecalVertexInput make_pulled_decal_vertex_input(uint vertex_id, InstanceD
 	o.uv0 = ga.uv0;
 	o.uv1 = (ga.flags & INSTANCE_HAS_UV2) != 0u ? ga.uv1 : ga.uv0;
 	o.vertex_color = (ga.flags & INSTANCE_HAS_COLOR) != 0u ? unpack_rgba8_unorm(ga.color_rgba) : float4(1.0);
+	o.custom0 = ga.custom0;
 	o.instance = instance;
 	o.frame = frame;
 	o.sampler = yutrel_linear_repeat;
@@ -98,6 +102,7 @@ public VertexOutput pack_decal_vertex_output(DecalVertexOutput v, InstanceData i
 	o.instance_flags = instance.flags;
 	o.instance_color = instance.instance_color;
 	o.instance_custom = instance.instance_custom;
+	o.custom0 = v.custom0;
 	o.position = v.use_custom_clip ? v.clip_pos : mul_4x4(frame.view_projection, float4(v.world_pos, 1.0));
 	return o;
 }
@@ -112,6 +117,7 @@ public struct DecalInput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 	public float4 instance_color;
 	public float4 instance_custom;
 	public float2 screen_pos;

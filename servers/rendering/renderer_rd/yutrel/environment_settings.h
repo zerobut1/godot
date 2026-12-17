@@ -48,6 +48,11 @@ enum class ToneMappingMode : uint32_t {
 	ACES_NARKOWICZ,
 };
 
+enum class SubjectGradingShaper : uint32_t {
+	TONEMAPPED_SRGB = 0,
+	LINEAR_HDR_LOG2 = 1,
+};
+
 enum class ShadowMode : uint32_t {
 	CSM,
 	RAY_TRACED,
@@ -368,6 +373,12 @@ struct EnvironmentSettings {
 	RID grading_lut_rid;
 	uint64_t grading_lut_revision = 0;
 	float grading_lut_intensity = 1.0f;
+	RID subject_grading_lut_rid;
+	uint64_t subject_grading_lut_revision = 0;
+	float subject_grading_lut_intensity = 1.0f;
+	SubjectGradingShaper subject_grading_shaper = SubjectGradingShaper::TONEMAPPED_SRGB;
+	float subject_grading_log_min_ev = -8.55017757f;
+	float subject_grading_log_max_ev = 5.44982243f;
 	uint64_t revision = 0;
 
 	static EnvironmentSettings get(RID p_environment) {

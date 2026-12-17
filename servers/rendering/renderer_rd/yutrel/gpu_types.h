@@ -63,7 +63,7 @@ struct FrameData {
 	float time = 0.0f;
 	float delta_time = 0.0f;
 	float prev_time = 0.0f;
-	float _frame_pad1 = 0.0f;
+	uint32_t transparent_bg = 0;
 };
 
 static_assert(sizeof(FrameData) == 512);

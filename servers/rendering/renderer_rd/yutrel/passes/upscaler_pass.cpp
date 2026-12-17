@@ -158,6 +158,46 @@ bool UpscalerPass::History::ensure_rr_guides(Size2i p_size) {
 	return true;
 }
 
+void UpscalerPass::History::clear_alpha_history() {
+	RD *rd = RD::get_singleton();
+	for (RID &rid : alpha_history) {
+		if (rid.is_valid()) {
+			if (rd) {
+				rd->free_rid(rid);
+			}
+			rid = RID();
+		}
+	}
+	alpha_history_size = Size2i();
+	alpha_ping = 0;
+	alpha_history_valid = false;
+}
+
+bool UpscalerPass::History::ensure_alpha_history(Size2i p_size) {
+	if (alpha_history_size == p_size && alpha_history[0].is_valid() && alpha_history[1].is_valid()) {
+		return true;
+	}
+	clear_alpha_history();
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_NULL_V(rd, false);
+	for (int i = 0; i < 2; ++i) {
+		RD::TextureFormat fmt;
+		fmt.width = p_size.x;
+		fmt.height = p_size.y;
+		fmt.format = RD::DATA_FORMAT_R8_UNORM;
+		fmt.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		alpha_history[i] = rd->texture_create(fmt, {});
+		if (alpha_history[i].is_null()) {
+			clear_alpha_history();
+			return false;
+		}
+		rd->set_resource_name(alpha_history[i], i == 0 ? "Yutrel Upscaled Alpha History 0" : "Yutrel Upscaled Alpha History 1");
+	}
+	alpha_history_size = p_size;
+	alpha_history_valid = false;
+	return true;
+}
+
 void UpscalerPass::History::clear() {
 	if (fsr2_context) {
 		memdelete(fsr2_context);
@@ -169,6 +209,7 @@ void UpscalerPass::History::clear() {
 	}
 #endif
 	clear_rr_guides();
+	clear_alpha_history();
 	if (exposure_texture.is_valid()) {
 		RD::get_singleton()->free_rid(exposure_texture);
 		exposure_texture = RID();
@@ -184,9 +225,62 @@ UpscalerPass::~UpscalerPass() {
 
 bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Camera &p_camera,
 		const EnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override,
-		const RayReconstructionInputs &p_rr_inputs) {
+		const RayReconstructionInputs &p_rr_inputs, bool p_upscale_alpha) {
 	const Size2i size = p_targets.region.size;
 	const Size2i display_size = p_targets.output_region.size;
+	const auto finalize_alpha = [&]() -> bool {
+		if (!p_upscale_alpha) {
+			if (h.alpha_history[0].is_valid() || h.alpha_history[1].is_valid()) {
+				h.clear_alpha_history();
+			}
+			return true;
+		}
+		ERR_FAIL_COND_V(!alpha_upscale_shader.prepare("post/alpha_upscale.slang", nullptr, 0), false);
+		ERR_FAIL_COND_V(!h.ensure_alpha_history(display_size), false);
+		RD *rd = RD::get_singleton();
+		const uint32_t prev_idx = h.alpha_ping;
+		const uint32_t next_idx = 1u - prev_idx;
+		const RID linear_sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(
+				RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		const RID black = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(
+				RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+		const RD::Uniform uniforms[] = {
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_targets.scene_color),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_targets.scene_depth),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_targets.velocity),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_has_transparency ? p_targets.reactive_mask : black),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, h.alpha_history[prev_idx]),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, linear_sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, h.alpha_history[next_idx]),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, p_targets.upscaled_color),
+		};
+		struct AlphaUpscalePush {
+			int32_t render_origin[2];
+			int32_t render_size[2];
+			int32_t display_size[2];
+			float jitter_px[2];
+			uint32_t reset_history;
+			uint32_t has_reactive;
+		} push = {
+			{ p_targets.region.position.x, p_targets.region.position.y },
+			{ size.x, size.y },
+			{ display_size.x, display_size.y },
+			{ float(p_camera.jitter_px.x), float(p_camera.jitter_px.y) },
+			(!h.alpha_history_valid || p_camera.reset) ? 1u : 0u,
+			p_has_transparency ? 1u : 0u,
+		};
+		static_assert(sizeof(AlphaUpscalePush) == 40);
+		const ScopedGpuLabel alpha_label("Yutrel Temporal Alpha Upscale", Color(0.35, 0.75, 0.85));
+		const RD::ComputeListID list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, alpha_upscale_shader.pipeline);
+		rd->compute_list_push_descriptors(list, uniforms, 0);
+		rd->compute_list_set_push_constant(list, &push, sizeof(push));
+		rd->compute_list_dispatch(list, Math::division_round_up(display_size.x, 8), Math::division_round_up(display_size.y, 8), 1);
+		rd->compute_list_end();
+		h.alpha_ping = next_idx;
+		h.alpha_history_valid = true;
+		return true;
+	};
 
 	if (p_environment.upscaler_mode == UpscalerMode::DLSS) {
 #ifdef VULKAN_ENABLED
@@ -276,7 +370,8 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 		if (params.use_ray_reconstruction) {
 			RENDER_TIMESTAMP("Yutrel DLSS-RR");
 		}
-		return YutrelDLSS::evaluate(h.dlss_context, params);
+		ERR_FAIL_COND_V(!YutrelDLSS::evaluate(h.dlss_context, params), false);
+		return finalize_alpha();
 #else
 		ERR_FAIL_V_MSG(false, "Yutrel DLSS requires the Vulkan driver.");
 #endif
@@ -344,7 +439,7 @@ bool UpscalerPass::render(History &h, const SceneTextures &p_targets, const Came
 	correction.set_depth_correction(true, true, false);
 	params.reprojection = (correction * p_camera.prev_projection) * Projection(p_camera.prev_transform.affine_inverse() * p_camera.transform) * (correction * p_camera.projection).inverse();
 	fsr2->upscale(params);
-	return true;
+	return finalize_alpha();
 }
 
 } // namespace yutrel

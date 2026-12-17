@@ -153,6 +153,7 @@ public struct SurfaceInput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 	public float4 instance_color;
 	public float4 instance_custom;
 	public float2 screen_pos;
@@ -175,6 +176,7 @@ public struct MaterialVertexInput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 	public InstanceData instance;
 	public FrameData frame;
 	public SamplerState sampler;
@@ -190,6 +192,7 @@ public struct MaterialVertexOutput
 	public float2 uv0;
 	public float2 uv1;
 	public float4 vertex_color;
+	public float4 custom0;
 };
 
 public MaterialVertexOutput default_material_vertex(MaterialVertexInput input)
@@ -203,6 +206,7 @@ public MaterialVertexOutput default_material_vertex(MaterialVertexInput input)
 	o.uv0 = input.uv0;
 	o.uv1 = input.uv1;
 	o.vertex_color = input.vertex_color;
+	o.custom0 = input.custom0;
 	return o;
 }
 
@@ -231,6 +235,7 @@ public SurfaceData resolve_surface<T : ISurfaceOutput>(T surface)
 		s.custom_data = saturate(s.custom_data);
 		s.gbuffer_b_aux = saturate(s.gbuffer_b_aux);
 	}
+	s.subject_grading = saturate(isfinite(s.subject_grading) ? s.subject_grading : 0.0);
 	return s;
 }
 
@@ -269,6 +274,7 @@ public struct UnlitSurface : ISurfaceOutput
 	public float3 color = float3(1);
 	public float3 emissive = float3(0);
 	public float alpha = 1.0;
+	public float subject_grading = 0.0;
 
 	public SurfaceData to_surface_data()
 	{
@@ -279,6 +285,7 @@ public struct UnlitSurface : ISurfaceOutput
 		s.material_ao = 1.0;
 		s.emissive = emissive;
 		s.alpha = saturate(alpha);
+		s.subject_grading = saturate(subject_grading);
 		return s;
 	}
 };
@@ -298,11 +305,14 @@ public struct StandardSurface : ISurfaceOutput
 	public float material_ao = 1.0;
 	public float3 emissive = float3(0);
 	public float alpha = 1.0;
+	public float subject_grading = 0.0;
 
 	public SurfaceData to_surface_data()
 	{
-		return make_lit_surface(SHADING_STANDARD, base_color, normal_ws, roughness,
+		SurfaceData s = make_lit_surface(SHADING_STANDARD, base_color, normal_ws, roughness,
 				metallic, specular, material_ao, emissive, alpha);
+		s.subject_grading = saturate(subject_grading);
+		return s;
 	}
 };
 
@@ -325,6 +335,7 @@ public struct SubsurfaceProfileSurface : ISurfaceOutput
 	public float subsurface_opacity = 1.0;
 	public float secondary_roughness = 0.5;
 	public float dual_lobe_weight = 0.0;
+	public float subject_grading = 0.0;
 
 	public SurfaceData to_surface_data()
 	{
@@ -332,6 +343,7 @@ public struct SubsurfaceProfileSurface : ISurfaceOutput
 				metallic, specular, material_ao, emissive, alpha);
 		s.custom_data = pack_subsurface_profile(SubsurfaceProfileData(subsurface_profile_id,
 				secondary_roughness, dual_lobe_weight, subsurface_opacity));
+		s.subject_grading = saturate(subject_grading);
 		return s;
 	}
 };
@@ -356,6 +368,7 @@ public struct EyeSurface : ISurfaceOutput
 	public float iris_mask = 0.0;
 	public float iris_distance = 0.0;
 	public uint subsurface_profile_id = 0;
+	public float subject_grading = 0.0;
 
 	public SurfaceData to_surface_data()
 	{
@@ -364,6 +377,7 @@ public struct EyeSurface : ISurfaceOutput
 		float3 iris = dot(iris_normal_ws, iris_normal_ws) > 1e-12 ? iris_normal_ws : s.normal_ws;
 		s.gbuffer_b_aux = pack_eye_profile_id(subsurface_profile_id);
 		s.custom_data = pack_eye(EyeData(iris, iris_mask, iris_distance));
+		s.subject_grading = saturate(subject_grading);
 		return s;
 	}
 };
@@ -387,12 +401,14 @@ public struct HairSurface : ISurfaceOutput
 	public float alpha = 1.0;
 	public float scatter = 0.5;
 	public float backlit = 0.25;
+	public float subject_grading = 0.0;
 
 	public SurfaceData to_surface_data()
 	{
 		SurfaceData s = make_lit_surface(SHADING_HAIR, base_color, normal_ws, roughness,
 				0.0, specular, material_ao, emissive, alpha);
 		s.custom_data = pack_hair(HairData(tangent_ws, scatter, backlit));
+		s.subject_grading = saturate(subject_grading);
 		return s;
 	}
 };
@@ -415,6 +431,7 @@ public struct ClothSurface : ISurfaceOutput
 	public float3 fuzz_color = float3(1);
 	public float cloth_weight = 1.0;
 	public float fuzz_roughness = -1.0;
+	public float subject_grading = 0.0;
 
 	public SurfaceData to_surface_data()
 	{
@@ -422,6 +439,7 @@ public struct ClothSurface : ISurfaceOutput
 				metallic, specular, material_ao, emissive, alpha);
 		s.gbuffer_b_aux = clamp(fuzz_roughness < 0.0 ? s.roughness : fuzz_roughness, 0.08, 1.0);
 		s.custom_data = pack_cloth(ClothData(fuzz_color, cloth_weight));
+		s.subject_grading = saturate(subject_grading);
 		return s;
 	}
 };
@@ -444,6 +462,7 @@ public struct ClearCoatSurface : ISurfaceOutput
 	public float clear_coat = 1.0;
 	public float clear_coat_roughness = 0.1;
 	public float3 clear_coat_normal_ws = float3(0);
+	public float subject_grading = 0.0;
 
 	public SurfaceData to_surface_data()
 	{
@@ -451,6 +470,7 @@ public struct ClearCoatSurface : ISurfaceOutput
 				metallic, specular, material_ao, emissive, alpha);
 		float3 coat = dot(clear_coat_normal_ws, clear_coat_normal_ws) > 1e-12 ? clear_coat_normal_ws : s.normal_ws;
 		s.custom_data = pack_clear_coat(ClearCoatData(clear_coat, clear_coat_roughness, coat));
+		s.subject_grading = saturate(subject_grading);
 		return s;
 	}
 };
@@ -472,12 +492,14 @@ public struct TwoSidedFoliageSurface : ISurfaceOutput
 	public float alpha = 1.0;
 	public float3 subsurface_color = float3(0);
 	public float subsurface_opacity = 1.0;
+	public float subject_grading = 0.0;
 
 	public SurfaceData to_surface_data()
 	{
 		SurfaceData s = make_lit_surface(SHADING_TWO_SIDED_FOLIAGE, base_color, normal_ws, roughness,
 				metallic, specular, material_ao, emissive, alpha);
 		s.custom_data = pack_two_sided_foliage(TwoSidedFoliageData(subsurface_color, subsurface_opacity));
+		s.subject_grading = saturate(subject_grading);
 		return s;
 	}
 };

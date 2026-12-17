@@ -53,6 +53,7 @@ class TransparentPass {
 
 	RD::PipelineDepthStencilState depth_state;
 	RD::PipelineColorBlendState blends[BLEND_BUCKET_COUNT];
+	RD::PipelineColorBlendState blend_bucket0_opaque_bg;
 	bool templates_ready = false;
 
 	CustomPipelineCache programs;
@@ -79,7 +80,7 @@ public:
 			const GPUScene::CullHZBParams &p_opaque_hzb, const LocalVector<DirectionalLightItem> &p_lights, const LocalLightPass &p_local,
 			RayTracingScene *p_rt_scene, RID p_shadow_array, RID p_comparison_sampler, RID p_dfg_lut, const IBLPass &p_ibl, bool p_has_ibl,
 			const SkyParams &p_sky, const WorldGIBindings &p_world_gi, const TransparentIndirectExtension &p_indirect_extension,
-			const FogPass *p_fog = nullptr, RenderingServerTypes::RenderInfo *p_render_info = nullptr, bool p_clear_reactive = true);
+			const FogPass *p_fog = nullptr, RenderingServerTypes::RenderInfo *p_render_info = nullptr, bool p_clear_reactive = true, bool p_transparent_bg = false);
 };
 
 } // namespace yutrel

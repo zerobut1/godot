@@ -53,6 +53,7 @@ namespace yutrel {
 class UpscalerPass {
 	RendererRD::FSR2Effect *fsr2 = nullptr;
 	ComputePipeline rr_guides_shader;
+	ComputePipeline alpha_upscale_shader;
 
 public:
 	struct History {
@@ -66,11 +67,17 @@ public:
 		RID rr_specular_albedo;
 		RID rr_normals_roughness;
 		RID rr_specular_hit_distance;
+		RID alpha_history[2];
+		Size2i alpha_history_size;
+		uint32_t alpha_ping = 0;
+		bool alpha_history_valid = false;
 		RID exposure_texture;
 		float exposure = 0;
 
 		void clear_rr_guides();
 		bool ensure_rr_guides(Size2i p_size);
+		void clear_alpha_history();
+		bool ensure_alpha_history(Size2i p_size);
 
 	public:
 		void clear();
@@ -106,7 +113,7 @@ public:
 	static Vector2 get_jitter(uint32_t p_index, uint32_t p_phases);
 	bool render(History &r_history, const SceneTextures &p_targets, const Camera &p_camera,
 			const EnvironmentSettings &p_environment, bool p_has_transparency, RID p_exposure_override = RID(),
-			const RayReconstructionInputs &p_rr_inputs = {});
+			const RayReconstructionInputs &p_rr_inputs = {}, bool p_upscale_alpha = false);
 };
 
 } // namespace yutrel

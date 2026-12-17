@@ -25,7 +25,7 @@ public struct FrameData
 	public float time;
 	public float delta_time;
 	public float prev_time;
-	public float _frame_pad1;
+	public uint transparent_bg;
 };
 
 public struct InstanceData
@@ -68,7 +68,7 @@ public struct RasterMaterialData
 	public uint blend_mode;
 };
 
-// Split-stream vertex pulling geometry pool structs (16 B + 48 B = 64 B total).
+// Split-stream vertex pulling geometry pool structs (16 B + 64 B = 80 B total).
 // Opaque depth/shadow passes read ONLY GpuVertexPosition (16 B/vert).
 public struct GpuVertexPosition
 {
@@ -81,9 +81,10 @@ public struct GpuVertexAttributes
 	public float3 normal;
 	public uint color_rgba; // R8G8B8A8_UNORM (0xFFFFFFFF when mesh lacks color).
 	public float3 tangent;
-	public uint flags; // INSTANCE_HAS_TANGENT | INSTANCE_HAS_COLOR | INSTANCE_HAS_UV2.
+	public uint flags; // INSTANCE_HAS_TANGENT | INSTANCE_HAS_COLOR | INSTANCE_HAS_UV2 | INSTANCE_HAS_CUSTOM0.
 	public float2 uv0;
 	public float2 uv1;
+	public float4 custom0;
 };
 
 public struct GpuDrawRecord
@@ -107,6 +108,16 @@ public float4 unpack_rgba8_unorm(uint packed)
 			float((packed >> 24u) & 0xFFu)) * (1.0 / 255.0);
 }
 
+public float4 unpack_rgba8_snorm(uint packed)
+{
+	int4 s = int4(
+			int(packed << 24u) >> 24,
+			int(packed << 16u) >> 24,
+			int(packed << 8u) >> 24,
+			int(packed) >> 24);
+	return clamp(float4(s) * (1.0 / 127.0), -1.0, 1.0);
+}
+
 public static const uint INSTANCE_COMPRESSED = 1;
 public static const uint INSTANCE_HAS_TANGENT = 2;
 public static const uint INSTANCE_HAS_COLOR = 4;
@@ -114,6 +125,7 @@ public static const uint INSTANCE_HAS_UV2 = 8;
 public static const uint INSTANCE_NO_NORMAL = 16;
 public static const uint INSTANCE_MIRRORED = 32;
 public static const uint INSTANCE_STATIC_TRANSFORM = 64;
+public static const uint INSTANCE_HAS_CUSTOM0 = 128;
 
 public static const uint HAS_NORMAL_MAP = 1;
 public static const uint ALPHA_SCISSOR = 2;
@@ -173,6 +185,7 @@ public struct SurfaceData
 	public uint shading_model_id;
 	public float gbuffer_b_aux;
 	public float4 custom_data;
+	public float subject_grading;
 
 	public float3 self_illumination()
 	{

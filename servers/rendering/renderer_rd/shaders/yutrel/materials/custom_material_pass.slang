@@ -15,6 +15,7 @@ public MaterialVertexInput make_material_vertex_input(GpuVertexPosition pos, Gpu
 	vin.uv0 = attr.uv0;
 	vin.uv1 = (attr.flags & INSTANCE_HAS_UV2) != 0 ? attr.uv1 : attr.uv0;
 	vin.vertex_color = (attr.flags & INSTANCE_HAS_COLOR) != 0 ? unpack_rgba8_unorm(attr.color_rgba) : float4(1.0);
+	vin.custom0 = attr.custom0;
 	vin.instance = instance;
 	vin.frame = frame;
 	vin.sampler = material_sampler;
@@ -35,6 +36,7 @@ public VertexOutput pack_material_vertex_output(MaterialVertexOutput vout, Insta
 	output.instance_flags = instance.flags;
 	output.instance_color = instance.instance_color;
 	output.instance_custom = instance.instance_custom;
+	output.custom0 = vout.custom0;
 	return output;
 }
 
@@ -55,6 +57,7 @@ public SurfaceData evaluate_custom_surface(VertexOutput v, bool front, RasterMat
 	input.uv0 = v.raw_uv;
 	input.uv1 = v.uv2;
 	input.vertex_color = v.raw_color;
+	input.custom0 = v.custom0;
 	input.instance_color = v.instance_color;
 	input.instance_custom = v.instance_custom;
 	input.screen_pos = v.position.xy;

@@ -17,6 +17,9 @@ const FLOAT_PROPERTIES := {
 	"grading_contrast": [1, 0, 2],
 	"grading_saturation": [1, 0, 2],
 	"grading_lut_intensity": [1, 0, 1],
+	"subject_grading_lut_intensity": [1, 0, 1],
+	"subject_grading_log_min_ev": [-8.55017757, -64, 64],
+	"subject_grading_log_max_ev": [5.44982243, -64, 64],
 	"lens_vignette_intensity": [0, 0, 1],
 	"lens_vignette_smoothness": [0.5, 0.05, 1],
 }
@@ -84,7 +87,11 @@ func properties() -> void:
 		check(node.get(key) == Color.WHITE, key + " default")
 		node.set(key, Color(0.3, 0.55, 0.7))
 	check(node.grading_lut == null, "Optional LUT defaults to null")
+	check(node.subject_grading_lut == null, "Optional subject LUT defaults to null")
+	check(node.subject_grading_shaper == YutrelEnvironment.SUBJECT_GRADING_SHAPER_TONEMAPPED_SRGB, "Subject grading shaper defaults to Tonemapped sRGB")
 	node.grading_lut = ImageTexture.create_from_image(make_strip(true))
+	node.subject_grading_lut = ImageTexture.create_from_image(make_strip(true))
+	node.subject_grading_shaper = YutrelEnvironment.SUBJECT_GRADING_SHAPER_LINEAR_HDR_LOG2
 	var packed := PackedScene.new()
 	check(packed.pack(node) == OK, "Pack environment")
 	const PATH := "user://postprocess_environment.tscn"
@@ -94,6 +101,8 @@ func properties() -> void:
 	for key in FLOAT_PROPERTIES.keys() + BOOL_PROPERTIES.keys() + COLOR_PROPERTIES:
 		check(property_matches(copy.get(key), node.get(key)), key + " serialization")
 	check(copy.grading_lut.get_image().get_data() == node.grading_lut.get_image().get_data(), "Serialize strip LUT")
+	check(copy.subject_grading_shaper == node.subject_grading_shaper, "Serialize subject grading shaper")
+	check((copy.subject_grading_lut as Texture2D).get_image().get_data() == (node.subject_grading_lut as Texture2D).get_image().get_data(), "Serialize subject strip LUT")
 	# Verify dynamic Inspector visibility & read-only hints preserve storage.
 	var usage_of := func(target: Object, prop_name: String) -> int:
 		for info: Dictionary in target.get_property_list():
@@ -127,6 +136,13 @@ func properties() -> void:
 	fresh.gi_mode = YutrelEnvironment.GI_MODE_DDGI
 	check((usage_of.call(fresh, "lumen_indirect_intensity") & PROPERTY_USAGE_EDITOR) == 0, "Lumen properties hidden in DDGI mode")
 	check((usage_of.call(fresh, "rtao_enabled") & PROPERTY_USAGE_EDITOR) != 0, "RTAO visible in DDGI mode")
+	check((usage_of.call(fresh, "subject_grading_lut_intensity") & PROPERTY_USAGE_EDITOR) == 0, "Subject grading sub-properties hidden when LUT is null")
+	check((usage_of.call(fresh, "subject_grading_lut_intensity") & PROPERTY_USAGE_STORAGE) != 0, "Hidden subject grading sub-properties keep storage")
+	fresh.subject_grading_lut = ImageTexture.create_from_image(make_strip(false))
+	check((usage_of.call(fresh, "subject_grading_lut_intensity") & PROPERTY_USAGE_EDITOR) != 0, "Subject grading intensity visible when LUT is assigned")
+	check((usage_of.call(fresh, "subject_grading_log_min_ev") & PROPERTY_USAGE_EDITOR) == 0, "Subject log EV bounds hidden in Tonemapped sRGB shaper")
+	fresh.subject_grading_shaper = YutrelEnvironment.SUBJECT_GRADING_SHAPER_LINEAR_HDR_LOG2
+	check((usage_of.call(fresh, "subject_grading_log_min_ev") & PROPERTY_USAGE_EDITOR) != 0, "Subject log EV bounds visible in Linear HDR Log2 shaper")
 	# Inspector grouping: check both the default visibility set and an "everything enabled" set.
 	var group_issues := inspector_group_issues(fresh)
 	for toggle in ["fog_enabled", "fog_volumetric_enabled", "cloud_enabled", "bloom_enabled", "dof_enabled",
@@ -609,6 +625,164 @@ func transfer() -> void:
 	screen.free()
 
 
+func make_subject_volume_3d(hdr_log_perm: bool) -> ImageTexture3D:
+	var slices: Array[Image] = []
+	var fmt := Image.FORMAT_RGBAH if hdr_log_perm else Image.FORMAT_RGBA8
+	for b in 16:
+		var slice := Image.create_empty(16, 16, false, fmt)
+		var ub := float(b) / 15.0
+		for g in 16:
+			var ug := float(g) / 15.0
+			for r in 16:
+				var ur := float(r) / 15.0
+				if hdr_log_perm:
+					slice.set_pixel(r, g, Color(ub, ur, ug, 1.0))
+				else:
+					slice.set_pixel(r, g, Color(ub, ug, ur, 1.0))
+		slices.append(slice)
+	var tex := ImageTexture3D.new()
+	check(tex.create(fmt, 16, 16, 16, false, slices) == OK, "Create 16^3 subject grading ImageTexture3D")
+	return tex
+
+
+func subject_grading_test() -> void:
+	view.use_hdr_2d = true
+	view.size = Vector2i(256, 144)
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = 60.0
+	env.output_debanding_enabled = false
+	env.grading_tone_mapping = YutrelEnvironment.TONE_MAPPING_NONE
+	env.grading_lut = null
+	env.sky_color = Color(0.8, 0.4, 0.2).linear_to_srgb()
+	env.sky_intensity = 1.0
+
+	var subj_shader := YutrelShader.new()
+	subj_shader.code = """
+import yutrel_material;
+public struct MaterialParams {
+	public float3 emit_rgb = float3(0.8, 0.4, 0.2);
+	public float weight = 1.0;
+};
+public UnlitSurface evaluate_material(SurfaceInput input, MaterialParams p) {
+	UnlitSurface s = default_unlit(input);
+	s.color = p.emit_rgb;
+	s.subject_grading = p.weight;
+	return s;
+}
+"""
+	check(subj_shader.get_last_error().is_empty(), "Compile subject grading test surface shader")
+	var subj_mat := YutrelMaterial.new()
+	subj_mat.shader = subj_shader
+	subj_mat.set_shader_parameter("emit_rgb", Vector3(0.8, 0.4, 0.2))
+	subj_mat.set_shader_parameter("weight", 1.0)
+
+	var subj_mi := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(3.8, 5.0)
+	subj_mi.mesh = quad
+	subj_mi.position = Vector3(-1.9, 0.0, -4.0)
+	subj_mi.material_override = subj_mat
+	view.add_child(subj_mi)
+
+	const PX_FG := Vector2i(56, 72)
+	const PX_BG := Vector2i(200, 72)
+
+	# 1. Texture2D 16^3 strip + Tonemapped sRGB shaper: swaps R<->B on subject only, background untouched, display alpha = 1.0.
+	env.subject_grading_lut = ImageTexture.create_from_image(make_strip(true))
+	env.subject_grading_shaper = YutrelEnvironment.SUBJECT_GRADING_SHAPER_TONEMAPPED_SRGB
+	env.subject_grading_lut_intensity = 1.0
+	var img_strip := await snapshot(3)
+	var fg_full := img_strip.get_pixelv(PX_FG)
+	var bg_full := img_strip.get_pixelv(PX_BG)
+	close_rgb(fg_full, Color(0.2, 0.4, 0.8), 0.012, "Subject strip LUT swaps R/B on masked subject")
+	close_rgb(bg_full, Color(0.8, 0.4, 0.2), 0.005, "Subject strip LUT leaves unmasked sky untouched")
+	check(is_equal_approx(fg_full.a, 1.0) and is_equal_approx(bg_full.a, 1.0), "Non-transparent_bg output alpha stays 1.0")
+
+	# Partial per-material weight (0.5) and partial environment intensity (0.5).
+	subj_mat.set_shader_parameter("weight", 0.5)
+	close_rgb((await snapshot(2)).get_pixelv(PX_FG), Color(0.5, 0.4, 0.5), 0.012, "Partial subject_grading=0.5 blends 50/50")
+	subj_mat.set_shader_parameter("weight", 1.0)
+	env.subject_grading_lut_intensity = 0.5
+	close_rgb((await snapshot(2)).get_pixelv(PX_FG), Color(0.5, 0.4, 0.5), 0.012, "subject_grading_lut_intensity=0.5 blends 50/50")
+	env.subject_grading_lut_intensity = 1.0
+
+	# 2. ImageTexture3D 16^3 + Linear HDR Log2 shaper (min=-4 EV, max=+4 EV -> bias=0.0625, span=8 EV).
+	# HDR input (3.9375, 0.9375, 0.1875) + 0.0625 = (4.0, 1.0, 0.25) -> log2 = (+2, 0, -2) -> u = (0.75, 0.50, 0.25).
+	# Permuted 3D LUT returns (u.b, u.r, u.g) = (0.25, 0.75, 0.50).
+	env.subject_grading_lut = make_subject_volume_3d(true)
+	env.subject_grading_shaper = YutrelEnvironment.SUBJECT_GRADING_SHAPER_LINEAR_HDR_LOG2
+	env.subject_grading_log_min_ev = -4.0
+	env.subject_grading_log_max_ev = 4.0
+	subj_mat.set_shader_parameter("emit_rgb", Vector3(3.9375, 0.9375, 0.1875))
+	var img_3d := await snapshot(3)
+	close_rgb(img_3d.get_pixelv(PX_FG), Color(0.25, 0.75, 0.50), 0.015, "3D LUT + Linear HDR Log2 shaper grades >1.0 HDR radiance accurately")
+	close_rgb(img_3d.get_pixelv(PX_BG), Color(0.8, 0.4, 0.2), 0.005, "3D LUT + Linear HDR Log2 leaves background untouched")
+
+	# 3. FogPass transmittance attenuates subject grading weight (a *= scalar_t).
+	env.subject_grading_lut = make_subject_volume_3d(false)
+	env.subject_grading_shaper = YutrelEnvironment.SUBJECT_GRADING_SHAPER_TONEMAPPED_SRGB
+	subj_mat.set_shader_parameter("emit_rgb", Vector3(0.8, 0.4, 0.2))
+	env.fog_enabled = true
+	env.fog_volumetric_enabled = false
+	env.fog_inscattering_color = Color.BLACK
+	env.fog_density = 0.1732868 # exp(-0.1732868 * ~4.1) ≈ 0.5 transmittance!
+	env.fog_height_falloff = 0.001
+	var fg_fog := (await snapshot(3)).get_pixelv(PX_FG)
+	# Without alpha attenuation, swapped R would be < B; with ~0.5 transmittance, R and B meet near the middle!
+	check(fg_fog.r > 0.12 and fg_fog.b > 0.12 and absf(fg_fog.r - fg_fog.b) < 0.08,
+			"Fog transmittance attenuates subject grading weight smoothly: %s" % [fg_fog])
+	env.fog_enabled = false
+
+	# 4. TransparentPass glass attenuates subject grading weight (a *= 1 - src_a).
+	var glass_mat := YutrelMaterial.new()
+	glass_mat.alpha_mode = YutrelMaterial.ALPHA_MODE_BLEND
+	glass_mat.set_shader_parameter("base_color", Color(0.0, 0.0, 0.0, 0.5))
+	glass_mat.set_shader_parameter("roughness", 1.0)
+	glass_mat.set_shader_parameter("specular", 0.0)
+	var glass_mi := MeshInstance3D.new()
+	glass_mi.mesh = quad
+	glass_mi.position = Vector3(-1.9, 0.0, -3.5)
+	glass_mi.material_override = glass_mat
+	env.sky_intensity = 0.0
+	view.add_child(glass_mi)
+	var fg_glass := (await snapshot(3)).get_pixelv(PX_FG)
+	# Subject (0.8, 0.4, 0.2) behind 50% black glass -> HDR (0.4, 0.2, 0.1) with attenuated mask a = 0.5 -> 50/50 mix with (0.1, 0.2, 0.4) = (0.25, 0.20, 0.25).
+	close_rgb(fg_glass, Color(0.25, 0.20, 0.25), 0.015, "Transparent glass attenuates subject grading mask by (1 - alpha)")
+	glass_mi.free()
+	env.sky_intensity = 1.0
+
+	# 5. transparent_bg = true preserves coverage alpha and bypasses subject_grading_lut.
+	view.transparent_bg = true
+	var img_tbg := await snapshot(3)
+	var fg_tbg := img_tbg.get_pixelv(PX_FG)
+	var bg_tbg := img_tbg.get_pixelv(PX_BG)
+	close_rgb(fg_tbg, Color(0.8, 0.4, 0.2), 0.01, "transparent_bg bypasses subject_grading_lut")
+	check(fg_tbg.a > 0.98 and bg_tbg.a < 0.02, "transparent_bg coverage alpha preserved: fg.a=%.3f bg.a=%.3f" % [fg_tbg.a, bg_tbg.a])
+	view.transparent_bg = false
+
+	# 6. Temporal upscaling of subject grading mask under FSR 2 (DLSS subject grading is covered in test_upscaler.gd).
+	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_FSR2
+	env.upscaler_quality = YutrelEnvironment.UPSCALER_QUALITY_QUALITY
+	var img_up := await snapshot(8)
+	close_rgb(img_up.get_pixelv(PX_FG), Color(0.2, 0.4, 0.8), 0.025, "Upscaled subject LUT (FSR 2) grades foreground")
+	close_rgb(img_up.get_pixelv(PX_BG), Color(0.8, 0.4, 0.2), 0.025, "Upscaled subject LUT (FSR 2) isolates background")
+	for x in range(110, 146):
+		var c_edge := img_up.get_pixel(x, 72)
+		check(is_finite(c_edge.r) and is_finite(c_edge.g) and is_finite(c_edge.b) and is_equal_approx(c_edge.a, 1.0),
+				"Upscaled subject silhouette pixel finite with alpha=1 (x=%d)" % x)
+	digest.update(img_up.get_data())
+
+	# Also verify 8-bit SDR display target preserves output alpha = 1.0 with subject grading active.
+	env.upscaler_mode = YutrelEnvironment.UPSCALER_MODE_OFF
+	view.use_hdr_2d = false
+	var img_sdr := await snapshot(3)
+	check(is_equal_approx(img_sdr.get_pixelv(PX_FG).a, 1.0) and is_equal_approx(img_sdr.get_pixelv(PX_BG).a, 1.0),
+			"8-bit SDR output alpha stays 1.0 with subject grading active")
+
+	env.subject_grading_lut = null
+	subj_mi.free()
+
+
 func run() -> void:
 	properties()
 	root.disable_3d = true
@@ -674,6 +848,7 @@ func run() -> void:
 	await firefly_filter()
 	await grading()
 	await transfer()
+	await subject_grading_test()
 	view.free()
 	print("POSTPROCESS IMAGE ", digest.finish().hex_encode())
 	print("POSTPROCESS RUNTIME PASS" if failures == 0 else "POSTPROCESS RUNTIME FAIL")

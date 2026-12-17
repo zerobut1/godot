@@ -133,7 +133,10 @@ RD::StencilOperation to_rd_stencil_op(StencilOp p_op) {
 
 RD::PipelineColorBlendState::Attachment to_rd_blend_attachment(const PassRenderState &p_state) {
 	RD::PipelineColorBlendState::Attachment a;
-	a.write_r = a.write_g = a.write_b = a.write_a = p_state.color_write;
+	a.write_r = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_R) != 0;
+	a.write_g = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_G) != 0;
+	a.write_b = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_B) != 0;
+	a.write_a = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_A) != 0;
 	switch (p_state.blend) {
 		case ForwardBlendMode::OPAQUE:
 			a.enable_blend = false;
@@ -161,7 +164,7 @@ RD::PipelineColorBlendState::Attachment to_rd_blend_attachment(const PassRenderS
 			a.src_color_blend_factor = RD::BLEND_FACTOR_ZERO;
 			a.dst_color_blend_factor = RD::BLEND_FACTOR_SRC_COLOR;
 			a.color_blend_op = RD::BLEND_OP_ADD;
-			a.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			a.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
 			a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
 			a.alpha_blend_op = RD::BLEND_OP_ADD;
 			break;
@@ -206,7 +209,7 @@ RID CustomShaderProgram::get_state_pipeline(RD::VertexFormatID p_vertex_format, 
 	ERR_FAIL_COND_V(!rd->has_feature(RD::SUPPORTS_EXTENDED_DYNAMIC_STATE), RID());
 
 	// Cull, front-face, depth test/write/compare, and stencil state are all dynamic via EDS1 + Vulkan 1.0 stencil dynamic states.
-	uint64_t key = (uint64_t(p_state.blend) << 1) | uint64_t(p_state.color_write);
+	uint64_t key = (uint64_t(p_state.blend) << 4) | uint64_t(p_state.color_write_mask & 0xFu);
 	key ^= uint64_t(p_vertex_format) * 1099511628211ull;
 	key ^= uint64_t(p_fb_format) * 0x9e3779b97f4a7c15ull;
 	key ^= (uint64_t(p_color_attachment_count) << 56) ^ (uint64_t(p_transparent_reactive) << 63);
@@ -233,14 +236,19 @@ RID CustomShaderProgram::get_state_pipeline(RD::VertexFormatID p_vertex_format, 
 			reactive.color_blend_op = reactive.alpha_blend_op = RD::BLEND_OP_MAXIMUM;
 			reactive.src_color_blend_factor = reactive.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
 			reactive.src_alpha_blend_factor = reactive.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
-			reactive.write_r = reactive.write_g = reactive.write_b = reactive.write_a = p_state.color_write;
+			const bool write_reactive = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_RGB) != 0 &&
+					p_state.blend != ForwardBlendMode::OPAQUE && p_state.blend != ForwardBlendMode::NONE;
+			reactive.write_r = reactive.write_g = reactive.write_b = reactive.write_a = write_reactive;
 		} else if (p_color_attachment_count == 1) {
 			blend.attachments.write[0] = to_rd_blend_attachment(p_state);
 		} else {
 			for (uint32_t i = 0; i < p_color_attachment_count; ++i) {
 				auto &a = blend.attachments.write[i];
 				a.enable_blend = false;
-				a.write_r = a.write_g = a.write_b = a.write_a = p_state.color_write;
+				a.write_r = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_R) != 0;
+				a.write_g = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_G) != 0;
+				a.write_b = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_B) != 0;
+				a.write_a = (p_state.color_write_mask & PassRenderState::COLOR_WRITE_A) != 0;
 			}
 		}
 	}

@@ -715,6 +715,419 @@ func test_prepass_gbuffer_and_indirect() -> void:
 	await process_frame
 
 
+func make_custom0_quad_mesh(half_w: float, half_h: float, custom_fmt: int, custom_data: Variant) -> ArrayMesh:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-half_w, -half_h, 0.0),
+		Vector3(half_w, -half_h, 0.0),
+		Vector3(half_w, half_h, 0.0),
+		Vector3(-half_w, half_h, 0.0),
+	])
+	arr[Mesh.ARRAY_NORMAL] = PackedVector3Array([
+		Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1),
+	])
+	arr[Mesh.ARRAY_TANGENT] = PackedFloat32Array([
+		1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1,
+	])
+	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0),
+	])
+	arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 2, 1, 0, 3, 2])
+	var flags := 0
+	if custom_fmt >= 0:
+		arr[Mesh.ARRAY_CUSTOM0] = custom_data
+		flags |= (custom_fmt << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+	return m
+
+
+func test_custom0_formats_and_surface_next_pass() -> void:
+	sky.sky_intensity = 0.0
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	sun.hide()
+
+	var surf_c0_shader := YutrelShader.new()
+	surf_c0_shader.code = """
+import yutrel_material;
+public struct MaterialParams {
+	public int channel_mode = 0;
+};
+public UnlitSurface evaluate_material(SurfaceInput input, MaterialParams p) {
+	UnlitSurface s = default_unlit(input);
+	s.color = p.channel_mode == 0 ? max(input.custom0.rgb, float3(0.0)) : float3(input.custom0.w, max(-input.custom0.x, 0.0), 0.0);
+	return s;
+}
+"""
+	var fwd_c0_shader := YutrelShader.new()
+	fwd_c0_shader.code = """
+// @domain(forward)
+// @queue(opaque)
+// @prepass(enabled=true)
+// @forward(depth_test=equal, depth_write=false, blend=opaque, cull=back)
+import yutrel_forward;
+public struct MaterialParams {
+	public float use_vertex_c0 = 0.0;
+};
+public VertexTransformOutput evaluate_vertex(VertexTransformInput input, MaterialParams p) {
+	VertexTransformOutput o = default_vertex_transform(input);
+	if (p.use_vertex_c0 > 0.5) {
+		float3 pos = input.position_os + float3(input.custom0.xy * 0.0, 0.0);
+		o.world_pos = mul_3x4(input.instance.model, float4(pos, 1.0));
+	}
+	return o;
+}
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) {
+	return float4(max(input.custom0.rgb, float3(0.0)), 1.0);
+}
+"""
+	var decal_c0_shader := YutrelShader.new()
+	decal_c0_shader.code = """
+// @domain(decal)
+// @decal(write_color=false, write_normal=false, write_rma=false, write_emissive=true)
+import yutrel_decal;
+public struct MaterialParams {
+	public float gain = 1.0;
+};
+public DecalOutput evaluate_decal(DecalInput input, MaterialParams p) {
+	DecalOutput o = default_decal(input);
+	o.emissive = input.custom0.rgb * p.gain;
+	o.alpha = 1.0;
+	return o;
+}
+"""
+	check(surf_c0_shader.get_last_error().is_empty(), "Compile surface custom0 shader")
+	check(fwd_c0_shader.get_last_error().is_empty(), "Compile forward custom0 shader")
+	check(decal_c0_shader.get_last_error().is_empty(), "Compile decal custom0 shader")
+
+	var surf_mat := YutrelMaterial.new()
+	surf_mat.shader = surf_c0_shader
+	var fwd_mat := YutrelMaterial.new()
+	fwd_mat.shader = fwd_c0_shader
+
+	var mi := MeshInstance3D.new()
+	view.add_child(mi)
+
+	# 0. Absent ARRAY_CUSTOM0 -> defaults to float4(0).
+	mi.mesh = make_custom0_quad_mesh(0.4, 0.4, -1, PackedByteArray())
+	mi.material_override = surf_mat
+	var c_absent := (await snapshot(3)).get_pixelv(CENTER)
+	check(c_absent.r < 0.01 and c_absent.g < 0.01 and c_absent.b < 0.01, "Absent ARRAY_CUSTOM0 defaults to float4(0)")
+
+	# 1. All 8 Godot ArrayCustomFormat variants.
+	var b_unorm := PackedByteArray()
+	for _v in 4:
+		b_unorm.append_array([64, 128, 192, 255])
+	var b_snorm := PackedByteArray()
+	for _v in 4:
+		b_snorm.append_array([193, 64, 96, 127]) # -63/127 ≈ -0.496, 64/127 ≈ 0.504, 96/127 ≈ 0.756, 1.0
+	var b_rgh := PackedByteArray()
+	b_rgh.resize(16)
+	for v in 4:
+		b_rgh.encode_half(v * 4 + 0, 0.25)
+		b_rgh.encode_half(v * 4 + 2, 0.75)
+	var b_rgbah := PackedByteArray()
+	b_rgbah.resize(32)
+	for v in 4:
+		b_rgbah.encode_half(v * 8 + 0, 0.25)
+		b_rgbah.encode_half(v * 8 + 2, 0.50)
+		b_rgbah.encode_half(v * 8 + 4, 0.75)
+		b_rgbah.encode_half(v * 8 + 6, 0.875)
+	var b_rf := PackedFloat32Array([0.6, 0.6, 0.6, 0.6])
+	var b_rgf := PackedFloat32Array([0.3, 0.7, 0.3, 0.7, 0.3, 0.7, 0.3, 0.7])
+	var b_rgbf := PackedFloat32Array([0.2, 0.5, 0.8, 0.2, 0.5, 0.8, 0.2, 0.5, 0.8, 0.2, 0.5, 0.8])
+	var b_rgbaf := PackedFloat32Array([0.15, 0.45, 0.85, 0.65, 0.15, 0.45, 0.85, 0.65, 0.15, 0.45, 0.85, 0.65, 0.15, 0.45, 0.85, 0.65])
+
+	var cases := [
+		[Mesh.ARRAY_CUSTOM_RGBA8_UNORM, b_unorm, Color(64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0), 1.0, "RGBA8_UNORM"],
+		[Mesh.ARRAY_CUSTOM_RG_HALF, b_rgh, Color(0.25, 0.75, 0.0), 0.0, "RG_HALF"],
+		[Mesh.ARRAY_CUSTOM_RGBA_HALF, b_rgbah, Color(0.25, 0.50, 0.75), 0.875, "RGBA_HALF"],
+		[Mesh.ARRAY_CUSTOM_R_FLOAT, b_rf, Color(0.6, 0.0, 0.0), 0.0, "R_FLOAT"],
+		[Mesh.ARRAY_CUSTOM_RG_FLOAT, b_rgf, Color(0.3, 0.7, 0.0), 0.0, "RG_FLOAT"],
+		[Mesh.ARRAY_CUSTOM_RGB_FLOAT, b_rgbf, Color(0.2, 0.5, 0.8), 0.0, "RGB_FLOAT"],
+		[Mesh.ARRAY_CUSTOM_RGBA_FLOAT, b_rgbaf, Color(0.15, 0.45, 0.85), 0.65, "RGBA_FLOAT"],
+	]
+	for tc in cases:
+		mi.mesh = make_custom0_quad_mesh(0.4, 0.4, tc[0], tc[1])
+		surf_mat.set_shader_parameter("channel_mode", 0)
+		mi.material_override = surf_mat
+		var cs := (await snapshot(3)).get_pixelv(CENTER)
+		var exp_c: Color = tc[2]
+		check(absf(cs.r - exp_c.r) < 0.015 and absf(cs.g - exp_c.g) < 0.015 and absf(cs.b - exp_c.b) < 0.015,
+				"Surface ARRAY_CUSTOM0 %s RGB=%s expected=%s" % [tc[4], cs, exp_c])
+		surf_mat.set_shader_parameter("channel_mode", 1)
+		var csw := (await snapshot(2)).get_pixelv(CENTER)
+		check(absf(csw.r - float(tc[3])) < 0.015, "Surface ARRAY_CUSTOM0 %s W=%.3f expected=%.3f" % [tc[4], csw.r, tc[3]])
+		mi.material_override = fwd_mat
+		var cf := (await snapshot(2)).get_pixelv(CENTER)
+		check(absf(cf.r - exp_c.r) < 0.015 and absf(cf.g - exp_c.g) < 0.015 and absf(cf.b - exp_c.b) < 0.015,
+				"Forward ARRAY_CUSTOM0 %s RGB=%s expected=%s" % [tc[4], cf, exp_c])
+
+	# Signed RGBA8_SNORM check (negative X and positive Y/Z/W).
+	mi.mesh = make_custom0_quad_mesh(0.4, 0.4, Mesh.ARRAY_CUSTOM_RGBA8_SNORM, b_snorm)
+	surf_mat.set_shader_parameter("channel_mode", 1)
+	mi.material_override = surf_mat
+	var c_sn := (await snapshot(3)).get_pixelv(CENTER)
+	check(absf(c_sn.r - 1.0) < 0.02 and absf(c_sn.g - 63.0 / 127.0) < 0.02, "Surface ARRAY_CUSTOM0 RGBA8_SNORM unpacks negative X & W=1")
+
+	# Decal domain custom0 check: project decal box carrying RGBA_HALF custom0 onto black deferred floor.
+	var black_floor := YutrelMaterial.new()
+	black_floor.set_shader_parameter("base_color", Color.BLACK)
+	black_floor.set_shader_parameter("roughness", 1.0)
+	mi.mesh = make_custom0_quad_mesh(0.6, 0.6, -1, PackedByteArray())
+	mi.material_override = black_floor
+	var decal_box := MeshInstance3D.new()
+	var box_arr := BoxMesh.new().surface_get_arrays(0)
+	var box_vcount := (box_arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var box_c0 := PackedByteArray()
+	box_c0.resize(box_vcount * 8)
+	for v in box_vcount:
+		box_c0.encode_half(v * 8 + 0, 0.25)
+		box_c0.encode_half(v * 8 + 2, 0.50)
+		box_c0.encode_half(v * 8 + 4, 0.75)
+		box_c0.encode_half(v * 8 + 6, 1.0)
+	box_arr[Mesh.ARRAY_CUSTOM0] = box_c0
+	var decal_mesh := ArrayMesh.new()
+	decal_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box_arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_HALF << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	decal_box.mesh = decal_mesh
+	var decal_mat := YutrelMaterial.new()
+	decal_mat.shader = decal_c0_shader
+	decal_box.material_override = decal_mat
+	view.add_child(decal_box)
+	var c_decal := (await snapshot(3)).get_pixelv(CENTER)
+	check(absf(c_decal.r - 0.25) < 0.02 and absf(c_decal.g - 0.50) < 0.02 and absf(c_decal.b - 0.75) < 0.02,
+			"Decal ARRAY_CUSTOM0 RGBA_HALF unpacks accurately: %s" % [c_decal])
+	decal_box.queue_free()
+
+	# 2. GPUScene BasePass multi-pass next_pass symmetry (@domain(surface) + @domain(surface) next_pass + live mutation).
+	var surf_base_shader := YutrelShader.new()
+	surf_base_shader.code = """
+import yutrel_material;
+public struct MaterialParams {
+	public float3 col = float3(0.1, 0.2, 0.9);
+};
+public UnlitSurface evaluate_material(SurfaceInput input, MaterialParams p) {
+	UnlitSurface s = default_unlit(input);
+	s.color = p.col;
+	return s;
+}
+"""
+	var surf_outline_shader := YutrelShader.new()
+	surf_outline_shader.code = """
+import yutrel_material;
+public struct MaterialParams {
+	public float3 outline_col = float3(0.1, 0.9, 0.2);
+	public float scale_xy = 1.6;
+};
+public MaterialVertexOutput evaluate_vertex(MaterialVertexInput input, MaterialParams p) {
+	MaterialVertexOutput o = default_material_vertex(input);
+	float3 pos_os = input.position_os;
+	pos_os.xy *= (1.0 + input.custom0.x * (p.scale_xy - 1.0));
+	pos_os.z -= 0.05;
+	o.world_pos = mul_3x4(input.instance.model, float4(pos_os, 1.0));
+	o.prev_world_pos = mul_3x4(input.instance.prev_model, float4(pos_os, 1.0));
+	return o;
+}
+public UnlitSurface evaluate_material(SurfaceInput input, MaterialParams p) {
+	UnlitSurface s = default_unlit(input);
+	s.color = p.outline_col;
+	return s;
+}
+"""
+	check(surf_base_shader.get_last_error().is_empty() and surf_outline_shader.get_last_error().is_empty(), "Compile GPUScene next_pass surface shaders")
+	var b_one := PackedFloat32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
+	mi.mesh = make_custom0_quad_mesh(0.2, 0.2, Mesh.ARRAY_CUSTOM_RGBA_FLOAT, b_one)
+	var gp_base := YutrelMaterial.new()
+	gp_base.shader = surf_base_shader
+	var gp_outline := YutrelMaterial.new()
+	gp_outline.shader = surf_outline_shader
+	gp_base.next_pass = gp_outline
+	mi.material_override = gp_base
+
+	var img_gp := await snapshot(4)
+	var gp_center := img_gp.get_pixelv(CENTER)
+	var gp_border := img_gp.get_pixelv(Vector2i(103, 50))
+	print("CUSTOM_FORWARD gpuscene_next_pass center=%s border=%s" % [gp_center, gp_border])
+	check(gp_center.b > 0.85 and gp_center.g < 0.25, "GPUScene BasePass base surface renders blue center")
+	check(gp_border.g > 0.85 and gp_border.b < 0.25, "GPUScene BasePass next_pass extrudes green border using custom0")
+
+	# Live mutation: detach next_pass -> green border disappears; reattach -> green border returns!
+	gp_base.next_pass = null
+	var gp_removed := (await snapshot(3)).get_pixelv(Vector2i(103, 50))
+	check(gp_removed.g < 0.02, "GPUScene live next_pass=null removes secondary BasePass draw")
+	gp_base.next_pass = gp_outline
+	var gp_restored := (await snapshot(3)).get_pixelv(Vector2i(103, 50))
+	check(gp_restored.g > 0.85, "GPUScene live next_pass reattachment restores secondary BasePass draw")
+
+	mi.queue_free()
+	await process_frame
+
+
+func make_rb_swap_strip_16() -> ImageTexture:
+	var image := Image.create_empty(256, 16, false, Image.FORMAT_RGBA8)
+	for b in 16:
+		for g in 16:
+			for r in 16:
+				image.set_pixel(b * 16 + r, g, Color(float(b) / 15.0, float(g) / 15.0, float(r) / 15.0, 1.0))
+	return ImageTexture.create_from_image(image)
+
+
+func test_forward_color_write_depth_offset_and_subject_grading() -> void:
+	sky.sky_intensity = 0.0
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	sun.hide()
+	sky.subject_grading_lut = make_rb_swap_strip_16()
+	sky.subject_grading_shaper = YutrelEnvironment.SUBJECT_GRADING_SHAPER_TONEMAPPED_SRGB
+	sky.subject_grading_lut_intensity = 1.0
+
+	# 1. @domain(forward) writes subject_grading weight directly in SV_Target0.a (0.0 = scene grading, 1.0 = subject grading LUT).
+	var plain_fwd_shader := YutrelShader.new()
+	plain_fwd_shader.code = """
+// @domain(forward)
+// @queue(opaque)
+// @prepass(enabled=true)
+// @forward(depth_test=equal, depth_write=false, blend=opaque)
+import yutrel_forward;
+public struct MaterialParams { public float3 col = float3(0.8, 0.2, 0.05); public float sg = 0.0; };
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) { return float4(p.col, p.sg); }
+"""
+	var rgb_alpha_overlay_shader := YutrelShader.new()
+	rgb_alpha_overlay_shader.code = """
+// @domain(forward)
+// @queue(transparent)
+// @prepass(enabled=false)
+// @forward(depth_test=always, depth_write=false, blend=alpha, color_write=rgb, cull=off)
+import yutrel_forward;
+public struct MaterialParams { public float4 col = float4(0.8, 0.2, 0.05, 0.5); };
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) { return p.col; }
+"""
+	var mul_overlay_keep_a_shader := YutrelShader.new()
+	mul_overlay_keep_a_shader.code = """
+// @domain(forward)
+// @queue(transparent)
+// @prepass(enabled=false)
+// @forward(depth_test=always, depth_write=false, blend=multiply, cull=off)
+import yutrel_forward;
+public struct MaterialParams { public float3 tint = float3(0.5, 0.5, 1.0); };
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) { return float4(p.tint, 0.0); }
+"""
+	var depth_offset_shader := YutrelShader.new()
+	depth_offset_shader.code = """
+// @domain(forward)
+// @queue(pre_transparent)
+// @prepass(enabled=false)
+// @forward(depth_test=less_equal, depth_write=true, depth_offset=true, blend=opaque, cull=off)
+import yutrel_forward;
+public struct MaterialParams {
+	public float3 col = float3(0.1, 0.9, 0.1);
+	public float forced_depth = -1.0;
+};
+public ForwardOutput evaluate_forward(ForwardInput input, MaterialParams p) {
+	ForwardOutput o = make_forward_output(float4(p.col, 0.0));
+	o.custom_depth = p.forced_depth;
+	return o;
+}
+"""
+	for sh in [plain_fwd_shader, rgb_alpha_overlay_shader, mul_overlay_keep_a_shader, depth_offset_shader]:
+		check(sh.get_last_error().is_empty(), "Compile forward Phase 1A feature test shader: " + sh.get_last_error())
+
+	var plain_mat := YutrelMaterial.new()
+	plain_mat.shader = plain_fwd_shader
+	plain_mat.set_shader_parameter("sg", 0.0)
+	var graded_mat := YutrelMaterial.new()
+	graded_mat.shader = plain_fwd_shader
+	graded_mat.set_shader_parameter("sg", 1.0)
+
+	var left_mi := make_quad(0.5, 0.5, Vector3(-0.45, 0.0, 0.0), plain_mat)
+	var right_mi := make_quad(0.5, 0.5, Vector3(0.45, 0.0, 0.0), graded_mat)
+	const PX_LEFT := Vector2i(43, 50)
+	const PX_RIGHT := Vector2i(119, 50)
+	var img_sg := await snapshot(4)
+	var c_plain := img_sg.get_pixelv(PX_LEFT)
+	var c_graded := img_sg.get_pixelv(PX_RIGHT)
+	print("CUSTOM_FORWARD subject_grading plain=%s graded=%s" % [c_plain, c_graded])
+	check(absf(c_plain.r - 0.8) < 0.02 and absf(c_plain.b - 0.05) < 0.02,
+			"Forward SV_Target0.a=0.0 bypasses subject_grading_lut")
+	check(absf(c_graded.r - 0.05) < 0.025 and absf(c_graded.b - 0.8) < 0.025,
+			"Forward SV_Target0.a=1.0 receives subject_grading_lut R<->B swap")
+
+	# 2. Overlays with color_write=rgb (blend=alpha) and blend=multiply preserve scene_color.a = 1.0!
+	var rgb_ov_mat := YutrelMaterial.new()
+	rgb_ov_mat.shader = rgb_alpha_overlay_shader
+	rgb_ov_mat.render_priority = 5
+	var mul_ov_mat := YutrelMaterial.new()
+	mul_ov_mat.shader = mul_overlay_keep_a_shader
+	mul_ov_mat.render_priority = 6
+	var ov1_mi := make_quad(0.5, 0.5, Vector3(0.45, 0.0, 0.1), rgb_ov_mat)
+	var ov2_mi := make_quad(0.5, 0.5, Vector3(0.45, 0.0, 0.15), mul_ov_mat)
+
+	var img_ov := await snapshot(4)
+	var c_right_ov := img_ov.get_pixelv(PX_RIGHT)
+	print("CUSTOM_FORWARD overlays right_graded_mul=%s" % [c_right_ov])
+	check(absf(c_right_ov.r - 0.05) < 0.025 and absf(c_right_ov.g - 0.1) < 0.025 and absf(c_right_ov.b - 0.4) < 0.025,
+			"color_write=rgb alpha overlay + multiply overlay preserve scene_color.a=1.0 for subject LUT")
+
+	ov1_mi.queue_free()
+	ov2_mi.queue_free()
+	left_mi.queue_free()
+	right_mi.queue_free()
+	sky.subject_grading_lut = null
+	await process_frame
+
+	# 3. @forward(depth_offset=true) (SV_DepthLessEqual in Reverse-Z):
+	# Red opaque quad at z=0.0; green depth_offset quad closer at z=+0.3.
+	var red_mat := YutrelMaterial.new()
+	red_mat.shader = plain_fwd_shader
+	red_mat.set_shader_parameter("col", Vector3(0.9, 0.1, 0.1))
+	var green_off_mat := YutrelMaterial.new()
+	green_off_mat.shader = depth_offset_shader
+	green_off_mat.set_shader_parameter("col", Vector3(0.1, 0.9, 0.1))
+	green_off_mat.set_shader_parameter("forced_depth", -1.0)
+
+	var red_mi := make_quad(0.5, 0.5, Vector3(0.0, 0.0, 0.0), red_mat)
+	var green_mi := make_quad(0.5, 0.5, Vector3(0.0, 0.0, 0.3), green_off_mat)
+	var c_no_push := (await snapshot(3)).get_pixelv(CENTER)
+	green_off_mat.set_shader_parameter("forced_depth", 0.001) # near far-plane in Reverse-Z -> behind red_mi at z=0.0!
+	var c_pushed := (await snapshot(3)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD depth_offset no_push=%s pushed=%s" % [c_no_push, c_pushed])
+	check(c_no_push.g > 0.85 and c_no_push.r < 0.2, "depth_offset=true with custom_depth=-1 keeps geometric depth in front")
+	check(c_pushed.r > 0.85 and c_pushed.g < 0.2, "depth_offset=true with smaller Reverse-Z custom_depth pushes fragment behind occluder")
+
+	green_mi.queue_free()
+	await process_frame
+
+	# 4. @prepass(enabled=false) is respected even when evaluate_prepass() is defined:
+	# Front-facing quad at z=+0.3 uses @forward(cull=front) so forward pass culls it; if camera prepass
+	# accidentally ran (default cull=back), it would write black depth at z=+0.3 and occlude red_mi at z=0.0.
+	var prepass_off_shader := YutrelShader.new()
+	prepass_off_shader.code = """
+// @domain(forward)
+// @queue(pre_transparent)
+// @prepass(enabled=false)
+// @forward(depth_test=less_equal, depth_write=true, blend=opaque, cull=front)
+import yutrel_forward;
+public struct MaterialParams { public float3 col = float3(0.1, 0.2, 0.9); };
+public ForwardPrepassOutput evaluate_prepass(SurfaceInput input, MaterialParams p) {
+	return default_forward_prepass(input);
+}
+public float4 evaluate_forward(ForwardInput input, MaterialParams p) {
+	return float4(p.col, 0.0);
+}
+"""
+	check(prepass_off_shader.get_last_error().is_empty(), "Compile prepass_off_shader: " + prepass_off_shader.get_last_error())
+	var prepass_off_mat := YutrelMaterial.new()
+	prepass_off_mat.shader = prepass_off_shader
+	var fg_cull_front_mi := make_quad(0.5, 0.5, Vector3(0.0, 0.0, 0.3), prepass_off_mat)
+	var c_prepass_off := (await snapshot(3)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD prepass_off_with_evaluate_prepass=%s" % [c_prepass_off])
+	check(c_prepass_off.r > 0.85 and c_prepass_off.g < 0.2,
+			"@prepass(enabled=false) suppresses camera prepass even when evaluate_prepass() is present")
+	red_mi.queue_free()
+	fg_cull_front_mi.queue_free()
+	await process_frame
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	view = SubViewport.new()
@@ -783,6 +1196,8 @@ func run_test() -> void:
 	await test_gbuffer_read_and_tex3d()
 	await test_clustered_local_lights()
 	await test_prepass_gbuffer_and_indirect()
+	await test_custom0_formats_and_surface_next_pass()
+	await test_forward_color_write_depth_offset_and_subject_grading()
 
 	print("CUSTOM_FORWARD RUNTIME PASS" if failures == 0 else "CUSTOM_FORWARD RUNTIME FAIL")
 	quit(failures)

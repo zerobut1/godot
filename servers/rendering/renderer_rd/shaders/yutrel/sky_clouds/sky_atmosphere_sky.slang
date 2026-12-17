@@ -69,6 +69,6 @@ SkyTargets fragment_main(float4 position : SV_Position)
 
 	float3 sun_disc = evaluate_sun_disc(cam_pos, ray, atmo, transmittance_lut, linear_clamp);
 	float3 total = (sky_lum + sun_disc) * atmo.sky_luminance_intensity.w;
-	result.color = float4(clamp(sanitize_finite(total), 0.0, 65504.0), 1.0);
+	result.color = float4(clamp(sanitize_finite(total), 0.0, 65504.0), 0.0);
 	return result;
 }

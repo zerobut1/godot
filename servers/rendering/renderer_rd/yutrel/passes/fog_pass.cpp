@@ -180,7 +180,7 @@ bool FogPass::_prepare_shaders() {
 		a.dst_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
 		a.color_blend_op = RD::BLEND_OP_ADD;
 		a.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
-		a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		a.dst_alpha_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
 		a.alpha_blend_op = RD::BLEND_OP_ADD;
 		a.write_r = a.write_g = a.write_b = a.write_a = true;
 		composite_pipeline.setup(composite_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, depth, blend, 0);
@@ -198,7 +198,7 @@ bool FogPass::_prepare_shaders() {
 		a.dst_color_blend_factor = RD::BLEND_FACTOR_SRC1_COLOR;
 		a.color_blend_op = RD::BLEND_OP_ADD;
 		a.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
-		a.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		a.dst_alpha_blend_factor = RD::BLEND_FACTOR_SRC1_ALPHA;
 		a.alpha_blend_op = RD::BLEND_OP_ADD;
 		a.write_r = a.write_g = a.write_b = a.write_a = true;
 		dual_src_pipeline.setup(dual_src_shader.get_shader(), RD::RENDER_PRIMITIVE_TRIANGLES, {}, {}, depth, blend, 0);

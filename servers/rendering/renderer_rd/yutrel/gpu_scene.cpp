@@ -986,6 +986,8 @@ void GPUScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstan
 	r_rec.synced_particle_pool_meshes.clear();
 	r_rec.synced_particle_pool_versions.clear();
 	r_rec.synced_particle_mat_versions.clear();
+	r_rec.synced_particle_passes.clear();
+	r_rec.synced_mesh_passes.clear();
 	r_rec.synced_multimesh_version = 0;
 	r_rec.mesh_entry = nullptr;
 	r_rec.is_dynamic_skinned = false;
@@ -1074,76 +1076,80 @@ void GPUScene::_rebuild_record(InstanceRecord &r_rec, const RenderGeometryInstan
 		if (!sr.valid) {
 			continue;
 		}
-		const RID mat_rid = MaterialSystem::get_surface_material_from_surface(p_instance, surfaces[s_idx], int(s_idx));
-		const MaterialEntry &me = _resolve_material(mat_rid, p_bridge);
-		if (!me.valid) {
-			continue;
-		}
-		if (me.is_forward) {
-			if (me.is_forward_custom_shadow) {
-				r_rec.has_forward_custom_shadow = true;
+		for (RID mat_rid : MaterialSystem::get_surface_passes(p_instance, surfaces[s_idx], int(s_idx))) {
+			if (mat_rid.is_valid()) {
+				r_rec.synced_mesh_passes.push_back({ mat_rid, RendererRD::MaterialStorage::get_singleton()->material_get_next_pass(mat_rid) });
+			}
+			const MaterialEntry &me = _resolve_material(mat_rid, p_bridge);
+			if (!me.valid) {
 				continue;
 			}
-			if (!me.is_forward_opaque_shadow) {
+			if (me.is_forward) {
+				if (me.is_forward_custom_shadow) {
+					r_rec.has_forward_custom_shadow = true;
+					continue;
+				}
+				if (!me.is_forward_opaque_shadow) {
+					continue;
+				}
+			} else if (!me.is_opaque_deferred && !me.is_transparent) {
 				continue;
 			}
-		} else if (!me.is_opaque_deferred && !me.is_transparent) {
-			continue;
-		}
 
-		if (me.is_opaque_deferred) {
-			r_rec.visible_shading_models |= me.possible_shading_models;
-		}
-
-		const bool shadow_only = me.is_forward_opaque_shadow;
-		const bool alpha_scissor = !shadow_only && (me.structural_flags & 1u) != 0;
-		const bool double_sided = (me.structural_flags & 2u) != 0;
-		const bool cull_front = (me.structural_flags & 4u) != 0;
-		const bool custom_vertex = !shadow_only && (me.structural_flags & 8u) != 0;
-		const bool shadow_ds = data.cast_double_sided_shadows || double_sided;
-
-		AABB local_aabb = sr.local_aabb;
-		int32_t v_offset = int32_t(sr.first_vertex);
-		int32_t prev_v_offset = v_offset;
-		if (skin_state != nullptr && s_idx < skin_state->surfaces.size() && skin_state->surfaces[s_idx].valid) {
-			v_offset = int32_t(skin_state->get_curr_vertex_offset(s_idx));
-			prev_v_offset = int32_t(skin_state->get_prev_vertex_offset(s_idx));
-			if (data.aabb.has_surface()) {
-				local_aabb.merge_with(data.aabb);
+			if (me.is_opaque_deferred) {
+				r_rec.visible_shading_models |= me.possible_shading_models;
 			}
-			local_aabb.grow_by(0.25f);
-		} else if (custom_vertex) {
-			local_aabb.grow_by(MAX(0.25f, local_aabb.get_longest_axis_size() * 0.05f));
-		}
-		const Vector3 aabb_center = local_aabb.position + local_aabb.size * 0.5f;
-		const Vector3 aabb_extent = local_aabb.size * 0.5f;
-		const uint32_t mat_id = shadow_only ? 0u : me.material_id;
-		const uint32_t sh_idx = shadow_only ? 0u : me.shader_index;
 
-		ResolvedSurface rs;
-		rs.aabb_center = aabb_center;
-		rs.material_id = mat_id;
-		rs.shader_index = sh_idx;
-		rs.base_flags = (double_sided ? 1u : 0u) | (alpha_scissor ? 4u : 0u) | (shadow_ds ? 8u : 0u) | (custom_vertex ? 16u : 0u);
-		rs.primitive_count = sr.index_count / 3u;
-		rs.surface_index = s_idx;
-		rs.priority = me.priority;
-		rs.blend_bucket = me.is_transparent ? transparent_blend_bucket(me.blend_mode) : 0u;
-		rs.cull_front = cull_front;
-		rs.is_transparent = me.is_transparent;
-		rs.is_shadow_only = shadow_only;
-		rs.draw_record.local_aabb_center[0] = aabb_center.x;
-		rs.draw_record.local_aabb_center[1] = aabb_center.y;
-		rs.draw_record.local_aabb_center[2] = aabb_center.z;
-		rs.draw_record.first_index = sr.first_index;
-		rs.draw_record.local_aabb_extent[0] = aabb_extent.x;
-		rs.draw_record.local_aabb_extent[1] = aabb_extent.y;
-		rs.draw_record.local_aabb_extent[2] = aabb_extent.z;
-		rs.draw_record.index_count = sr.index_count;
-		rs.draw_record.vertex_offset = v_offset;
-		rs.draw_record.shader_index = sh_idx;
-		rs.draw_record.prev_vertex_offset = prev_v_offset;
-		resolved_surfaces.push_back(rs);
+			const bool shadow_only = me.is_forward_opaque_shadow;
+			const bool alpha_scissor = !shadow_only && (me.structural_flags & 1u) != 0;
+			const bool double_sided = (me.structural_flags & 2u) != 0;
+			const bool cull_front = (me.structural_flags & 4u) != 0;
+			const bool custom_vertex = !shadow_only && (me.structural_flags & 8u) != 0;
+			const bool shadow_ds = data.cast_double_sided_shadows || double_sided;
+
+			AABB local_aabb = sr.local_aabb;
+			int32_t v_offset = int32_t(sr.first_vertex);
+			int32_t prev_v_offset = v_offset;
+			if (skin_state != nullptr && s_idx < skin_state->surfaces.size() && skin_state->surfaces[s_idx].valid) {
+				v_offset = int32_t(skin_state->get_curr_vertex_offset(s_idx));
+				prev_v_offset = int32_t(skin_state->get_prev_vertex_offset(s_idx));
+				if (data.aabb.has_surface()) {
+					local_aabb.merge_with(data.aabb);
+				}
+				local_aabb.grow_by(0.25f);
+			} else if (custom_vertex) {
+				local_aabb.grow_by(MAX(0.25f, local_aabb.get_longest_axis_size() * 0.05f));
+			}
+			const Vector3 aabb_center = local_aabb.position + local_aabb.size * 0.5f;
+			const Vector3 aabb_extent = local_aabb.size * 0.5f;
+			const uint32_t mat_id = shadow_only ? 0u : me.material_id;
+			const uint32_t sh_idx = shadow_only ? 0u : me.shader_index;
+
+			ResolvedSurface rs;
+			rs.aabb_center = aabb_center;
+			rs.material_id = mat_id;
+			rs.shader_index = sh_idx;
+			rs.base_flags = (double_sided ? 1u : 0u) | (alpha_scissor ? 4u : 0u) | (shadow_ds ? 8u : 0u) | (custom_vertex ? 16u : 0u);
+			rs.primitive_count = sr.index_count / 3u;
+			rs.surface_index = s_idx;
+			rs.priority = me.priority;
+			rs.blend_bucket = me.is_transparent ? transparent_blend_bucket(me.blend_mode) : 0u;
+			rs.cull_front = cull_front;
+			rs.is_transparent = me.is_transparent;
+			rs.is_shadow_only = shadow_only;
+			rs.draw_record.local_aabb_center[0] = aabb_center.x;
+			rs.draw_record.local_aabb_center[1] = aabb_center.y;
+			rs.draw_record.local_aabb_center[2] = aabb_center.z;
+			rs.draw_record.first_index = sr.first_index;
+			rs.draw_record.local_aabb_extent[0] = aabb_extent.x;
+			rs.draw_record.local_aabb_extent[1] = aabb_extent.y;
+			rs.draw_record.local_aabb_extent[2] = aabb_extent.z;
+			rs.draw_record.index_count = sr.index_count;
+			rs.draw_record.vertex_offset = v_offset;
+			rs.draw_record.shader_index = sh_idx;
+			rs.draw_record.prev_vertex_offset = prev_v_offset;
+			resolved_surfaces.push_back(rs);
+		}
 	}
 	if (resolved_surfaces.is_empty()) {
 		return;
@@ -1605,7 +1611,7 @@ GPUScene::InstanceRecord *GPUScene::_sync_record(const RenderGeometryInstanceBas
 		skin_state = skinning_pass->ensure_instance(p_instance, p_teleported, geometry_pool);
 	}
 
-	const bool structural_dirty =
+	bool structural_dirty =
 			rec->synced_structural_version != r_sync.structural_version ||
 			rec->synced_mat_structural_version != mat_structural_version ||
 			rec->cast_double_sided_shadows != p_instance.data->cast_double_sided_shadows ||
@@ -1614,6 +1620,16 @@ GPUScene::InstanceRecord *GPUScene::_sync_record(const RenderGeometryInstanceBas
 			(is_mm && rec->synced_multimesh_version != mm_ver) ||
 			(rec->mesh_entry && (rec->mesh_entry->dirty || rec->synced_pool_version != rec->mesh_entry->pool_version)) ||
 			(rec->mesh_rid.is_valid() && rec->synced_mesh_mat_version != mesh_mat_ver);
+
+	if (!structural_dirty && !rec->synced_mesh_passes.is_empty()) {
+		auto *ms = RendererRD::MaterialStorage::get_singleton();
+		for (const Pair<RID, RID> &link : rec->synced_mesh_passes) {
+			if (!ms->owns_material(link.first) || ms->material_get_next_pass(link.first) != link.second) {
+				structural_dirty = true;
+				break;
+			}
+		}
+	}
 
 	if (unlikely(structural_dirty)) {
 		_rebuild_record(*rec, p_instance, p_prev_transform, p_normal_basis, p_determinant, p_bridge, p_teleported);

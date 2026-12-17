@@ -41,12 +41,12 @@ namespace yutrel {
 
 // Global split-stream Mega-Buffer for GPU-Driven vertex pulling + indirect indexed draws.
 // Stream 0: GpuVertexPosition  (16 B/vert: float3 pos + float tangent_sign)
-// Stream 1: GpuVertexAttributes (48 B/vert: normal, color_rgba, tangent, flags, uv0, uv1)
+// Stream 1: GpuVertexAttributes (64 B/vert: normal, color_rgba, tangent, flags, uv0, uv1, custom0)
 // Stream 2: uint32 index buffer (unified uint32 indices for all rigid meshes)
 class GeometryPool {
 public:
 	static constexpr uint32_t POSITION_STRIDE = 16;
-	static constexpr uint32_t ATTRIBUTE_STRIDE = 48;
+	static constexpr uint32_t ATTRIBUTE_STRIDE = 64;
 	static constexpr uint32_t INITIAL_VERTEX_CAPACITY = 65536;
 	static constexpr uint32_t INITIAL_INDEX_CAPACITY = 262144;
 
@@ -109,6 +109,7 @@ private:
 		uint32_t color_word_offset = 0;
 		uint32_t uv_word_offset = 0;
 		uint32_t uv2_word_offset = 0;
+		uint32_t custom0_word_offset = 0;
 		AABB aabb;
 		Vector4 uv_scale;
 	};
