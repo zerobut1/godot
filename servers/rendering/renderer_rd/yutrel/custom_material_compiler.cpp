@@ -34,6 +34,7 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/message_queue.h"
 #include "core/os/os.h"
@@ -1301,19 +1302,47 @@ Error compile_custom_material(const ShaderSource &p_source, CustomPass p_pass, S
 	request.debug_info = Engine::get_singleton()->is_generate_spirv_debug_info_enabled();
 	request.virtual_files = &files;
 	request.virtual_files_overlay = true;
+	auto append_unique_search_path = [&](const String &p_dir) {
+		const String clean = p_dir.simplify_path();
+		if (!clean.is_empty() && !request.search_paths.has(clean)) {
+			request.search_paths.push_back(clean);
+		}
+	};
+
 	String dir = p_source.path.is_empty() ? String("res://") : p_source.path.get_base_dir();
 	// Use native paths for loose project sources and keep res:// lookup for packed projects.
-	if (!p_source.path.is_empty()) {
-		const String native_path = ProjectSettings::get_singleton()->globalize_path(p_source.path);
-		if (FileAccess::exists(native_path)) {
-			dir = native_path.get_base_dir();
+	if (ProjectSettings *ps = ProjectSettings::get_singleton()) {
+		if (!p_source.path.is_empty()) {
+			const String native_path = ps->globalize_path(p_source.path);
+			if (FileAccess::exists(native_path)) {
+				dir = native_path.get_base_dir();
+			}
+		} else {
+			const String native_res = ps->globalize_path("res://").simplify_path();
+			if (DirAccess::dir_exists_absolute(native_res)) {
+				dir = native_res;
+			}
 		}
 	}
 	if (dir.is_empty()) {
 		dir = ".";
 	}
+	dir = dir.simplify_path();
 	files.insert(dir.path_join("yutrel_user_material.slang").simplify_path(), p_source.code);
-	request.search_paths.push_back(dir);
+	append_unique_search_path(dir);
+
+	if (ProjectSettings *ps = ProjectSettings::get_singleton()) {
+		auto append_project_search_root = [&](const String &p_res_dir) {
+			const String native_dir = ps->globalize_path(p_res_dir).simplify_path();
+			if (DirAccess::dir_exists_absolute(native_dir)) {
+				append_unique_search_path(native_dir);
+			} else if (DirAccess::dir_exists_absolute(p_res_dir)) {
+				append_unique_search_path(p_res_dir);
+			}
+		};
+		append_project_search_root("res://shaders");
+		append_project_search_root("res://");
+	}
 
 #ifdef YUTREL_SHADER_SOURCE_DIR
 	static const bool force_embedded = OS::get_singleton()->get_environment("YUTREL_FORCE_EMBEDDED_SHADERS") == "1";

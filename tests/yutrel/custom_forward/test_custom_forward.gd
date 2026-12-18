@@ -1128,6 +1128,76 @@ public float4 evaluate_forward(ForwardInput input, MaterialParams p) {
 	await process_frame
 
 
+func test_project_shader_search_paths() -> void:
+	sky.sky_intensity = 0.0
+	sky.gi_mode = YutrelEnvironment.GI_MODE_OFF
+	sun.hide()
+
+	var res_root := "res:" + "//"
+	var common_dir := ProjectSettings.globalize_path(res_root + "shaders/import_test/common")
+	var sub_dir := ProjectSettings.globalize_path(res_root + "shaders/import_test/sub")
+	DirAccess.make_dir_recursive_absolute(common_dir)
+	DirAccess.make_dir_recursive_absolute(sub_dir)
+
+	var f_base := FileAccess.open(res_root + "shaders/import_test/common/palette_base.slang", FileAccess.WRITE)
+	f_base.store_string("public float3 eval_pkg_palette_base() { return float3(0.25, 0.75, 0.5); }\n")
+	f_base.close()
+
+	var f_tint := FileAccess.open(res_root + "shaders/import_test/common/palette_tint.slang", FileAccess.WRITE)
+	f_tint.store_string("import import_test.common.palette_base;\npublic float3 eval_pkg_tinted(float3 scale) { return eval_pkg_palette_base() * scale; }\n")
+	f_tint.close()
+
+	var entry_res_path := res_root + "shaders/import_test/sub/nested_import.slang"
+	var entry_code := """// @domain(forward)
+import yutrel_forward;
+import import_test.common.palette_tint;
+import shaders.import_test.common.palette_base;
+
+public struct MaterialParams {
+	float3 scale = float3(1.0, 1.0, 1.0);
+	float root_mix = 0.0;
+};
+
+public ForwardPrepassOutput evaluate_prepass(SurfaceInput s_in, MaterialParams p) {
+	return default_forward_prepass(s_in);
+}
+
+public ForwardOutput evaluate_forward(ForwardInput fin, MaterialParams p) {
+	float3 via_shaders_root = eval_pkg_tinted(p.scale);
+	float3 via_project_root = eval_pkg_palette_base();
+	return make_forward_output(float4(lerp(via_shaders_root, via_project_root, p.root_mix), 1.0));
+}
+"""
+	var f_entry := FileAccess.open(entry_res_path, FileAccess.WRITE)
+	f_entry.store_string(entry_code)
+	f_entry.close()
+
+	var nested_shader := YutrelShader.new()
+	nested_shader.take_over_path(entry_res_path)
+	nested_shader.reload_from_file()
+	check(nested_shader.get_last_error().is_empty(),
+			"Compile nested shader importing via res://shaders and res://: " + nested_shader.get_last_error())
+
+	var mat := YutrelMaterial.new()
+	mat.shader = nested_shader
+	mat.set_shader_parameter("scale", Vector3(2.0, 1.0, 0.5))
+	mat.set_shader_parameter("root_mix", 0.0)
+	var mi := make_quad(0.5, 0.5, Vector3.ZERO, mat)
+	var c0 := (await snapshot(3)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD nested_import_shaders_root=%s" % [c0])
+	check(absf(c0.r - 0.5) < 0.02 and absf(c0.g - 0.75) < 0.02 and absf(c0.b - 0.25) < 0.02,
+			"Nested shader resolves dotted module import via res://shaders search root")
+
+	mat.set_shader_parameter("root_mix", 1.0)
+	var c1 := (await snapshot(3)).get_pixelv(CENTER)
+	print("CUSTOM_FORWARD nested_import_project_root=%s" % [c1])
+	check(absf(c1.r - 0.25) < 0.02 and absf(c1.g - 0.75) < 0.02 and absf(c1.b - 0.5) < 0.02,
+			"Nested shader resolves dotted module import via res:// search root")
+
+	mi.queue_free()
+	await process_frame
+
+
 func run_test() -> void:
 	root.disable_3d = true
 	view = SubViewport.new()
@@ -1198,6 +1268,7 @@ func run_test() -> void:
 	await test_prepass_gbuffer_and_indirect()
 	await test_custom0_formats_and_surface_next_pass()
 	await test_forward_color_write_depth_offset_and_subject_grading()
+	await test_project_shader_search_paths()
 
 	print("CUSTOM_FORWARD RUNTIME PASS" if failures == 0 else "CUSTOM_FORWARD RUNTIME FAIL")
 	quit(failures)
