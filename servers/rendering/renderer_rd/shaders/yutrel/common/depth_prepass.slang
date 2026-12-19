@@ -7,7 +7,7 @@ import common;
 
 struct VertexOutput
 {
-	precise float4 position : SV_Position;
+	[vk::invariant] precise float4 position : SV_Position;
 };
 
 [shader("vertex")]

@@ -2,7 +2,7 @@ import common;
 
 public struct VertexOutput
 {
-	public precise float4 position : SV_Position;
+	[vk::invariant] public precise float4 position : SV_Position;
 	[[vk::location(0)]] public float3 normal : NORMAL0;
 	[[vk::location(1)]] public float3 tangent : TANGENT0;
 	[[vk::location(2)]] public float3 binormal : BINORMAL0;
